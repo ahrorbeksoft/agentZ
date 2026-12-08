@@ -1,0 +1,328 @@
+//! The panel's list: the rows a diff makes, a file's header, hunk and lines each, and how they
+//! draw.
+
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
+use agentz_protocol::diff::{DiffFile, FileChange, ThreadDiff};
+use agentz_protocol::editors::Editor;
+use agentz_protocol::thread::DiffLineKind;
+use collections::{HashMap, HashSet};
+use gpui::{AnyElement, App, WeakEntity};
+use ui::{Checkbox, Disclosure, ToggleState, Tooltip, prelude::*};
+
+use super::DiffPanel;
+use crate::open_in_editor;
+
+const TAB: &str = "    ";
+
+/// One line of the panel's list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Row {
+    File(usize),
+    Hunk {
+        file: usize,
+        hunk: usize,
+    },
+    Line {
+        file: usize,
+        hunk: usize,
+        line: usize,
+        old: Option<u32>,
+        new: Option<u32>,
+    },
+    Binary(usize),
+    Truncated,
+}
+
+pub(super) fn render_row(
+    row: Row,
+    diff: &ThreadDiff,
+    viewed: &HashMap<String, u64>,
+    collapsed: &HashSet<String>,
+    editor: Option<&'static Editor>,
+    panel: &WeakEntity<DiffPanel>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    match row {
+        Row::File(index) => {
+            let file = &diff.files[index];
+            let is_collapsed = collapsed.contains(&file.path);
+            let is_viewed = viewed.contains_key(&file.path);
+            let (directory, name) = match file.path.rsplit_once('/') {
+                Some((directory, name)) => (format!("{directory}/"), name.to_string()),
+                None => (String::new(), file.path.clone()),
+            };
+            let toggle_panel = panel.clone();
+            let toggle_path = file.path.clone();
+            let viewed_panel = panel.clone();
+            let (change, change_color) = match file.change {
+                FileChange::Added => ("Added", Color::Created),
+                FileChange::Deleted => ("Deleted", Color::Deleted),
+                FileChange::Renamed => ("Renamed", Color::Modified),
+                FileChange::Modified => ("", Color::Muted),
+            };
+            h_flex()
+                .id(("diff-file", index))
+                .w_full()
+                .px_2()
+                .py_1()
+                .gap_1p5()
+                .mt(if index == 0 { px(0.) } else { px(6.) })
+                .border_y_1()
+                .border_color(colors.border)
+                .bg(colors.panel_background)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    toggle_panel
+                        .update(cx, |panel, cx| panel.toggle_collapsed(&toggle_path, cx))
+                        .ok();
+                })
+                .child(Disclosure::new(
+                    ("diff-file-disclosure", index),
+                    !is_collapsed,
+                ))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .when(!directory.is_empty(), |this| {
+                            this.child(
+                                Label::new(directory)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            )
+                        })
+                        .child(Label::new(name).size(LabelSize::Small).truncate()),
+                )
+                .when_some(file.old_path.clone(), |this, old_path| {
+                    this.tooltip(Tooltip::text(format!("Renamed from {old_path}")))
+                })
+                .when(!change.is_empty(), |this| {
+                    this.child(
+                        Label::new(change)
+                            .size(LabelSize::XSmall)
+                            .color(change_color),
+                    )
+                })
+                .child(line_stat(file.additions, file.deletions))
+                // A deleted file is no longer there to open.
+                .when_some(
+                    editor.filter(|_| file.change != FileChange::Deleted),
+                    |this, editor| {
+                        let open_panel = panel.clone();
+                        this.child(
+                            // Opening the file must not also toggle it.
+                            div()
+                                .id(("diff-file-open-wrapper", index))
+                                .debug_selector(move || format!("diff-file-open-{index}"))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    IconButton::new(
+                                        ("diff-file-open", index),
+                                        open_in_editor::editor_icon(editor),
+                                    )
+                                    .icon_size(IconSize::XSmall)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text(format!("Open in {}", editor.label)))
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            open_panel
+                                                .update(cx, |panel, cx| {
+                                                    panel.open_in_editor(index, editor, cx)
+                                                })
+                                                .ok();
+                                        },
+                                    ),
+                                ),
+                        )
+                    },
+                )
+                .child(
+                    // Ticking the box must not also toggle the file.
+                    div()
+                        .id(("diff-file-viewed-wrapper", index))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            Checkbox::new(
+                                ("diff-file-viewed", index),
+                                if is_viewed {
+                                    ToggleState::Selected
+                                } else {
+                                    ToggleState::Unselected
+                                },
+                            )
+                            .label("Viewed")
+                            .label_size(LabelSize::XSmall)
+                            .on_click(move |state, _, cx| {
+                                let viewed = *state == ToggleState::Selected;
+                                viewed_panel
+                                    .update(cx, |panel, cx| panel.set_viewed(index, viewed, cx))
+                                    .ok();
+                            }),
+                        ),
+                )
+                .into_any_element()
+        }
+        Row::Hunk { file, hunk } => {
+            let hunk = &diff.files[file].hunks[hunk];
+            div()
+                .w_full()
+                .px_2()
+                .py_0p5()
+                .bg(colors.element_background)
+                .font_buffer(cx)
+                .text_size(rems_from_px(11_f32))
+                .text_color(colors.text_muted)
+                .child(hunk.header.clone())
+                .into_any_element()
+        }
+        Row::Line {
+            file,
+            hunk,
+            line,
+            old,
+            new,
+        } => {
+            let line = &diff.files[file].hunks[hunk].lines[line];
+            let (marker, background) = match line.kind {
+                DiffLineKind::Context => (" ", None),
+                DiffLineKind::Removed => ("-", Some(colors.editor_diff_hunk_deleted_background)),
+                DiffLineKind::Added => ("+", Some(colors.editor_diff_hunk_added_background)),
+            };
+            let number = |number: Option<u32>| {
+                div()
+                    .w(px(34.))
+                    .flex_none()
+                    .text_right()
+                    .text_color(colors.text_muted.opacity(0.7))
+                    .child(number.map(|number| number.to_string()).unwrap_or_default())
+            };
+            h_flex()
+                .w_full()
+                .items_start()
+                .font_buffer(cx)
+                .text_size(rems_from_px(12_f32))
+                .line_height(rems_from_px(18_f32))
+                .when_some(background, |this, background| this.bg(background))
+                .child(number(old))
+                .child(number(new).mr_1())
+                .child(
+                    div()
+                        .w(px(12.))
+                        .flex_none()
+                        .text_color(colors.text_muted)
+                        .child(marker),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_2()
+                        .when(line.kind == DiffLineKind::Context, |this| {
+                            this.text_color(colors.text_muted)
+                        })
+                        .child(line.text.replace('\t', TAB)),
+                )
+                .into_any_element()
+        }
+        Row::Binary(_) => div()
+            .px_4()
+            .py_1()
+            .child(
+                Label::new("Binary file not shown")
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            )
+            .into_any_element(),
+        Row::Truncated => div()
+            .px_2()
+            .py_2()
+            .child(
+                Label::new("This diff is too large to show in full.")
+                    .size(LabelSize::Small)
+                    .color(Color::Warning),
+            )
+            .into_any_element(),
+    }
+}
+
+pub(super) fn build_rows(diff: &ThreadDiff, collapsed: &HashSet<String>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (file_index, file) in diff.files.iter().enumerate() {
+        rows.push(Row::File(file_index));
+        if collapsed.contains(&file.path) {
+            continue;
+        }
+        if file.binary {
+            rows.push(Row::Binary(file_index));
+            continue;
+        }
+        for (hunk_index, hunk) in file.hunks.iter().enumerate() {
+            rows.push(Row::Hunk {
+                file: file_index,
+                hunk: hunk_index,
+            });
+            let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+            for (line_index, line) in hunk.lines.iter().enumerate() {
+                let (old_number, new_number) = match line.kind {
+                    DiffLineKind::Context => {
+                        old += 1;
+                        new += 1;
+                        (Some(old - 1), Some(new - 1))
+                    }
+                    DiffLineKind::Removed => {
+                        old += 1;
+                        (Some(old - 1), None)
+                    }
+                    DiffLineKind::Added => {
+                        new += 1;
+                        (None, Some(new - 1))
+                    }
+                };
+                rows.push(Row::Line {
+                    file: file_index,
+                    hunk: hunk_index,
+                    line: line_index,
+                    old: old_number,
+                    new: new_number,
+                });
+            }
+        }
+    }
+    if diff.truncated {
+        rows.push(Row::Truncated);
+    }
+    rows
+}
+
+pub(super) fn content_hash(file: &DiffFile) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for hunk in &file.hunks {
+        hunk.header.hash(&mut hasher);
+        for line in &hunk.lines {
+            (line.kind as u8).hash(&mut hasher);
+            line.text.hash(&mut hasher);
+        }
+    }
+    file.binary.hash(&mut hasher);
+    (file.change as u8).hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(super) fn line_stat(additions: u32, deletions: u32) -> impl IntoElement {
+    h_flex()
+        .gap_1()
+        .child(
+            Label::new(format!("+{additions}"))
+                .size(LabelSize::Small)
+                .color(Color::Created),
+        )
+        .child(
+            Label::new(format!("−{deletions}"))
+                .size(LabelSize::Small)
+                .color(Color::Deleted),
+        )
+}

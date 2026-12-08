@@ -1,0 +1,227 @@
+//! What the panel does to its files: revealing one a tool call's Open asked for, collapsing and
+//! marking them viewed, opening them in an editor, and reverting the changes.
+
+use std::path::{Path, PathBuf};
+
+use agentz_protocol::diff::{DiffScope, ThreadDiff};
+use agentz_protocol::editors::Editor;
+use agentz_protocol::{Request, Response};
+use gpui::{Context, PromptLevel, Window};
+use ui::prelude::*;
+
+use super::DiffPanel;
+use super::rows::{Row, content_hash};
+use crate::open_in_editor;
+
+impl DiffPanel {
+    /// Scrolls to a file's changes, opening it if it was collapsed: in the scope shown, else
+    /// in the working tree, where a turn still running has its changes, else in every turn's.
+    pub fn reveal_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.pending_reveal = Some(PendingReveal {
+            path,
+            tried: Vec::new(),
+        });
+        if !self.loading {
+            self.reveal_pending(cx);
+        }
+    }
+
+    pub(super) fn reveal_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(diff) = self.diff.clone() else {
+            return;
+        };
+        let Some(pending) = self.pending_reveal.as_mut() else {
+            return;
+        };
+        if let Some(file_index) = file_for_path(&diff, &pending.path) {
+            self.pending_reveal = None;
+            if self.collapsed.remove(&diff.files[file_index].path) {
+                self.update_rows(false);
+            }
+            if let Some(item_ix) = self
+                .rows
+                .iter()
+                .position(|row| *row == Row::File(file_index))
+            {
+                self.list_state.scroll_to(gpui::ListOffset {
+                    item_ix,
+                    offset_in_item: px(0.),
+                });
+            }
+            cx.notify();
+            return;
+        }
+        pending.tried.push(self.scope);
+        let next = [DiffScope::WorkingTree, DiffScope::All]
+            .into_iter()
+            .find(|scope| !pending.tried.contains(scope));
+        match next {
+            // Not while the load that brought this diff is still the one running.
+            Some(scope) => {
+                let panel = cx.weak_entity();
+                cx.defer(move |cx| {
+                    panel
+                        .update(cx, |panel, cx| panel.set_scope(scope, cx))
+                        .ok();
+                });
+            }
+            None => self.pending_reveal = None,
+        }
+    }
+
+    pub(super) fn toggle_collapsed(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(path) {
+            self.collapsed.insert(path.to_string());
+        }
+        self.update_rows(false);
+        cx.notify();
+    }
+
+    pub(super) fn set_viewed(&mut self, file: usize, viewed: bool, cx: &mut Context<Self>) {
+        let Some(file) = self.diff.as_ref().and_then(|diff| diff.files.get(file)) else {
+            return;
+        };
+        let path = file.path.clone();
+        if viewed {
+            self.viewed.insert(path.clone(), content_hash(file));
+            self.collapsed.insert(path);
+        } else {
+            self.viewed.remove(&path);
+            self.collapsed.remove(&path);
+        }
+        self.update_rows(false);
+        cx.notify();
+    }
+
+    /// Opens the file in the editor, at its first change.
+    pub(super) fn open_in_editor(
+        &mut self,
+        file: usize,
+        editor: &'static Editor,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = self.diff.as_ref().and_then(|diff| diff.files.get(file)) else {
+            return;
+        };
+        let line = file.first_changed_line();
+        let store = self.client.read(cx).projects().clone();
+        // The diff names files from the repository's root, which is the thread's folder.
+        let Some(path) = store
+            .read(cx)
+            .thread_folder(self.thread_id)
+            .map(|folder| folder.join(&file.path))
+        else {
+            return;
+        };
+        let machine = self.client.read(cx).machine();
+        open_in_editor::open_and_log(machine, &path, editor, line, cx);
+    }
+
+    pub(super) fn toggle_all_collapsed(&mut self, cx: &mut Context<Self>) {
+        let Some(diff) = &self.diff else {
+            return;
+        };
+        let all_collapsed = diff
+            .files
+            .iter()
+            .all(|file| self.collapsed.contains(&file.path));
+        if all_collapsed {
+            self.collapsed.clear();
+        } else {
+            self.collapsed
+                .extend(diff.files.iter().map(|file| file.path.clone()));
+        }
+        self.update_rows(false);
+        cx.notify();
+    }
+
+    /// Puts the files back as they were before the shown changes, after asking.
+    pub(super) fn confirm_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scope = self.scope;
+        let (message, detail) = match scope {
+            DiffScope::LatestTurn
+            | DiffScope::Turn(_)
+            | DiffScope::WorkingTree
+            | DiffScope::Branch
+            | DiffScope::AgainstBase => (
+                "Revert the latest turn?",
+                "Its changes to files are undone, and it no longer counts. The conversation \
+                 stays as it is.",
+            ),
+            DiffScope::All => (
+                "Revert all changes?",
+                "Files go back to how they were before the thread's first turn. The \
+                 conversation stays as it is.",
+            ),
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            message,
+            Some(detail),
+            &["Revert", "Cancel"],
+            cx,
+        );
+        let thread_id = self.thread_id;
+        let client = self.client.clone();
+        self._load = cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let request = client.read_with(cx, |client, _| {
+                client.request(Request::RestoreCheckpoint { thread_id, scope })
+            });
+            this.update(cx, |this, cx| {
+                this.loading = true;
+                cx.notify();
+            })
+            .ok();
+            let response = request.await;
+            let failure = this
+                .update(cx, |this, cx| {
+                    this.loading = false;
+                    cx.notify();
+                    match response {
+                        Ok(Response::ThreadDiff(diff)) => {
+                            this.set_diff(diff);
+                            None
+                        }
+                        Ok(response) => Some(format!("Unexpected response: {response:?}")),
+                        Err(error) => Some(format!("{error:#}")),
+                    }
+                })
+                .ok()
+                .flatten();
+            if let Some(failure) = failure {
+                let answer = cx.update(|window, cx| {
+                    window.prompt(
+                        PromptLevel::Critical,
+                        "Couldn't revert",
+                        Some(&failure),
+                        &["OK"],
+                        cx,
+                    )
+                });
+                if let Ok(answer) = answer {
+                    answer.await.ok();
+                }
+            }
+        });
+    }
+}
+
+/// A file a tool call's Open asked for, and the scopes already looked in.
+pub(super) struct PendingReveal {
+    path: PathBuf,
+    tried: Vec<DiffScope>,
+}
+
+/// The diff's file at `path`: the diff names files from the repository's root, and tool calls
+/// by their whole path, so the file whose path ends `path` most closely.
+fn file_for_path(diff: &ThreadDiff, path: &Path) -> Option<usize> {
+    diff.files
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| path.ends_with(&file.path))
+        .max_by_key(|(_, file)| Path::new(&file.path).components().count())
+        .map(|(index, _)| index)
+}
