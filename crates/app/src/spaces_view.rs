@@ -3191,7 +3191,7 @@ impl SpacesView {
             })
             .collect::<Vec<_>>();
         let has_rows = !rows.is_empty();
-        let rule_color = cx.theme().colors().border_variant;
+        let rule_color = cx.theme().colors().border;
 
         v_flex()
             .debug_selector(|| "workspace-agents".into())
@@ -3645,7 +3645,7 @@ impl SpacesView {
                     .gap_1()
                     .bg(colors.editor_background)
                     .border_b_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .child(icon.size(IconSize::XSmall))
                     .child(
                         div()
@@ -4575,7 +4575,7 @@ impl SpacesView {
             .px_2()
             .gap_1p5()
             .border_b_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .bg(if is_focused {
                 colors.tab_active_background
             } else {

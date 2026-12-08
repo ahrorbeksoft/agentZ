@@ -2453,7 +2453,7 @@ fn page_theme(cx: &App) -> PageTheme {
             ("--hover".to_string(), css(colors.ghost_element_hover)),
             ("--selected".to_string(), css(colors.element_selected)),
             ("--placeholder".to_string(), css(colors.text_placeholder)),
-            ("--border-variant".to_string(), css(colors.border_variant)),
+            ("--border-variant".to_string(), css(colors.border)),
             ("--success".to_string(), css(theme.status().success)),
             ("--warning".to_string(), css(theme.status().warning)),
             // Quotes aren't let through to the page's style, so only unquoted family names.

@@ -3204,7 +3204,7 @@ impl SettingsPage {
             .gap_3()
             .rounded_md()
             .border_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .bg(colors.elevated_surface_background.opacity(0.5))
             .child(render_agent_tile(agent.id(), px(32.), cx))
             .child(
@@ -3497,7 +3497,7 @@ impl SettingsPage {
         h_flex()
             .gap_5()
             .border_b_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .children(
                 [
                     (AgentTab::Account, "Account"),
@@ -5248,12 +5248,7 @@ impl SettingsPage {
                 .when(is_last, |line| {
                     line.border_b_1().rounded_b_lg().overflow_hidden()
                 })
-                .child(
-                    div()
-                        .border_t_1()
-                        .border_color(colors.border_variant)
-                        .child(line),
-                )
+                .child(div().border_t_1().border_color(colors.border).child(line))
                 .into_any_element()
         });
         std::iter::once(
@@ -5691,7 +5686,7 @@ impl SettingsPage {
                 v_flex()
                     .py(px(6.))
                     .border_t_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .child(at_limit),
             )
         })
@@ -5986,7 +5981,7 @@ impl SettingsPage {
                 menu,
             ))
             .into_any_element();
-        let border = cx.theme().colors().border_variant;
+        let border = cx.theme().colors().border;
         match place {
             CardPlace::Page => div()
                 .border_t_1()
@@ -6619,7 +6614,7 @@ impl SettingsPage {
                             .px_3()
                             .py_2p5()
                             .border_t_1()
-                            .border_color(colors.border_variant)
+                            .border_color(colors.border)
                             .child(windows)
                     })),
             )
@@ -7646,12 +7641,7 @@ impl SettingsPage {
                         all.into_iter()
                             .map(IntoElement::into_any_element)
                             .chain(rows)
-                            .map(|row| {
-                                div()
-                                    .border_t_1()
-                                    .border_color(colors.border_variant)
-                                    .child(row)
-                            }),
+                            .map(|row| div().border_t_1().border_color(colors.border).child(row)),
                     ),
             )
             .into_any_element()
@@ -9034,7 +9024,7 @@ fn render_login_source(
             .py_2p5()
             .rounded_lg()
             .border_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .child(
                 div().pt(px(1.)).child(
                     Icon::new(IconName::Info)
@@ -9596,7 +9586,7 @@ fn render_agent_tile(agent: &AgentId, size: Pixels, cx: &App) -> AnyElement {
         .justify_center()
         .rounded_md()
         .border_1()
-        .border_color(colors.border_variant)
+        .border_color(colors.border)
         .bg(colors.element_background)
         .child(
             icon.size(IconSize::Custom(rems_from_px(f32::from(size) / 2.)))
@@ -9815,7 +9805,7 @@ fn render_rows(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()
                 .when(index + 1 < count, |row| {
-                    row.border_b_1().border_color(colors.border_variant)
+                    row.border_b_1().border_color(colors.border)
                 })
                 .child(row)
         }))

@@ -1489,7 +1489,7 @@ impl AgentView {
                     .px_1p5()
                     .rounded_full()
                     .border_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
             )
             .when(is_done, |this| {
@@ -4320,7 +4320,7 @@ impl AgentView {
                         .gap_1()
                         .rounded_full()
                         .border_1()
-                        .border_color(colors.border_variant)
+                        .border_color(colors.border)
                         .bg(background)
                         .shadow_md()
                         .text_size(rems_from_px(12_f32))
@@ -5394,7 +5394,7 @@ impl AgentView {
         let source_id = source.id;
         let source_title: SharedString = source.title.clone().into();
         let can_merge = !self.thread.read(cx).is_working() && self.merging.is_none();
-        let border = cx.theme().colors().border_variant;
+        let border = cx.theme().colors().border;
         let hover = cx.theme().colors().ghost_element_hover;
         let view = cx.weak_entity();
         let trigger = h_flex()
@@ -5468,7 +5468,7 @@ impl AgentView {
         let artifacts = self.thread_artifacts(cx);
         let first = artifacts.first()?;
         let machine = self.store.read(cx).machine();
-        let border = cx.theme().colors().border_variant;
+        let border = cx.theme().colors().border;
         let hover = cx.theme().colors().ghost_element_hover;
         let pill = |icon: IconName, label: SharedString, has_menu: bool| {
             h_flex()
@@ -6053,7 +6053,7 @@ impl AgentView {
                 .max_h(max_height)
                 .rounded_xl()
                 .border_1()
-                .border_color(colors.border_variant)
+                .border_color(colors.border)
                 .bg(background)
                 .shadow_md()
                 // Its clicks stay in the panel, not the conversation under it, which closes it.
@@ -7017,7 +7017,7 @@ impl AgentView {
             .pb_2()
             .mb_1p5()
             .border_b_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .child(line)
             .into_any_element()
     }
@@ -7325,7 +7325,7 @@ impl AgentView {
             })
             .collect();
         let colors = cx.theme().colors();
-        let (border, background) = (colors.border_variant, colors.element_background);
+        let (border, background) = (colors.border, colors.element_background);
         let mut viewer_index = 0;
         let mut thumbnails = Vec::with_capacity(images.len());
         for (index, image) in images.iter().enumerate() {
@@ -9570,11 +9570,11 @@ impl AgentView {
         };
         let is_open = self.opened_results.contains(&(notice, Some(thread_id)));
         let colors = cx.theme().colors();
-        let (hover_background, text, text_placeholder, border_variant) = (
+        let (hover_background, text, text_placeholder, divider) = (
             colors.ghost_element_hover,
             colors.text,
             colors.text_placeholder,
-            colors.border_variant,
+            colors.border,
         );
         let selector = format!("task-result-{notice}-{}", thread_id.0);
         let group = SharedString::from(selector.clone());
@@ -9672,7 +9672,7 @@ impl AgentView {
                         div()
                             .debug_selector(move || format!("{selector}-summary"))
                             .border_l_2()
-                            .border_color(border_variant)
+                            .border_color(divider)
                             .pl_2p5()
                             .text_ui(cx)
                             .child(summary),
@@ -11431,7 +11431,7 @@ impl AgentView {
                     .gap_1()
                     .bg(colors.editor_background)
                     .when(row + 1 < count, |this| {
-                        this.border_b_1().border_color(colors.border_variant)
+                        this.border_b_1().border_color(colors.border)
                     })
                     .child(
                         div()
@@ -11479,7 +11479,7 @@ impl AgentView {
                     .gap_1()
                     .bg(colors.editor_background)
                     .when(row + 1 < count, |this| {
-                        this.border_b_1().border_color(colors.border_variant)
+                        this.border_b_1().border_color(colors.border)
                     })
                     .child(
                         div()
@@ -11608,7 +11608,7 @@ impl AgentView {
             .rounded_sm()
             .overflow_hidden()
             .border_1()
-            .border_color(cx.theme().colors().border_variant)
+            .border_color(cx.theme().colors().border)
             .cursor_pointer()
             .child(
                 img(thumbnail.clone())
@@ -12621,7 +12621,7 @@ impl AgentView {
                             .pt_1()
                             .gap_2()
                             .border_t_1()
-                            .border_color(cx.theme().colors().border_variant)
+                            .border_color(cx.theme().colors().border)
                             .justify_between()
                             .child(Label::new("Cycle Favorite Models"))
                             .child(ui::KeyBinding::for_action_in(
@@ -12779,7 +12779,7 @@ impl AgentView {
                                 .pt_1p5()
                                 .gap_0p5()
                                 .border_t_1()
-                                .border_color(cx.theme().colors().border_variant)
+                                .border_color(cx.theme().colors().border)
                                 .child(
                                     Label::new("Cost")
                                         .color(Color::Muted)
@@ -12994,7 +12994,7 @@ impl AgentView {
     fn render_model_switch_divider(&self, index: usize, cx: &App) -> Option<AnyElement> {
         let ModelSwitch { from, to } = self.thread.read(cx).model_switch(index)?;
         let label = model_switch_label(&from, &to)?;
-        let border = cx.theme().colors().border_variant;
+        let border = cx.theme().colors().border;
         let line = || div().flex_1().min_w_4().h_px().bg(border);
         Some(
             h_flex()
@@ -13046,7 +13046,7 @@ impl AgentView {
                 )
                 .child(Label::new(name).size(LabelSize::Small).color(Color::Muted))
         };
-        let border = cx.theme().colors().border_variant;
+        let border = cx.theme().colors().border;
         let line = || div().flex_1().min_w_4().h_px().bg(border);
         h_flex()
             .debug_selector(move || format!("handoff-divider-{index}"))
@@ -13095,7 +13095,7 @@ impl AgentView {
             .map_or_else(|| title.to_string(), |fork| fork.title.clone())
             .into();
         let fork_exists = fork_exists.is_some();
-        let border = cx.theme().colors().border_variant;
+        let border = cx.theme().colors().border;
         let line = || div().flex_1().min_w_4().h_px().bg(border);
         h_flex()
             .debug_selector(move || format!("merged-divider-{index}"))
@@ -13149,7 +13149,7 @@ impl AgentView {
     fn render_fork_dividers(&self, index: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pills = self.fork_pills(index, cx);
         let colors = cx.theme().colors();
-        let border = colors.border_variant;
+        let border = colors.border;
         let hover = colors.ghost_element_hover;
         let line = || div().flex_1().min_w_4().h_px().bg(border);
         pills
@@ -13321,7 +13321,7 @@ impl AgentView {
                         .p_2()
                         .rounded_md()
                         .border_1()
-                        .border_color(colors.border_variant)
+                        .border_color(colors.border)
                         .bg(colors.editor_background)
                         .font_buffer(cx)
                         .text_xs()
@@ -16283,7 +16283,7 @@ fn render_markdown_image(
                 .gap_1p5()
                 .rounded_md()
                 .border_1()
-                .border_color(colors.border_variant)
+                .border_color(colors.border)
                 .bg(colors.element_background)
                 .child(
                     Icon::new(IconName::Warning)
@@ -16302,7 +16302,7 @@ fn render_markdown_image(
             .h(MARKDOWN_IMAGE_SIZE.width * (9. / 16.))
             .rounded_lg()
             .border_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .bg(colors.element_background)
             .into_any_element(),
         Some(true) => {
@@ -16321,7 +16321,7 @@ fn render_markdown_image(
                 .max_w_full()
                 .rounded_lg()
                 .border_1()
-                .border_color(colors.border_variant)
+                .border_color(colors.border)
                 .overflow_hidden()
                 .cursor_zoom_in()
                 .child(
@@ -17034,7 +17034,7 @@ fn named_tool_call(tool_call: &ToolCall, needs_confirmation: bool) -> Cow<'_, To
 /// Default".
 fn render_mode_switch(index: usize, switch: &ModeSwitch, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
-    let rule = || div().flex_1().h_px().bg(colors.border_variant);
+    let rule = || div().flex_1().h_px().bg(colors.border);
     h_flex()
         .debug_selector(move || format!("tool-call-mode-switch-{index}"))
         .h(px(26.))

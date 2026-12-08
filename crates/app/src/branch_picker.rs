@@ -256,14 +256,14 @@ impl BranchPicker {
     }
 
     fn render_head(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let is_fetching = self.fetching.is_some();
         h_flex()
             .px_3()
             .py_1()
             .gap_2()
             .border_b_1()
-            .border_color(border_variant)
+            .border_color(divider)
             .child(
                 div().flex_1().child(
                     Label::new("Start from")
@@ -301,7 +301,7 @@ impl BranchPicker {
 
 impl Render for BranchPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let mut rows = Vec::with_capacity(self.entries.len() + 1);
         for (index, entry) in self.entries.clone().into_iter().enumerate() {
             if self.starts_remotes(index) {
@@ -334,7 +334,7 @@ impl Render for BranchPicker {
                     .py_1p5()
                     .gap_2()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Icon::new(IconName::MagnifyingGlass)
                             .size(IconSize::Small)
@@ -371,7 +371,7 @@ impl Render for BranchPicker {
                     .px_3()
                     .py_1p5()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
             }))
     }

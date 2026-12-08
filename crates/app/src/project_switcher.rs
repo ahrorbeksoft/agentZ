@@ -374,7 +374,7 @@ impl ProjectSwitcher {
 
 impl Render for ProjectSwitcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let has_projects = !self.machines.read(cx).project_groups(cx).is_empty();
         let mut rows = Vec::with_capacity(self.entries.len() + 1);
         for (index, entry) in self.entries.clone().into_iter().enumerate() {
@@ -409,7 +409,7 @@ impl Render for ProjectSwitcher {
                     .py_2()
                     .gap_2()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Icon::new(IconName::MagnifyingGlass)
                             .size(IconSize::Small)
@@ -445,36 +445,32 @@ impl Render for ProjectSwitcher {
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
             )
             .child(
-                h_flex()
-                    .p_1()
-                    .border_t_1()
-                    .border_color(border_variant)
-                    .child(
-                        ButtonLike::new("add-project")
-                            .full_width()
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .px_1()
-                                    .gap_2()
-                                    .justify_between()
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .child(
-                                                Icon::new(IconName::FolderOpen)
-                                                    .size(IconSize::Small)
-                                                    .color(Color::Muted),
-                                            )
-                                            .child(Label::new("Add Project…")),
-                                    )
-                                    .child(KeyBindingHint::for_action(&OpenFolder, cx)),
-                            )
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                window.dispatch_action(Box::new(OpenFolder), cx);
-                                cx.emit(DismissEvent);
-                            })),
-                    ),
+                h_flex().p_1().border_t_1().border_color(divider).child(
+                    ButtonLike::new("add-project")
+                        .full_width()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .px_1()
+                                .gap_2()
+                                .justify_between()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Icon::new(IconName::FolderOpen)
+                                                .size(IconSize::Small)
+                                                .color(Color::Muted),
+                                        )
+                                        .child(Label::new("Add Project…")),
+                                )
+                                .child(KeyBindingHint::for_action(&OpenFolder, cx)),
+                        )
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            window.dispatch_action(Box::new(OpenFolder), cx);
+                            cx.emit(DismissEvent);
+                        })),
+                ),
             )
     }
 }

@@ -433,7 +433,7 @@ impl SettingsPage {
                         .pt(px(10.))
                         .pb_1()
                         .when(follows_group, |piece| {
-                            piece.border_t_1().border_color(colors.border_variant)
+                            piece.border_t_1().border_color(colors.border)
                         })
                         .child(
                             Label::new(label)
@@ -457,10 +457,10 @@ impl SettingsPage {
                 pieces.push(
                     div()
                         .when(index + 1 < count, |piece| {
-                            piece.border_b_1().border_color(colors.border_variant)
+                            piece.border_b_1().border_color(colors.border)
                         })
                         .when(follows_group && label.is_none() && index == 0, |piece| {
-                            piece.border_t_1().border_color(colors.border_variant)
+                            piece.border_t_1().border_color(colors.border)
                         })
                         .child(row)
                         .into_any_element(),

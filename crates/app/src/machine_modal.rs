@@ -147,7 +147,7 @@ impl MachineModal {
 
 impl Render for MachineModal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let is_editing = self.editing.is_some();
         let has_target = !self.target_input.read(cx).text().trim().is_empty();
         let (note, note_color): (SharedString, Color) = match &self.error {
@@ -207,7 +207,7 @@ impl Render for MachineModal {
                     .py_2()
                     .gap_2()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         div()
                             .flex_1()

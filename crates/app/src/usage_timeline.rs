@@ -356,7 +356,7 @@ impl UsageTimeline<'_> {
                 .px_3p5()
                 .py_2p5()
                 .border_t_1()
-                .border_color(colors.border_variant)
+                .border_color(colors.border)
                 .child(
                     Label::new(match self.zoom {
                         TimelineZoom::Weekly => "No account reports a window of two weeks or less.",
@@ -441,7 +441,7 @@ impl UsageTimeline<'_> {
         let on_track_width = self.on_track_width.clone();
         h_flex()
             .border_t_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .child(
                 div().w(HEAD_WIDTH).flex_none().px_3().child(
                     Label::new("Account")
@@ -754,7 +754,7 @@ impl UsageTimeline<'_> {
             .debug_selector(move || selector)
             .group(group.clone())
             .border_t_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .cursor_pointer()
             .hover(|lane| lane.bg(colors.text.opacity(0.025)))
             .child(
@@ -809,9 +809,9 @@ fn tick_at(entry: &AccountEntry, span: &Span) -> Option<(LimitResets, SystemTime
 
 fn grid_line(cell: &AxisCell, colors: &theme::ThemeColors) -> Hsla {
     if cell.minor {
-        colors.border_variant.opacity(0.45)
+        colors.border.opacity(0.45)
     } else {
-        colors.border_variant
+        colors.border
     }
 }
 
@@ -828,7 +828,7 @@ fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
         .pb(px(5.))
         .gap_1p5()
         .border_t_1()
-        .border_color(colors.border_variant)
+        .border_color(colors.border)
         .bg(colors.text.opacity(0.02))
         .child(icon.size(IconSize::XSmall).color(Color::Muted))
         .child(
@@ -866,7 +866,7 @@ fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
         .pb(px(11.))
         .gap_1p5()
         .border_t_1()
-        .border_color(colors.border_variant)
+        .border_color(colors.border)
         .child(
             h_flex()
                 .flex_wrap()

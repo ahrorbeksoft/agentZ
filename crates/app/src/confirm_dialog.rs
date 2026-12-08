@@ -434,7 +434,7 @@ impl Render for ConfirmDialog {
                     .px_5()
                     .py_3()
                     .border_t_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .bg(gpui::black().opacity(0.08))
                     .child(
                         ActionButton::new("confirm-dialog-cancel", "Cancel")

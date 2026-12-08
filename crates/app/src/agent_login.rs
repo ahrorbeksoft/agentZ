@@ -1201,7 +1201,7 @@ impl AgentLogin {
                 .py_3()
                 .gap_3()
                 .when(!is_authenticating, |rows| {
-                    rows.border_t_1().border_color(colors.border_variant)
+                    rows.border_t_1().border_color(colors.border)
                 })
                 .child(step)
                 .children(self.render_footer(cx))
@@ -1218,7 +1218,7 @@ impl AgentLogin {
                     .pt_1()
                     .pb(px(6.))
                     .border_t_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .child(self.render_methods(cx)),
             )
             .into_any_element()

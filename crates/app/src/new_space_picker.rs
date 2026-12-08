@@ -371,7 +371,7 @@ impl NewSpacePicker {
 
 impl Render for NewSpacePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let mut rows = Vec::with_capacity(self.entries.len() * 2);
         for (index, entry) in self.entries.clone().into_iter().enumerate() {
             if self.starts_section(index) {
@@ -403,7 +403,7 @@ impl Render for NewSpacePicker {
                     .py_2()
                     .gap_2()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Icon::new(IconName::MagnifyingGlass)
                             .size(IconSize::Small)
@@ -438,7 +438,7 @@ impl Render for NewSpacePicker {
                     .py_1p5()
                     .gap_3()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Label::new("↩ Open")
                             .size(LabelSize::Small)

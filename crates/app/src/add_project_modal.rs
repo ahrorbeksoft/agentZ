@@ -441,7 +441,7 @@ impl AddProjectModal {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let title: AnyElement = match self.step {
             Step::Machine => Label::new("Add a project on…")
                 .color(Color::Muted)
@@ -478,7 +478,7 @@ impl AddProjectModal {
             .py_2p5()
             .gap_3()
             .border_b_1()
-            .border_color(border_variant)
+            .border_color(divider)
             .child(div().flex_none().child(title))
             .child(div().flex_1().min_w_0().child(self.input.clone()))
     }
@@ -497,7 +497,7 @@ fn completed_path(typed: &str, folder: &DirectoryEntry) -> String {
 
 impl Render for AddProjectModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let rows: Vec<AnyElement> = match self.step {
             Step::Machine => self
                 .machine_rows
@@ -567,7 +567,7 @@ impl Render for AddProjectModal {
                         .py_1p5()
                         .gap_3()
                         .border_t_1()
-                        .border_color(border_variant)
+                        .border_color(divider)
                         .child(
                             Label::new(if self.adding {
                                 "Adding…"

@@ -596,7 +596,7 @@ fn confirm_delete(
 
 impl Render for ArtifactsList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let has_artifacts = !self.machines.read(cx).scoped_artifacts(cx).is_empty();
         let mut items = Vec::with_capacity(self.rows.len() + self.groups.len());
         for (index, row) in self.rows.iter().enumerate() {
@@ -637,7 +637,7 @@ impl Render for ArtifactsList {
                     .py_2()
                     .gap_2()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Icon::new(IconName::MagnifyingGlass)
                             .size(IconSize::Small)
@@ -683,30 +683,24 @@ impl Render for ArtifactsList {
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
             )
             .child(
-                h_flex()
-                    .p_1()
-                    .border_t_1()
-                    .border_color(border_variant)
-                    .child(
-                        ButtonLike::new("open-artifacts-page")
-                            .full_width()
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .px_1()
-                                    .gap_2()
-                                    .debug_selector(|| "open-artifacts-page".into())
-                                    .child(
-                                        Icon::new(IconName::ArrowUpRight)
-                                            .size(IconSize::Small)
-                                            .color(Color::Accent),
-                                    )
-                                    .child(
-                                        Label::new("Open the artifacts page").color(Color::Accent),
-                                    ),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.open_artifacts_page(cx))),
-                    ),
+                h_flex().p_1().border_t_1().border_color(divider).child(
+                    ButtonLike::new("open-artifacts-page")
+                        .full_width()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .px_1()
+                                .gap_2()
+                                .debug_selector(|| "open-artifacts-page".into())
+                                .child(
+                                    Icon::new(IconName::ArrowUpRight)
+                                        .size(IconSize::Small)
+                                        .color(Color::Accent),
+                                )
+                                .child(Label::new("Open the artifacts page").color(Color::Accent)),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_artifacts_page(cx))),
+                ),
             )
     }
 }

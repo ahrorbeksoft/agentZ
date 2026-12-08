@@ -159,7 +159,7 @@ impl Render for SaveLayoutModal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let border = colors.border;
-        let border_variant = colors.border_variant;
+        let divider = colors.border;
         let editor_background = colors.editor_background;
         let has_name = !self.name(cx).is_empty();
         let panes: Vec<Div> = self
@@ -205,7 +205,7 @@ impl Render for SaveLayoutModal {
                     .gap_2()
                     .justify_end()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Button::new("save-layout-cancel", "Cancel")
                             .style(ButtonStyle::Subtle)

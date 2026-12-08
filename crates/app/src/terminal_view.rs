@@ -469,7 +469,7 @@ impl TerminalView {
                 .py_1()
                 .gap_2()
                 .border_b_1()
-                .border_color(cx.theme().colors().border_variant)
+                .border_color(cx.theme().colors().border)
                 .child(text_field(&find_bar.input, found_nothing, window, cx).flex_1())
                 .child(
                     step_button(

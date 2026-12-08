@@ -740,7 +740,7 @@ impl ElicitationCard {
                         .py(px(6.))
                         .rounded(px(6.))
                         .border_1()
-                        .border_color(colors.border_variant)
+                        .border_color(colors.border)
                         .bg(colors.editor_background)
                         .font_buffer(cx)
                         .text_size(rems_from_px(12_f32))
@@ -762,7 +762,7 @@ impl ElicitationCard {
             .py(px(10.))
             .gap_2()
             .border_t_1()
-            .border_color(colors.border_variant);
+            .border_color(colors.border);
         let decline = ActionButton::new(("elicitation-decline", id), "Decline")
             .style(ActionStyle::Ghost)
             .on_click(

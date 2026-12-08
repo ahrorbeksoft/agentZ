@@ -705,7 +705,7 @@ impl ModelPicker {
             .debug_selector(|| "model-picker-manage".into())
             .p_1()
             .border_t_1()
-            .border_color(cx.theme().colors().border_variant)
+            .border_color(cx.theme().colors().border)
             .child(
                 ListItem::new("model-picker-manage")
                     .inset(true)
@@ -748,7 +748,7 @@ impl ModelPicker {
             .debug_selector(move || selector)
             .p_1()
             .border_t_1()
-            .border_color(cx.theme().colors().border_variant)
+            .border_color(cx.theme().colors().border)
             .child(
                 ListItem::new("model-picker-effort")
                     .inset(true)
@@ -850,7 +850,7 @@ impl ModelPicker {
             })
             .p_1()
             .border_t_1()
-            .border_color(cx.theme().colors().border_variant);
+            .border_color(cx.theme().colors().border);
         match kind {
             SettingKind::Levels { levels, current } => section
                 .child(
@@ -946,7 +946,7 @@ impl ModelPicker {
 
 impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let entries = self.entries(cx);
         let current = self.current_model(cx);
         let selected_row = self.selected_row(&entries, cx);
@@ -1013,7 +1013,7 @@ impl Render for ModelPicker {
                             .py_1p5()
                             .gap_2()
                             .border_b_1()
-                            .border_color(border_variant)
+                            .border_color(divider)
                             .child(
                                 Icon::new(IconName::MagnifyingGlass)
                                     .size(IconSize::Small)

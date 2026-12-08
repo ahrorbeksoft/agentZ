@@ -319,7 +319,7 @@ fn render_keys(bindings: &[KeyBinding]) -> AnyElement {
 
 impl Render for ShortcutSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let groups = self.visible_groups(cx);
         let empty_state = groups.is_empty().then(|| {
             div()
@@ -365,7 +365,7 @@ impl Render for ShortcutSheet {
                     .py_2p5()
                     .gap_3()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         div()
                             .flex_none()

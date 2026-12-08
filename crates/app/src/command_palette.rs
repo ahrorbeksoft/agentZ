@@ -191,7 +191,7 @@ impl CommandPalette {
 
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let rows: Vec<AnyElement> = (0..self.matches.len())
             .filter_map(|index| self.render_match(index, cx))
             .collect();
@@ -210,7 +210,7 @@ impl Render for CommandPalette {
                     .px_3()
                     .py_2()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(self.search.clone()),
             )
             .child(

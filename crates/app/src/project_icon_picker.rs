@@ -569,7 +569,7 @@ fn capitalized(name: &str) -> String {
 impl Render for ProjectIconPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let border_variant = colors.border_variant;
+        let divider = colors.border;
         let can_save = self.chosen(cx).is_some();
         let body = match self.mode {
             Mode::Icons => self.render_icons(window, cx).into_any_element(),
@@ -605,7 +605,7 @@ impl Render for ProjectIconPicker {
                     .px_5()
                     .py_3()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .bg(gpui::black().opacity(0.08))
                     .child(
                         ActionButton::new("project-icon-cancel", "Cancel")
@@ -837,7 +837,7 @@ impl ProjectImagePicker {
 
 impl Render for ProjectImagePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let mut rows = Vec::with_capacity(self.matches.len() + 1);
         if !self.matches.is_empty() {
             rows.push(
@@ -873,7 +873,7 @@ impl Render for ProjectImagePicker {
                     .py_2()
                     .gap_2()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Icon::new(IconName::MagnifyingGlass)
                             .size(IconSize::Small)
@@ -909,7 +909,7 @@ impl Render for ProjectImagePicker {
                     .py_1p5()
                     .gap_3()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(hint("↵", "Select icon", cx))
                     .child(hint("esc", "Close", cx))
                     .child(div().flex_1())

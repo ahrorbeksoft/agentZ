@@ -430,7 +430,9 @@ impl ThreadInspector {
         v_flex()
             .p_1()
             .border_t_1()
-            .border_color(cx.theme().colors().border_variant)
+            // Zed's dividers between a panel's parts are `border`; some themes (One Dark Pro
+            // Night Flat) make `border_variant` darker than the panel, a groove.
+            .border_color(cx.theme().colors().border)
     }
 
     pub(crate) fn render_machine_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -567,7 +569,7 @@ impl ThreadInspector {
                     .px_1()
                     .gap_1p5()
                     .border_t_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .pt_1()
                     .child(
                         Icon::new(IconName::GitBranchPlus)
@@ -606,7 +608,7 @@ impl ThreadInspector {
                     .py_0p5()
                     .rounded_sm()
                     .border_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .bg(colors.editor_background)
                     .text_ui_sm(cx)
                     .child(self.commit_input.clone()),
@@ -1029,7 +1031,7 @@ impl ThreadInspector {
                 .px_3()
                 .gap_3()
                 .border_t_1()
-                .border_color(colors.border_variant)
+                .border_color(colors.border)
                 .tooltip(Tooltip::text(format!(
                     "Context: {}% used{}",
                     (ratio * 100.).round() as u32,

@@ -178,7 +178,7 @@ impl Render for NewCloudMachine {
                 .gap_1()
                 .rounded_md()
                 .border_1()
-                .border_color(colors.border_variant)
+                .border_color(colors.border)
                 .child(Label::new(what).size(LabelSize::Small))
                 .children(description.charge.map(|charge| {
                     Label::new(charge_message(charge, usage))
@@ -230,7 +230,7 @@ impl Render for NewCloudMachine {
                     .py_2()
                     .gap_2()
                     .border_t_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .child(div().flex_1().min_w_0().children(
                         self.error.clone().map(|error| {
                             Label::new(error).size(LabelSize::Small).color(Color::Error)

@@ -693,7 +693,7 @@ impl SettingsPage {
         h_flex()
             .gap_5()
             .border_b_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .children(MachineTab::of(page.provider).into_iter().map(|tab| {
                 let is_current = tab == page.tab;
                 let selector = format!(

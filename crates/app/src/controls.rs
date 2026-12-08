@@ -230,7 +230,7 @@ pub(crate) fn icon_tile(icon: Icon, size: Pixels, cx: &App) -> gpui::Div {
         .justify_center()
         .rounded(radius)
         .border_1()
-        .border_color(colors.border_variant)
+        .border_color(colors.border)
         .bg(colors.element_background)
         .child(icon.size(IconSize::Custom(rems_from_px(
             (f32::from(size) / 2.).round(),

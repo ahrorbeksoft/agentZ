@@ -252,7 +252,7 @@ impl TerminalDrawer {
             .pr_1()
             .gap_1p5()
             .border_r_1()
-            .border_color(colors.border_variant)
+            .border_color(colors.border)
             .map(|tab| {
                 if is_active {
                     tab.bg(colors.terminal_background)
@@ -323,7 +323,7 @@ impl TerminalDrawer {
                     .gap_0p5()
                     .px_1p5()
                     .border_b_1()
-                    .border_color(colors.border_variant)
+                    .border_color(colors.border)
                     .child(
                         IconButton::new("drawer-new-terminal", IconName::Plus)
                             .icon_size(IconSize::XSmall)

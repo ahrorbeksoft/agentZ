@@ -1202,7 +1202,7 @@ impl Sidebar {
                         .gap_0p5()
                         .rounded_md()
                         .border_1()
-                        .border_color(colors.border_variant)
+                        .border_color(colors.border)
                         .bg(colors.elevated_surface_background)
                         .child(
                             Label::new(format!(
@@ -2991,7 +2991,7 @@ impl Sidebar {
                     .mx_2p5()
                     .my_1p5()
                     .h_px()
-                    .bg(cx.theme().colors().border_variant.opacity(0.6))
+                    .bg(cx.theme().colors().border)
                     .into_any_element(),
             );
         }
@@ -3492,7 +3492,7 @@ impl HeaderTone {
     fn colors(self, cx: &App) -> (Color, Hsla) {
         let colors = cx.theme().colors();
         match self {
-            Self::Muted => (Color::Muted, colors.border_variant),
+            Self::Muted => (Color::Muted, colors.border),
             Self::Emphasized => (
                 Color::Custom(colors.text.opacity(0.8)),
                 colors.text.opacity(0.25),

@@ -367,7 +367,7 @@ impl Render for CustomSnoozeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let border = colors.border;
-        let border_variant = colors.border_variant;
+        let divider = colors.border;
         let editor_background = colors.editor_background;
         let now = SystemTime::now();
         let hint = match (&self.error, self.duration(cx)) {
@@ -469,7 +469,7 @@ impl Render for CustomSnoozeModal {
                     .gap_2()
                     .justify_end()
                     .border_t_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         Button::new("custom-snooze-cancel", "Cancel")
                             .style(ButtonStyle::Subtle)

@@ -186,7 +186,7 @@ impl NewThreadModal {
             .debug_selector(|| "new-thread-chat".into())
             .child(item)
             .when(has_projects, |row| {
-                row.child(div().my_1().h_px().bg(cx.theme().colors().border_variant))
+                row.child(div().my_1().h_px().bg(cx.theme().colors().border))
             })
             .into_any_element()
     }
@@ -254,7 +254,7 @@ impl NewThreadModal {
 
 impl Render for NewThreadModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, row) in self.rows.clone().into_iter().enumerate() {
             match row {
@@ -284,7 +284,7 @@ impl Render for NewThreadModal {
                     .py_2p5()
                     .gap_3()
                     .border_b_1()
-                    .border_color(border_variant)
+                    .border_color(divider)
                     .child(
                         div()
                             .flex_none()

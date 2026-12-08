@@ -415,7 +415,7 @@ impl WorktreeModal {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         // The project the workspace is in stands for the repository, as on its row.
         let project = self
             .projects
@@ -436,7 +436,7 @@ impl WorktreeModal {
             .py_2p5()
             .gap_3()
             .border_b_1()
-            .border_color(border_variant)
+            .border_color(divider)
             .child(
                 h_flex()
                     .flex_none()
@@ -453,13 +453,13 @@ impl WorktreeModal {
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let footer = h_flex()
             .px_3()
             .py_1p5()
             .gap_2()
             .border_t_1()
-            .border_color(border_variant);
+            .border_color(divider);
         if let Some(creating) = &self.creating {
             return footer
                 .child(
@@ -510,7 +510,7 @@ impl WorktreeModal {
     /// New Worktree's second line: the base branch, which can be changed, and where the
     /// checkout goes.
     fn render_details(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_variant = cx.theme().colors().border_variant;
+        let divider = cx.theme().colors().border;
         let git = self
             .checkouts()
             .map(|repository| repository.git.clone())
@@ -540,7 +540,7 @@ impl WorktreeModal {
             .py_1()
             .gap_2()
             .border_b_1()
-            .border_color(border_variant)
+            .border_color(divider)
             .child(
                 Label::new("From")
                     .size(LabelSize::Small)
