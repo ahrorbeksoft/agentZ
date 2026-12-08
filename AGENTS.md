@@ -139,7 +139,14 @@ From Zed's guidelines, which this code follows:
 - Use variable shadowing to scope clones into closures and async blocks.
 - GPUI: use the inner `cx` inside `update` closures. Never update an entity while it's being
   updated. Store, detach or await every `Task`. Call `cx.notify()` when render output changes.
-- Match the surrounding code's style. Add to existing files unless it's a new component.
+- Match the surrounding code's style.
+- **Keep files small, split by feature** (the user's word of December 8, 2026: no files with
+  thousands of lines). Put new code in the module of its feature, or a new one beside it, and
+  aim for files of 300 to 1,000 lines, never over about 1,200, tests included. A file that
+  grows past that gets split into feature submodules (`foo.rs` with `foo/bar.rs`; a crate
+  root gets them beside it), with a `//!` comment saying what each holds. An `impl` block in
+  a child module reaches its type's private fields, so a type's methods can be split by
+  feature too; keep what siblings call `pub(super)`, and tests in `tests.rs` or `tests/`.
 
 ## Testing
 
@@ -219,7 +226,7 @@ From Zed's guidelines, which this code follows:
 - **Cloud providers:** the real `proton` CLI on this Mac is signed in to the user's account,
   so only read-only commands may be run against it (`design/cloud/progress.md` lists them),
   and never `login` or `logout`. The server's tests run a fake CLI on `PATH`
-  (`ServerConfig::cloud_path`; `fake_proton_cli` in `agentz_server/src/tests.rs`, a script
+  (`ServerConfig::cloud_path`; `fake_proton_cli` in `agentz_server/src/tests/cloud_machines.rs`, a script
   that keeps a computer's state in files beside it). The app's tests give a test client a
   snapshot (`ServerClient::set_cloud_for_test`), a cloud transport (`set_transport_for_test`)
   and answers (`answer_for_test`).- **The app against a scratch server:** set `AGENTZ_DATA_DIR` to a short temporary directory
