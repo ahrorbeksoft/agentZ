@@ -362,6 +362,51 @@ pub struct PlanItem {
     pub status: acp::PlanEntryStatus,
 }
 
+/// Work the agent left running past its turn, as ACP v2's `state_update` lists it in
+/// `background`: a command, a watcher or workflow, or a subagent. It's shown until the agent
+/// stops listing it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundTask {
+    /// The tool call it runs in, a subagent's session, or the agent's item as it gave it.
+    pub id: SharedString,
+    /// The title of the tool call that started it.
+    pub name: SharedString,
+    pub kind: BackgroundTaskKind,
+    /// The tool call that started it, which Stop cancels.
+    pub tool_call_id: Option<acp::ToolCallId>,
+    /// The agent said it waits for it (`agentz_background_wait`), or it's a timer the agent
+    /// set to check back.
+    pub awaited: bool,
+    pub can_stop: bool,
+    /// Asked to stop, and still listed.
+    pub stopping: bool,
+    pub started_at: SystemTime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundTaskKind {
+    /// A command in a terminal of its own.
+    Shell,
+    /// A subagent working in a session of its own.
+    Subagent,
+    /// A watcher, a workflow, a scheduled wakeup, or work the client doesn't know.
+    Task,
+}
+
+impl BackgroundTask {
+    /// Whether the agent's turn waits for it, as t3code's `backgroundWorkHoldsCompletion`
+    /// decides: a command is as often a dev server as something the agent waits for, so it
+    /// holds only when the agent marks it awaited. Subagents and other work hold, as the agent
+    /// goes on with what they bring.
+    pub fn holds_turn(&self) -> bool {
+        match self.kind {
+            BackgroundTaskKind::Shell => self.awaited,
+            BackgroundTaskKind::Subagent | BackgroundTaskKind::Task => true,
+        }
+    }
+}
+
 /// A plan the agent keeps by id (ACP's `plan_update`, until its `plan_removed`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeyedPlan {
@@ -787,6 +832,9 @@ pub struct ThreadState {
     /// The queue shows them as steering until they show in the thread.
     #[serde(default)]
     pub steering_messages: Vec<QueuedMessage>,
+    /// What the agent left running past its turn, oldest first (ACP v2's `background`).
+    #[serde(default)]
+    pub background_tasks: Vec<BackgroundTask>,
     /// The thread's worktree or pasture being made, holding its first message until the agent
     /// starts there.
     #[serde(default)]

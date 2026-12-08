@@ -9,9 +9,11 @@
 
 mod acp_v2;
 mod attachments;
+mod background_work;
 mod wire;
 
 pub use attachments::Attachments;
+pub use background_work::BackgroundWait;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -29,11 +31,12 @@ use agent_client_protocol::{Agent, Client};
 use agentz_protocol::agents::select_offers;
 use agentz_protocol::attachments::AttachmentId;
 pub use agentz_protocol::thread::{
-    AuthStatus, Compaction, ConnectionStatus, ContextUsage, DiffLineKind, Elicitation, Entry,
-    FailedMessage, FileDiff, HandoffMark, HandoffSource, ImageSize, KeyedPlan, LoginIdentity,
-    LostHistory, ModeSwitch, PendingHandoff, PermissionOption, PermissionRequest, PlanContent,
-    PlanItem, QueuedMessage, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent,
-    ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus, ContextUsage,
+    DiffLineKind, Elicitation, Entry, FailedMessage, FileDiff, HandoffMark, HandoffSource,
+    ImageSize, KeyedPlan, LoginIdentity, LostHistory, ModeSwitch, PendingHandoff, PermissionOption,
+    PermissionRequest, PlanContent, PlanItem, QueuedMessage, SessionDefaults, SessionNotice,
+    SessionRestore, ThreadAgent, ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome,
+    TurnTime,
 };
 use agentz_protocol::thread::{form_answer, login_code};
 use anyhow::{Context as _, Result, anyhow};
@@ -59,6 +62,10 @@ const AUTH_STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// How long an agent may take to close its session before it's stopped anyway.
 const CLOSE_SESSION_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long after background work the agent waited for ended it may take to go on with
+/// its result, as Claude Agent does once it's woken, before the thread counts as done.
+const BACKGROUND_RESULT_GRACE: Duration = Duration::from_secs(15);
 
 pub enum AgentThreadEvent {
     /// The agent started or finished working on a prompt.
@@ -236,11 +243,15 @@ enum MessageKind {
     ReplayComplete {
         session: String,
     },
-    /// An agent on ACP v2 reported its foreground work in the session given.
+    /// An agent on ACP v2 reported its foreground work in the session given, and the
+    /// `background` items it listed, if it listed them.
     AgentState {
         session: String,
         state: AgentState,
+        background: Option<Vec<Value>>,
     },
+    /// [`BACKGROUND_RESULT_GRACE`] passed since the background work with this count ended.
+    BackgroundResultOverdue(u64),
     /// An agent on ACP v2 took in the oldest message sent into its turn, in the session given.
     SteeredTaken {
         session: String,
@@ -474,10 +485,19 @@ pub struct AgentThread {
     runs_in_parent: bool,
     /// The agent's foreground work as it last reported it, on ACP v2.
     agent_state: Option<AgentState>,
+    /// The tool calls whose background work the agent said it waits for
+    /// (`agentz_background_wait`), which hold its turn until they end.
+    awaited_tool_calls: HashSet<acp::ToolCallId>,
+    /// Background work the agent waited for ended while it was idle, and it's expected to go
+    /// on with the result for up to [`BACKGROUND_RESULT_GRACE`].
+    background_result_due: bool,
+    /// Counts the times background work the agent waited for ended, so only the latest
+    /// one's grace ends [`Self::background_result_due`].
+    background_endings: u64,
     /// The states the agent reported, by session, while the session opened: `session/new`'s
     /// session is known only once it's answered, and v2 reports a resumed session's state
     /// before its answer (Zed's `PendingSessionUpdates`).
-    opening_states: HashMap<String, AgentState>,
+    opening_states: HashMap<String, (AgentState, Option<Vec<Value>>)>,
     /// Messages sent into the turn, oldest first, until the agent answers them: on ACP v2, or
     /// on v1 to an agent that steers with prompts ([`Self::steers_with_prompts`]).
     steered_prompts: VecDeque<SteeredPrompt>,
@@ -577,6 +597,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::agent_state`].
     #[serde(default)]
     agent_state: Option<AgentState>,
+    /// [`AgentThread::awaited_tool_calls`].
+    #[serde(default)]
+    awaited_tool_calls: HashSet<acp::ToolCallId>,
 }
 
 /// A thread's conversation as its server keeps it, as t3code keeps each thread's messages, so
@@ -892,6 +915,9 @@ impl AgentThread {
             replay_completed: HashSet::new(),
             runs_in_parent: false,
             agent_state: None,
+            awaited_tool_calls: HashSet::new(),
+            background_result_due: false,
+            background_endings: 0,
             opening_states: HashMap::new(),
             steered_prompts: VecDeque::new(),
             next_steered_prompt: 0,
@@ -1108,6 +1134,8 @@ impl AgentThread {
                 self.connection = Some(connected.connection);
                 self.view.state.capabilities = connected.capabilities;
                 self.agent_state = None;
+                // What the agent before it left running ended with it.
+                self.clear_background();
                 for prompt in std::mem::take(&mut self.steered_prompts) {
                     if !prompt.taken {
                         self.steering_ended(prompt.steering);
@@ -1393,7 +1421,16 @@ impl AgentThread {
             MessageKind::ReplayComplete { session } => {
                 self.replay_completed.insert(session);
             }
-            MessageKind::AgentState { session, state } => self.agent_state_reported(session, state),
+            MessageKind::AgentState {
+                session,
+                state,
+                background,
+            } => self.agent_state_reported(session, state, background),
+            MessageKind::BackgroundResultOverdue(ending) => {
+                if ending == self.background_endings {
+                    self.background_result_due = false;
+                }
+            }
             MessageKind::SteeredTaken { session } => self.steered_prompt_taken(session),
             MessageKind::SteeredPromptFinished { id, result } => {
                 self.steered_prompt_finished(id, result)
@@ -1762,6 +1799,7 @@ impl AgentThread {
                 stderr_rest: wire.stderr_rest,
                 translator: wire.translator,
                 agent_state: self.agent_state,
+                awaited_tool_calls: self.awaited_tool_calls.clone(),
             },
             stdin: wire.stdin,
             stdout: wire.stdout,
@@ -1834,6 +1872,7 @@ impl AgentThread {
         this.subagent_sessions = snapshot.subagent_sessions;
         this.stoppable_subagents = snapshot.stoppable_subagents;
         this.agent_state = snapshot.agent_state;
+        this.awaited_tool_calls = snapshot.awaited_tool_calls;
         this.terminal_host = terminal_host.clone();
         this.mcp_host = mcp_host.clone();
         if is_working {
@@ -2100,7 +2139,9 @@ impl AgentThread {
                 // doing now. Without it the agent's work is unknown, though none of it can have
                 // begun in a process started for this thread.
                 match reported_state {
-                    Some(state) => self.agent_state_reported(session, state),
+                    Some((state, background)) => {
+                        self.agent_state_reported(session, state, background)
+                    }
                     None if self.is_v2()
                         && matches!(
                             setup.restore,
@@ -3122,7 +3163,8 @@ impl AgentThread {
 
     /// Ends the tool calls the agent left running when its turn was stopped, as Zed marks them
     /// canceled: an agent may never update them again. A subagent's card ends with its
-    /// subthread.
+    /// subthread, and what the agent lists as running in the background goes on (Zed's
+    /// `mark_foreground_tool_calls_cancelled`).
     fn stop_running_tool_calls(&mut self) {
         let running: Vec<usize> = self
             .view
@@ -3131,7 +3173,8 @@ impl AgentThread {
             .enumerate()
             .filter(|(_, entry)| {
                 matches!(entry, Entry::ToolCall(tool_call)
-                    if tool_call.is_running() && tool_call.subthread.is_none())
+                    if tool_call.is_running() && tool_call.subthread.is_none()
+                        && !self.runs_in_background(&tool_call.id))
             })
             .map(|(index, _)| index)
             .collect();
@@ -3233,10 +3276,15 @@ impl AgentThread {
     /// On ACP v2 the thread works as the agent reports: work it starts with no prompt (going on
     /// once a background task ended) is its own, and ends at `idle`. A turn whose prompt was
     /// answered goes on while the agent works on, or has a message sent into the turn to take.
-    fn agent_state_reported(&mut self, session: String, state: AgentState) {
+    fn agent_state_reported(
+        &mut self,
+        session: String,
+        state: AgentState,
+        background: Option<Vec<Value>>,
+    ) {
         if self.session.is_none() {
             if self.view.state.status == ConnectionStatus::Connecting {
-                self.opening_states.insert(session, state);
+                self.opening_states.insert(session, (state, background));
             }
             return;
         }
@@ -3255,6 +3303,9 @@ impl AgentThread {
                     self.end_own_work();
                 }
             }
+        }
+        if let Some(background) = background {
+            self.background_reported(&background);
         }
     }
 
@@ -3547,6 +3598,10 @@ impl AgentThread {
     }
 
     fn set_working(&mut self, working: bool) {
+        if working {
+            // The agent went on, with the result it was due to bring or with a new prompt.
+            self.background_result_due = false;
+        }
         if !working {
             self.working_on_its_own = false;
             self.own_work_ending = false;
@@ -3597,6 +3652,7 @@ impl AgentThread {
         self.view.state.auth_code = None;
         self.view.state.login_page = None;
         self.cancel_elicitations(|_| true);
+        self.clear_background();
         self.set_working(false);
     }
 
@@ -4241,6 +4297,7 @@ impl AgentThread {
                 return;
             }
         };
+        self.background_stopping(tool_call_id);
         self.spawn_task(async move {
             if let Err(error) = response.await {
                 log::warn!(
@@ -4686,7 +4743,7 @@ fn auth_status(state: acp::AuthState, accounts: Vec<acp::AuthAccount>) -> Option
 /// translation passes it on as the agent sent it ([`crate::acp_v2`]); v1 has none.
 fn agent_state_update(
     notification: &agent_client_protocol::UntypedMessage,
-) -> Option<(String, AgentState)> {
+) -> Option<(String, AgentState, Option<Vec<Value>>)> {
     if notification.method != "session/update" {
         return None;
     }
@@ -4697,7 +4754,8 @@ fn agent_state_update(
     let session = notification.params.get("sessionId")?.as_str()?.to_string();
     // A state v1 can't name yet goes unread.
     let state = serde_json::from_value(update.get("state")?.clone()).ok()?;
-    Some((session, state))
+    let background = update.get("background").and_then(Value::as_array).cloned();
+    Some((session, state, background))
 }
 
 /// The session whose history replay is over, from v2's `replay_complete`, which the
@@ -5102,9 +5160,13 @@ fn client_connection(
                         .ok();
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
-                if let Some((session, state)) = agent_state_update(&notification) {
+                if let Some((session, state, background)) = agent_state_update(&notification) {
                     state_sender
-                        .send(MessageKind::AgentState { session, state })
+                        .send(MessageKind::AgentState {
+                            session,
+                            state,
+                            background,
+                        })
                         .ok();
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
@@ -6393,6 +6455,100 @@ mod tests {
             agent_messages(&thread.thread),
             ["Started in the background.", "The command finished."]
         );
+    }
+
+    /// On v2 the agent lists what it left running. A command that only sleeps is a timer the
+    /// agent set to check back, so the thread waits for it, and then for what the agent goes on
+    /// with once it ended, until its `idle`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn waits_for_a_timer_the_agent_left_running_on_v2() {
+        let Some(command) = v2_mock_agent(&[]) else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        thread.update(|thread| thread.send("background-task 2".into()));
+        thread
+            .wait_until(|thread| !thread.is_working() && thread.state.last_stop_reason.is_some())
+            .await;
+        let tasks = &thread.thread.state.background_tasks;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].kind, BackgroundTaskKind::Shell);
+        assert_eq!(tasks[0].name.as_ref(), "sleep 2");
+        assert!(tasks[0].awaited && tasks[0].can_stop);
+        assert!(thread.thread.is_waiting());
+        // A stopped turn leaves it running.
+        let tool_call_id = tasks[0].tool_call_id.clone().expect("its tool call");
+        assert!(thread.thread.runs_in_background(&tool_call_id));
+
+        thread
+            .wait_up_to(Duration::from_secs(10), |thread| {
+                thread.state.background_tasks.is_empty()
+            })
+            .await;
+        // Ended, it's due to bring its result.
+        assert!(thread.thread.is_waiting());
+        thread
+            .wait_up_to(Duration::from_secs(10), |thread| {
+                !thread.is_working()
+                    && last_agent_message(thread).as_deref() == Some("The command finished.")
+            })
+            .await;
+        assert!(!thread.thread.is_waiting());
+        assert!(!thread.thread.has_background_work());
+    }
+
+    /// A command the agent leaves running, such as a dev server, doesn't hold the thread until
+    /// the agent says it waits for it (`agentz_background_wait`), by the task id it was told
+    /// or with none. Stop cancels it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn waits_for_a_command_once_the_agent_says_so_on_v2() {
+        let Some(command) = v2_mock_agent(&[]) else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        thread.update(|thread| thread.send("background-task 60 server".into()));
+        thread
+            .wait_until(|thread| !thread.is_working() && !thread.state.background_tasks.is_empty())
+            .await;
+        assert!(!thread.thread.is_waiting());
+        assert!(thread.thread.has_background_work());
+
+        let mut wait = BackgroundWait::default();
+        thread.update(|thread| wait = thread.await_background(&["task-9".into()], true));
+        assert!(wait.matched.is_empty());
+        assert!(!thread.thread.is_waiting());
+
+        thread.update(|thread| {
+            wait = thread.await_background(&["task-1".into(), "task-9".into()], true)
+        });
+        assert_eq!(wait.matched, ["npm run dev"]);
+        assert_eq!(wait.unmatched, ["task-9"]);
+        assert!(thread.thread.is_waiting());
+
+        thread.update(|thread| wait = thread.await_background(&[], false));
+        assert_eq!(wait.matched, ["npm run dev"]);
+        assert!(!thread.thread.is_waiting());
+        thread.update(|thread| wait = thread.await_background(&[], true));
+        assert!(thread.thread.is_waiting());
+
+        let tool_call_id = thread.thread.state.background_tasks[0]
+            .tool_call_id
+            .clone()
+            .expect("its tool call");
+        thread.update(|thread| thread.cancel_tool_call(&tool_call_id));
+        assert!(thread.thread.state.background_tasks[0].stopping);
+        thread
+            .wait_until(|thread| thread.state.background_tasks.is_empty())
+            .await;
+        // Stopped, it brings nothing: the agent doesn't go on, and the thread is done.
+        assert!(!thread.thread.is_waiting());
+        assert!(!thread.thread.is_working());
     }
 
     /// On v2 a session loads by resuming it with its replay, which shows as v1's does.

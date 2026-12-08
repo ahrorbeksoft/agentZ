@@ -61,6 +61,7 @@ use ui::{
 };
 use util::ResultExt as _;
 
+mod background_tasks_section;
 mod timeline;
 
 use timeline::{Group, Row, TurnHead};
@@ -653,6 +654,7 @@ pub struct AgentView {
     /// The messages from other agents opened from their folded line.
     expanded_messages: HashSet<usize>,
     plan_expanded: bool,
+    background_tasks_expanded: bool,
     /// The find bar, while it's open.
     find: Option<ThreadFind>,
     /// What each of the composer's chips mentions.
@@ -864,13 +866,17 @@ impl AgentView {
                 }
             },
         ));
-        // Keeps the elapsed-time labels ticking while the agent works, or its subthreads do.
+        // Keeps the elapsed-time labels ticking while the agent works, its background tasks
+        // run, or its subthreads do.
         let elapsed_refresh = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let still_open = this.update(cx, |this, cx| {
                     let thread = this.thread.read(cx);
-                    if thread.is_working() || this.subthreads_at_work(cx).is_some() {
+                    if thread.is_working()
+                        || !thread.state.background_tasks.is_empty()
+                        || this.subthreads_at_work(cx).is_some()
+                    {
                         cx.notify();
                     }
                 });
@@ -930,6 +936,7 @@ impl AgentView {
             expanded_compactions: HashSet::default(),
             expanded_messages: HashSet::default(),
             plan_expanded: false,
+            background_tasks_expanded: true,
             find: None,
             mentions: HashMap::default(),
             uploads: HashMap::default(),
@@ -6925,7 +6932,7 @@ impl AgentView {
             .text_color(colors.text_muted)
             .child(div().min_w_0().truncate().child(label));
         let line = if head.is_running {
-            line
+            line.children(self.render_working_shells(cx))
         } else {
             line.cursor_pointer()
                 .hover(|style| style.text_color(colors.text))
@@ -12262,6 +12269,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sections: Vec<AnyElement> = [
+            self.render_background_tasks_section(window, cx),
             self.render_plan_section(window, cx),
             self.render_queue_section(window, cx),
         ]

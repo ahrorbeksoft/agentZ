@@ -2324,13 +2324,18 @@ impl Server {
             || self.moving_threads.contains_key(&thread_id)
             || self.has_waiting_prompt(thread_id)
             || self.has_running_agent_terminal(thread_id)
+            || thread.has_background_work()
     }
 
-    /// The thread's work goes on after its turn, in its subthreads until it has heard of the
-    /// last one's end. It completes once that's over, so it's done (and its sound plays) once,
-    /// not with each piece.
+    /// The thread's work goes on after its turn: in its agent's background, where the agent
+    /// waits for it, or in its subthreads until it has heard of the last one's end. It
+    /// completes once that's over, so it's done (and its sound plays) once, not with each
+    /// piece.
     fn is_waiting(&self, thread_id: ThreadId) -> bool {
-        self.has_unannounced_tasks(thread_id)
+        self.threads
+            .get(&thread_id)
+            .is_some_and(AgentThread::is_waiting)
+            || self.has_unannounced_tasks(thread_id)
     }
 
     /// Holds the machine awake while agents work, and lets it sleep once they're done.
@@ -2344,14 +2349,14 @@ impl Server {
     }
 
     /// Whether any of this machine's agents works: in a turn, unless it waits on the user (as
-    /// Zed lets the machine sleep while a thread waits for a permission or an answer), or as an
-    /// agent CLI in a terminal. A task on another machine keeps that one
+    /// Zed lets the machine sleep while a thread waits for a permission or an answer), in the
+    /// background work it waits for, or as an agent CLI in a terminal. A task on another machine keeps that one
     /// awake.
     fn agents_work(&self) -> bool {
         let threads_work = self.threads.iter().any(|(thread_id, thread)| {
             let waits_on_user =
                 !thread.state.permission_requests.is_empty() || thread.is_awaiting_input();
-            (thread.is_working() && !waits_on_user)
+            ((thread.is_working() && !waits_on_user) || thread.is_waiting())
                 && self
                     .projects
                     .thread(*thread_id)

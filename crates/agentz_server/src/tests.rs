@@ -10799,6 +10799,100 @@ async fn more_work_for_a_task_replaces_its_result_waiting_for_the_turn() {
     assert!(client.task(helper).is_some_and(|task| task.delivered));
 }
 
+/// A command an agent on ACP v2 leaves running doesn't hold its thread, until the agent says
+/// with `agentz_background_wait` that it waits for it: the thread is then waiting, not done,
+/// until the command ends (here, stopped from the thread).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_waits_for_the_background_command_its_agent_waits_for() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    client.ok(Request::SetAcpV2(true)).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client.wait_until_ready(thread_id).await;
+    let is_waiting = move |client: &TestClient| {
+        client
+            .projects
+            .as_ref()
+            .is_some_and(|projects| projects.waiting_threads.contains(&thread_id))
+    };
+    let completed_at = move |client: &TestClient| {
+        client
+            .project_thread(thread_id)
+            .and_then(|t| t.completed_at)
+    };
+
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("background-task 60 server"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working()
+                && !thread.state.background_tasks.is_empty()
+                && completed_at(client).is_some()
+        })
+        .await;
+    assert!(!is_waiting(&client));
+
+    let missing = client
+        .call_tool(
+            ToolCaller::Thread(thread_id),
+            "agentz_background_wait",
+            json!({"taskIds": ["task-9"]}),
+        )
+        .await;
+    assert!(missing.is_error);
+    assert_eq!(missing.value["code"], "task_not_found");
+    let marked = client
+        .tool(
+            thread_id,
+            "agentz_background_wait",
+            json!({"taskIds": ["task-1"]}),
+        )
+        .await;
+    assert_eq!(marked["matched"], json!(["npm run dev"]));
+    client.wait_until(move |client| is_waiting(client)).await;
+    assert!(client.thread(connection).state.background_tasks[0].awaited);
+
+    let tool_call_id = client.thread(connection).state.background_tasks[0]
+        .tool_call_id
+        .clone()
+        .expect("its tool call");
+    client
+        .ok(Request::CancelToolCall {
+            connection,
+            tool_call_id,
+        })
+        .await;
+    client
+        .wait_until(move |client| {
+            client.thread(connection).state.background_tasks.is_empty()
+                && !is_waiting(client)
+                && completed_at(client).is_some()
+        })
+        .await;
+}
+
 /// A steered message the agent doesn't take in yet shows as steering, out of the queue, until
 /// it shows in the thread: on ACP v2 it's a prompt the agent takes in once the turn ends, as
 /// the mock does, as Claude Agent does.

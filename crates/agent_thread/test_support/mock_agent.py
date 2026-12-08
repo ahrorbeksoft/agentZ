@@ -14,7 +14,10 @@ background tasks report after the turn, and ends that with a usage update with i
 Claude Agent ends each result. "background-task [seconds]" runs a command in the background
 for a second (or the seconds given) and ends its turn. Once the command is done, it says so a
 word at a time with no prompt, as Claude Agent goes on when a background task ends (reporting
-that it runs, then `idle`, on ACP v2), and ends with a usage update with its cost.
+that it runs, then `idle`, on ACP v2), and ends with a usage update with its cost. On ACP v2
+its tool call runs until the command ends, and every `idle` lists the command in `background`
+by its terminal, as Claude Agent does. The command is `sleep <seconds>`, a timer; with
+"server" it's `npm run dev`, which the agent leaves running.
 "background-task [seconds] limit" uses the account's limit up as its turn ends, which fails
 with "Usage limit reached", the command still running. "subagents [seconds]" runs two
 subagents at once, as Claude Agent does: to clients that take ACP's subagent sessions
@@ -363,6 +366,8 @@ stoppable_subagent = None
 # Background commands still running, by task id: an event set to stop each, and its name.
 background_tasks = {}
 background_task_count = 0
+# What runs in the background, by session, as v2's `state_update` lists it.
+v2_background = {}
 # The resources embedded in the prompt being answered.
 prompt_resources = []
 
@@ -449,8 +454,17 @@ def send(message):
         sys.stdout.flush()
 
 
+def background_field(session_id):
+    """v2's `background` list, once the session has run anything there."""
+    if session_id in v2_background:
+        return {"background": list(v2_background[session_id])}
+    return {}
+
+
 def send_state(session_id, state, **fields):
     """v2's report of the agent's foreground work, as Claude Agent sends it around its own."""
+    if state == "idle" and "background" not in fields:
+        fields.update(background_field(session_id))
     if v2:
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": session_id,
@@ -499,7 +513,8 @@ def to_v2(message):
                 v2_ready.append(v2_queue.pop(0))
             return [{"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": session_id,
-                "update": {"sessionUpdate": "state_update", "state": "idle", **state}}}]
+                "update": {"sessionUpdate": "state_update", "state": "idle", **state,
+                           **background_field(session_id)}}}]
         result = message.get("result")
         if isinstance(result, dict) and "agentCapabilities" in result:
             message["result"] = v2_initialize(result)
@@ -625,10 +640,21 @@ def send_task_update(session_id, payload):
           "params": {"sessionId": session_id, "update": payload}})
 
 
-def run_background_task(session_id, task_id, seconds, stop):
-    if stop.wait(seconds):
-        return
+def run_background_task(session_id, task_id, tool_call_id, seconds, stop):
+    stopped = stop.wait(seconds)
     background_tasks.pop(task_id, None)
+    if v2:
+        listed = v2_background.get(session_id, [])
+        v2_background[session_id] = [item for item in listed
+                                     if item.get("terminalId") != tool_call_id]
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": session_id,
+            "update": {"sessionUpdate": "tool_call_update", "toolCallId": tool_call_id,
+                       "status": "failed" if stopped else "completed"}}})
+        # The list changed while it's idle.
+        send_state(session_id, "idle")
+    if stopped:
+        return
     send_state(session_id, "running")
     for word in ["The", " command", " finished."]:
         update(session_id, text_chunk("agent_message_chunk", word))
@@ -1255,6 +1281,12 @@ for message in incoming():
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif method == "auth/status":
         send({"jsonrpc": "2.0", "id": message["id"], "result": auth_status()})
+    elif method == "tool_call/cancel":
+        # Stops a background command, as Claude Agent's Stop of a background task does.
+        for stop, _, tool_call_id in list(background_tasks.values()):
+            if tool_call_id == message["params"]["toolCallId"]:
+                stop.set()
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif method == "session/cancel":
         if (stoppable_subagent is not None
                 and message["params"]["sessionId"] == stoppable_subagent[0]):
@@ -1482,17 +1514,23 @@ for message in incoming():
             background_task_count += 1
             task_id = f"task-{background_task_count}"
             tool_call_id = f"bash-{background_task_count}"
+            command = "npm run dev" if "server" in words else f"sleep {seconds:g}"
             name = f"Sleep for {seconds:g} seconds"
+            if v2:
+                v2_background.setdefault(session_id, []).append(
+                    {"type": "terminal", "terminalId": tool_call_id})
             update(session_id, {"sessionUpdate": "tool_call", "toolCallId": tool_call_id,
-                                "title": f"sleep {seconds:g}", "kind": "execute",
-                                "status": "completed",
-                                "rawInput": {"command": f"sleep {seconds:g}",
+                                "title": command, "kind": "execute",
+                                "status": "in_progress" if v2 else "completed",
+                                # v2 lets the client stop it (`tool_call/cancel`).
+                                **({"capabilities": {"cancel": {}}} if v2 else {}),
+                                "rawInput": {"command": command,
                                              "description": name, "run_in_background": True},
                                 "content": [{"type": "content", "content": {
                                     "type": "text",
                                     "text": f"Command running in background with ID: {task_id}"}}]})
             stop = threading.Event()
-            background_tasks[task_id] = (stop, name)
+            background_tasks[task_id] = (stop, name, tool_call_id)
             update(session_id, text_chunk("agent_message_chunk", "Started in the background."))
             if runs_into_limit and USAGE_FILE:
                 with open(USAGE_FILE, "w") as file:
@@ -1502,7 +1540,8 @@ for message in incoming():
             else:
                 send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
             threading.Thread(target=run_background_task,
-                             args=(session_id, task_id, seconds, stop), daemon=True).start()
+                             args=(session_id, task_id, tool_call_id, seconds, stop),
+                             daemon=True).start()
         elif prompt_text == "subagents" or prompt_text.startswith("subagents "):
             words = prompt_text.split()[1:]
             flags = ("standard", "permission", "resume")

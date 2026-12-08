@@ -452,6 +452,7 @@ impl Translator {
             }
             // As it is, for the thread to read: v1 has no state for a session.
             "state_update" => {
+                self.name_background_tool_calls(&session, &mut update);
                 let answers = if update.get("state").and_then(Value::as_str) == Some("idle") {
                     self.end_turn(&session, &update)
                 } else {
@@ -685,6 +686,34 @@ impl Translator {
 
     /// Keeps a terminal's output, and gives the updates of the session's tool calls that
     /// show it.
+    /// v2 lists a command left running by its terminal, which the thread knows by the tool
+    /// call that shows it: each such item gets that tool call's id as `toolCallId`.
+    fn name_background_tool_calls(&self, session: &str, update: &mut Map<String, Value>) {
+        let Some(Value::Array(items)) = update.get_mut("background") else {
+            return;
+        };
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            if item.get("type").and_then(Value::as_str) != Some("terminal")
+                || item.contains_key("toolCallId")
+            {
+                continue;
+            }
+            let Some(terminal) = string(item.get("terminalId")) else {
+                continue;
+            };
+            let call = self.tool_calls.iter().rev().find(|call| {
+                call.session == session
+                    && call.content.iter().any(|content| {
+                        content.get("type").and_then(Value::as_str) == Some("terminal")
+                            && content.get("terminalId").and_then(Value::as_str) == Some(&terminal)
+                    })
+            });
+            if let Some(call) = call {
+                item.insert("toolCallId".into(), call.id.clone().into());
+            }
+        }
+    }
+
     fn terminal_update(
         &mut self,
         session: &str,

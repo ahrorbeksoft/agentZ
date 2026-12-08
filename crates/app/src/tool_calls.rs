@@ -194,6 +194,7 @@ pub enum OwnTool {
     TerminalRead,
     TerminalWait,
     CommandRun,
+    BackgroundWait,
     ProjectAdd,
     DocumentPublish,
     DesignPublish,
@@ -231,6 +232,7 @@ impl OwnTool {
         Self::TerminalRead,
         Self::TerminalWait,
         Self::CommandRun,
+        Self::BackgroundWait,
         Self::ProjectAdd,
         Self::DocumentPublish,
         Self::DesignPublish,
@@ -603,6 +605,23 @@ impl OwnTool {
                 argument("command").map(Subject::code),
                 None,
             ),
+            Self::BackgroundWait => {
+                let unmarks = arguments.get("waiting").and_then(Value::as_bool) == Some(false);
+                let verbs = if unmarks {
+                    verbs(
+                        "Stop waiting on background work",
+                        "Stopping waiting on background work",
+                        "Stopped waiting on background work",
+                    )
+                } else {
+                    verbs(
+                        "Wait on background work",
+                        "Marking background work to wait on",
+                        "Waiting on background work",
+                    )
+                };
+                (verbs, None, None)
+            }
             Self::ProjectAdd => (
                 verbs("Add a project:", "Adding a project:", "Added a project:"),
                 argument("path").map(Subject::code),
@@ -803,6 +822,17 @@ impl OwnTool {
                     Some(duration) => format!("{ended} · {duration}"),
                     None => ended,
                 })
+            }
+            // What it marked: "npm test".
+            Self::BackgroundWait => {
+                let matched: Vec<&str> = output
+                    .get("matched")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                (!matched.is_empty()).then(|| OwnResult::Words(matched.join(", ")))
             }
             Self::ProjectAdd => text_in(output.get("name")).and_then(words),
             // A publish's card says the version; a list says how many there are.
@@ -1067,6 +1097,7 @@ impl OwnTool {
             Self::TerminalStart => terminal_line(output).into_iter().collect(),
             Self::TerminalRead | Self::TerminalWait => printed("text").into_iter().collect(),
             Self::CommandRun => printed("output").into_iter().collect(),
+            Self::BackgroundWait => Vec::new(),
             // The card carries everything a publish has to show.
             Self::DocumentPublish | Self::DesignPublish => Vec::new(),
             Self::ArtifactList => output
@@ -1175,6 +1206,7 @@ impl OwnTool {
             Self::TerminalRead => counted("Read a terminal", "Read {} terminals"),
             Self::TerminalWait => counted("Waited for a terminal", "Waited for {} terminals"),
             Self::CommandRun => counted("Ran a command", "Ran {} commands"),
+            Self::BackgroundWait => "Waited on background work".to_string(),
             Self::ProjectAdd => counted("Added a project", "Added {} projects"),
             Self::DocumentPublish => counted("Published a document", "Published {} documents"),
             Self::DesignPublish => counted("Published a design", "Published {} designs"),

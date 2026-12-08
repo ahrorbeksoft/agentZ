@@ -470,6 +470,18 @@ impl AgentThread {
         )
     }
 
+    /// Asks the agent to stop work it lets be stopped, such as a command it left running in
+    /// the background, without stopping its turn.
+    pub fn cancel_tool_call(&mut self, tool_call_id: acp::ToolCallId, cx: &mut Context<Self>) {
+        self.request(
+            |connection| Request::CancelToolCall {
+                connection,
+                tool_call_id,
+            },
+            cx,
+        )
+    }
+
     pub fn clear_plan(&mut self, cx: &mut Context<Self>) {
         self.request(Request::ClearPlan, cx)
     }

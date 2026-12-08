@@ -17,6 +17,7 @@
 //! first answer instead of doing the work again.
 
 mod artifact_tools;
+mod background_wait;
 mod commands;
 mod project_tools;
 mod relay;
@@ -159,7 +160,7 @@ impl Caller {
 
 /// What a chat may call: reading every project's threads, diffs and workspaces, and delegated
 /// tasks, terminals and commands in its own folder. Nothing that starts or changes a thread.
-const CHAT_TOOLS: [&str; 20] = [
+const CHAT_TOOLS: [&str; 21] = [
     "orchestrator_capabilities",
     "agentz_thread_list",
     "agentz_thread_read",
@@ -176,6 +177,7 @@ const CHAT_TOOLS: [&str; 20] = [
     "agentz_terminal_read",
     "agentz_terminal_wait",
     "agentz_command_run",
+    "agentz_background_wait",
     "agentz_document_publish",
     "agentz_design_publish",
     "agentz_artifact_list",
@@ -1081,6 +1083,7 @@ impl Server {
             "agentz_terminal_read" => self.terminal_read(caller, &arguments),
             "agentz_terminal_wait" => self.terminal_wait(caller, &arguments, timed_out),
             "agentz_command_run" => self.command_run(caller, &arguments),
+            "agentz_background_wait" => self.background_wait(caller, &arguments),
             "agentz_project_add" => self.project_add(&arguments),
             "agentz_document_publish" => self.document_publish(caller, &arguments),
             "agentz_design_publish" => self.design_publish(caller, &arguments),
@@ -3908,6 +3911,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
     if let Value::Array(tools) = &mut tools {
         tools.extend(terminals::definitions());
         tools.extend(commands::definitions());
+        tools.extend(background_wait::definitions());
         tools.extend(project_tools::definitions());
         tools.extend(artifact_tools::definitions(design_defaults));
         let machine = json!({

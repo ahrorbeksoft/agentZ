@@ -1232,6 +1232,24 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   says nothing of it, so what an agent sends after its turn shows as it comes, as in Zed,
   and keeps the agent from being stopped as idle (Agent lifetimes). agentZ reads no agent's
   extensions for it (JetBrains AIR's async tasks are gone).
+- **Background tasks** (`agent_thread/src/background_work.rs`, `app/src/background_tasks.rs`,
+  `app/src/agent_view/background_tasks_section.rs`; t3code's pending background work, Zed's
+  `background_work`, our old rows from `design/subthreads-3/`, topic 5 C): on ACP v2 every
+  `state_update` lists what the agent left running (`background`: a terminal, a tool call, a
+  subagent or work ACP doesn't name), kept in `ThreadState::background_tasks`. The
+  translation names a terminal's tool call (`toolCallId`). ACP doesn't say whether the agent
+  waits for any of it, so, as t3code decides (`BackgroundTask::holds_turn`), a command holds
+  its turn only once the agent marks it awaited (`agentz_background_wait`, t3code's
+  `t3_background_wait`, which the `agentz` server's instructions tell it to call), or when it
+  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back); a dev server
+  doesn't. Subagents and other work hold. While anything holds, and for 15 seconds after the
+  last of it ended by itself (the agent goes on with its result, `state_update: running`),
+  the thread is Waiting rather than done (`AgentThread::is_waiting`); one the user stopped
+  brings no result. A turn's Stop leaves listed tool calls running, as Zed does. They're
+  rows in the bar above the composer ("1 Background Task"), with their time, "Waiting" for
+  those that hold, and Stop (`tool_call/cancel` or `terminal/cancel`), and "· 1 shell" on the
+  Working row opens them in a popover. Subagents show on their cards instead. Anything listed
+  keeps the agent from being stopped as idle.
 - **ACP v2** (`agent_thread/src/acp_v2.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
   behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.
   With the ACP v2 switch on (Settings › General › Experimental), agentZ asks every agent for v2
@@ -2152,11 +2170,10 @@ Designed in `design/sounds/` and `design/notifications/`.
 
 - The server sends facts: `working_threads`, `blocked_threads` (a permission waiting, its own
   or a subthread's), `awaiting_input_threads` (a request for input waiting),
-  `waiting_threads` (`Server::is_waiting`: the turn ended with a background task that holds
-  it running (not a command), or
-  within 15 seconds of one ending by itself, while the agent is due to go on with its result,
-  `AgentThread::is_waiting`, never on ACP v2; or with subthreads whose end it hasn't heard
-  of), `busy_since` (when each working or waiting thread last became so), and each
+  `waiting_threads` (`Server::is_waiting`: the turn ended with background work it waits for,
+  or within 15 seconds of that ending by itself, while the agent is due to go on with its
+  result, `AgentThread::is_waiting`, on ACP v2 (Background tasks); or with subthreads whose
+  end it hasn't heard of), `busy_since` (when each working or waiting thread last became so), and each
   thread's `completed_at`, set once it's neither working nor waiting, so a thread completes
   (and its sound plays) once its work is over, not as each subthread's result reaches it.
   Each client
@@ -2218,7 +2235,9 @@ for `t3_`.
   back): the user's shell with `-c` and no terminal, in the thread's folder unless given one,
   stdout and stderr through one pipe so they keep their order, the last 50,000 bytes kept, and
   the command's process group killed once `timeoutMs` (60 seconds) is up; what it leaves running
-  in the background holds the call up for only 200 ms more; `agentz_project_add`
+  in the background holds the call up for only 200 ms more; `agentz_background_wait`
+  (`tools/background_wait.rs`), which marks the thread's own background commands awaited
+  (Background tasks); `agentz_project_add`
   (`tools/project_tools.rs`), the app's Add Project, which looks the repository up before
   answering.
 - **Policy**: the caller's project only; no broader permissions than the caller; agents can't
