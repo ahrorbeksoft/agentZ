@@ -955,11 +955,20 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   origin/main" with the lines added and removed (`DiffScope::AgainstBase`, asked again as each
   turn ends), which opens the diff panel at that scope
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
-  open hides it (`ToggleDiff`); and t3code's lineage, only when there is one ("Lineage · 1
-  running", then "Subchats"): the parent (t3code's corner-up arrow), the subthreads (their
-  agent's icon, the time they've worked or took, Stop while they run, their role, model and
-  state in the tooltip) and subchats (t3code's speech bubbles), each icon with t3code's dot
-  (blue running, green done, red failed, grey otherwise), each opening full screen. The foot
+  open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl`), only when
+  there is one: "Lineage · 1 running" over the parent (t3code's corner-up arrow), the subthreads
+  still working, newest first, then the finished ones folded under "Previous agents" (with "1
+  failed", and their count while folded); and the subchats in a section of their own,
+  "Chats". Each group shows six rows, then "Show 12 more", in a list that scrolls past 216 px.
+  A row has its kind's icon (a subthread's agent's, a subchat's speech bubbles) with t3code's
+  dot (blue running or waiting, green done, red failed, grey otherwise), its title, and at its
+  end a subthread's time in t3code's compact form ("12m") or "Failed", or another thread's
+  state ("Done", "Idle"); a running subthread's Stop takes the time's place on hover. Half a
+  second's hover shows a card at the row's left, top-aligned (t3code's `side="left"`; an
+  anchored element, as GPUI's tooltips follow the pointer), in the sidebar's details card:
+  a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and model with the
+  role, "✓ Completed 7m 38s" and its result's first line; the others' the title and what a
+  click does ("Open parent agent in this chat"). Each opens full screen. The foot
   has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
   and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
   as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,

@@ -6052,7 +6052,7 @@ impl AgentView {
                 (
                     inspector.render_machine_row(cx),
                     inspector.render_git_section(self.is_diff_open, cx),
-                    inspector.render_lineage_section(cx),
+                    inspector.render_lineage_sections(cx),
                     inspector.render_context_bar(cx),
                 )
             });
@@ -21875,7 +21875,8 @@ mod tests {
             "inspector-lineage",
             "inspector-subthread-10",
             "inspector-subthread-stop-10",
-            "inspector-subthread-11",
+            "inspector-previous",
+            "inspector-chats",
             "inspector-subchat-12",
             "inspector-context",
             "inspector-context-fill",
@@ -21914,6 +21915,43 @@ mod tests {
                 <= foot.top()
         );
         assert!(cx.debug_bounds("inspector-new-subchat").is_none());
+        // t3code's grouping: the finished subthread is folded under "Previous agents" until
+        // it's opened, and the subchat is in Chats, a section of its own.
+        assert!(cx.debug_bounds("inspector-subthread-11").is_none());
+        click_on("inspector-previous", cx);
+        assert!(
+            card.contains(
+                &cx.debug_bounds("inspector-subthread-11")
+                    .expect("the finished subthread")
+                    .center()
+            )
+        );
+        assert!(
+            cx.debug_bounds("inspector-lineage")
+                .expect("the lineage")
+                .bottom()
+                <= cx.debug_bounds("inspector-chats").expect("the chats").top()
+        );
+        // Its card shows at the row's left once the pointer stays on it (t3code's `side="left"`).
+        let row = cx
+            .debug_bounds("inspector-subthread-11")
+            .expect("the finished subthread");
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        assert!(cx.debug_bounds("inspector-lineage-card").is_none());
+        cx.executor().advance_clock(crate::sidebar::DETAILS_DELAY);
+        cx.run_until_parked();
+        let card_bounds = cx
+            .debug_bounds("inspector-lineage-card")
+            .expect("the card beside the row");
+        assert!(card_bounds.right() <= row.left() + px(1.));
+        assert!((card_bounds.top() - row.top()).abs() < px(1.));
+        cx.simulate_mouse_move(
+            gpui::point(row.left() - px(400.), row.top() - px(200.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("inspector-lineage-card").is_none());
 
         // The branch's menu lists the branches; picking one switches to it.
         click_on("inspector-branch", cx);
