@@ -1,0 +1,444 @@
+//! What one of agentZ's tools did, as its row says it ([`OwnTool::sentence`]).
+
+use projects::ThreadId;
+use serde_json::Value;
+
+use super::row_parts::{CallState, Sentence, Subject, Verbs, typed};
+use super::{OwnTool, text_in, thread_id_in};
+
+impl OwnTool {
+    /// What it did, as its row says it: in the past tense once it's done, the present while it
+    /// runs, and as an order when it failed.
+    pub fn sentence(
+        self,
+        arguments: &Value,
+        output: Option<&Value>,
+        state: CallState,
+        title_of: &dyn Fn(ThreadId) -> Option<String>,
+    ) -> Sentence {
+        // Thread ids are per machine, so another machine's aren't looked up here. A task
+        // delegated there has a thread here, whose id the call gives.
+        let is_remote = !matches!(self, Self::DelegateTask | Self::DelegateTasks)
+            && arguments
+                .get("machine")
+                .is_some_and(|machine| !machine.is_null());
+        let title_of = |thread_id: Option<ThreadId>| {
+            thread_id
+                .filter(|_| !is_remote)
+                .and_then(|thread_id| title_of(thread_id))
+        };
+        let argument = |key: &str| text_in(arguments.get(key));
+        let thread = |key: &str, unnamed: &str, own: &str| {
+            let thread_id = thread_id_in(arguments.get(key));
+            let text = match thread_id {
+                Some(_) => title_of(thread_id).ok_or(unnamed),
+                None => Err(own),
+            };
+            Some(match text {
+                Ok(title) => Subject::title(title),
+                Err(words) => Subject::plain(words),
+            })
+        };
+        // A Workspaces pane, by `paneId`, is no thread's.
+        let terminal = || match arguments.get("paneId").filter(|pane| !pane.is_null()) {
+            Some(_) => Some(Subject::plain("a terminal")),
+            None => thread("threadId", "a terminal", "this thread's terminal"),
+        };
+        let opened = |key: &str| {
+            output
+                .and_then(|output| thread_id_in(output.get(key)))
+                .filter(|_| !is_remote)
+        };
+        let made =
+            |thread_id: Option<ThreadId>, spec: &Value, output: Option<&Value>, prompt: &str| {
+                title_of(thread_id)
+                    .or_else(|| text_in(spec.get("title")))
+                    .or_else(|| output.and_then(|output| text_in(output.get("title"))))
+                    .or_else(|| text_in(spec.get(prompt)))
+                    .map(Subject::title)
+            };
+        let verbs = |base: &str, present: &str, past: &str| Verbs {
+            base: base.to_string(),
+            present: present.to_string(),
+            past: past.to_string(),
+        };
+        let mut object = None;
+        let (verbs, subject, opens) = match self {
+            Self::Capabilities => (
+                verbs(
+                    "List agents and models",
+                    "Listing agents and models",
+                    "Listed agents and models",
+                ),
+                None,
+                None,
+            ),
+            Self::ThreadList => (
+                verbs("List threads", "Listing threads", "Listed threads"),
+                None,
+                None,
+            ),
+            Self::ThreadRead => (
+                verbs("Read", "Reading", "Read"),
+                thread("threadId", "a thread", "a thread"),
+                None,
+            ),
+            Self::ThreadLaunch => {
+                let thread_id = opened("threadId");
+                (
+                    verbs("Start a thread:", "Starting a thread:", "Started a thread:"),
+                    made(thread_id, arguments, output, "prompt"),
+                    thread_id,
+                )
+            }
+            Self::CreateThreads => {
+                let specs = arguments
+                    .get("threads")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let made_threads = output
+                    .and_then(|output| output.get("threads"))
+                    .and_then(Value::as_array);
+                match specs.as_slice() {
+                    [spec] => {
+                        let made_thread = made_threads.and_then(|threads| threads.first());
+                        let thread_id = made_thread
+                            .and_then(|thread| thread_id_in(thread.get("threadId")))
+                            .filter(|_| !is_remote);
+                        (
+                            verbs("Start a thread:", "Starting a thread:", "Started a thread:"),
+                            made(thread_id, spec, made_thread, "prompt"),
+                            thread_id,
+                        )
+                    }
+                    specs => {
+                        let count = specs.len();
+                        (
+                            verbs(
+                                &format!("Start {count} threads"),
+                                &format!("Starting {count} threads"),
+                                &format!("Started {count} threads"),
+                            ),
+                            None,
+                            None,
+                        )
+                    }
+                }
+            }
+            Self::ThreadSend => (
+                verbs(
+                    "Send a message to",
+                    "Sending a message to",
+                    "Sent a message to",
+                ),
+                thread("threadId", "a thread", "a thread"),
+                None,
+            ),
+            Self::ThreadWait => (
+                verbs("Wait for", "Waiting for", "Waited for"),
+                thread("threadId", "a thread", "a thread"),
+                None,
+            ),
+            Self::ThreadInterrupt => (
+                verbs("Interrupt", "Interrupting", "Interrupted"),
+                thread("threadId", "a thread", "a thread"),
+                None,
+            ),
+            Self::ThreadUpdate => {
+                let target = if thread_id_in(arguments.get("threadId")).is_some() {
+                    "a thread"
+                } else {
+                    "this thread"
+                };
+                (
+                    verbs(
+                        &format!("Rename {target} to"),
+                        &format!("Renaming {target} to"),
+                        &format!("Renamed {target} to"),
+                    ),
+                    argument("title").map(Subject::title),
+                    None,
+                )
+            }
+            Self::ThreadOrganize => (
+                match argument("action").as_deref() {
+                    Some("pin") => verbs("Pin", "Pinning", "Pinned"),
+                    Some("unpin") => verbs("Unpin", "Unpinning", "Unpinned"),
+                    Some("archive") => verbs("Archive", "Archiving", "Archived"),
+                    Some("unarchive") => verbs("Unarchive", "Unarchiving", "Unarchived"),
+                    _ => verbs("Organize", "Organizing", "Organized"),
+                },
+                thread("threadId", "a thread", "this thread"),
+                None,
+            ),
+            Self::ThreadDiff => (
+                verbs(
+                    "Read the changes in",
+                    "Reading the changes in",
+                    "Read the changes in",
+                ),
+                thread("threadId", "a thread", "this thread"),
+                None,
+            ),
+            Self::DelegateTask => {
+                let thread_id = opened("childThreadId").or_else(|| opened("taskId"));
+                (
+                    verbs(
+                        "Start a subthread:",
+                        "Starting a subthread:",
+                        "Started a subthread:",
+                    ),
+                    made(thread_id, arguments, output, "task"),
+                    thread_id,
+                )
+            }
+            Self::DelegateTasks => {
+                let specs = arguments
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                match specs.as_slice() {
+                    [spec] => {
+                        let started = output
+                            .and_then(|output| output.get("tasks"))
+                            .and_then(Value::as_array)
+                            .and_then(|tasks| tasks.first());
+                        let thread_id = started
+                            .and_then(|task| {
+                                thread_id_in(task.get("childThreadId"))
+                                    .or_else(|| thread_id_in(task.get("taskId")))
+                            })
+                            .filter(|_| !is_remote);
+                        (
+                            verbs(
+                                "Start a subthread:",
+                                "Starting a subthread:",
+                                "Started a subthread:",
+                            ),
+                            made(thread_id, spec, started, "task"),
+                            thread_id,
+                        )
+                    }
+                    specs => {
+                        let count = specs.len();
+                        (
+                            verbs(
+                                &format!("Start {count} subthreads"),
+                                &format!("Starting {count} subthreads"),
+                                &format!("Started {count} subthreads"),
+                            ),
+                            None,
+                            None,
+                        )
+                    }
+                }
+            }
+            Self::WorkspaceStatus => (
+                verbs(
+                    "Check this thread's workspace",
+                    "Checking this thread's workspace",
+                    "Checked this thread's workspace",
+                ),
+                None,
+                None,
+            ),
+            Self::WorkspaceList => (
+                verbs(
+                    "List branches and workspaces",
+                    "Listing branches and workspaces",
+                    "Listed branches and workspaces",
+                ),
+                None,
+                None,
+            ),
+            Self::WorkspaceHandoff => {
+                let kind = match argument("type").as_deref() {
+                    Some("pasture") => "pasture",
+                    Some("worktree") => "worktree",
+                    _ => "workspace",
+                };
+                (
+                    verbs(
+                        &format!("Hand off to a new {kind}:"),
+                        &format!("Handing off to a new {kind}:"),
+                        &format!("Handed off to a new {kind}:"),
+                    ),
+                    argument("branch").map(Subject::code),
+                    None,
+                )
+            }
+            Self::WorkspaceSync => match argument("branch") {
+                Some(branch) => (
+                    verbs(
+                        "Sync this pasture with",
+                        "Syncing this pasture with",
+                        "Synced this pasture with",
+                    ),
+                    Some(Subject::code(branch)),
+                    None,
+                ),
+                None => (
+                    verbs(
+                        "Sync this pasture from the project",
+                        "Syncing this pasture from the project",
+                        "Synced this pasture from the project",
+                    ),
+                    None,
+                    None,
+                ),
+            },
+            Self::WorkspaceBringBack => (
+                verbs(
+                    "Bring this pasture's branch to the project",
+                    "Bringing this pasture's branch to the project",
+                    "Brought this pasture's branch to the project",
+                ),
+                None,
+                None,
+            ),
+            Self::TaskStatus => (
+                verbs("Check on", "Checking on", "Checked on"),
+                thread("taskId", "a subthread", "a subthread"),
+                None,
+            ),
+            Self::TaskCancel => (
+                verbs("Cancel", "Cancelling", "Cancelled"),
+                thread("taskId", "a subthread", "a subthread"),
+                None,
+            ),
+            Self::TaskSend => (
+                verbs(
+                    "Send more work to",
+                    "Sending more work to",
+                    "Sent more work to",
+                ),
+                thread("taskId", "a subthread", "a subthread"),
+                None,
+            ),
+            Self::PendingRequest => (
+                verbs("Answer", "Answering", "Answered"),
+                thread("threadId", "a question", "a question"),
+                None,
+            ),
+            Self::TerminalList => (
+                verbs("List terminals", "Listing terminals", "Listed terminals"),
+                None,
+                None,
+            ),
+            Self::TerminalStart => (
+                verbs(
+                    "Start a terminal:",
+                    "Starting a terminal:",
+                    "Started a terminal:",
+                ),
+                argument("command")
+                    .or_else(|| argument("folder"))
+                    .map(Subject::code),
+                opened("threadId"),
+            ),
+            // What was typed comes first: "Typed `npm test ⏎` into this thread's terminal".
+            Self::TerminalSend => match typed(arguments) {
+                Some(typed) => {
+                    object = terminal().map(|terminal| ("into".to_string(), terminal));
+                    (
+                        verbs("Type", "Typing", "Typed"),
+                        Some(Subject::code(typed)),
+                        None,
+                    )
+                }
+                None => (
+                    verbs("Type into", "Typing into", "Typed into"),
+                    terminal(),
+                    None,
+                ),
+            },
+            Self::TerminalRead => (verbs("Read", "Reading", "Read"), terminal(), None),
+            Self::TerminalWait => (
+                verbs("Wait for", "Waiting for", "Waited for"),
+                terminal(),
+                None,
+            ),
+            Self::CommandRun => (
+                verbs("Run", "Running", "Ran"),
+                argument("command").map(Subject::code),
+                None,
+            ),
+            Self::BackgroundWait => {
+                let unmarks = arguments.get("waiting").and_then(Value::as_bool) == Some(false);
+                let verbs = if unmarks {
+                    verbs(
+                        "Stop waiting on background work",
+                        "Stopping waiting on background work",
+                        "Stopped waiting on background work",
+                    )
+                } else {
+                    verbs(
+                        "Wait on background work",
+                        "Marking background work to wait on",
+                        "Waiting on background work",
+                    )
+                };
+                (verbs, None, None)
+            }
+            Self::ProjectAdd => (
+                verbs("Add a project:", "Adding a project:", "Added a project:"),
+                argument("path").map(Subject::code),
+                None,
+            ),
+            // Its row is the artifact's card, so a finished publish has no result words.
+            Self::DocumentPublish => (
+                verbs(
+                    "Publish a document:",
+                    "Publishing a document:",
+                    "Published a document:",
+                ),
+                argument("title").map(Subject::title),
+                None,
+            ),
+            Self::DesignPublish => (
+                verbs(
+                    "Publish a design:",
+                    "Publishing a design:",
+                    "Published a design:",
+                ),
+                argument("title").map(Subject::title),
+                None,
+            ),
+            Self::ArtifactList => (
+                verbs("List artifacts", "Listing artifacts…", "Listed artifacts"),
+                None,
+                None,
+            ),
+            Self::ArtifactRead => (
+                verbs(
+                    "Read an artifact",
+                    "Reading an artifact…",
+                    "Read an artifact",
+                ),
+                None,
+                None,
+            ),
+        };
+        let mut verb = match state {
+            CallState::Running => verbs.present,
+            CallState::Done => verbs.past,
+            CallState::Failed => verbs.base,
+        };
+        if subject.is_none() {
+            if verb.ends_with(':') {
+                verb.pop();
+            }
+            if state == CallState::Running {
+                verb.push('…');
+            }
+        }
+        Sentence {
+            verb,
+            subject,
+            object,
+            opens: opens.filter(|_| state == CallState::Done),
+        }
+    }
+}

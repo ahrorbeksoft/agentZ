@@ -1,0 +1,918 @@
+use serde_json::json;
+
+use super::*;
+
+fn tool_call(title: &str, raw_input: Option<Value>, output: Option<&str>) -> ToolCall {
+    ToolCall {
+        text: output.into_iter().map(str::to_string).collect(),
+        raw_input: raw_input.map(|input| {
+            format!(
+                "```json\n{}\n```",
+                serde_json::to_string_pretty(&input).unwrap_or_default()
+            )
+        }),
+        ..ToolCall::new(
+            acp::ToolCallId::new("call"),
+            title.to_string(),
+            acp::ToolKind::Other,
+            acp::ToolCallStatus::Completed,
+        )
+    }
+}
+
+#[test]
+fn the_tools_are_the_protocols_in_order() {
+    for (position, tool) in OwnTool::ALL.iter().enumerate() {
+        assert_eq!(*tool as usize, position);
+        assert_eq!(OwnTool::named(AGENTZ_TOOLS[position].0), Some(*tool));
+    }
+}
+
+#[test]
+fn agentzs_tools_are_known_in_every_spelling() {
+    for title in [
+        "agentz___delegate_task",
+        "mcp__agentz__delegate_task",
+        "delegate_task (agentz MCP Server)",
+        "agentz_delegate_task",
+        "agentz-delegate_task",
+        "delegate_task",
+    ] {
+        assert!(
+            matches!(
+                ToolCallKind::of(&tool_call(title, None, None)),
+                ToolCallKind::Own {
+                    tool: OwnTool::DelegateTask,
+                    ..
+                }
+            ),
+            "{title}"
+        );
+    }
+    // OpenCode joins the server and a tool named agentz_… with one more underscore.
+    assert!(matches!(
+        ToolCallKind::of(&tool_call("agentz_agentz_thread_list", None, None)),
+        ToolCallKind::Own {
+            tool: OwnTool::ThreadList,
+            ..
+        }
+    ));
+    // Codex passes the arguments inside its input.
+    let codex = tool_call(
+        "Tool: agentz/agentz_terminal_start",
+        Some(json!({"server": "agentz", "tool": "agentz_terminal_start",
+                    "arguments": {"command": "npm run dev"}})),
+        None,
+    );
+    match ToolCallKind::of(&codex) {
+        ToolCallKind::Own {
+            tool, arguments, ..
+        } => {
+            assert_eq!(tool, OwnTool::TerminalStart);
+            assert_eq!(arguments, json!({"command": "npm run dev"}));
+        }
+        _ => panic!("Codex's call to agentZ's tool"),
+    }
+    // Other MCP tools are shown by their title, as any tool call is.
+    assert!(matches!(
+        ToolCallKind::of(&tool_call("mcp__github__create_issue", None, None)),
+        ToolCallKind::Plain
+    ));
+    assert!(matches!(
+        ToolCallKind::of(&tool_call("Read README.md", None, None)),
+        ToolCallKind::Plain
+    ));
+}
+
+fn own_tool_of(tool_call: &ToolCall) -> Option<(OwnTool, Value)> {
+    match ToolCallKind::of(tool_call) {
+        ToolCallKind::Own {
+            tool, arguments, ..
+        } => Some((tool, arguments)),
+        _ => None,
+    }
+}
+
+#[test]
+fn antigravitys_titles_name_agentzs_tools() {
+    for title in [
+        "Run mcp_agentz_delegate_task",
+        "Running mcp_agentz_delegate_task",
+        "Run mcp_agentz_delegate_task?",
+        "Running delegate_task",
+        "MCP Tool delegate_task",
+        "MCP Tool agentz_delegate_task",
+    ] {
+        assert_eq!(
+            own_tool_of(&tool_call(title, None, None)).map(|(tool, _)| tool),
+            Some(OwnTool::DelegateTask),
+            "{title}"
+        );
+    }
+    assert_eq!(
+        own_tool_of(&tool_call(
+            "Run mcp_agentz_agentz_document_publish?",
+            None,
+            None
+        ))
+        .map(|(tool, _)| tool),
+        Some(OwnTool::DocumentPublish)
+    );
+    // Words that only start like agy's titles name no tool.
+    for title in [
+        "Run tests",
+        "Running cargo test",
+        "Run mcp_github_create_issue",
+    ] {
+        assert!(
+            own_tool_of(&tool_call(title, None, None)).is_none(),
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn antigravitys_proxied_calls_to_agentzs_tools_are_unwrapped() {
+    for title in [
+        "call_mcp_tool",
+        "Running call_mcp_tool",
+        "Run call_mcp_tool",
+        "Run call_mcp_tool?",
+        "MCP Tool delegate_tasks",
+    ] {
+        let call = tool_call(
+            title,
+            Some(json!({"ServerName": "agentz", "ToolName": "delegate_tasks",
+                        "Arguments": {"tasks": [{"task": "hello"}, {"task": "slow"}]}})),
+            Some(r#"{"tasks": [{"taskId": 7}, {"taskId": 8}]}"#),
+        );
+        let Some((tool, arguments)) = own_tool_of(&call) else {
+            panic!("{title}");
+        };
+        assert_eq!(tool, OwnTool::DelegateTasks, "{title}");
+        assert_eq!(
+            arguments,
+            json!({"tasks": [{"task": "hello"}, {"task": "slow"}]}),
+            "{title}"
+        );
+        assert!(is_delegation(&call), "{title}");
+        assert_eq!(
+            ToolCallKind::of(&call).delegated_subthreads(),
+            vec![ThreadId(7), ThreadId(8)]
+        );
+        assert_eq!(plain_label(&call, None), None, "{title}");
+    }
+    // Arguments in a string, and the tool by its prefixed name.
+    let single = tool_call(
+        "Running call_mcp_tool",
+        Some(
+            json!({"ServerName": "agentz", "ToolName": "mcp_agentz_delegate_task",
+                    "Arguments": "{\"task\": \"hello\"}"}),
+        ),
+        None,
+    );
+    assert_eq!(
+        own_tool_of(&single),
+        Some((OwnTool::DelegateTask, json!({"task": "hello"})))
+    );
+    assert!(is_delegation(&single));
+    for (tool, own) in [
+        ("agentz_document_publish", OwnTool::DocumentPublish),
+        ("agentz_design_publish", OwnTool::DesignPublish),
+    ] {
+        let call = tool_call(
+            "Running call_mcp_tool",
+            Some(json!({"ServerName": "agentz", "ToolName": tool,
+                        "Arguments": {"title": "Plan"}})),
+            Some(r#"{"artifactId": "a1", "version": 2}"#),
+        );
+        assert_eq!(own_tool_of(&call).map(|(tool, _)| tool), Some(own));
+        assert_eq!(
+            published_artifact(&call),
+            Some((ArtifactId("a1".to_string()), 2)),
+            "{tool}"
+        );
+        assert!(!is_delegation(&call));
+    }
+}
+
+#[test]
+fn antigravitys_proxied_calls_to_other_servers_are_named_by_their_tool() {
+    let call = tool_call(
+        "Running call_mcp_tool",
+        Some(json!({"ServerName": "github", "ToolName": "create_issue",
+                    "Arguments": {"title": "Bug"}})),
+        None,
+    );
+    assert!(matches!(ToolCallKind::of(&call), ToolCallKind::Plain));
+    assert!(!is_delegation(&call));
+    assert_eq!(
+        plain_label(&call, None),
+        Some(ActionLabel {
+            parts: vec![LabelPart::Name("create_issue".to_string())],
+            detail: Some("github".to_string()),
+        })
+    );
+    // Another server's tool of the same name as agentZ's isn't agentZ's.
+    let lookalike = tool_call(
+        "MCP Tool delegate_task",
+        Some(json!({"ServerName": "other", "ToolName": "delegate_task",
+                    "Arguments": {"task": "hello"}})),
+        Some(r#"{"taskId": 7}"#),
+    );
+    assert!(matches!(ToolCallKind::of(&lookalike), ToolCallKind::Plain));
+    assert!(!is_delegation(&lookalike));
+    // Without the proxy's input, the title says nothing more.
+    assert_eq!(
+        plain_label(&tool_call("call_mcp_tool", None, None), None),
+        None
+    );
+}
+
+#[test]
+fn antigravitys_own_tools_say_what_they_did() {
+    let folder = Path::new("/project");
+    let say = |title: &str, input: Value, status: acp::ToolCallStatus| {
+        let call = ToolCall {
+            status,
+            ..tool_call(title, Some(input), None)
+        };
+        plain_label(&call, Some(folder)).map(|label| label.plain_text())
+    };
+    let done = acp::ToolCallStatus::Completed;
+    assert_eq!(
+        say(
+            "Running view_file",
+            json!({"AbsolutePath": "/project/crates/app/src/sidebar.rs", "StartLine": 1}),
+            done
+        )
+        .as_deref(),
+        Some("Read crates/app/src/sidebar.rs")
+    );
+    assert_eq!(
+        say(
+            "Running view_file",
+            json!({"AbsolutePath": "/project/sidebar.rs"}),
+            acp::ToolCallStatus::InProgress
+        )
+        .as_deref(),
+        Some("Reading sidebar.rs")
+    );
+    assert_eq!(
+        say(
+            "Running replace_file_content",
+            json!({"TargetFile": "/project/agent_view.rs"}),
+            done
+        )
+        .as_deref(),
+        Some("Edited agent_view.rs")
+    );
+    assert_eq!(
+        say(
+            "Run multi_replace_file_content?",
+            json!({"TargetFile": "/project/agent_view.rs"}),
+            acp::ToolCallStatus::Pending
+        )
+        .as_deref(),
+        Some("Editing agent_view.rs")
+    );
+    assert_eq!(
+        say(
+            "Running write_to_file",
+            json!({"TargetFile": "/elsewhere/notes.md"}),
+            done
+        )
+        .as_deref(),
+        Some("Wrote /elsewhere/notes.md")
+    );
+    assert_eq!(
+        say(
+            "Run run_command",
+            json!({"CommandLine": "cargo test", "Cwd": "/project"}),
+            done
+        )
+        .as_deref(),
+        Some("Ran cargo test")
+    );
+    assert_eq!(
+        say(
+            "Running run_command",
+            json!({"CommandLine": "cargo test"}),
+            acp::ToolCallStatus::Failed
+        )
+        .as_deref(),
+        Some("Run cargo test")
+    );
+    assert_eq!(
+        say(
+            "Running grep_search",
+            json!({"Query": "fn plain_label", "SearchPath": "/project/crates"}),
+            done
+        )
+        .as_deref(),
+        Some("Searched for fn plain_label in crates")
+    );
+    // The thread's own folder goes without saying.
+    assert_eq!(
+        say(
+            "Running grep_search",
+            json!({"Query": "TODO", "SearchPath": "/project"}),
+            done
+        )
+        .as_deref(),
+        Some("Searched for TODO")
+    );
+    assert_eq!(
+        say(
+            "Running find_by_name",
+            json!({"Pattern": "*.rs", "SearchDirectory": "/project/src"}),
+            done
+        )
+        .as_deref(),
+        Some("Searched for *.rs in src")
+    );
+    assert_eq!(
+        say(
+            "Running list_dir",
+            json!({"DirectoryPath": "/project/crates"}),
+            done
+        )
+        .as_deref(),
+        Some("Listed crates")
+    );
+    assert_eq!(
+        say(
+            "Running search_web",
+            json!({"query": "GPUI list remeasure"}),
+            done
+        )
+        .as_deref(),
+        Some("Searched the web for GPUI list remeasure")
+    );
+    assert_eq!(
+        say("Running search_web", json!({}), done).as_deref(),
+        Some("Searched the web")
+    );
+    assert_eq!(
+        say(
+            "Running read_url_content",
+            json!({"Url": "https://agentclientprotocol.com"}),
+            done
+        )
+        .as_deref(),
+        Some("Read https://agentclientprotocol.com")
+    );
+    // Before its input comes, what it acts on stands in.
+    assert_eq!(
+        say(
+            "Running run_command",
+            json!({}),
+            acp::ToolCallStatus::Pending
+        )
+        .as_deref(),
+        Some("Running a command")
+    );
+    // Tools it doesn't know, and other agents' titles, are left as they are.
+    assert_eq!(say("Running some_tool", json!({}), done), None);
+    assert_eq!(say("Read README.md", json!({}), done), None);
+    assert_eq!(say("Run tests", json!({}), done), None);
+}
+
+#[test]
+fn antigravitys_reads_take_their_path_from_locations_until_the_input_comes() {
+    let call = ToolCall {
+        locations: vec![PathBuf::from("/project/README.md")],
+        ..tool_call("Running view_file", None, None)
+    };
+    let label = plain_label(&call, Some(Path::new("/project")));
+    assert_eq!(
+        label,
+        Some(ActionLabel {
+            parts: vec![
+                LabelPart::Words("Read".to_string()),
+                LabelPart::Code("README.md".to_string()),
+            ],
+            detail: None,
+        })
+    );
+}
+
+fn sentence_text(sentence: &Sentence) -> String {
+    let mut text = match &sentence.subject {
+        Some(subject) => format!("{} {}", sentence.verb, subject.text),
+        None => sentence.verb.clone(),
+    };
+    if let Some((joint, object)) = &sentence.object {
+        text.push_str(&format!(" {joint} {}", object.text));
+    }
+    text
+}
+
+#[test]
+fn agentzs_tools_say_what_they_did() {
+    let titles = |thread_id: ThreadId| match thread_id.0 {
+        12 => Some("Research: UI for child tasks".to_string()),
+        20 => Some("npm run dev".to_string()),
+        _ => None,
+    };
+    let say = |tool: OwnTool, arguments: Value, output: Option<Value>, state| {
+        tool.sentence(&arguments, output.as_ref(), state, &titles)
+    };
+    let started = say(
+        OwnTool::DelegateTask,
+        json!({"task": "Find how child tasks should look", "title": "Research"}),
+        Some(json!({"taskId": 12, "childThreadId": 12, "title": "Research"})),
+        CallState::Done,
+    );
+    assert_eq!(
+        sentence_text(&started),
+        "Started a subthread: Research: UI for child tasks"
+    );
+    assert_eq!(started.opens, Some(ThreadId(12)));
+    // While it runs, there's nothing to open yet.
+    let starting = say(
+        OwnTool::DelegateTask,
+        json!({"task": "Find how child tasks should look"}),
+        None,
+        CallState::Running,
+    );
+    assert_eq!(
+        sentence_text(&starting),
+        "Starting a subthread: Find how child tasks should look"
+    );
+    assert_eq!(starting.opens, None);
+    assert_eq!(
+        sentence_text(&say(
+            OwnTool::DelegateTask,
+            json!({}),
+            None,
+            CallState::Running
+        )),
+        "Starting a subthread…"
+    );
+    assert_eq!(
+        sentence_text(&say(
+            OwnTool::DelegateTask,
+            json!({"task": "x", "title": "Research"}),
+            None,
+            CallState::Failed
+        )),
+        "Start a subthread: Research"
+    );
+
+    let terminal = say(
+        OwnTool::TerminalStart,
+        json!({"command": "npm run dev"}),
+        Some(json!({"threadId": 20, "kind": "terminal_thread"})),
+        CallState::Done,
+    );
+    assert_eq!(sentence_text(&terminal), "Started a terminal: npm run dev");
+    assert_eq!(
+        terminal.subject.map(|subject| subject.style),
+        Some(SubjectStyle::Code)
+    );
+    assert_eq!(terminal.opens, Some(ThreadId(20)));
+    assert_eq!(
+        sentence_text(&say(
+            OwnTool::TerminalStart,
+            json!({}),
+            None,
+            CallState::Done
+        )),
+        "Started a terminal"
+    );
+
+    let cases = [
+        (OwnTool::Capabilities, json!({}), "Listed agents and models"),
+        (
+            OwnTool::ThreadWait,
+            json!({"threadId": "12"}),
+            "Waited for Research: UI for child tasks",
+        ),
+        (
+            OwnTool::ThreadWait,
+            json!({"threadId": 99}),
+            "Waited for a thread",
+        ),
+        (
+            OwnTool::ThreadUpdate,
+            json!({"title": "Checkout"}),
+            "Renamed this thread to Checkout",
+        ),
+        (
+            OwnTool::ThreadOrganize,
+            json!({"action": "archive"}),
+            "Archived this thread",
+        ),
+        (
+            OwnTool::TaskStatus,
+            json!({"taskId": 12}),
+            "Checked on Research: UI for child tasks",
+        ),
+        (
+            OwnTool::TerminalSend,
+            json!({"text": "npm test", "submit": true}),
+            "Typed npm test ⏎ into this thread's terminal",
+        ),
+        (
+            OwnTool::TerminalSend,
+            json!({"keys": ["ctrl-c"], "threadId": 20}),
+            "Typed ctrl-c into npm run dev",
+        ),
+        (
+            OwnTool::TerminalSend,
+            json!({}),
+            "Typed into this thread's terminal",
+        ),
+        (
+            OwnTool::TerminalRead,
+            json!({"paneId": 3, "machine": "devbox"}),
+            "Read a terminal",
+        ),
+        (
+            OwnTool::TerminalStart,
+            json!({"folder": "~/src", "machine": "devbox"}),
+            "Started a terminal: ~/src",
+        ),
+        (
+            OwnTool::ProjectAdd,
+            json!({"path": "~/src/agentZ", "machine": "devbox"}),
+            "Added a project: ~/src/agentZ",
+        ),
+        (
+            OwnTool::CommandRun,
+            json!({"command": "cargo test", "machine": "devbox"}),
+            "Ran cargo test",
+        ),
+        (
+            OwnTool::WorkspaceHandoff,
+            json!({"type": "pasture", "branch": "agentz/fix"}),
+            "Handed off to a new pasture: agentz/fix",
+        ),
+        (
+            OwnTool::CreateThreads,
+            json!({"threads": [{"prompt": "a"}, {"prompt": "b"}, {"prompt": "c"}]}),
+            "Started 3 threads",
+        ),
+        // Another machine's thread ids aren't this one's.
+        (
+            OwnTool::ThreadRead,
+            json!({"threadId": 12, "machine": "devbox"}),
+            "Read a thread",
+        ),
+    ];
+    for (tool, arguments, expected) in cases {
+        assert_eq!(
+            sentence_text(&say(tool, arguments, None, CallState::Done)),
+            expected
+        );
+    }
+
+    assert_eq!(OwnTool::DelegateTask.fold_label(3), "Started 3 subthreads");
+    assert_eq!(OwnTool::TerminalStart.fold_label(1), "Started a terminal");
+    assert_eq!(OwnTool::CreateThreads.fold_group(), OwnTool::ThreadLaunch);
+}
+
+#[test]
+fn agentzs_tools_say_what_came_of_them() {
+    let words = |text: &str| Some(OwnResult::Words(text.to_string()));
+    let result = |tool: OwnTool, arguments: Value, output: Value| {
+        tool.result(&arguments, &output, Some("2m 14s"))
+    };
+    let cases = [
+        (
+            OwnTool::ThreadList,
+            json!({}),
+            json!({"threads": [{"threadId": 1}], "total": 8}),
+            words("8 threads"),
+        ),
+        (
+            OwnTool::Capabilities,
+            json!({}),
+            json!({"agents": [{"name": "Claude Agent"}]}),
+            words("1 agent"),
+        ),
+        (
+            OwnTool::ThreadRead,
+            json!({"threadId": 4}),
+            json!({"thread": {}, "items": [{}, {}, {}]}),
+            words("3 messages"),
+        ),
+        (
+            OwnTool::CreateThreads,
+            json!({}),
+            json!({"threads": [{"title": "Fix flaky login test"},
+                               {"title": "Checkout flow review"}, {"title": "Docs"}]}),
+            words("Fix flaky login test, Checkout flow review, 1 more"),
+        ),
+        (
+            OwnTool::ThreadWait,
+            json!({}),
+            json!({"status": "idle", "timedOut": false}),
+            words("Done in 2m 14s"),
+        ),
+        (
+            OwnTool::ThreadWait,
+            json!({}),
+            json!({"status": "running", "timedOut": true}),
+            words("Still working"),
+        ),
+        (
+            OwnTool::ThreadWait,
+            json!({}),
+            json!({"status": "waiting_for_approval", "timedOut": false}),
+            words("Waiting for approval"),
+        ),
+        (
+            OwnTool::ThreadDiff,
+            json!({}),
+            json!({"files": [{"additions": 10, "deletions": 1},
+                             {"additions": 2, "deletions": 2}]}),
+            Some(OwnResult::Changes {
+                added: 12,
+                removed: 3,
+            }),
+        ),
+        (
+            OwnTool::TaskStatus,
+            json!({}),
+            json!({"status": "running", "workState": "working"}),
+            words("Working"),
+        ),
+        (
+            OwnTool::TaskStatus,
+            json!({}),
+            json!({"status": "completed", "workState": "result_available"}),
+            words("Done"),
+        ),
+        (
+            OwnTool::WorkspaceStatus,
+            json!({}),
+            json!({"kind": "pasture", "branch": "agentz/brave-otter"}),
+            words("Pasture on agentz/brave-otter"),
+        ),
+        (
+            OwnTool::WorkspaceList,
+            json!({}),
+            json!({"isRepository": true, "branches": [{}, {}, {}, {}, {}, {}],
+                   "workspaces": [{}, {}]}),
+            words("6 branches, 2 workspaces"),
+        ),
+        (
+            OwnTool::WorkspaceSync,
+            json!({}),
+            json!({"message": "Rebased the pasture onto the project's `main`."}),
+            words("Rebased"),
+        ),
+        (
+            OwnTool::TerminalList,
+            json!({}),
+            json!({"terminals": [{}, {}, {}]}),
+            words("3 terminals"),
+        ),
+        (
+            OwnTool::TerminalRead,
+            json!({}),
+            json!({"text": "one\ntwo\n\n"}),
+            words("2 lines"),
+        ),
+        (
+            OwnTool::TerminalWait,
+            json!({}),
+            json!({"status": "exited", "exitCode": 0, "matched": false, "timedOut": false}),
+            words("Exit 0"),
+        ),
+        (
+            OwnTool::CommandRun,
+            json!({}),
+            json!({"exitCode": 0, "timedOut": false, "output": ""}),
+            words("Exit 0 · 2m 14s"),
+        ),
+        (
+            OwnTool::ProjectAdd,
+            json!({}),
+            json!({"name": "storefront", "path": "/src/storefront"}),
+            words("storefront"),
+        ),
+        (
+            OwnTool::ArtifactList,
+            json!({}),
+            json!({"artifacts": [{}, {}]}),
+            words("2 artifacts"),
+        ),
+        (
+            OwnTool::ArtifactRead,
+            json!({"artifactId": "a1"}),
+            json!({"artifactId": "a1", "version": 3, "text": "# Plan"}),
+            words("v3"),
+        ),
+        // A publish shows as the artifact's card.
+        (
+            OwnTool::DocumentPublish,
+            json!({}),
+            json!({"artifactId": "a1", "version": 2}),
+            None,
+        ),
+        (
+            OwnTool::DesignPublish,
+            json!({}),
+            json!({"artifactId": "a2", "version": 1}),
+            None,
+        ),
+        // Tools that made something open it instead, and others only did something.
+        (
+            OwnTool::ThreadLaunch,
+            json!({}),
+            json!({"threadId": 4, "title": "Fix"}),
+            None,
+        ),
+        (
+            OwnTool::ThreadSend,
+            json!({}),
+            json!({"delivery": "queued"}),
+            None,
+        ),
+    ];
+    for (tool, arguments, output, expected) in cases {
+        assert_eq!(result(tool, arguments, output), expected, "{tool:?}");
+    }
+}
+
+#[test]
+fn a_finished_publish_names_its_artifact_and_version() {
+    let published = tool_call(
+        "mcp__agentz__agentz_design_publish",
+        Some(json!({"title": "Checkout redesign"})),
+        Some(r#"{"artifactId": "k3x9", "version": 2}"#),
+    );
+    assert_eq!(
+        published_artifact(&published),
+        Some((ArtifactId("k3x9".to_string()), 2))
+    );
+    let document = tool_call(
+        "mcp__agentz__agentz_document_publish",
+        Some(json!({"title": "Plan"})),
+        Some(r#"{"artifactId": "p1", "version": 1}"#),
+    );
+    assert_eq!(
+        published_artifact(&document),
+        Some((ArtifactId("p1".to_string()), 1))
+    );
+    let failed = tool_call(
+        "mcp__agentz__agentz_design_publish",
+        Some(json!({"title": "Checkout redesign"})),
+        Some("A design needs at least one topic."),
+    );
+    assert_eq!(published_artifact(&failed), None);
+    let listed = tool_call(
+        "mcp__agentz__agentz_artifact_list",
+        None,
+        Some(r#"{"artifactId": "k3x9", "version": 2}"#),
+    );
+    assert_eq!(published_artifact(&listed), None);
+}
+
+#[test]
+fn agentzs_tools_open_to_what_came_back_in_words() {
+    let listed = OwnTool::ThreadList.view(
+        &json!({}),
+        &json!({"threads": [
+            {"threadId": 412, "title": "Fix flaky login test", "status": "running",
+             "agentName": "Claude Agent", "model": "Opus 4.1",
+             "lastActivityAt": "2025-10-09T18:02:11Z"},
+            {"threadId": 398, "title": "Checkout flow review", "status": "idle",
+             "agentName": "Codex", "model": null},
+        ]}),
+    );
+    assert_eq!(
+        listed,
+        vec![
+            OwnPart::Thread(ThreadLine {
+                title: "Fix flaky login test".into(),
+                details: vec!["Claude Agent".into(), "Opus 4.1".into(), "working".into()],
+                state: ThreadState::Working,
+                at: Some("2025-10-09T18:02:11Z".into()),
+            }),
+            OwnPart::Thread(ThreadLine {
+                title: "Checkout flow review".into(),
+                details: vec!["Codex".into(), "idle".into()],
+                state: ThreadState::Idle,
+                at: None,
+            }),
+        ]
+    );
+    assert_eq!(
+        OwnTool::CommandRun.view(
+            &json!({"command": "cargo test"}),
+            &json!({"exitCode": 0, "output": "running 2 tests\ntest result: ok\n"}),
+        ),
+        vec![OwnPart::Printed("running 2 tests\ntest result: ok".into())]
+    );
+    assert_eq!(
+        OwnTool::WorkspaceStatus.view(
+            &json!({}),
+            &json!({"kind": "pasture", "branch": "agentz/brave-otter", "baseRef": "main",
+                    "folder": "/data/pastures/storefront/brave-otter"}),
+        ),
+        vec![
+            OwnPart::Line(vec![
+                Span::plain("Pasture"),
+                Span::plain("on"),
+                Span::code("agentz/brave-otter"),
+                Span::plain("from"),
+                Span::code("main"),
+            ]),
+            OwnPart::Line(vec![Span::dim("/data/pastures/storefront/brave-otter")]),
+        ]
+    );
+    assert_eq!(
+        OwnTool::Capabilities.view(
+            &json!({}),
+            &json!({"agents": [{"name": "Claude Agent", "models": [
+                {"id": "opus", "name": "Opus 4.1"}, {"id": "sonnet", "name": "Sonnet 4.5"}]}]}),
+        ),
+        vec![OwnPart::Line(vec![
+            Span::bright("Claude Agent"),
+            Span::plain("Opus 4.1, Sonnet 4.5"),
+        ])]
+    );
+    assert_eq!(
+        OwnTool::WorkspaceSync.view(
+            &json!({}),
+            &json!({"message": "Rebased the pasture onto the project's `main`."}),
+        ),
+        vec![OwnPart::Line(vec![
+            Span::plain("Rebased the pasture onto the project's"),
+            Span::code("main"),
+        ])]
+    );
+    // Renaming says it all in its row: only its input is left.
+    assert!(
+        OwnTool::ThreadUpdate
+            .view(
+                &json!({"title": "x"}),
+                &json!({"threadId": 1, "title": "x"})
+            )
+            .is_empty()
+    );
+}
+
+#[test]
+fn reads_and_edits_name_their_file() {
+    let mut read = tool_call(
+        "Read /tmp/az-linux-rel.png",
+        Some(json!({"file_path": "/tmp/az-linux-rel.png"})),
+        None,
+    );
+    read.kind = acp::ToolKind::Read;
+    assert_eq!(
+        file_path(&read),
+        Some(PathBuf::from("/tmp/az-linux-rel.png"))
+    );
+    read.locations = vec![PathBuf::from("/tmp/other.rs")];
+    assert_eq!(file_path(&read), Some(PathBuf::from("/tmp/other.rs")));
+    let search = tool_call("Search", Some(json!({"path": "src"})), None);
+    assert_eq!(file_path(&search), None);
+}
+
+#[test]
+fn subagents_read_as_what_they_do() {
+    let mut card = tool_call("Find where the login view is drawn", None, None);
+    card.subthread = Some(ThreadId(7));
+    let ToolCallKind::Subagent(subagent) = ToolCallKind::of(&card) else {
+        panic!("a subagent");
+    };
+    assert_eq!(
+        subagent,
+        SubagentCall {
+            description: "Find where the login view is drawn".into(),
+            subthread: ThreadId(7),
+        }
+    );
+
+    // Only ACP's subagent sessions make one: a call's input doesn't.
+    let mut task = tool_call(
+        "Task",
+        Some(json!({"subagent_type": "worker", "description": "Build"})),
+        None,
+    );
+    task.kind = acp::ToolKind::Think;
+    assert!(matches!(ToolCallKind::of(&task), ToolCallKind::Plain));
+}
+
+#[test]
+fn commands_say_how_they_ended() {
+    let mut claude = tool_call("npm test", None, Some("FAIL src/cart\nExit code 1"));
+    claude.kind = acp::ToolKind::Execute;
+    assert_eq!(exit_code(&claude), Some(1));
+    let mut agentz = tool_call("npm test", None, Some("ok\n[Process exited with code 0]"));
+    agentz.kind = acp::ToolKind::Execute;
+    assert_eq!(exit_code(&agentz), Some(0));
+    let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
+    cwd.kind = acp::ToolKind::Execute;
+    assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));
+
+    assert_eq!(format_bytes(212 * 1024), "212 KB");
+    assert_eq!(format_bytes(1_468_006), "1.4 MB");
+    assert_eq!(format_bytes(900), "900 B");
+}
