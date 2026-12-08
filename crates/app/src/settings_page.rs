@@ -1158,6 +1158,7 @@ impl SettingsPage {
                         cx,
                     ),
                     self.render_modifier_to_send_row(cx),
+                    self.render_show_thinking_row(cx),
                     self.render_working_group_row(cx),
                     self.render_auto_archive_row(window, cx),
                     self.render_usage_window_row(window, cx),
@@ -1394,6 +1395,24 @@ impl SettingsPage {
                     let enabled = *state == ToggleState::Selected;
                     app_settings.update(cx, |store, cx| {
                         store.update(|settings| settings.use_modifier_to_send = enabled, cx)
+                    })
+                })
+                .into_any_element(),
+            cx,
+        )
+    }
+
+    fn render_show_thinking_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().show_thinking;
+        let app_settings = self.app_settings.clone();
+        render_row(
+            "Show thinking",
+            "Whether the agent's thoughts show in threads, each as a row that opens to it.",
+            Switch::new("show-thinking", enabled.into())
+                .on_click(move |state, _, cx| {
+                    let enabled = *state == ToggleState::Selected;
+                    app_settings.update(cx, |store, cx| {
+                        store.update(|settings| settings.show_thinking = enabled, cx)
                     })
                 })
                 .into_any_element(),

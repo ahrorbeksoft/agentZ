@@ -645,6 +645,8 @@ pub struct AgentView {
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
     /// over it, opened from the header's button.
     is_inspector_floating: bool,
+    /// Settings › Threads' "Show thinking", as the rows were laid out with it.
+    shows_thoughts: bool,
     toggled_thoughts: HashSet<usize>,
     /// The compactions whose summary is open.
     expanded_compactions: HashSet<usize>,
@@ -791,6 +793,19 @@ impl AgentView {
         let login =
             cx.new(|cx| AgentLogin::new(thread.clone(), LoginLayout::Card, agent_id.clone(), cx));
         let mut subscriptions = vec![
+            // Settings › Threads' "Show thinking" shows or hides every thought's row.
+            cx.observe(
+                &crate::app_settings::AppSettingsStore::global(cx),
+                |this, settings, cx| {
+                    let shows_thoughts = settings.read(cx).settings().show_thinking;
+                    if shows_thoughts != this.shows_thoughts {
+                        this.shows_thoughts = shows_thoughts;
+                        this.lay_out_rows(&[], cx);
+                        this.list_state.remeasure();
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe(&rename_input, |this, _, _: &TextInputEvent, cx| {
                 this.apply_rename(cx)
             }),
@@ -907,6 +922,10 @@ impl AgentView {
             _inspector_events: Vec::new(),
             is_inspector_open: true,
             is_inspector_floating: false,
+            shows_thoughts: crate::app_settings::AppSettingsStore::global(cx)
+                .read(cx)
+                .settings()
+                .show_thinking,
             toggled_thoughts: HashSet::default(),
             expanded_compactions: HashSet::default(),
             expanded_messages: HashSet::default(),
@@ -1858,6 +1877,7 @@ impl AgentView {
             entries: thread.entries(),
             is_working: thread.is_working(),
             thinks: self.thinks(app),
+            shows_thoughts: self.shows_thoughts,
             keeps: &|index| self.awaits_confirmation(index, app),
             opened_turns: &self.opened_turns,
             opened_groups: &self.opened_groups,
@@ -6885,6 +6905,16 @@ impl AgentView {
         }
     }
 
+    /// Whether an opened run draws a row for `entry`: not for the plan's marker, nor for a
+    /// thought while Show thinking is off.
+    fn draws_step(&self, entry: &Entry) -> bool {
+        match entry {
+            Entry::Plan => false,
+            Entry::AgentThought(_) => self.shows_thoughts,
+            _ => true,
+        }
+    }
+
     fn awaits_confirmation(&self, index: usize, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         matches!(thread.entries().get(index), Some(Entry::ToolCall(tool_call))
@@ -7012,7 +7042,7 @@ impl AgentView {
             let steps: Vec<(usize, Entry)> = thread.entries()[group.entries.clone()]
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| !matches!(entry, Entry::Plan))
+                .filter(|(_, entry)| self.draws_step(entry))
                 .map(|(offset, entry)| (start + offset, entry.clone()))
                 .collect();
             // An opened step may be as tall as its output; t3code lets the list grow by it.
@@ -7033,7 +7063,7 @@ impl AgentView {
                     self.render_work_row(*index, entry, index + 1 == entry_count, window, cx)
                 })
                 .collect();
-            v_flex()
+            let steps = v_flex()
                 .id(("work-group-steps", start))
                 .debug_selector(move || format!("work-group-steps-{start}"))
                 .w_full()
@@ -7042,7 +7072,18 @@ impl AgentView {
                         .overflow_y_scroll()
                         .track_scroll(&scroll)
                 })
-                .children(rows)
+                .children(rows);
+            // t3code's steps show their scrollbar; it goes on a wrapper that doesn't scroll.
+            if has_open_step {
+                steps.into_any_element()
+            } else {
+                div()
+                    .id(("work-group-steps-scroll", start))
+                    .w_full()
+                    .child(steps)
+                    .vertical_scrollbar_for(&scroll, window, cx)
+                    .into_any_element()
+            }
         });
         let images = (!group.is_live)
             .then(|| self.render_viewed_images(group.entries.clone(), window, cx))
@@ -7119,7 +7160,7 @@ impl AgentView {
         let steps: Vec<(usize, &Entry)> = thread.entries()[group.entries.clone()]
             .iter()
             .enumerate()
-            .filter(|(_, entry)| !matches!(entry, Entry::Plan))
+            .filter(|(_, entry)| self.draws_step(entry))
             .map(|(offset, entry)| (start + offset, entry))
             .collect();
         let latest = steps
@@ -7130,14 +7171,11 @@ impl AgentView {
             .or_else(|| steps.len().checked_sub(1));
         let color = work_row_color(cx);
         let muted = cx.theme().colors().text_muted;
-        let thought_line = |text: &str, is_thinking: bool, cx: &App| {
+        let thought_line = |is_thinking: bool, cx: &App| {
             let label = if is_thinking {
                 shimmering_label(("live-thinking", start), "Thinking", muted, cx).into_any_element()
             } else {
-                div()
-                    .text_color(cx.theme().colors().text)
-                    .child("Thought")
-                    .into_any_element()
+                div().child("Thought").into_any_element()
             };
             h_flex()
                 .min_h(px(24.))
@@ -7150,27 +7188,19 @@ impl AgentView {
                     ),
                 )
                 .child(div().flex_none().child(label))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(color)
-                        .child(thought_preview(text)),
-                )
         };
         let mut lines = Vec::new();
         if let Some(latest) = latest {
             match steps[latest].1 {
-                Entry::AgentThought(text) => {
-                    lines.push(thought_line(text, true, cx).into_any_element());
+                Entry::AgentThought(_) => {
+                    lines.push(thought_line(true, cx).into_any_element());
                 }
                 Entry::ToolCall(tool_call) => {
                     // The thought that led to it, while it's the latest.
-                    if let Some((_, Entry::AgentThought(text))) =
+                    if let Some((_, Entry::AgentThought(_))) =
                         latest.checked_sub(1).map(|before| steps[before])
                     {
-                        lines.push(thought_line(text, false, cx).into_any_element());
+                        lines.push(thought_line(false, cx).into_any_element());
                     }
                     let (kind, sentence) = self.tool_call_kind(tool_call, cx);
                     let words = self
@@ -7656,9 +7686,9 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A thought, as a row among the tool calls (t3code's reasoning row): "Thinking" while the
-    /// agent thinks, then "Thought", closed and opening to the text on click. It holds still, as
-    /// Zed's does: the Working line under it shimmers while the turn runs.
+    /// A thought, as a row among the tool calls: the brain and "Thinking" while the agent
+    /// thinks, then "Thought", in the tool calls' gray, opening to the text on click. It holds
+    /// still, as Zed's does: the Working line under it shimmers while the turn runs.
     fn render_thinking_block(
         &self,
         index: usize,
@@ -7670,45 +7700,10 @@ impl AgentView {
         let is_open = self.toggled_thoughts.contains(&index);
         let colors = cx.theme().colors();
         let color = work_row_color(cx);
-        let preview = match self.thread.read(cx).entries().get(index) {
-            Some(Entry::AgentThought(text)) if !is_open => thought_preview(text),
-            _ => String::new(),
-        };
-        // t3code's thought row: "Thought", then its first lines, up to 4; "Thinking" shimmers
-        // while it thinks.
-        let label = if is_thinking {
-            h_flex()
-                .gap_1()
-                .child(shimmering_label(
-                    ("thinking-label", index),
-                    "Thinking",
-                    colors.text_muted,
-                    cx,
-                ))
-                .child(div().flex_1().min_w_0().truncate().child(preview))
-                .into_any_element()
-        } else {
-            let heading = "Thought";
-            let text = if preview.is_empty() {
-                heading.to_string()
-            } else {
-                format!("{heading} {preview}")
-            };
-            div()
-                .line_clamp(4)
-                .child(StyledText::new(text).with_highlights([(
-                    0..heading.len(),
-                    gpui::HighlightStyle {
-                        color: Some(colors.text),
-                        ..Default::default()
-                    },
-                )]))
-                .into_any_element()
-        };
+        let label = if is_thinking { "Thinking" } else { "Thought" };
         let row = h_flex()
             .id(("thinking-block", index))
             .debug_selector(|| format!("thinking-row-{index}"))
-            .items_start()
             .min_h(px(24.))
             .gap_1p5()
             .px_0p5()
@@ -7723,23 +7718,18 @@ impl AgentView {
                 cx.notify();
             }))
             .child(
-                h_flex()
-                    .w(px(24.))
-                    .h(px(22.))
-                    .flex_none()
-                    .justify_center()
-                    .child(
-                        Icon::new(IconName::Brain)
-                            .size(IconSize::Small)
-                            .color(Color::Custom(color)),
-                    ),
+                h_flex().w(px(24.)).flex_none().justify_center().child(
+                    Icon::new(IconName::Brain)
+                        .size(IconSize::Small)
+                        .color(Color::Custom(color)),
+                ),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .text_size(rems_from_px(13_f32))
-                    .line_height(px(22.))
                     .text_color(color)
                     .child(label),
             );
@@ -17644,23 +17634,6 @@ fn row_time(time: SystemTime, row_group: SharedString) -> impl IntoElement {
         )
 }
 
-/// A thought's first words on one run of text, without its markdown's markers, as t3code
-/// previews a thought.
-fn thought_preview(text: &str) -> String {
-    // A thought can be long; the row shows at most 4 lines of it.
-    const MOST_CHARACTERS: usize = 600;
-    let text: String = text.chars().take(MOST_CHARACTERS).collect();
-    text.split_whitespace()
-        .map(|word| {
-            word.trim_start_matches('#')
-                .replace("**", "")
-                .replace("__", "")
-        })
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// What a kind of tool call did, as t3code names it in a work group's summary.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WorkAction {
@@ -18284,6 +18257,16 @@ mod tests {
                 view.lay_out_rows(&[], cx);
             }
             cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// Turns on Settings › Threads' "Show thinking", which thoughts' rows need.
+    fn show_thinking(cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.show_thinking = true, cx)
+            })
         });
         cx.run_until_parked();
     }
@@ -21537,6 +21520,7 @@ mod tests {
     #[gpui::test]
     fn a_turns_work_folds_under_one_line_over_its_reply(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
+        show_thinking(cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
         thread.update(cx, |thread, cx| {
             thread.set_entries_for_test(
@@ -21657,6 +21641,7 @@ mod tests {
     #[gpui::test]
     fn a_run_opens_to_its_steps(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
+        show_thinking(cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
         thread.update(cx, |thread, cx| {
             thread.set_entries_for_test(
@@ -22311,7 +22296,7 @@ mod tests {
         );
     }
 
-    /// t3code's reasoning row: closed, opening on click.
+    /// A thought's row, with Show thinking on: closed, opening on click.
     #[gpui::test]
     fn thoughts_are_closed_until_clicked(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
@@ -22327,6 +22312,10 @@ mod tests {
             thread.set_working_for_test(true, cx);
         });
         cx.run_until_parked();
+        // Show thinking off, a thought has no row and the turn is only thinking.
+        assert!(cx.debug_bounds("work-live-1").is_none());
+        assert!(cx.debug_bounds("thinking-live").is_some());
+        show_thinking(cx);
         // The running turn's last step is its live line, which opens to it.
         click_on("work-live-1", cx);
         let row = cx
@@ -24232,6 +24221,7 @@ mod tests {
     #[gpui::test]
     fn hovering_an_image_link_shows_its_thumbnail(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
+        show_thinking(cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
         let client = view.read_with(cx, |view, _| view.client.clone());
         serve_images(&client, cx);

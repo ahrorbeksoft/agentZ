@@ -1103,7 +1103,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`render_turn_head`) and shows as it happens: messages in full, each run of tool calls and
   thoughts between two messages as one line in t3code's words ("Read 2 files, ran 1 command,
   and performed 1 other action", `summarize_work`) with the icon of what it mostly did
-  (`group_icon`), opening to its steps, which scroll past 18 rem (`render_group`); a lone call
+  (`group_icon`), opening to its steps, which scroll past 18 rem with a scrollbar
+  (`render_group`); a lone call
   or thought is its own row. Its last run is a live line instead (`render_live_line`): the
   call running now, shimmering, or the latest step, with the thought just before it, opening
   on click; with nothing to show, "Thinking" with the brain ends the turn
@@ -1112,9 +1113,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
   the turn's messages and runs in order. Delegations, subagents, compactions and a tool call
-  waiting for permission never fold or group. A turn of messages alone has no fold. A thought
-  is t3code's row: the brain, "Thought" and its first words up to 4 lines (`thought_preview`),
-  opening to the whole thought; "Thinking" shimmers while it thinks. Tool calls get t3code's
+  waiting for permission never fold or group. A turn of messages alone has no fold. Thoughts
+  show only with Settings › Threads' "Show thinking" (off by default; off, the timeline treats
+  them as the plan's marker, drawing no row). A thought is then a row as a tool call's: the
+  brain and "Thought" ("Thinking" while it thinks), opening to the whole thought. Tool calls get t3code's
   icons by what they did (`tool_call_icon`: an eye for reads, a pen for edits, a terminal,
   a magnifier, a globe, a wrench for others), the time they started on hover and a red ✕ when
   they failed. Over a message whose turn went on with another modelOver a message whose turn went on with another model

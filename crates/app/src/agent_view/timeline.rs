@@ -59,6 +59,8 @@ pub(super) struct Inputs<'a> {
     /// Something is at work with nothing to show for it yet, unless the turn's last run or
     /// the message being written shows it: t3code's thinking row.
     pub thinks: bool,
+    /// Settings › Threads' "Show thinking": off, thoughts draw no row, as the plan's marker.
+    pub shows_thoughts: bool,
     /// Which work entries stay in view on their own, never folded or grouped: those waiting
     /// on the user.
     pub keeps: &'a dyn Fn(usize) -> bool,
@@ -205,15 +207,22 @@ impl Layout<'_> {
         self.rows.push(Row::Entry(index));
     }
 
-    /// A step of work a group holds: a tool call or a thought, not one waiting on the user.
+    /// A step of work a group holds: a tool call or a shown thought, not one waiting on the
+    /// user.
     fn is_step(&self, index: usize) -> bool {
-        let entry = &self.inputs.entries[index];
-        is_work(entry) && !matches!(entry, Entry::Plan) && !(self.inputs.keeps)(index)
+        is_work(&self.inputs.entries[index])
+            && !self.is_marker(index)
+            && !(self.inputs.keeps)(index)
     }
 
-    /// The plan's marker, which the plan bar shows: it draws no row and doesn't end a run.
+    /// The plan's marker, which the plan bar shows, or a hidden thought: it draws no row and
+    /// doesn't end a run.
     fn is_marker(&self, index: usize) -> bool {
-        matches!(self.inputs.entries[index], Entry::Plan)
+        match self.inputs.entries[index] {
+            Entry::Plan => true,
+            Entry::AgentThought(_) => !self.inputs.shows_thoughts,
+            _ => false,
+        }
     }
 
     /// What a folded turn hides: its work and the messages between it. Delegations,
@@ -275,6 +284,7 @@ mod tests {
             entries,
             is_working,
             thinks: is_working,
+            shows_thoughts: true,
             keeps: &|_| false,
             opened_turns: &opened_turns,
             opened_groups: &opened_groups,
@@ -413,6 +423,38 @@ mod tests {
     }
 
     #[test]
+    fn hidden_thoughts_draw_no_row() {
+        let mut entries = turn();
+        entries.truncate(5);
+        entries.push(Entry::AgentThought("so".into()));
+        let opened = HashSet::default();
+        let timeline = lay_out(&Inputs {
+            entries: &entries,
+            is_working: true,
+            thinks: true,
+            shows_thoughts: false,
+            keeps: &|_| false,
+            opened_turns: &opened,
+            opened_groups: &opened,
+        });
+        // The run is its two calls, and the turn thinks after them, not in a live thought.
+        assert_eq!(
+            &timeline.rows[3..],
+            [
+                Row::Entry(1),
+                Row::Group(Group {
+                    entries: 2..5,
+                    is_open: false,
+                    is_live: false,
+                }),
+                Row::Thinking,
+                Row::Tail
+            ]
+        );
+        assert_eq!(timeline.entry_rows[5], 4);
+    }
+
+    #[test]
     fn a_turn_without_work_has_no_fold() {
         let entries = [
             Entry::UserMessage("hi".into()),
@@ -433,6 +475,7 @@ mod tests {
             entries: &entries,
             is_working: false,
             thinks: false,
+            shows_thoughts: true,
             keeps: &|index| index == 3,
             opened_turns: &opened,
             opened_groups: &opened,
