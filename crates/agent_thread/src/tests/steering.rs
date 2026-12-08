@@ -1,0 +1,204 @@
+//! Tests of messages sent into a running turn, on v1, v2 and Antigravity.
+
+use super::*;
+
+fn has_tool_call(thread: &AgentThread, id: &acp::ToolCallId) -> bool {
+    thread
+        .entries()
+        .iter()
+        .any(|entry| matches!(entry, Entry::ToolCall(tool_call) if &tool_call.id == id))
+}
+
+/// A message the agent doesn't take into its turn goes as the next prompt once the turn
+/// ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_steering_message_on_v1_goes_after_the_turn() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert!(!thread.thread.state.supports_steering);
+    thread.update(|thread| thread.send("permission".into()));
+    let tool_call_id = acp::ToolCallId::new("call-2");
+    thread
+        .wait_until(|thread| thread.permission_request(&tool_call_id).is_some())
+        .await;
+    thread.update(|thread| {
+        thread.show_steering(QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("later"),
+        });
+        thread.steer(1, "later".into());
+    });
+    thread
+        .wait_until(|thread| !thread.after_turn.is_empty())
+        .await;
+    // It shows once it's sent, and as steering until then.
+    assert_eq!(user_messages(&thread.thread), ["permission"]);
+    assert_eq!(thread.thread.state.steering_messages.len(), 1);
+    thread.update(|thread| {
+        let allow = acp::PermissionOptionId::new("allow");
+        thread.respond_to_permission(&tool_call_id, allow);
+    });
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: later")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["permission", "later"]);
+    assert!(thread.thread.state.steering_messages.is_empty());
+}
+
+/// On v2 a message sent into the turn is a prompt of its own, which the agent takes in when
+/// it's ready (the mock, as Claude Agent, once the turn ends). It shows then, and the
+/// thread works on until the agent is done with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn steers_a_message_into_a_v2_turn() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("permission".into()));
+    let tool_call_id = acp::ToolCallId::new("call-2");
+    thread
+        .wait_until(|thread| thread.permission_request(&tool_call_id).is_some())
+        .await;
+    thread.update(|thread| {
+        thread.show_steering(QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("use tabs"),
+        });
+        thread.steer(1, "use tabs".into());
+    });
+    thread.handle_messages_for(Duration::from_millis(300)).await;
+    assert_eq!(user_messages(&thread.thread), ["permission"]);
+    assert!(thread.thread.after_turn.is_empty());
+    assert_eq!(
+        thread.thread.state.steering_messages.len(),
+        1,
+        "it shows as steering until the agent takes it in"
+    );
+
+    thread.update(|thread| {
+        let allow = acp::PermissionOptionId::new("allow");
+        thread.respond_to_permission(&tool_call_id, allow);
+    });
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: use tabs")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["permission", "use tabs"]);
+    assert!(thread.thread.state.steering_messages.is_empty());
+    assert_eq!(
+        agent_messages(&thread.thread),
+        ["Echo: permission", " (chose allow)", "Echo: use tabs"]
+    );
+    thread.handle_messages_for(Duration::from_millis(300)).await;
+    assert!(thread.thread.steered_prompts.is_empty());
+    assert!(!thread.thread.is_working());
+}
+
+/// `agy acp` 1.5 steers a running turn on ACP v1 with the next prompt: it answers the
+/// running prompt and carries the turn on under the new one. That's one turn, with the
+/// message shown where it was taken in.
+#[tokio::test(flavor = "multi_thread")]
+async fn steers_a_message_into_an_antigravity_turn_on_v1() {
+    let Some(command) = antigravity_mock_agent("agy_acp_server_1.5.2") else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert!(!thread.thread.is_v2());
+    assert!(thread.thread.state.supports_steering);
+    thread.update(|thread| thread.send("running".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| has_tool_call(thread, &running))
+        .await;
+    for (id, text) in [(1, "running"), (2, "hello")] {
+        thread.update(|thread| {
+            thread.show_steering(QueuedMessage {
+                id,
+                prompt: agentz_protocol::PromptPart::text(text),
+            });
+            thread.steer(id, text.into());
+        });
+        assert!(thread.thread.after_turn.is_empty());
+        let shown = id as usize + 1;
+        thread
+            .wait_until(|thread| user_messages(thread).len() == shown)
+            .await;
+    }
+    // Without agentZ's mark for v2, which the echo would name.
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+        })
+        .await;
+    assert_eq!(
+        user_messages(&thread.thread),
+        ["running", "running", "hello"]
+    );
+    assert!(thread.thread.state.steering_messages.is_empty());
+    assert!(thread.thread.steered_prompts.is_empty());
+    assert_eq!(thread.thread.state.finished_turns.len(), 1);
+    assert_eq!(
+        thread.thread.last_stop_reason(),
+        Some(&acp::StopReason::EndTurn)
+    );
+    // Each message shows before what the agent did under it.
+    let entries = thread.thread.entries();
+    let hello = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "hello"));
+    let echo = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::AgentMessage(text) if text == "Echo: hello"));
+    assert!(hello < echo, "{hello:?} {echo:?}");
+    thread.handle_messages_for(Duration::from_millis(300)).await;
+    assert!(!thread.thread.is_working());
+}
+
+/// `agy acp` before 1.5 queues a prompt sent into a running turn, so the message goes once
+/// the turn ends, as on any agent of v1.
+#[tokio::test(flavor = "multi_thread")]
+async fn steers_no_message_into_an_older_antigravity_turn() {
+    let Some(command) = antigravity_mock_agent("1.4.0") else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert!(!thread.thread.state.supports_steering);
+    thread.update(|thread| thread.send("running".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| has_tool_call(thread, &running))
+        .await;
+    thread.update(|thread| {
+        thread.show_steering(QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("hello"),
+        });
+        thread.steer(1, "hello".into());
+    });
+    assert_eq!(thread.thread.after_turn.len(), 1);
+    thread.update(AgentThread::cancel);
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["running", "hello"]);
+    assert!(thread.thread.state.steering_messages.is_empty());
+}

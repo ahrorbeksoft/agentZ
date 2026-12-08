@@ -1,0 +1,101 @@
+//! The conversation as the server keeps it ([`Transcript`]), so a thread opens with all of it
+//! even when its agent replays only the end, or nothing. Apart from sessions: it's the server's
+//! copy, not the agent's.
+
+use std::time::SystemTime;
+
+use agentz_protocol::thread::{Entry, HandoffMark, KeyedPlan, PlanItem, TurnTime};
+use serde::{Deserialize, Serialize};
+
+use crate::AgentThread;
+
+/// A thread's conversation as its server keeps it, as t3code keeps each thread's messages, so
+/// the thread opens with all of it: an agent's `session/load` may replay only the end of a long
+/// conversation, and some can't replay at all.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transcript {
+    pub entries: Vec<Entry>,
+    pub plan: Vec<PlanItem>,
+    pub plans: Vec<KeyedPlan>,
+    pub finished_turns: Vec<TurnTime>,
+    pub prompts_from_agents: Vec<(usize, projects::ThreadCreator)>,
+    pub task_notices: Vec<usize>,
+    pub announced_tasks: Vec<(usize, Vec<projects::ThreadId>)>,
+    pub sent_times: Vec<(usize, SystemTime)>,
+    pub handoffs: Vec<HandoffMark>,
+}
+
+/// A [`Transcript`] borrowed from its thread, which saves in the same form. The server saves
+/// it every few seconds while the thread works, and copying a long conversation each time
+/// left it holding many times the conversation's size in memory.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct TranscriptRef<'a> {
+    pub entries: &'a [Entry],
+    pub plan: &'a [PlanItem],
+    pub plans: &'a [KeyedPlan],
+    pub finished_turns: &'a [TurnTime],
+    pub prompts_from_agents: &'a [(usize, projects::ThreadCreator)],
+    pub task_notices: &'a [usize],
+    pub announced_tasks: &'a [(usize, Vec<projects::ThreadId>)],
+    pub sent_times: &'a [(usize, SystemTime)],
+    pub handoffs: &'a [HandoffMark],
+}
+
+impl From<TranscriptRef<'_>> for Transcript {
+    fn from(transcript: TranscriptRef<'_>) -> Self {
+        Self {
+            entries: transcript.entries.to_vec(),
+            plan: transcript.plan.to_vec(),
+            plans: transcript.plans.to_vec(),
+            finished_turns: transcript.finished_turns.to_vec(),
+            prompts_from_agents: transcript.prompts_from_agents.to_vec(),
+            task_notices: transcript.task_notices.to_vec(),
+            announced_tasks: transcript.announced_tasks.to_vec(),
+            sent_times: transcript.sent_times.to_vec(),
+            handoffs: transcript.handoffs.to_vec(),
+        }
+    }
+}
+
+impl AgentThread {
+    /// Starts with the conversation the server kept ([`Self::transcript`]). Set it right after
+    /// starting: the session opens once the agent has connected.
+    pub fn restore_transcript(&mut self, transcript: Transcript) {
+        if transcript.entries.is_empty() {
+            return;
+        }
+        self.view.entries = transcript.entries;
+        self.view.state.plan = transcript.plan;
+        self.view.state.plans = transcript.plans;
+        self.view.state.finished_turns = transcript.finished_turns;
+        self.view.state.prompts_from_agents = transcript.prompts_from_agents;
+        self.view.state.task_notices = transcript.task_notices;
+        self.view.state.announced_tasks = transcript.announced_tasks;
+        self.view.state.sent_times = transcript.sent_times;
+        self.view.state.handoffs = transcript.handoffs;
+        self.entry_changed(0);
+        self.has_conversation = true;
+    }
+
+    /// Changes whenever [`Self::transcript`] does, and is `None` while that is.
+    pub fn conversation_revision(&self) -> Option<u64> {
+        self.has_conversation.then_some(self.conversation_revision)
+    }
+
+    /// The conversation for the server to keep, once the thread has all of it: not while its
+    /// session is still replaying it.
+    pub fn transcript(&self) -> Option<TranscriptRef<'_>> {
+        self.has_conversation.then(|| TranscriptRef {
+            entries: &self.view.entries,
+            plan: &self.view.state.plan,
+            plans: &self.view.state.plans,
+            finished_turns: &self.view.state.finished_turns,
+            prompts_from_agents: &self.view.state.prompts_from_agents,
+            task_notices: &self.view.state.task_notices,
+            announced_tasks: &self.view.state.announced_tasks,
+            sent_times: &self.view.state.sent_times,
+            handoffs: &self.view.state.handoffs,
+        })
+    }
+}

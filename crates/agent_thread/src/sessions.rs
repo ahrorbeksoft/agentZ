@@ -1,0 +1,543 @@
+//! Opening the ACP session: new, loaded, resumed or forked, with the defaults it starts with,
+//! and the handoffs a new conversation brings. Apart from the process: a session opens again on
+//! a connection that's already up, after a login or when it was lost.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use agent_client_protocol::Agent;
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::select_offers;
+use agentz_protocol::thread::{
+    AuthStatus, ConnectionStatus, Entry, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
+    PendingHandoff, SessionDefaults, SessionRestore, ThreadAgent,
+};
+
+use crate::logins::{auth_description, is_auth_required};
+use crate::modes::{is_antigravity, offers_yolo};
+use crate::{AgentThread, AgentThreadEvent, MessageKind, Session, SessionSetup, error_message};
+
+impl AgentThread {
+    /// The login the agent reported while the previous session was in use
+    /// ([`AgentThreadEvent::SessionLogin`]), to tell whether a session that doesn't load was
+    /// lost to an account change. Set it right after starting.
+    pub fn set_session_login(&mut self, login: Option<LoginIdentity>) {
+        self.session_login = login;
+    }
+
+    /// Settings for new sessions; see [`SessionDefaults`].
+    pub fn set_defaults(&mut self, defaults: SessionDefaults) {
+        self.defaults = defaults;
+    }
+
+    /// Applies the defaults the session doesn't already match. Values the agent no longer
+    /// offers are skipped.
+    fn apply_defaults(&mut self) {
+        let defaults = self.defaults.clone();
+        if let Some(mode) = defaults.mode
+            && let Some(modes) = &self.view.state.modes
+            && modes.current_mode_id != mode
+            && modes
+                .available_modes
+                .iter()
+                .any(|available| available.id == mode)
+        {
+            self.send_mode(mode);
+        }
+        for (config_id, value) in defaults.config_options {
+            let Some(option) = self
+                .view
+                .state
+                .config_options
+                .iter()
+                .find(|option| option.id == config_id)
+            else {
+                continue;
+            };
+            let applies = match (&option.kind, &value) {
+                (
+                    acp::SessionConfigKind::Select(select),
+                    acp::SessionConfigOptionValue::ValueId { value },
+                ) => select.current_value != *value && select_offers(select, value),
+                (
+                    acp::SessionConfigKind::Boolean(boolean),
+                    acp::SessionConfigOptionValue::Boolean { value },
+                ) => boolean.current_value != *value,
+                _ => false,
+            };
+            if applies {
+                self.send_config_option(config_id, value);
+            }
+        }
+    }
+
+    pub(crate) fn open_session(&mut self) {
+        let Some(connection) = self.connection.clone() else {
+            return;
+        };
+        self.view.state.status = ConnectionStatus::Connecting;
+        self.view.state.auth_error = None;
+        self.end_subagents();
+        // The new session's are new.
+        self.subagent_sessions.clear();
+        self.stoppable_subagents.clear();
+        self.subagent_messages.clear();
+        self.subagent_answers.clear();
+        self.replay_completed.clear();
+        self.dropping_replay = self.has_conversation && self.previous_session.is_some();
+        self.opening_states.clear();
+        let opening = open_session(
+            connection.clone(),
+            self.view.state.capabilities.clone(),
+            self.view.state.cwd.clone(),
+            self.previous_session.clone(),
+            self.fork_source.clone(),
+            self.mcp_servers.clone(),
+        );
+        self.spawn(async move {
+            MessageKind::SessionOpened {
+                connection,
+                result: opening.await,
+            }
+        });
+    }
+
+    pub(crate) fn session_opened(
+        &mut self,
+        connection: ConnectionTo<Agent>,
+        result: std::result::Result<SessionSetup, agent_client_protocol::Error>,
+    ) {
+        self.dropping_replay = false;
+        let mut opening_states = std::mem::take(&mut self.opening_states);
+        match result {
+            Ok(setup) => {
+                let session = setup.session_id.0.to_string();
+                let reported_state = opening_states.remove(&session);
+                self.has_conversation = true;
+                self.fork_source = None;
+                self.view.state.config_options = setup.config_options;
+                self.view.state.modes = setup.modes;
+                self.synthesizes_yolo = is_antigravity(self.view.state.agent_info.as_ref())
+                    && !offers_yolo(
+                        self.view.state.modes.as_ref(),
+                        &self.view.state.config_options,
+                    );
+                // A YOLO chosen in an earlier session of the thread goes on in this one: the
+                // agent's own mode is `default` in both.
+                self.synthetic_yolo &= self.synthesizes_yolo;
+                self.offer_synthetic_yolo();
+                self.view.state.session_restore = Some(setup.restore);
+                self.session = Some(Session {
+                    connection,
+                    session_id: setup.session_id,
+                });
+                // A fork holds its source's conversation, so it's worth restoring at once.
+                if matches!(
+                    setup.restore,
+                    SessionRestore::Loaded
+                        | SessionRestore::ResumedWithoutHistory
+                        | SessionRestore::Forked
+                ) {
+                    self.remember_session();
+                }
+                if setup.restore == SessionRestore::Forked {
+                    self.drop_fork_handoffs();
+                }
+                self.view.state.status = ConnectionStatus::Ready;
+                if self.session_proves_login
+                    && self
+                        .view
+                        .state
+                        .auth_status
+                        .as_ref()
+                        .is_none_or(AuthStatus::is_logged_in)
+                {
+                    self.view.state.logged_in = Some(true);
+                }
+                self.view.state.auth_description = None;
+                if setup.restore == SessionRestore::New && self.opens_session {
+                    self.apply_defaults();
+                }
+                // Going on in the new session would have the agent answer without the
+                // conversation, unaware of it, so the user decides how it goes on.
+                self.view.state.lost_history =
+                    (setup.restore == SessionRestore::Unavailable).then(|| self.why_history_lost());
+                if self.view.state.lost_history.is_some() {
+                    // One that failed before (for want of a login, often) would go there too.
+                    if self.view.state.failed_message.is_some() {
+                        self.view.state.failed_message = Some(FailedMessage::LostHistory);
+                    }
+                    self.fail_queued_prompts(FailedMessage::LostHistory);
+                    self.set_working(false);
+                    return;
+                }
+                // As in Zed's resume, the state isn't a turn's end: it says what the agent is
+                // doing now. Without it the agent's work is unknown, though none of it can have
+                // begun in a process started for this thread.
+                match reported_state {
+                    Some((state, background)) => {
+                        self.agent_state_reported(session, state, background)
+                    }
+                    None if self.is_v2()
+                        && matches!(
+                            setup.restore,
+                            SessionRestore::Loaded | SessionRestore::ResumedWithoutHistory
+                        ) =>
+                    {
+                        log::warn!(
+                            "{} resumed session {session} without reporting its current state",
+                            self.view.state.agent_name
+                        );
+                    }
+                    None => {}
+                }
+                for prompt in std::mem::take(&mut self.queued_prompts) {
+                    self.send_to_agent(prompt);
+                }
+                self.send_message_that_needed_login();
+            }
+            Err(error) if is_auth_required(&error) => {
+                self.view.state.status = ConnectionStatus::AuthRequired;
+                self.found_logged_out();
+                self.view.state.auth_description = auth_description(&error);
+                self.fail_queued_prompts(FailedMessage::NeedsLogin);
+                self.set_working(false);
+            }
+            Err(error) => self.fail(format!("starting a session: {}", error_message(&error))),
+        }
+    }
+
+    /// The conversations to go with the next message ([`ThreadState::pending_handoffs`]).
+    ///
+    /// [`ThreadState::pending_handoffs`]: crate::ThreadState::pending_handoffs
+    pub fn set_handoffs(&mut self, handoffs: Vec<PendingHandoff>) {
+        self.view.state.pending_handoffs = handoffs;
+    }
+
+    /// Another conversation to go with the next message, in place of a waiting one it replaces
+    /// ([`HandoffSource::replaces`]).
+    pub fn add_handoff(&mut self, handoff: PendingHandoff) {
+        let pending = &mut self.view.state.pending_handoffs;
+        pending.retain(|pending| !handoff.source.replaces(&pending.source));
+        pending.push(handoff);
+    }
+
+    /// Who answers the thread's turns, for their records. Set it right after starting.
+    pub fn set_agent(&mut self, agent: ThreadAgent) {
+        self.agent = Some(agent);
+    }
+
+    /// Goes on without a conversation the next message would have brought: the one made at
+    /// `made_at`.
+    pub fn drop_handoff(&mut self, made_at: SystemTime) {
+        let pending = &mut self.view.state.pending_handoffs;
+        let Some(position) = pending
+            .iter()
+            .position(|handoff| handoff.made_at == made_at)
+        else {
+            return;
+        };
+        let handoff = pending.remove(position);
+        // Shown at a message that didn't get through, it didn't go there after all.
+        self.view
+            .state
+            .handoffs
+            .retain(|mark| mark.made_at != handoff.made_at);
+        self.conversation_revision += 1;
+        self.emit(AgentThreadEvent::HandoffDropped);
+    }
+
+    /// Opens the thread's first session as a fork of `source`, another thread's session (ACP's
+    /// `session/fork`), when the agent can fork sessions: the agent then knows that
+    /// conversation, so the fork's conversation doesn't go with its first message. Otherwise a
+    /// new session opens, and it does. Call it right after starting.
+    pub fn fork_session(&mut self, source: acp::SessionId) {
+        self.fork_source = Some(source);
+    }
+
+    /// The forked session knows the conversation the fork began with.
+    fn drop_fork_handoffs(&mut self) {
+        let forks: Vec<SystemTime> = self
+            .view
+            .state
+            .pending_handoffs
+            .iter()
+            .filter(|handoff| matches!(handoff.source, HandoffSource::Fork { .. }))
+            .map(|handoff| handoff.made_at)
+            .collect();
+        for made_at in forks {
+            self.drop_handoff(made_at);
+        }
+    }
+
+    /// The handoffs that went with a prompt the agent didn't take wait for the next message
+    /// again, ahead of newer ones, unless one has taken their place.
+    pub(crate) fn return_handoff(&mut self) {
+        let in_flight = std::mem::take(&mut self.handoff_in_flight);
+        let pending = &mut self.view.state.pending_handoffs;
+        let returning: Vec<PendingHandoff> = in_flight
+            .into_iter()
+            .filter(|handoff| {
+                !pending
+                    .iter()
+                    .any(|pending| pending.source.replaces(&handoff.source))
+            })
+            .collect();
+        pending.splice(0..0, returning);
+    }
+
+    /// Whether the user has sent a message, or queued one.
+    pub fn has_user_message(&self) -> bool {
+        self.view
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::UserMessage(_)))
+    }
+
+    /// Tries to open the session again, e.g. after logging in through a terminal.
+    pub fn retry_session(&mut self) {
+        if self.view.state.status == ConnectionStatus::AuthRequired {
+            self.open_session();
+        }
+    }
+
+    /// Gives the agent the user's new title for the session, when it takes one
+    /// (`session/set_title`), as Zed does on a rename. The agent's own titles still follow.
+    pub fn set_title(&mut self, title: String) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        if self
+            .view
+            .state
+            .capabilities
+            .session_capabilities
+            .title
+            .is_none()
+        {
+            return;
+        }
+        let response = session
+            .connection
+            .send_request(acp::SetSessionTitleRequest::new(
+                session.session_id.clone(),
+                title,
+            ))
+            .block_task();
+        self.spawn(async move { MessageKind::TitleSet(response.await) });
+    }
+
+    /// Keeps the open session as the one to restore. A new session is only worth restoring once it
+    /// has a prompt: agents don't save empty sessions, so loading one later would fail.
+    pub(crate) fn remember_session(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        if self.previous_session.as_ref() != Some(&session.session_id) {
+            let session_id = session.session_id.clone();
+            // Later retries should restore this session rather than start another.
+            self.previous_session = Some(session_id.clone());
+            self.session_login = None;
+            self.emit(AgentThreadEvent::SessionStarted(session_id));
+        }
+        self.note_session_login();
+    }
+
+    /// Keeps the login the agent reports while the session to restore is open: an agent that
+    /// goes on with a session on another account (Claude Agent, Codex) uses it there from now.
+    pub(crate) fn note_session_login(&mut self) {
+        let in_use = self
+            .session
+            .as_ref()
+            .is_some_and(|session| self.previous_session.as_ref() == Some(&session.session_id));
+        let Some(status) = self
+            .view
+            .state
+            .auth_status
+            .as_ref()
+            .filter(|status| in_use && status.is_logged_in())
+        else {
+            return;
+        };
+        let login = status.identity();
+        let is_news = self
+            .session_login
+            .as_ref()
+            .is_none_or(|known| known.differs_from(&login) || known.is_completed_by(&login));
+        if is_news {
+            self.session_login = Some(login.clone());
+            self.emit(AgentThreadEvent::SessionLogin(login));
+        }
+    }
+
+    /// Why the previous session didn't load: as far as agentZ can tell, because the agent
+    /// reports another login than the one that session was used with.
+    pub(crate) fn why_history_lost(&self) -> LostHistory {
+        let account_changed = self
+            .session_login
+            .as_ref()
+            .zip(self.view.state.auth_status.as_ref())
+            .is_some_and(|(known, status)| {
+                status.is_logged_in() && known.differs_from(&status.identity())
+            });
+        if account_changed {
+            LostHistory::AccountChanged
+        } else {
+            LostHistory::Unexplained
+        }
+    }
+}
+
+/// Opens the thread's session: loads or resumes
+/// `previous_session` when the agent supports it (in that order, like Zed), or else forks
+/// `fork_source` when the agent can, otherwise starts a new one.
+async fn open_session(
+    connection: ConnectionTo<Agent>,
+    capabilities: acp::AgentCapabilities,
+    cwd: PathBuf,
+    previous_session: Option<acp::SessionId>,
+    fork_source: Option<acp::SessionId>,
+    mcp_servers: Vec<acp::McpServer>,
+) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
+    let mcp_servers = servers_the_agent_takes(&capabilities.mcp_capabilities, mcp_servers);
+    open_session_with(
+        connection,
+        capabilities,
+        cwd,
+        previous_session,
+        fork_source,
+        mcp_servers,
+    )
+    .await
+}
+
+/// Every agent takes stdio servers; HTTP and SSE ones only go to agents that announce them, as
+/// ACP asks. So do servers on the ACP connection itself, each in place of the stdio server of
+/// its name (the `mcp-bridge` to the same tools), which goes to the agents that don't take them.
+pub(crate) fn servers_the_agent_takes(
+    capabilities: &acp::McpCapabilities,
+    mcp_servers: Vec<acp::McpServer>,
+) -> Vec<acp::McpServer> {
+    let over_acp: HashSet<String> = mcp_servers
+        .iter()
+        .filter_map(|server| match server {
+            acp::McpServer::Acp(server) if capabilities.acp => Some(server.name.clone()),
+            _ => None,
+        })
+        .collect();
+    mcp_servers
+        .into_iter()
+        .filter(|server| match server {
+            acp::McpServer::Http(_) => capabilities.http,
+            acp::McpServer::Sse(_) => capabilities.sse,
+            acp::McpServer::Acp(_) => capabilities.acp,
+            acp::McpServer::Stdio(server) => !over_acp.contains(&server.name),
+            _ => true,
+        })
+        .collect()
+}
+
+async fn open_session_with(
+    connection: ConnectionTo<Agent>,
+    capabilities: acp::AgentCapabilities,
+    cwd: PathBuf,
+    previous_session: Option<acp::SessionId>,
+    fork_source: Option<acp::SessionId>,
+    mcp_servers: Vec<acp::McpServer>,
+) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
+    let had_previous_session = previous_session.is_some();
+    if let Some(session_id) = previous_session {
+        if capabilities.load_session {
+            let loading = connection
+                .send_request(
+                    acp::LoadSessionRequest::new(session_id.clone(), cwd.clone())
+                        .mcp_servers(mcp_servers.clone()),
+                )
+                .block_task();
+            match loading.await {
+                Ok(response) => {
+                    return Ok(SessionSetup {
+                        session_id,
+                        config_options: response.config_options.unwrap_or_default(),
+                        modes: response.modes,
+                        restore: SessionRestore::Loaded,
+                    });
+                }
+                Err(error) if is_auth_required(&error) => return Err(error),
+                Err(error) => {
+                    log::warn!(
+                        "couldn't load session {session_id}: {}",
+                        error_message(&error)
+                    )
+                }
+            }
+        } else if capabilities.session_capabilities.resume.is_some() {
+            let resuming = connection
+                .send_request(
+                    acp::ResumeSessionRequest::new(session_id.clone(), cwd.clone())
+                        .mcp_servers(mcp_servers.clone()),
+                )
+                .block_task();
+            match resuming.await {
+                Ok(response) => {
+                    return Ok(SessionSetup {
+                        session_id,
+                        config_options: response.config_options.unwrap_or_default(),
+                        modes: response.modes,
+                        restore: SessionRestore::ResumedWithoutHistory,
+                    });
+                }
+                Err(error) if is_auth_required(&error) => return Err(error),
+                Err(error) => {
+                    log::warn!(
+                        "couldn't resume session {session_id}: {}",
+                        error_message(&error)
+                    )
+                }
+            }
+        }
+    } else if let Some(source) = fork_source
+        && capabilities.session_capabilities.fork.is_some()
+    {
+        match connection
+            .send_request(
+                acp::ForkSessionRequest::new(source.clone(), cwd.clone())
+                    .mcp_servers(mcp_servers.clone()),
+            )
+            .block_task()
+            .await
+        {
+            // Going on in the source's own session would mix the two threads' conversations.
+            Ok(response) if response.session_id != source => {
+                return Ok(SessionSetup {
+                    session_id: response.session_id,
+                    config_options: response.config_options.unwrap_or_default(),
+                    modes: response.modes,
+                    restore: SessionRestore::Forked,
+                });
+            }
+            Ok(_) => log::warn!("forking session {source} gave back the same session"),
+            Err(error) if is_auth_required(&error) => return Err(error),
+            Err(error) => {
+                log::warn!("couldn't fork session {source}: {}", error_message(&error))
+            }
+        }
+    }
+
+    let new_session = connection
+        .send_request(acp::NewSessionRequest::new(cwd).mcp_servers(mcp_servers))
+        .block_task()
+        .await?;
+    Ok(SessionSetup {
+        session_id: new_session.session_id,
+        config_options: new_session.config_options.unwrap_or_default(),
+        modes: new_session.modes,
+        restore: if had_previous_session {
+            SessionRestore::Unavailable
+        } else {
+            SessionRestore::New
+        },
+    })
+}

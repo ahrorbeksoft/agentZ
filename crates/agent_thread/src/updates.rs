@@ -1,0 +1,353 @@
+//! What the agent streams into the conversation (`session/update`): messages, thoughts, plans,
+//! notices, compactions and the images they show, kept as the entries clients see. Tool calls
+//! have a module of their own.
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::attachments::AttachmentId;
+use agentz_protocol::thread::{
+    Compaction, ContextUsage, Entry, ImageSize, KeyedPlan, PlanContent, PlanItem, SessionNotice,
+};
+use anyhow::Context as _;
+use base64::Engine as _;
+
+use crate::AgentThread;
+
+impl AgentThread {
+    /// Keeps an image the agent sent, for a message to link to.
+    pub(crate) fn keep_image(&self, mime_type: &str, data: &str) -> Option<AttachmentId> {
+        let attachments = self.attachments.as_ref()?;
+        match attachments.add_base64(mime_type, data) {
+            Ok(id) => Some(id),
+            Err(error) => {
+                log::error!("failed to keep an image from the agent: {error:#}");
+                None
+            }
+        }
+    }
+
+    /// [`Self::keep_image`], with the image's size for its caption.
+    pub(crate) fn keep_sized_image(
+        &self,
+        mime_type: &str,
+        data: &str,
+    ) -> Option<(AttachmentId, Option<ImageSize>)> {
+        let attachments = self.attachments.as_ref()?;
+        let kept = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .context("decoding the image")
+            .and_then(|bytes| Ok((attachments.add(mime_type, &bytes)?, image_size(&bytes))));
+        match kept {
+            Ok(kept) => Some(kept),
+            Err(error) => {
+                log::error!("failed to keep an image from the agent: {error:#}");
+                None
+            }
+        }
+    }
+
+    pub fn clear_plan(&mut self) {
+        self.view.state.plan.clear();
+        self.conversation_revision += 1;
+    }
+
+    /// Shows the items of the plan by id the agent changed last that has any, as Zed falls
+    /// back to the next most recently changed plan when one is removed.
+    fn show_latest_plan(&mut self) {
+        let items = self
+            .view
+            .state
+            .plans
+            .iter()
+            .rev()
+            .find_map(|plan| match &plan.content {
+                PlanContent::Items(items) if !items.is_empty() => Some(items.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        self.show_plan(items);
+    }
+
+    fn show_plan(&mut self, items: Vec<PlanItem>) {
+        self.view.state.plan = items;
+        self.conversation_revision += 1;
+        if !self.view.entries.contains(&Entry::Plan) {
+            self.push_entry(Entry::Plan);
+        }
+    }
+
+    pub(crate) fn apply_update(&mut self, update: acp::SessionUpdate) {
+        match update {
+            acp::SessionUpdate::UserMessageChunk(chunk) => self.append_text(
+                chunk.content,
+                |text| Entry::UserMessage(text),
+                |entry| match entry {
+                    Entry::UserMessage(text) => Some(text),
+                    _ => None,
+                },
+            ),
+            acp::SessionUpdate::AgentMessageChunk(chunk) => self.append_text(
+                chunk.content,
+                |text| Entry::AgentMessage(text),
+                |entry| match entry {
+                    Entry::AgentMessage(text) => Some(text),
+                    _ => None,
+                },
+            ),
+            acp::SessionUpdate::AgentThoughtChunk(chunk) => self.append_text(
+                chunk.content,
+                |text| Entry::AgentThought(text),
+                |entry| match entry {
+                    Entry::AgentThought(text) => Some(text),
+                    _ => None,
+                },
+            ),
+            acp::SessionUpdate::ToolCall(tool_call) => self.upsert_tool_call(tool_call),
+            acp::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call_update(update),
+            acp::SessionUpdate::Plan(plan) => {
+                self.show_plan(plan_items(plan.entries));
+            }
+            acp::SessionUpdate::PlanUpdate(update) => {
+                let (id, content) = match update.plan {
+                    acp::PlanUpdateContent::Items(plan) => {
+                        (plan.plan_id, PlanContent::Items(plan_items(plan.entries)))
+                    }
+                    acp::PlanUpdateContent::Markdown(plan) => (
+                        plan.plan_id,
+                        PlanContent::Markdown {
+                            content: plan.content,
+                            path: plan.path.filter(|path| path.is_absolute()),
+                        },
+                    ),
+                    other => {
+                        log::warn!("the agent sent a plan agentZ can't read: {other:?}");
+                        return;
+                    }
+                };
+                let id = id.0.to_string();
+                let plans = &mut self.view.state.plans;
+                plans.retain(|plan| plan.id != id);
+                plans.push(KeyedPlan { id, content });
+                self.show_latest_plan();
+            }
+            acp::SessionUpdate::PlanRemoved(removed) => {
+                let id = &*removed.plan_id.0;
+                let plans = &mut self.view.state.plans;
+                let count = plans.len();
+                plans.retain(|plan| plan.id != id);
+                if plans.len() != count {
+                    self.show_latest_plan();
+                }
+            }
+            acp::SessionUpdate::ConfigOptionUpdate(update) => {
+                let mode = self.view.mode_name();
+                self.view.state.config_options = update.config_options;
+                self.mode_option_reported();
+                self.note_mode_switch(mode);
+            }
+            acp::SessionUpdate::CurrentModeUpdate(update) => {
+                let mode = self.view.mode_name();
+                let reported = update.current_mode_id.0.to_string();
+                if let Some(modes) = &mut self.view.state.modes {
+                    modes.current_mode_id = update.current_mode_id;
+                }
+                self.agent_mode_reported(Some(reported));
+                self.note_mode_switch(mode);
+            }
+            acp::SessionUpdate::UsageUpdate(update) => {
+                self.view.state.usage = Some(ContextUsage {
+                    used: update.used,
+                    size: update.size,
+                });
+                if update.cost.is_some() {
+                    self.view.state.cost = update.cost;
+                }
+            }
+            acp::SessionUpdate::AvailableCommandsUpdate(update) => {
+                self.view.state.available_commands = update.available_commands;
+            }
+            acp::SessionUpdate::SessionInfoUpdate(update) => {
+                if let agent_client_protocol::schema::MaybeUndefined::Value(title) = update.title {
+                    self.pending_title = Some(title);
+                }
+            }
+            acp::SessionUpdate::Notice(notice) => {
+                let id = self.next_notice_id;
+                self.next_notice_id += 1;
+                self.view.state.notices.push(SessionNotice {
+                    id,
+                    severity: notice.severity,
+                    title: notice.title,
+                    description: notice.description,
+                });
+            }
+            acp::SessionUpdate::CompactionUpdate(update) => self.apply_compaction_update(update),
+            acp::SessionUpdate::CompactionSummaryChunk(chunk) => {
+                self.append_compaction_summary(chunk)
+            }
+            _ => {}
+        }
+    }
+
+    /// Zed's upsert: the first update places the compaction, later ones patch it. A summary
+    /// or error left out stays as it was, and `null` clears it.
+    fn apply_compaction_update(&mut self, update: acp::CompactionUpdate) {
+        use agent_client_protocol::schema::MaybeUndefined;
+        let summary = match update.summary {
+            MaybeUndefined::Undefined => None,
+            MaybeUndefined::Null => Some(String::new()),
+            MaybeUndefined::Value(blocks) => Some(
+                blocks
+                    .into_iter()
+                    .filter_map(|block| self.content_markdown(block))
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            ),
+        };
+        let index = self.compaction_index(&update.compaction_id);
+        let mut compaction = match index {
+            Some(index) => match &self.view.entries[index] {
+                Entry::Compaction(compaction) => compaction.clone(),
+                _ => return,
+            },
+            None => Compaction::new(update.compaction_id),
+        };
+        compaction.status = update.status;
+        if let Some(summary) = summary {
+            compaction.summary = summary;
+        }
+        match update.error {
+            MaybeUndefined::Undefined => {}
+            MaybeUndefined::Null => compaction.error = None,
+            MaybeUndefined::Value(error) => compaction.error = Some(error),
+        }
+        match index {
+            Some(index) => {
+                self.view.entries[index] = Entry::Compaction(compaction);
+                self.entry_changed(index);
+            }
+            None => self.push_entry(Entry::Compaction(compaction)),
+        }
+    }
+
+    /// A piece of a compaction's summary, appended while it runs. An id seen for the first
+    /// time starts a compaction there.
+    fn append_compaction_summary(&mut self, chunk: acp::CompactionSummaryChunk) {
+        let Some(text) = self.content_markdown(chunk.content) else {
+            return;
+        };
+        let Some(index) = self.compaction_index(&chunk.compaction_id) else {
+            let mut compaction = Compaction::new(chunk.compaction_id);
+            compaction.summary = text;
+            self.push_entry(Entry::Compaction(compaction));
+            return;
+        };
+        if let Entry::Compaction(compaction) = &mut self.view.entries[index]
+            && compaction.status == acp::CompactionStatus::InProgress
+        {
+            compaction.summary.push_str(&text);
+            self.entry_changed(index);
+        }
+    }
+
+    fn compaction_index(&self, id: &acp::CompactionId) -> Option<usize> {
+        self.view.entries.iter().rposition(
+            |entry| matches!(entry, Entry::Compaction(compaction) if &compaction.id == id),
+        )
+    }
+
+    /// A stopped turn stops its compaction, as Zed marks it canceled.
+    pub(crate) fn cancel_compactions(&mut self) {
+        for index in 0..self.view.entries.len() {
+            if let Entry::Compaction(compaction) = &mut self.view.entries[index]
+                && compaction.status == acp::CompactionStatus::InProgress
+            {
+                compaction.status = acp::CompactionStatus::Cancelled;
+                self.entry_changed(index);
+            }
+        }
+    }
+
+    fn append_text(
+        &mut self,
+        content: acp::ContentBlock,
+        new_entry: impl FnOnce(String) -> Entry,
+        existing_text: impl FnOnce(&mut Entry) -> Option<&mut String>,
+    ) {
+        let Some(text) = self.content_markdown(content) else {
+            return;
+        };
+        let continues = !std::mem::take(&mut self.new_message_due);
+        if let Some(existing) = self
+            .view
+            .entries
+            .last_mut()
+            .filter(|_| continues)
+            .and_then(existing_text)
+        {
+            existing.push_str(&text);
+            self.entry_changed(self.view.entries.len() - 1);
+        } else {
+            self.push_entry(new_entry(text));
+        }
+    }
+
+    pub(crate) fn push_entry(&mut self, entry: Entry) {
+        self.entry_changed(self.view.entries.len());
+        self.view.entries.push(entry);
+    }
+
+    pub(crate) fn entry_changed(&mut self, index: usize) {
+        self.conversation_revision += 1;
+        self.entries_changed_from = Some(
+            self.entries_changed_from
+                .map_or(index, |changed_from| changed_from.min(index)),
+        );
+    }
+
+    /// The first entry that changed since this was last called, if any did.
+    pub fn take_entries_changed_from(&mut self) -> Option<usize> {
+        self.entries_changed_from.take()
+    }
+}
+
+fn plan_items(entries: Vec<acp::PlanEntry>) -> Vec<PlanItem> {
+    entries
+        .into_iter()
+        .map(|entry| PlanItem {
+            content: entry.content,
+            status: entry.status,
+        })
+        .collect()
+}
+
+/// Whether the update is part of the conversation, which a loading session replays, rather
+/// than the session's settings or usage.
+pub(crate) fn is_conversation_update(update: &acp::SessionUpdate) -> bool {
+    matches!(
+        update,
+        acp::SessionUpdate::UserMessageChunk(_)
+            | acp::SessionUpdate::AgentMessageChunk(_)
+            | acp::SessionUpdate::AgentThoughtChunk(_)
+            | acp::SessionUpdate::ToolCall(_)
+            | acp::SessionUpdate::ToolCallUpdate(_)
+            | acp::SessionUpdate::Plan(_)
+            | acp::SessionUpdate::PlanUpdate(_)
+            | acp::SessionUpdate::PlanRemoved(_)
+            | acp::SessionUpdate::CompactionUpdate(_)
+            | acp::SessionUpdate::CompactionSummaryChunk(_)
+    )
+}
+
+/// An image's size, read from its header.
+fn image_size(bytes: &[u8]) -> Option<ImageSize> {
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    Some(ImageSize {
+        width,
+        height,
+        bytes: bytes.len() as u64,
+    })
+}
