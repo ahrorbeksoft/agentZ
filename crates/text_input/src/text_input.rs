@@ -33,7 +33,7 @@ macro_rules! secondary {
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -72,10 +72,14 @@ actions!(
         PasteRaw,
         Cut,
         Copy,
+        Undo,
+        Redo,
     ]
 );
 
 const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+/// Edits this close together undo as one, as in Zed's buffers (`text::History`).
+const UNDO_GROUP_INTERVAL: Duration = Duration::from_millis(300);
 const CURSOR_WIDTH: Pixels = px(1.5);
 const MASK: char = '•';
 const KEY_CONTEXT: &str = "TextInput";
@@ -110,6 +114,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(secondary!("v"), Paste, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("c"), Copy, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("x"), Cut, Some(KEY_CONTEXT)),
+        // Zed's: Cmd-Z and Cmd-Shift-Z on macOS, Ctrl-Z, Ctrl-Shift-Z and Ctrl-Y elsewhere.
+        KeyBinding::new(secondary!("z"), Undo, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("shift-z"), Redo, Some(KEY_CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-y", Redo, Some(KEY_CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-left", Home, Some(KEY_CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -238,6 +247,21 @@ pub struct TextInput {
     pressed_chip: Option<ChipId>,
     /// Stands for the input in the window's scroll latching (`Window::takes_scroll`).
     scroll_area: Rc<()>,
+    /// What the text was before each group of edits, the latest last.
+    undo_stack: Vec<Snapshot>,
+    /// What undoing went back from, the latest undone last.
+    redo_stack: Vec<Snapshot>,
+    /// When the last edit was, for grouping the next with it; none after an undo or redo, or a
+    /// replacement of the whole text, so the next edit starts a group of its own.
+    last_edit_at: Option<Instant>,
+}
+
+/// The text, its chips and the selection, as undo brings them back.
+struct Snapshot {
+    content: SharedString,
+    chips: Vec<Chip>,
+    selected_range: Range<usize>,
+    selection_reversed: bool,
 }
 
 /// What a drag selects by, set by the click that started it (Zed's editor's `SelectMode`).
@@ -401,6 +425,9 @@ impl TextInput {
             hovered_chip: None,
             pressed_chip: None,
             scroll_area: Rc::default(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            last_edit_at: None,
         }
     }
 
@@ -518,8 +545,13 @@ impl TextInput {
         }
     }
 
+    /// Replaces the whole text, as one edit that undo brings the text back from.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.content = text.into();
+        let text = text.into();
+        if text != self.content || !self.chips.is_empty() {
+            self.record_undo(None);
+        }
+        self.content = text;
         self.chips.clear();
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
@@ -542,7 +574,7 @@ impl TextInput {
             text.replace(['\r', '\n'], " ")
         };
         self.marked_range = None;
-        let range = self.replace_range(self.selected_range.clone(), &text);
+        let range = self.replace_range(self.selected_range.clone(), &text, cx);
         let cursor = range.start + text.len();
         self.selected_range = cursor..cursor;
         self.selection_reversed = false;
@@ -582,7 +614,7 @@ impl TextInput {
         let chip_text = format!("{CHIP_ICON_ROOM}{label}{CHIP_END}");
         let range = range.unwrap_or(self.selected_range.clone());
         self.marked_range = None;
-        self.replace_range(range.clone(), &format!("{chip_text} "));
+        self.replace_range(range.clone(), &format!("{chip_text} "), cx);
         let id = self.next_chip_id;
         self.next_chip_id += 1;
         let chip_range = range.start..range.start + chip_text.len();
@@ -648,7 +680,7 @@ impl TextInput {
         }
         let cursor = self.cursor_offset();
         self.marked_range = None;
-        let removed = self.replace_range(range, "");
+        let removed = self.replace_range(range, "", cx);
         let cursor = if cursor >= removed.end {
             cursor - removed.len()
         } else {
@@ -662,7 +694,7 @@ impl TextInput {
 
     /// Replaces `range` with `new_text`, taking whole any chip it touches, and moves the chips
     /// after it. Leaves the selection to the caller.
-    fn replace_range(&mut self, range: Range<usize>, new_text: &str) -> Range<usize> {
+    fn replace_range(&mut self, range: Range<usize>, new_text: &str, cx: &App) -> Range<usize> {
         let mut range = range;
         let mut removed = Vec::new();
         for chip in &self.chips {
@@ -675,6 +707,10 @@ impl TextInput {
                 removed.push(chip.id);
             }
         }
+        if range.is_empty() && new_text.is_empty() {
+            return range;
+        }
+        self.record_undo(Some(cx.background_executor().now()));
         self.chips.retain(|chip| !removed.contains(&chip.id));
         self.content =
             (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
@@ -688,6 +724,58 @@ impl TextInput {
         self.goal_x = None;
         self.autoscroll = true;
         range
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            content: self.content.clone(),
+            chips: self.chips.clone(),
+            selected_range: self.selected_range.clone(),
+            selection_reversed: self.selection_reversed,
+        }
+    }
+
+    /// Keeps the text as it is before an edit, unless the edit made at `now` goes with the
+    /// last one; with no `now`, the edit is a group of its own.
+    fn record_undo(&mut self, now: Option<Instant>) {
+        let joins_last = match (now, self.last_edit_at) {
+            (Some(now), Some(last)) => {
+                !self.undo_stack.is_empty() && now.duration_since(last) < UNDO_GROUP_INTERVAL
+            }
+            _ => false,
+        };
+        if !joins_last {
+            self.undo_stack.push(self.snapshot());
+        }
+        self.redo_stack.clear();
+        self.last_edit_at = now;
+    }
+
+    fn restore(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        self.content = snapshot.content;
+        self.chips = snapshot.chips;
+        self.selected_range = snapshot.selected_range;
+        self.selection_reversed = snapshot.selection_reversed;
+        self.marked_range = None;
+        self.goal_x = None;
+        self.autoscroll = true;
+        self.last_edit_at = None;
+        cx.emit(TextInputEvent::Changed);
+        self.pause_blinking(cx);
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.undo_stack.pop() {
+            self.redo_stack.push(self.snapshot());
+            self.restore(before, cx);
+        }
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(after) = self.redo_stack.pop() {
+            self.undo_stack.push(self.snapshot());
+            self.restore(after, cx);
+        }
     }
 
     /// The text of `range`, with each chip as what copying it gives.
@@ -923,6 +1011,8 @@ impl TextInput {
                 window.play_system_bell();
                 return;
             }
+            // Undo puts the cursor back, without the character selected.
+            self.record_undo(Some(cx.background_executor().now()));
             self.select_to(previous, cx)
         }
         self.replace_text_in_range(None, "", window, cx)
@@ -935,6 +1025,8 @@ impl TextInput {
                 window.play_system_bell();
                 return;
             }
+            // Undo puts the cursor back, without the character selected.
+            self.record_undo(Some(cx.background_executor().now()));
             self.select_to(next, cx)
         }
         self.replace_text_in_range(None, "", window, cx)
@@ -1371,7 +1463,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        let range = self.replace_range(range, new_text);
+        let range = self.replace_range(range, new_text, cx);
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
         self.marked_range.take();
@@ -1392,7 +1484,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
-        let range = self.replace_range(range, new_text);
+        let range = self.replace_range(range, new_text, cx);
         if !new_text.is_empty() {
             self.marked_range = Some(range.start..range.start + new_text.len());
         } else {
@@ -2046,6 +2138,8 @@ impl Render for TextInput {
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
@@ -2168,6 +2262,89 @@ mod tests {
 
     fn text(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> String {
         input.read_with(cx, |input, _| input.text().to_string())
+    }
+
+    #[gpui::test]
+    fn undo_takes_back_a_run_of_typing_then_a_deletion_and_redo_does_them_again(
+        cx: &mut TestAppContext,
+    ) {
+        let (input, cx) = input(true, cx);
+        let undo = if cfg!(target_os = "macos") {
+            "cmd-z"
+        } else {
+            "ctrl-z"
+        };
+        let redo = if cfg!(target_os = "macos") {
+            "cmd-shift-z"
+        } else {
+            "ctrl-shift-z"
+        };
+        cx.simulate_input("hello");
+        cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
+        cx.simulate_input(" world");
+        cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(text(&input, cx), "hello wor");
+
+        cx.simulate_keystrokes(undo);
+        assert_eq!(text(&input, cx), "hello world");
+        assert_eq!(input.read_with(cx, |input, _| input.cursor_offset()), 11);
+        assert!(!input.read_with(cx, |input, _| input.has_selection()));
+        cx.simulate_keystrokes(undo);
+        assert_eq!(text(&input, cx), "hello");
+        cx.simulate_keystrokes(undo);
+        assert_eq!(text(&input, cx), "");
+        // Nothing left to undo.
+        cx.simulate_keystrokes(undo);
+        assert_eq!(text(&input, cx), "");
+
+        cx.simulate_keystrokes(redo);
+        cx.simulate_keystrokes(redo);
+        assert_eq!(text(&input, cx), "hello world");
+        // A new edit forgets what was undone.
+        cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
+        cx.simulate_input("!");
+        cx.simulate_keystrokes(redo);
+        assert_eq!(text(&input, cx), "hello world!");
+    }
+
+    #[gpui::test]
+    fn undo_brings_back_a_removed_chip_and_text_set_by_the_owner(cx: &mut TestAppContext) {
+        let (input, cx) = input(true, cx);
+        let undo = if cfg!(target_os = "macos") {
+            "cmd-z"
+        } else {
+            "ctrl-z"
+        };
+        cx.simulate_input("see ");
+        let chip = input.update(cx, |input, cx| {
+            input.insert_chip(
+                None,
+                "Image",
+                "icons/image.svg".into(),
+                ChipPreview::Text("".into()),
+                "@Image".into(),
+                cx,
+            )
+        });
+        cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
+        // Backspace takes the space after the chip, then the chip whole.
+        cx.simulate_keystrokes("backspace");
+        cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
+        cx.simulate_keystrokes("backspace");
+        assert!(input.read_with(cx, |input, _| input.chips().is_empty()));
+        cx.simulate_keystrokes(undo);
+        let chips: Vec<ChipId> = input.read_with(cx, |input, _| {
+            input.chips().iter().map(|chip| chip.id).collect()
+        });
+        assert_eq!(chips, vec![chip]);
+
+        cx.executor().advance_clock(UNDO_GROUP_INTERVAL * 2);
+        let before = text(&input, cx);
+        input.update(cx, |input, cx| input.set_text("", cx));
+        cx.simulate_keystrokes(undo);
+        assert_eq!(text(&input, cx), before);
+        assert_eq!(input.read_with(cx, |input, _| input.chips().len()), 1);
     }
 
     #[gpui::test]

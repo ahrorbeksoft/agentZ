@@ -846,8 +846,8 @@ impl AgentView {
             &composer,
             |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed => {
+                    // A removed chip's mention is kept, for undo to bring the chip back with it.
                     this.command_menu_index = 0;
-                    this.forget_removed_mentions(cx);
                     this.save_unsent_text(cx);
                     cx.notify();
                 }
@@ -2772,7 +2772,6 @@ impl AgentView {
         if let Some(question) = self.btw_question(&text, cx) {
             self.composer
                 .update(cx, |composer, cx| composer.set_text("", cx));
-            self.mentions.clear();
             if let Some(inspector) = &self.inspector {
                 let prompt = (!question.is_empty()).then_some(question);
                 inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx));
@@ -2809,9 +2808,9 @@ impl AgentView {
             }
         }
         let prompt = self.composer_prompt(cx);
+        // The mentions stay, so undo brings the message back whole, as in Zed.
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
-        self.mentions.clear();
         self.attachment_error = None;
         self.send_prompt(prompt, cx);
     }
@@ -3215,7 +3214,7 @@ impl AgentView {
         self.mentions.insert(chip, mention);
     }
 
-    /// Forgets what the chips no longer in the composer mentioned.
+    /// Forgets what the chips no longer in the composer mentioned, and stops their uploads.
     fn forget_removed_mentions(&mut self, cx: &App) {
         let chips: HashSet<ChipId> = self
             .composer
