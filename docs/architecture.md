@@ -932,42 +932,50 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  details card's context bar sends `/compact` (in a workspace pane, which has no card, the
+  panel's context bar sends `/compact` (in a workspace pane, which has no panel, the
   composer's context ring opens a menu with Compact Context); otherwise they only have their
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
-- **Details card** (`thread_inspector.rs`, t3code's `ThreadDetailsCard` and
-  `ThreadRelationshipsControl`, built from the user's screenshots of December 8, 2026 without
-  a design round): a rounded card floating at the top right of a thread (not in a workspace
-  pane), 272 px wide (`INSPECTOR_WIDTH`). Its rows: the machine, with the folder's Reveal in
-  Finder (this Mac only); the branch, whose menu lists the checkout's branches
-  (`Request::ListBranches`) to switch to, with a field that makes a new one
-  (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or commits and
+- **Thread panel** (`thread_inspector.rs`, `AgentView::render_thread_panel`; t3code's
+  `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design round
+  `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A): a column docked at the
+  thread's right, 280 px wide (`INSPECTOR_WIDTH`), under the header and beside the conversation
+  and the drawer, with a border at its left (not in a workspace pane). `ThreadInspector` holds
+  the details' state and draws its sections; the view lays them out among its own rows, in one
+  list with rules between: the machine, with the folder's Reveal in Finder (this Mac only);
+  "Open in <editor>" (`open_in_editor::render_panel_row`, below) and Terminal, which toggles
+  the drawer and names the commands running while it's hidden; the branch, whose menu lists
+  the checkout's branches (`Request::ListBranches`) to switch to, with a field that makes a new
+  one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or commits and
   pushes (`Request::GitCommit`), saying how it went under the row; "Changes vs origin/main"
   with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
   which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
-  `DiffPanel::set_scope`); the lineage: the parent, the subthreads (their state, title, role,
-  model and time, Stop while they run) and subchats, each opening full screen, and New
-  Subchat (`Request::ForkSubchat`), which opens the new one; and t3code's context bar, "Context
-  ─── 170k / 1m", accent, amber from 80% and red from 90%. Beside the conversation the column
-  centers in what the card leaves; where that would be narrower than 560 px
-  (`MIN_INSPECTOR_CONVERSATION_WIDTH`) the card hides, and the header's details button floats
-  it over the conversation. The button (`agent::ToggleThreadDetails`) otherwise shows or hides
-  it. Start Subchat (`agent::StartSubchat`) is also in the title's menu and under each finished
-  reply.
+  `DiffPanel::set_scope`), or with the diff panel open hides it (`ToggleDiff`); the lineage:
+  the parent, the subthreads (their state, title, role, model and time, Stop while they run)
+  and subchats, each opening full screen, and New Subchat (`Request::ForkSubchat`), which opens
+  the new one; the agent, with its options in ⋯ (Reauthenticate, Log Out…, Reload Agent); and
+  t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%. A
+  chat has no Open in, Terminal or git rows. On the new thread screen the panel has the
+  pickers the strip under the composer had (`render_panel_pickers`): Machine, Checkout (Local,
+  New Worktree, New Pasture; a Workspaces thread's Folder) and Branch (a planned worktree's
+  "From"), then Open in and Terminal; the composer then has no strip. Where the panel would
+  leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
+  and the header's toggle floats it over the conversation as a card, which a click outside
+  closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Start Subchat
+  (`agent::StartSubchat`) is also in the title's menu and under each finished reply.
 - **Composer** (`agent_view.rs`, `text_input`'s several-line mode; picked in `design/composer/`
   and `design/composer-2/`): Zed's message editor, in a card (rounded, outlined, with a
   shadow) in a sent thread as on the new thread screen, 16 px in from the thread's sides
   (`render_thread_composer`, composer-2 topic 1 B, from t3code's context strip). The card holds
   what's sent and who answers: the text, then + with the agent picker (an agent's accounts in
   its submenu) and a sent thread's usage gauge (`render_who_answers`; the user moved them back into the card
-  from the strip), and at the right the agent's settings and Send. A sent thread's machine,
-  branch and context are in its details card (t3code's compact composer, the user's
-  screenshots of December 8, 2026), so its composer is the card alone; in a workspace pane,
-  which has no details card, the context ring sits before the settings and the strip under the
-  card says where the thread works. On the new thread screen the strip
-  (`render_composer_strip`) has the checkout and machine pickers at the left and the branch at
-  the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send is
+  from the strip), and at the right the agent's settings and Send. A thread's machine,
+  branch and context are in its panel (t3code's compact composer, the user's screenshots of
+  December 8, 2026; on the new thread screen its pickers, see Thread panel), so its composer is
+  the card alone; in a workspace pane, which has no panel, the context ring sits before the
+  settings and the strip under the card (`render_composer_strip`) says where the thread works,
+  and on its new thread screen has the checkout and machine pickers at the left and the branch
+  at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send is
   t3code's round button (topic 3 A): gray with nothing to send, filled with the accent color
   once there is; Stop is red with a white square, and Queue keeps the round shape with the list
   icon. The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
@@ -1294,23 +1302,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   thread's menu (Pin or Unpin where it can be pinned, Rename, Regenerate Title where
   titles can be, except on a draft, Archive, Delete…), and a double-click
   renames it in place, as you type, as the sidebar does (`TitleButton`: the second click closes
-  the menu the first opened; the field takes focus after the menu's delayed focus). Then the
-  branch with its worktree or pasture icon, Open in Editor (below), the changes as +added
-  −removed (the Diff icon when none), Terminal, and "⋯" with the agent's options. A workspace pane keeps its own header with
-  the same buttons. A fork has its source's title in a pill before the changes, opening Open
-  Source Thread and Merge Back (below). A Workspaces thread has its folder (icon and name, the path in its
-  tooltip) where the project goes, and no Archive. A chat has Chat there (a click starts
-  another), and only "⋯" at the right: no branch, changes or Terminal.
+  the menu the first opened; the field takes focus after the menu's delayed focus). Then
+  Terminal and the panel's toggle (`design/thread-panel`, topic 2 A with B's Terminal): the
+  branch, Open in Editor, the changes and the agent's options are in the panel (Thread
+  panel). A workspace pane keeps its own header with the title and the agent's options. A fork
+  has its source's title in a pill before the buttons, opening Open Source Thread and Merge
+  Back (below). A Workspaces thread has its folder (icon and name, the path in its tooltip)
+  where the project goes, and no Archive. A chat has Chat there (a click starts another), and
+  only the toggle at the right.
 - **Open in Editor** (`open_in_editor.rs`, `agentz_protocol::editors`, `agentz_server::editors`;
   t3code's OpenInPicker and `launchEditor`; design round `design/open-in-editor/`, 1 A, 2 B,
-  3 C, 4 B): an outlined split button before the changes, ⌘⇧O (⌘O is Open Folder; also File
-  ▸ Open in Editor, the shortcut sheet and the command palette). The left part is the last
-  used editor's icon and "Open", which opens the thread's folder there with one click; the
-  chevron lists, in groups, that editor with the key, the others, then Show in Finder ("Show
-  in Files" on Linux) and Copy Path. With none found the button is a plain "Open ↗" that opens
-  the menu: "No editor found" (disabled) over Show in Finder and Copy Path. A chat has none
-  (its folder is never shown). Narrow, "⋯" gets "Open in <editor> ⌘⇧O" and an "Open in…"
-  submenu with the same menu, after the changes. The server on a machine finds the editors
+  3 C, 4 B; `design/thread-panel`, 3 A): a row in the thread's panel under the machine,
+  ⌘⇧O (⌘O is Open Folder; also File ▸ Open in Editor, the shortcut sheet and the command
+  palette). "Open in <editor>" with the last used editor's icon opens the thread's folder there
+  with one click; its key and a chevron follow, which lists, in groups, that editor with the
+  key, the others, then Show in Finder ("Show in Files" on Linux) and Copy Path. With none
+  found the row is "Open In…", whose chevron opens the menu: "No editor found" (disabled) over
+  Show in Finder and Copy Path. A chat has none (its folder is never shown). The server on a machine finds the editors
   installed on it (`Request::ListEditors`: `EDITORS` is t3code's table, Cursor, VS Code and its
   Insiders and VSCodium, Zed and the JetBrains IDEs, each by its command on `PATH` or where
   its installer puts it: macOS app bundles, `~/.local/bin`, `/snap/bin`, JetBrains Toolbox's
@@ -1334,17 +1342,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   machine with no editor that opens remote files, the thread says it couldn't open it.
 - **Narrow threads** (`AgentView::view_width`, given by GPUI's `container_query`
   (zed-industries/zed#60774) as `render_contents` lays the view out, so a resize needs no
-  second frame; `render_toolbar`, `CompactHeaderItems`, `render_options_menu`; design round
+  second frame; `render_toolbar`, `render_artifacts_menu`; design round
   `design/thread-narrow/`, 2 C and 3 B, from t3code's compact controls): a thread can be as
-  narrow as 320 px (a small window, or the Changes panel beside it). In the header the
-  title truncates, keeping at least 120 px, and the project's name shrinks only after it. At
-  360 px and under the project shows only its icon. Under 480 px the artifacts pill, the
-  changes and Terminal leave the header for "⋯", which they head: Toggle Terminal, Show or
-  Hide Changes with the counts, Open in Editor, then the artifacts, then the agent's options;
-  Terminal's running dot moves onto "⋯". Where the header has the branch (no composer, see
-  Composer), it gives way first, as it shrinks faster than the rest (to 72 px, and under
-  560 px only its icon, its name and folder in the tooltip), and under 480 px heads "⋯" as a
-  line. Under 560 px the card's agent picker shows only its icon, its name in the tooltip, and
+  narrow as 320 px (a small window, or the Changes panel beside it). Its panel floats from the
+  header's toggle (Thread panel). In the header the title truncates, keeping at least 120 px,
+  and the project's name shrinks only after it. At 360 px and under the project shows only its
+  icon. Under 480 px the artifacts pill leaves the header for "⋯", with the artifacts. Under
+  560 px the card's agent picker shows only its icon, its name in the tooltip, and
   when the card's controls wrap,
   they keep to the right, so Send stays in the corner.
 - **Switching agents** (`Request::SwitchAgent`, `Server::switch_agent` in

@@ -192,22 +192,15 @@ const MIN_DRAWER_HEIGHT: Pixels = px(100.);
 const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
 /// The strip along a panel's edge that drags to resize it.
 pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
-/// Narrower than this, the thread's header moves its branch, changes, artifacts and Terminal
-/// into its ⋯ menu (`design/thread-narrow`, topic 2C).
+/// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
+/// (`design/thread-narrow`, topic 2C).
 const COMPACT_HEADER_WIDTH: Pixels = px(480.);
-/// Narrower than this, the header's branch shows only its icon.
-const BRANCH_ICON_WIDTH: Pixels = px(560.);
 /// This narrow or narrower, the header's project shows only its icon. Wide enough that its
 /// name, at its longest, fits beside the title's least and the ⋯ button.
 const PROJECT_ICON_WIDTH: Pixels = px(400.);
-/// The least the header leaves the title: the branch gives way first. The project's name never
-/// shrinks, so this is what holds while a long title truncates.
+/// The least the header leaves the title. The project's name never shrinks, so this is what
+/// holds while a long title truncates.
 const MIN_HEADER_TITLE_WIDTH: Pixels = px(120.);
-/// How fast the header's branch shrinks against the title's 1, so it gives way first.
-const BRANCH_SHRINK: f32 = 1000.;
-/// The least the branch shrinks to before the project and title do: its icon and a few
-/// letters.
-const MIN_BRANCH_WIDTH: Pixels = px(72.);
 /// Narrower than this, the composer's agent shows only its icon (`design/thread-narrow`,
 /// topic 3B).
 const COMPACT_COMPOSER_WIDTH: Pixels = px(560.);
@@ -585,11 +578,6 @@ pub struct AgentView {
     is_in_pane: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
-    /// What the thread has changed, for the header's counts.
-    changes: ChangeStat,
-    /// The turn completion and connection `changes` were last asked for.
-    changed_files_asked_for: Option<(Option<SystemTime>, bool)>,
-    _changed_files_load: Task<()>,
     thread: Entity<AgentThread>,
     title: SharedString,
     /// The thread's machine.
@@ -641,13 +629,13 @@ pub struct AgentView {
     /// Whether the conversation was scrolled to its end when it was last drawn, for the
     /// Scroll to end pill.
     drawn_at_end: bool,
-    /// The details card at the right of the conversation (t3code's): none in a workspace
-    /// pane, whose header has the thread's controls.
+    /// The details in the panel at the thread's right (`render_thread_panel`): none in a
+    /// workspace pane, whose header has the thread's controls.
     inspector: Option<Entity<ThreadInspector>>,
-    _inspector_events: Option<Subscription>,
-    /// Whether the card shows beside the conversation, which the header's button toggles.
+    _inspector_events: Vec<Subscription>,
+    /// Whether the panel shows beside the conversation, which the header's button toggles.
     is_inspector_open: bool,
-    /// Where the view is too narrow for the card beside the conversation, whether it floats
+    /// Where the view is too narrow for the panel beside the conversation, whether it floats
     /// over it, opened from the header's button.
     is_inspector_floating: bool,
     toggled_thoughts: HashSet<usize>,
@@ -823,14 +811,12 @@ impl AgentView {
                 this.sync_blocked_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
-                this.load_changed_files(false, cx);
                 this.follow_discarded_unsent_text(cx);
                 cx.notify();
             }),
             // Whether messages can be sent follows the machine's connection.
             cx.observe(&client, |this, _, cx| {
                 this.load_subthread_changes(cx);
-                this.load_changed_files(false, cx);
                 cx.notify();
             }),
         ];
@@ -882,9 +868,6 @@ impl AgentView {
             is_archived: false,
             is_in_pane: false,
             is_diff_open: false,
-            changes: ChangeStat::default(),
-            changed_files_asked_for: None,
-            _changed_files_load: Task::ready(()),
             client,
             store,
             registry,
@@ -913,7 +896,7 @@ impl AgentView {
             synced_live_group: None,
             drawn_at_end: true,
             inspector: None,
-            _inspector_events: None,
+            _inspector_events: Vec::new(),
             is_inspector_open: true,
             is_inspector_floating: false,
             toggled_thoughts: HashSet::default(),
@@ -1006,7 +989,6 @@ impl AgentView {
         this.sync_composer_placeholder(cx);
         this.sync_blocked_subthreads(cx);
         this.load_subthread_changes(cx);
-        this.load_changed_files(false, cx);
         this
     }
 
@@ -1558,7 +1540,9 @@ impl AgentView {
         let thread = self.thread.clone();
         let thread_id = self.thread_id;
         let inspector = cx.new(|cx| ThreadInspector::new(client, thread, thread_id, cx));
-        self._inspector_events = Some(cx.subscribe(&inspector, |this, _, event, cx| match event {
+        // The panel draws the inspector's sections, so it's drawn again as they change.
+        let observation = cx.observe(&inspector, |_, _, cx| cx.notify());
+        let events = cx.subscribe(&inspector, |this, _, event, cx| match event {
             ThreadInspectorEvent::OpenThread(thread) => {
                 let key = ThreadKey {
                     machine: this.client.read(cx).machine(),
@@ -1572,11 +1556,12 @@ impl AgentView {
                 cx.emit(AgentViewEvent::OpenChangesAgainstBase)
             }
             ThreadInspectorEvent::CompactContext => this.compact_context(cx),
-        }));
+        });
+        self._inspector_events = vec![observation, events];
         self.inspector = Some(inspector);
     }
 
-    /// The header's details button: shows or hides the card, or where the view is too narrow
+    /// The header's details button: shows or hides the panel, or where the view is too narrow
     /// for it beside the conversation, floats it over the conversation.
     fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         if self.is_inspector_inline() || !self.is_inspector_open {
@@ -1588,15 +1573,13 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Whether the view is wide enough for the card beside a conversation of at least
+    /// Whether the view is wide enough for the panel beside a conversation of at least
     /// `MIN_INSPECTOR_CONVERSATION_WIDTH`.
     fn is_inspector_inline(&self) -> bool {
-        !self.is_narrower_than(
-            MIN_INSPECTOR_CONVERSATION_WIDTH + INSPECTOR_WIDTH + INSPECTOR_GAP * 2.,
-        )
+        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + INSPECTOR_WIDTH)
     }
 
-    /// Whether the card shows, beside the conversation or over it.
+    /// Whether the panel shows, beside the conversation or over it.
     fn shows_inspector(&self) -> bool {
         self.inspector.is_some()
             && self.is_inspector_open
@@ -1622,8 +1605,7 @@ impl AgentView {
     pub fn show_in_pane(&mut self, cx: &mut Context<Self>) {
         self.is_in_pane = true;
         self.inspector = None;
-        self._inspector_events = None;
-        self._changed_files_load = Task::ready(());
+        self._inspector_events.clear();
         cx.notify();
     }
 
@@ -1637,47 +1619,8 @@ impl AgentView {
     pub fn set_diff_open(&mut self, is_diff_open: bool, cx: &mut Context<Self>) {
         if self.is_diff_open != is_diff_open {
             self.is_diff_open = is_diff_open;
-            // Reverting from the panel changes the files without a turn.
-            if !is_diff_open {
-                self.load_changed_files(true, cx);
-            }
             cx.notify();
         }
-    }
-
-    /// Asks the server what the thread has changed, after each turn and on
-    /// reconnecting, or now when `force`d.
-    fn load_changed_files(&mut self, force: bool, cx: &mut Context<Self>) {
-        if self.is_in_pane {
-            return;
-        }
-        let completed_at = self
-            .store
-            .read(cx)
-            .thread(self.thread_id)
-            .and_then(|thread| thread.completed_at);
-        let client = self.client.read(cx);
-        let asked_for = (completed_at, client.connection().is_some());
-        if !force && self.changed_files_asked_for == Some(asked_for) {
-            return;
-        }
-        self.changed_files_asked_for = Some(asked_for);
-        if !client.has_capability(CAPABILITY_THREAD_DIFF) {
-            return;
-        }
-        let request = load_change_stat(client, self.thread_id);
-        self._changed_files_load = cx.spawn(async move |this, cx| {
-            let Some(changes) = request.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if this.changes != changes {
-                    this.changes = changes;
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
     }
 
     /// Opens the thread's terminal under it and focuses it, or closes it.
@@ -1817,16 +1760,6 @@ impl AgentView {
     }
 
     /// The header's Open in Editor, before the changes (`design/open-in-editor`, topic 1A).
-    fn render_open_in_editor(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (machine, folder) = self.editor_target(cx)?;
-        Some(open_in_editor::render_split_button(
-            machine,
-            folder,
-            open_with(cx.weak_entity()),
-            cx,
-        ))
-    }
-
     /// The drawer under the conversation, or filling the thread's area.
     fn render_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (drawer, _) = self.drawer.as_ref().filter(|_| self.is_drawer_open)?;
@@ -4393,34 +4326,31 @@ impl AgentView {
             is_drawer_full_screen,
             shows_new_thread_screen,
         } = layout;
-        // The branch is in the strip under the composer, and in the header only while
-        // there's none.
-        // A sent thread's machine and branch are in its details card, when it has one.
-        let shows_composer_strip = !is_drawer_full_screen
-            && (shows_new_thread_screen
-                || (self.inspector.is_none()
-                    && !is_subthread
-                    && !self.is_archived
-                    && self.client.read(cx).is_online()));
-        let header_has_branch = !shows_composer_strip && self.inspector.is_none();
-        v_flex()
-            .size_full()
-            .relative()
-            .when(!self.is_in_pane, |this| {
-                this.child(self.render_toolbar(header_has_branch, cx))
+        // The panel docks at the right of the conversation (or the new thread screen) and the
+        // drawer, or where that leaves the conversation too narrow, floats over them
+        // (`design/thread-panel`, topics 1 A and 5 A). A full-screen terminal hides it.
+        let is_floating = !self.is_inspector_inline();
+        let panel = (!is_drawer_full_screen && self.shows_inspector())
+            .then(|| {
+                let is_new_thread = shows_new_thread_screen && !self.is_fresh_fork(cx);
+                self.render_thread_panel(is_new_thread, is_floating, cx)
             })
+            .flatten();
+        let (docked_panel, floating_panel) = if is_floating {
+            (None, panel)
+        } else {
+            (panel, None)
+        };
+        let thread = v_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .when(!is_drawer_full_screen && shows_new_thread_screen, |this| {
                 this.child(self.render_new_thread(window, cx))
             })
             // A full-screen terminal hides the conversation and the composer.
             .when(!is_drawer_full_screen && !shows_new_thread_screen, |this| {
-                // The details card floats at the right: beside the conversation, which centers
-                // in what it leaves, or where that's too narrow, over it.
-                let inspector = self
-                    .shows_inspector()
-                    .then(|| self.inspector.clone())
-                    .flatten();
-                let insets_conversation = inspector.is_some() && self.is_inspector_inline();
                 this.child(
                     v_flex()
                         .debug_selector(|| "thread-canvas".into())
@@ -4428,9 +4358,6 @@ impl AgentView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .when(insets_conversation, |this| {
-                            this.pr(INSPECTOR_WIDTH + INSPECTOR_GAP * 2.)
-                        })
                         .children(self.render_find_bar(cx))
                         .children(self.render_restore_notice(cx))
                         .child(
@@ -4546,17 +4473,39 @@ impl AgentView {
                             } else {
                                 this.child(self.render_thread_composer(window, cx))
                             }
-                        })
-                        .children(inspector.map(|inspector| {
-                            div()
-                                .absolute()
-                                .top(INSPECTOR_GAP)
-                                .right(INSPECTOR_GAP)
-                                .child(inspector)
-                        })),
+                        }),
                 )
             })
             .children(self.render_drawer(cx))
+            // A click outside the floating panel closes it.
+            .when(floating_panel.is_some(), |this| {
+                this.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.is_inspector_floating = false;
+                        cx.notify();
+                    }),
+                )
+            })
+            .children(floating_panel.map(|panel| {
+                div()
+                    .absolute()
+                    .top(INSPECTOR_GAP)
+                    .right(INSPECTOR_GAP)
+                    .child(panel)
+            }));
+        v_flex()
+            .size_full()
+            .relative()
+            .when(!self.is_in_pane, |this| this.child(self.render_toolbar(cx)))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(thread)
+                    .children(docked_panel),
+            )
             .children(self.render_image_hover(cx))
             .children(self.render_image_viewer())
             .children(self.render_login_dialog())
@@ -4970,9 +4919,8 @@ impl AgentView {
     /// t3code's breadcrumb: the project, where a click starts a new thread, then the title,
     /// which opens the thread's menu (a double-click renames it in place). The branch and the
     /// thread's buttons follow.
-    fn render_toolbar(&self, has_branch: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_chat = self.is_chat(cx);
-        let has_branch = has_branch && !is_chat;
         let store = self.store.read(cx);
         let project = store
             .thread(self.thread_id)
@@ -5004,8 +4952,8 @@ impl AgentView {
             .when(is_chat, |toolbar| toolbar.child(self.render_chat_crumb(cx)))
             .children(project.map(|project| self.render_project_crumb(&project, cx)))
             .children(folder.map(render_folder_crumb))
-            // From the title's own width; the branch gives way before it, and the project's
-            // name only once it's at its least.
+            // From the title's own width; the project's name gives way only once it's at its
+            // least.
             .child(
                 h_flex()
                     .debug_selector(|| "thread-header-title-slot".into())
@@ -5015,13 +4963,9 @@ impl AgentView {
             )
             .children(self.render_fork_source_pill(cx))
             .when(!is_compact, |toolbar| {
-                toolbar
-                    .children(self.render_artifacts_pill(cx))
-                    .when(has_branch, |toolbar| {
-                        toolbar.children(self.render_branch(cx))
-                    })
+                toolbar.children(self.render_artifacts_pill(cx))
             })
-            .child(self.render_toolbar_buttons(is_chat, has_branch, is_compact, cx))
+            .child(self.render_toolbar_buttons(is_chat, is_compact, cx))
     }
 
     /// Chat where a thread's project is; a click starts another chat, as the project starts
@@ -5350,50 +5294,6 @@ impl AgentView {
     /// The branch the thread works on, marked as a worktree or pasture's. It's the first to
     /// give way when the header is narrow: it truncates, then shows only its icon, with its
     /// name in the tooltip.
-    fn render_branch(&self, cx: &App) -> Option<AnyElement> {
-        let (branch, icon, folder) = self.thread_branch(cx)?;
-        let is_icon_only = self.is_narrower_than(BRANCH_ICON_WIDTH);
-        let folder: SharedString = folder.display().to_string().into();
-        let tooltip_title = is_icon_only.then(|| branch.clone());
-        let tooltip = move |_: &mut Window, cx: &mut App| match &tooltip_title {
-            Some(branch) => Tooltip::with_meta(branch.clone(), None, folder.clone(), cx),
-            None => Tooltip::simple(folder.clone(), cx),
-        };
-        Some(
-            h_flex()
-                .id("thread-header-branch")
-                .debug_selector(|| "thread-header-branch".into())
-                .map(|pill| {
-                    if is_icon_only {
-                        pill.flex_none()
-                    } else {
-                        pill.flex_shrink(BRANCH_SHRINK)
-                            .min_w(MIN_BRANCH_WIDTH)
-                            .max_w(px(200.))
-                    }
-                })
-                .h(px(22.))
-                .px_1p5()
-                .gap_1()
-                .rounded_sm()
-                .border_1()
-                .border_color(cx.theme().colors().border_variant)
-                .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
-                .when(!is_icon_only, |pill| {
-                    pill.child(
-                        div().min_w_0().child(
-                            Label::new(branch)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .truncate(),
-                        ),
-                    )
-                })
-                .tooltip(tooltip)
-                .into_any_element(),
-        )
-    }
-
     /// The artifacts this thread published, for its header's pill, newest first.
     fn thread_artifacts(&self, cx: &App) -> Vec<Artifact> {
         let key = ThreadKey {
@@ -5964,68 +5864,305 @@ impl AgentView {
             .collect()
     }
 
+    /// Terminal and the panel's toggle: the rest is in the panel (`design/thread-panel`,
+    /// topic 2 A with B's Terminal). Narrow, the artifacts pill's artifacts are in ⋯.
     fn render_toolbar_buttons(
         &self,
         is_chat: bool,
-        has_branch: bool,
         is_compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let details = self.render_details_toggle(cx);
-        if is_compact {
-            let items = self.compact_header_items(is_chat, has_branch, cx);
-            return h_flex()
-                .flex_none()
-                .children(details)
-                .child(self.render_options_menu(Some(items), cx));
-        }
-        if is_chat {
-            return h_flex()
-                .children(details)
-                .child(self.render_agent_options(cx));
-        }
         h_flex()
             .flex_none()
             .gap_1p5()
-            .children(self.render_open_in_editor(cx))
-            .children(details)
-            .child(
-                div()
-                    .debug_selector(|| "thread-header-changes".into())
-                    .child(render_changes_button(self.changes, self.is_diff_open)),
-            )
-            .child({
-                // With the drawer hidden, a dot says something still runs in its terminals.
-                let running = self.hidden_running_commands(cx);
-                let tooltip: SharedString = match running.as_slice() {
-                    [] => "Toggle Terminal".into(),
-                    [command] => format!("Toggle Terminal · {command} running").into(),
-                    commands => format!("Toggle Terminal · {} running", commands.join(", ")).into(),
-                };
-                div()
-                    .debug_selector(|| "thread-header-terminal".into())
-                    .relative()
-                    .child(
-                        IconButton::new("toggle-terminal-drawer", IconName::Terminal)
-                            .icon_size(IconSize::Small)
-                            .toggle_state(self.is_drawer_open)
-                            .tooltip(move |_, cx| {
-                                Tooltip::for_action(tooltip.clone(), &ToggleTerminalDrawer, cx)
-                            })
-                            // Directly: dispatched, the action would start wherever focus is,
-                            // which may be outside this view.
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
-                            })),
-                    )
-                    .when(!running.is_empty(), |button| {
-                        button.child(indicator_dot(cx))
-                    })
+            .when(!is_chat, |this| this.child(self.render_terminal_button(cx)))
+            .when(is_compact, |this| {
+                this.children(self.render_artifacts_menu(cx))
             })
-            .child(self.render_agent_options(cx))
+            .children(self.render_details_toggle(cx))
     }
 
-    /// The header's button for the details card, beside Changes and Terminal.
+    fn render_terminal_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        // With the drawer hidden, a dot says something still runs in its terminals.
+        let running = self.hidden_running_commands(cx);
+        let tooltip: SharedString = match running.as_slice() {
+            [] => "Toggle Terminal".into(),
+            [command] => format!("Toggle Terminal · {command} running").into(),
+            commands => format!("Toggle Terminal · {} running", commands.join(", ")).into(),
+        };
+        div()
+            .debug_selector(|| "thread-header-terminal".into())
+            .relative()
+            .child(
+                IconButton::new("toggle-terminal-drawer", IconName::Terminal)
+                    .icon_size(IconSize::Small)
+                    .toggle_state(self.is_drawer_open)
+                    .tooltip(move |_, cx| {
+                        Tooltip::for_action(tooltip.clone(), &ToggleTerminalDrawer, cx)
+                    })
+                    // Directly: dispatched, the action would start wherever focus is,
+                    // which may be outside this view.
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
+                    })),
+            )
+            .when(!running.is_empty(), |button| {
+                button.child(indicator_dot(cx))
+            })
+            .into_any_element()
+    }
+
+    /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A), docked at its right or
+    /// floating over it: where it works with Open in and Terminal, its git, its lineage, its
+    /// agent with the agent's options, and its context. A new thread's has the pickers for
+    /// where it will work, then Open in and Terminal.
+    fn render_thread_panel(
+        &self,
+        is_new_thread: bool,
+        is_floating: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let inspector = self.inspector.clone()?;
+        let is_chat = self.is_chat(cx);
+        let mut sections: Vec<AnyElement> = Vec::new();
+        if is_new_thread {
+            sections.push(self.render_panel_pickers(cx));
+            let tools = self.render_panel_tools(is_chat, cx);
+            if !tools.is_empty() {
+                sections.push(
+                    ThreadInspector::render_section(cx)
+                        .children(tools)
+                        .into_any_element(),
+                );
+            }
+        } else {
+            let (machine, git, lineage, context) = inspector.update(cx, |inspector, cx| {
+                (
+                    inspector.render_machine_row(cx),
+                    inspector.render_git_section(self.is_diff_open, cx),
+                    inspector.render_lineage_section(cx),
+                    inspector.render_context_bar(cx),
+                )
+            });
+            sections.push(
+                v_flex()
+                    .p_1()
+                    .child(machine)
+                    .children(self.render_panel_tools(is_chat, cx))
+                    .into_any_element(),
+            );
+            sections.extend(git);
+            sections.push(lineage);
+            sections.push(self.render_panel_agent(cx));
+            sections.extend(context);
+        }
+        let colors = cx.theme().colors();
+        let panel = v_flex()
+            .id("thread-panel")
+            .debug_selector(|| "thread-inspector".into())
+            .w(INSPECTOR_WIDTH)
+            .flex_none()
+            .overflow_y_scroll()
+            .children(sections);
+        Some(if is_floating {
+            // Opaque, as the window's background is see-through over a blur and the
+            // conversation would show through.
+            let mut background = colors.elevated_surface_background;
+            background.a = 1.;
+            // It fits under the header, whatever is left of the view.
+            let max_height = if self.view_height > px(0.) {
+                (self.view_height - TOOLBAR_HEIGHT - INSPECTOR_GAP * 2.).max(px(160.))
+            } else {
+                px(560.)
+            };
+            panel
+                .max_h(max_height)
+                .rounded_xl()
+                .border_1()
+                .border_color(colors.border_variant)
+                .bg(background)
+                .shadow_md()
+                // Its clicks stay in the panel, not the conversation under it, which closes it.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .into_any_element()
+        } else {
+            panel
+                .h_full()
+                .border_l_1()
+                .border_color(colors.border)
+                .bg(colors.panel_background)
+                .into_any_element()
+        })
+    }
+
+    /// Open in the editor and Terminal, under where the thread works. A chat has neither.
+    fn render_panel_tools(&self, is_chat: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        if let Some((machine, folder)) = self.editor_target(cx) {
+            rows.push(open_in_editor::render_panel_row(
+                machine,
+                folder,
+                open_with(cx.weak_entity()),
+                cx,
+            ));
+        }
+        if !is_chat {
+            rows.push(self.render_panel_terminal(cx));
+        }
+        rows
+    }
+
+    /// Terminal: toggles the drawer, and names what runs in it while it's hidden.
+    fn render_panel_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
+        let running = self.hidden_running_commands(cx);
+        let colors = cx.theme().colors();
+        let accent = colors.text_accent;
+        ThreadInspector::render_row("panel-terminal", cx)
+            .cursor_pointer()
+            .when(self.is_drawer_open, |row| {
+                row.bg(colors.ghost_element_selected)
+            })
+            .tooltip(|_, cx| Tooltip::for_action("Toggle Terminal", &ToggleTerminalDrawer, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
+            }))
+            .child(
+                Icon::new(IconName::Terminal)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(div().flex_1().min_w_0().child(Label::new("Terminal")))
+            .when(!running.is_empty(), |row| {
+                row.child(
+                    h_flex()
+                        .debug_selector(|| "panel-terminal-running".into())
+                        .min_w_0()
+                        .max_w(px(140.))
+                        .gap_1()
+                        .child(div().flex_none().size(px(6.)).rounded_full().bg(accent))
+                        .child(
+                            Label::new(running.join(", "))
+                                .size(LabelSize::Small)
+                                .color(Color::Accent)
+                                .truncate(),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The thread's agent, with its options in ⋯ (Reauthenticate, Log Out…, Reload Agent).
+    fn render_panel_agent(&self, cx: &mut Context<Self>) -> AnyElement {
+        ThreadInspector::render_section(cx)
+            .child(
+                h_flex()
+                    .debug_selector(|| "panel-agent".into())
+                    .min_h(px(30.))
+                    .pl_2()
+                    .pr_0p5()
+                    .gap_2()
+                    .child(self.thread_agent_icon(cx).size(IconSize::Small))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(self.agent_name(cx)).truncate()),
+                    )
+                    .child(self.render_agent_options(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// A new thread's pickers for where it will work (`design/thread-panel`, topic 4 A), which
+    /// the strip under its composer had: the machine, the checkout and the branch (a
+    /// Workspaces thread's folder in place of the checkout; a chat's machine alone).
+    fn render_panel_pickers(&self, cx: &mut Context<Self>) -> AnyElement {
+        let is_chat = self.is_chat(cx);
+        let row = |id: &'static str, label: &'static str, picker: AnyElement| {
+            h_flex()
+                .debug_selector(move || id.into())
+                .min_h(px(30.))
+                .pl_2()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Label::new(label).color(Color::Muted)),
+                )
+                .child(div().min_w_0().child(picker))
+                .into_any_element()
+        };
+        let mut rows = Vec::new();
+        match &self.replacing {
+            Some(status) => rows.push(
+                h_flex()
+                    .min_h(px(30.))
+                    .px_2()
+                    .child(
+                        Label::new(status.clone())
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .with_animation(
+                                "new-thread-replacing",
+                                Animation::new(Duration::from_secs(2))
+                                    .repeat()
+                                    .with_max_fps(LOOPING_ANIMATION_FPS)
+                                    .with_easing(pulsating_between(0.4, 0.8)),
+                                |label, delta| label.alpha(delta),
+                            ),
+                    )
+                    .into_any_element(),
+            ),
+            None => {
+                if self.in_workspaces(cx) {
+                    rows.push(row(
+                        "panel-machine",
+                        "Machine",
+                        self.render_machine_label("new-thread-machine", cx),
+                    ));
+                    rows.push(row("panel-folder", "Folder", self.render_folder_picker(cx)));
+                } else if is_chat {
+                    let picker = self
+                        .render_chat_machine_picker(cx)
+                        .unwrap_or_else(|| self.render_machine_label("new-thread-machine", cx));
+                    rows.push(row("panel-machine", "Machine", picker));
+                } else {
+                    let picker = self
+                        .render_machine_picker(cx)
+                        .unwrap_or_else(|| self.render_machine_label("new-thread-machine", cx));
+                    rows.push(row("panel-machine", "Machine", picker));
+                    rows.push(row(
+                        "panel-checkout",
+                        "Checkout",
+                        self.render_checkout_picker(cx),
+                    ));
+                }
+            }
+        }
+        if !is_chat {
+            match self.planned_workspace(cx) {
+                Some(plan) if self.replacing.is_none() => rows.push(row(
+                    "panel-branch",
+                    "Branch",
+                    self.render_base_picker(plan, cx),
+                )),
+                _ => rows.extend(
+                    self.render_strip_branch("new-thread-branch", cx)
+                        .map(|branch| row("panel-branch", "Branch", branch)),
+                ),
+            }
+        }
+        v_flex()
+            .debug_selector(|| "panel-pickers".into())
+            // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's context.
+            .key_context(KEY_CONTEXT)
+            .p_1()
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// The header's button for the panel, beside Terminal.
     fn render_details_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.inspector.as_ref()?;
         let is_shown = self.shows_inspector();
@@ -6054,16 +6191,11 @@ impl AgentView {
         )
     }
 
-    /// What a narrow header moves into its ⋯ menu.
-    fn compact_header_items(
-        &self,
-        is_chat: bool,
-        has_branch: bool,
-        cx: &App,
-    ) -> CompactHeaderItems {
+    /// A narrow header's ⋯ with the artifacts pill's artifacts, newest first, each opening.
+    fn render_artifacts_menu(&self, cx: &App) -> Option<AnyElement> {
         let machine = self.store.read(cx).machine();
         let machines = Machines::global(cx).read(cx);
-        let artifacts = self
+        let artifacts: Vec<(Artifact, Option<String>)> = self
             .thread_artifacts(cx)
             .into_iter()
             .map(|artifact| {
@@ -6071,59 +6203,59 @@ impl AgentView {
                 (artifact, link)
             })
             .collect();
-        CompactHeaderItems {
-            branch: has_branch
-                .then(|| self.thread_branch(cx))
-                .flatten()
-                .map(|(branch, icon, _)| (branch, icon)),
-            has_terminal: !is_chat,
-            is_running: !is_chat && !self.hidden_running_commands(cx).is_empty(),
-            changes: (!is_chat).then_some((self.changes, self.is_diff_open)),
-            editors: self
-                .editor_target(cx)
-                .map(|(machine, folder)| (Choices::of(machine, cx), folder)),
-            artifacts,
+        if artifacts.is_empty() {
+            return None;
         }
+        let menu = PopoverMenu::new("thread-artifacts-menu")
+            .menu(move |window, cx| {
+                let artifacts = artifacts.clone();
+                Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
+                    menu = menu.header("Artifacts");
+                    for (artifact, link) in artifacts {
+                        let selector = format!("thread-options-artifact-{}", artifact.id.0);
+                        menu = menu.custom_entry(
+                            move |_, cx| {
+                                let selector = selector.clone();
+                                div()
+                                    .debug_selector(move || selector)
+                                    .child(render_thread_artifact_row(&artifact, cx))
+                                    .into_any_element()
+                            },
+                            move |_, cx| {
+                                if let Some(link) = &link {
+                                    cx.open_url(link);
+                                }
+                            },
+                        );
+                    }
+                    menu
+                }))
+            })
+            .trigger_with_tooltip(
+                IconButton::new("thread-artifacts-trigger", IconName::Ellipsis)
+                    .icon_size(IconSize::Small),
+                Tooltip::text("Artifacts"),
+            )
+            .anchor(gpui::Anchor::TopRight);
+        Some(
+            div()
+                .debug_selector(|| "thread-artifacts-menu".into())
+                .child(menu)
+                .into_any_element(),
+        )
     }
 
     /// Zed's agent options: log in again, log out, or restart the agent. A workspace pane's
     /// header shows them too.
     pub(crate) fn render_agent_options(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.render_options_menu(None, cx)
-    }
-
-    /// The header's ⋯: the agent's options, after what a narrow header moved into it (t3code's
-    /// compact controls menu): the branch as a line at the top, then Toggle Terminal, the
-    /// changes and the artifacts. With the drawer hidden, its dot says something still runs
-    /// in the thread's terminals.
-    fn render_options_menu(
-        &self,
-        header_items: Option<CompactHeaderItems>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
         let thread = self.thread.clone();
         let view = cx.weak_entity();
         let agent_name = self.agent_name(cx);
-        let is_running = header_items.as_ref().is_some_and(|items| items.is_running);
-        let tooltip = if header_items.is_some() {
-            "More Options"
-        } else {
-            "Agent Options"
-        };
-        let header_items = header_items.map(Rc::new);
         let menu = PopoverMenu::new("thread-options")
             .menu(move |window, cx| {
                 let thread = thread.clone();
                 let view = view.clone();
                 let agent_name = agent_name.clone();
-                let header_items = header_items.clone();
-                if header_items
-                    .as_ref()
-                    .is_some_and(|items| items.editors.is_some())
-                {
-                    // So an editor installed since is listed the next time.
-                    Machines::local(cx).update(cx, |client, cx| client.refresh_editors(cx));
-                }
                 let (has_auth_methods, supports_logout, can_reload) = {
                     let thread = thread.read(cx);
                     (
@@ -6133,12 +6265,6 @@ impl AgentView {
                     )
                 };
                 Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                    if let Some(items) = &header_items {
-                        menu = items.add_to_menu(menu, &view);
-                        if has_auth_methods || supports_logout || can_reload {
-                            menu = menu.separator();
-                        }
-                    }
                     if has_auth_methods {
                         let thread = thread.clone();
                         menu = menu.entry("Reauthenticate", None, move |_, cx| {
@@ -6173,16 +6299,12 @@ impl AgentView {
             .trigger_with_tooltip(
                 IconButton::new("thread-options-trigger", IconName::Ellipsis)
                     .icon_size(IconSize::Small),
-                Tooltip::text(tooltip),
+                Tooltip::text("Agent Options"),
             )
             .anchor(gpui::Anchor::TopRight);
         div()
             .debug_selector(|| "thread-options".into())
-            .relative()
             .child(menu)
-            .when(is_running, |button| {
-                button.child(indicator_dot(cx).debug_selector(|| "thread-options-running".into()))
-            })
             .into_any_element()
     }
 
@@ -13438,7 +13560,11 @@ impl AgentView {
                         v_flex()
                             .gap_2()
                             .child(self.render_message_editor(ComposerStyle::NewThread, window, cx))
-                            .child(self.render_composer_strip(ComposerStyle::NewThread, cx))
+                            // Where a thread has its panel, the strip's pickers are there
+                            // (`design/thread-panel`, topic 4 A).
+                            .when(self.inspector.is_none(), |this| {
+                                this.child(self.render_composer_strip(ComposerStyle::NewThread, cx))
+                            })
                             .children(self.render_errors(cx)),
                     ),
             );
@@ -16177,124 +16303,6 @@ fn open_with(view: WeakEntity<AgentView>) -> OpenWith {
     })
 }
 
-/// What a narrow header moves into its ⋯ menu (`design/thread-narrow`, topic 2C). A chat has
-/// no branch, terminal or changes.
-struct CompactHeaderItems {
-    branch: Option<(SharedString, IconName)>,
-    has_terminal: bool,
-    /// Whether something runs in the thread's terminals while its drawer is hidden.
-    is_running: bool,
-    /// What the thread changed, and whether the Changes panel is open.
-    changes: Option<(ChangeStat, bool)>,
-    /// The thread's folder and what it opens in (`design/open-in-editor`, topic 1A).
-    editors: Option<(Choices, PathBuf)>,
-    /// Newest first, with their links.
-    artifacts: Vec<(Artifact, Option<String>)>,
-}
-
-impl CompactHeaderItems {
-    fn add_to_menu(&self, mut menu: ContextMenu, view: &WeakEntity<AgentView>) -> ContextMenu {
-        if let Some((branch, icon)) = self.branch.clone() {
-            menu = menu.custom_row(move |_, _| {
-                h_flex()
-                    .debug_selector(|| "thread-options-branch".into())
-                    .max_w(px(240.))
-                    .gap_1p5()
-                    .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
-                    .child(
-                        div().min_w_0().child(
-                            Label::new(branch.clone())
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .truncate(),
-                        ),
-                    )
-                    .into_any_element()
-            });
-        }
-        if self.has_terminal {
-            let view = view.clone();
-            menu = menu.item(
-                ContextMenuEntry::new("Toggle Terminal")
-                    .icon(IconName::Terminal)
-                    .icon_color(Color::Muted)
-                    .action(Box::new(ToggleTerminalDrawer))
-                    // Directly: dispatched, the action would start at the menu.
-                    .handler(move |window, cx| {
-                        view.update(cx, |view, cx| {
-                            view.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
-                        })
-                        .log_err();
-                    }),
-            );
-        }
-        if let Some((changes, is_open)) = self.changes {
-            let label = if is_open {
-                "Hide Changes"
-            } else {
-                "Show Changes"
-            };
-            menu = menu.custom_entry(
-                move |_, cx| {
-                    h_flex()
-                        .debug_selector(|| "thread-options-changes".into())
-                        .w_full()
-                        .justify_between()
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .child(
-                                    Icon::new(IconName::Diff)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
-                                )
-                                .child(Label::new(label)),
-                        )
-                        .child(
-                            h_flex()
-                                .ml_4()
-                                .gap_2()
-                                .when(changes.files > 0, |end| {
-                                    end.child(diff_stat(changes.additions, changes.deletions))
-                                })
-                                .child(ui::KeyBinding::for_action(&ToggleDiff, cx)),
-                        )
-                        .into_any_element()
-                },
-                |window, cx| window.dispatch_action(Box::new(ToggleDiff), cx),
-            );
-        }
-        if let Some((choices, folder)) = &self.editors {
-            menu = choices.add_to_compact_menu(
-                menu.separator(),
-                folder.clone(),
-                open_with(view.clone()),
-            );
-        }
-        if !self.artifacts.is_empty() {
-            menu = menu.separator().header("Artifacts");
-            for (artifact, link) in self.artifacts.iter().cloned() {
-                let selector = format!("thread-options-artifact-{}", artifact.id.0);
-                menu = menu.custom_entry(
-                    move |_, cx| {
-                        let selector = selector.clone();
-                        div()
-                            .debug_selector(move || selector)
-                            .child(render_thread_artifact_row(&artifact, cx))
-                            .into_any_element()
-                    },
-                    move |_, cx| {
-                        if let Some(link) = &link {
-                            cx.open_url(link);
-                        }
-                    },
-                );
-            }
-        }
-        menu
-    }
-}
-
 /// The thread's title in its header, the trigger of the thread's menu. A double-click renames
 /// it instead: its second click closes the menu the first opened, then lands here.
 #[derive(IntoElement)]
@@ -17722,10 +17730,11 @@ mod tests {
         assert!(cx.debug_bounds("new-thread").is_some());
     }
 
-    /// A draft picks its agent in the card, beside +. Under the card, where it will work (the
-    /// checkout and the machine) is at the left, and the branch at the right.
+    /// A draft picks its agent in the card, beside +. Where it will work (the machine, the
+    /// checkout and the branch) is in the panel at its right, in that order, and the composer
+    /// has no strip under it (`design/thread-panel`, topic 4 A).
     #[gpui::test]
-    fn a_drafts_agent_is_in_the_card_and_its_branch_at_the_right(cx: &mut TestAppContext) {
+    fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(Some("Fix the login"));
         snapshot.git_heads = vec![(
             "/tmp/demo".into(),
@@ -17746,17 +17755,19 @@ mod tests {
         assert!(footer.contains(&agent.center()));
         assert!(agent.left() < bounds("composer-controls", cx).left());
 
-        let strip = bounds("composer-strip", cx);
+        assert!(cx.debug_bounds("composer-strip").is_none());
+        let panel = bounds("thread-inspector", cx);
         let checkout = bounds("new-thread-checkout", cx);
         let machine = bounds("new-thread-machine", cx);
         let branch = bounds("new-thread-branch", cx);
         for part in [checkout, machine, branch] {
-            assert!(strip.contains(&part.center()));
+            assert!(panel.contains(&part.center()));
         }
-        assert!(checkout.left() - strip.left() < px(8.));
-        assert!(checkout.right() <= machine.left());
-        assert!(strip.right() - branch.right() < px(8.));
-        assert!(machine.right() < branch.left());
+        assert!(footer.right() < panel.left());
+        assert!(machine.bottom() <= checkout.top());
+        assert!(checkout.bottom() <= branch.top());
+        assert!(cx.debug_bounds("panel-open").is_some());
+        assert!(cx.debug_bounds("panel-terminal").is_some());
     }
 
     /// In a small pane (one of nine in the Workspaces view) the new thread screen shrinks its
@@ -18011,7 +18022,7 @@ mod tests {
         let checkout = cx
             .debug_bounds("new-thread-checkout-menu")
             .expect("the checkout picker stays");
-        assert!(checkout.right() < base.left());
+        assert!(checkout.bottom() <= base.top());
 
         click_on("new-thread-base", cx);
         assert!(cx.debug_bounds("branch-picker").is_some());
@@ -19061,12 +19072,14 @@ mod tests {
         assert!(cx.debug_bounds("thread-agent-mock").is_none());
     }
 
-    /// As the thread narrows, its header gives way in order (`design/thread-narrow`, topic
-    /// 2C): under 480 the changes and Terminal move into ⋯, and ⋯ takes Terminal's running
-    /// dot; at 360 and under the project shows only its icon. The title keeps at least 120 px.
-    /// The branch isn't in the header, nor under the composer: it's in the details card.
+    /// The header keeps the title, Terminal and the panel's toggle (`design/thread-panel`,
+    /// topic 2): the rest is in the panel docked at the right, which floats from the toggle
+    /// where it would leave the conversation too narrow, and closes on a click outside it
+    /// (topic 5 A). Terminal's row names what runs while the drawer is hidden. As the thread
+    /// narrows the title keeps at least 120 px, and at 360 and under the project shows only
+    /// its icon.
     #[gpui::test]
-    fn a_narrow_header_gives_way_in_order(cx: &mut TestAppContext) {
+    fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(Some("Fix the login"));
         snapshot.git_heads = vec![(
             "/tmp/demo".into(),
@@ -19079,11 +19092,6 @@ mod tests {
         let (view, cx) = open_in(snapshot, 2, false, cx);
         view.update(cx, |view, cx| {
             view.title = "Fix the login redirect loop after OAuth sign-in".into();
-            view.changes = ChangeStat {
-                files: 3,
-                additions: 42,
-                deletions: 9,
-            };
             cx.notify();
         });
         let thread = view.read_with(cx, |view, _| view.thread.clone());
@@ -19097,6 +19105,10 @@ mod tests {
         let width_of = |selector: &'static str, cx: &mut VisualTestContext| {
             cx.debug_bounds(selector).map(|bounds| bounds.size.width)
         };
+        let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+            cx.debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is shown"))
+        };
         let click = |selector: &'static str, cx: &mut VisualTestContext| {
             let bounds = cx
                 .debug_bounds(selector)
@@ -19105,37 +19117,72 @@ mod tests {
             cx.run_until_parked();
         };
 
-        // Wide enough for the details card beside the conversation.
+        // Wide enough for the panel beside the conversation, down the view's right.
         resize(1000., cx);
         let project_name = width_of("thread-header-project-name", cx).expect("the name is shown");
-        assert!(cx.debug_bounds("thread-header-branch").is_none());
         assert!(cx.debug_bounds("composer-strip").is_none());
-        let card = cx
-            .debug_bounds("thread-inspector")
-            .expect("the card is shown");
-        let branch = cx
-            .debug_bounds("inspector-branch")
-            .expect("the card has the branch");
-        assert!(card.contains(&branch.center()));
-        assert!(cx.debug_bounds("thread-header-details").is_some());
-        // Too narrow for it beside the conversation, the card hides until its button floats it.
+        let panel = bounds("thread-inspector", cx);
+        let conversation = bounds("agent-conversation", cx);
+        assert!(conversation.right() <= panel.left());
+        assert!(panel.right() >= px(999.));
+        for row in [
+            "inspector-machine",
+            "panel-open",
+            "panel-terminal",
+            "inspector-branch",
+            "inspector-commit",
+            "inspector-changes",
+            "panel-agent",
+        ] {
+            assert!(panel.contains(&bounds(row, cx).center()), "{row}");
+        }
+        assert!(bounds("inspector-machine", cx).bottom() <= bounds("panel-open", cx).top());
+        assert!(bounds("panel-open", cx).bottom() <= bounds("panel-terminal", cx).top());
+        assert!(bounds("panel-terminal", cx).bottom() <= bounds("inspector-branch", cx).top());
+        assert!(bounds("inspector-changes", cx).bottom() <= bounds("panel-agent", cx).top());
+        assert!(cx.debug_bounds("panel-terminal-running").is_some());
+        // The header: no Open, changes or ⋯, only Terminal and the panel's toggle.
+        for gone in [
+            "thread-header-open",
+            "thread-header-changes",
+            "thread-header-branch",
+        ] {
+            assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+        }
+        // The agent's options are on its row in the panel.
+        assert!(panel.contains(&bounds("thread-options", cx).center()));
+        assert!(
+            bounds("thread-header-terminal", cx).right()
+                <= bounds("thread-header-details", cx).left()
+        );
+        click("panel-terminal", cx);
+        assert!(view.read_with(cx, |view, _| view.is_drawer_open));
+        assert!(cx.debug_bounds("panel-terminal-running").is_none());
+        click("panel-terminal", cx);
+        assert!(!view.read_with(cx, |view, _| view.is_drawer_open));
+
+        // Too narrow for it beside the conversation, the panel hides until its button floats
+        // it, and a click outside closes it.
         resize(800., cx);
         assert!(cx.debug_bounds("thread-inspector").is_none());
         click("thread-header-details", cx);
-        let card = cx
-            .debug_bounds("thread-inspector")
-            .expect("the card floats");
-        let conversation = cx
-            .debug_bounds("agent-conversation")
-            .expect("the conversation");
-        assert!(conversation.contains(&card.center()));
+        let panel = bounds("thread-inspector", cx);
+        assert!(bounds("agent-conversation", cx).contains(&panel.center()));
+        click("inspector-branch", cx);
+        assert!(cx.debug_bounds("thread-inspector").is_some());
+        let conversation = bounds("agent-conversation", cx);
+        cx.simulate_click(
+            gpui::point(conversation.left() + px(20.), conversation.top() + px(20.)),
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("thread-inspector").is_none());
+        click("thread-header-details", cx);
         click("thread-header-details", cx);
         assert!(cx.debug_bounds("thread-inspector").is_none());
-        assert!(cx.debug_bounds("thread-header-changes").is_some());
-        assert!(cx.debug_bounds("thread-header-terminal").is_some());
-        assert!(cx.debug_bounds("thread-options-running").is_none());
 
-        resize(520., cx);
+        resize(440., cx);
+        assert!(cx.debug_bounds("thread-header-terminal").is_some());
         assert_eq!(
             width_of("thread-header-project-name", cx),
             Some(project_name)
@@ -19144,35 +19191,10 @@ mod tests {
             width_of("thread-header-title-slot", cx)
                 .is_some_and(|width| width >= MIN_HEADER_TITLE_WIDTH)
         );
-
-        resize(440., cx);
-        assert!(cx.debug_bounds("thread-header-changes").is_none());
-        assert!(cx.debug_bounds("thread-header-terminal").is_none());
-        assert_eq!(
-            width_of("thread-header-project-name", cx),
-            Some(project_name)
-        );
-        assert!(cx.debug_bounds("thread-options-running").is_some());
-        click("thread-options", cx);
-        assert!(cx.debug_bounds("thread-options-branch").is_none());
-        let terminal = cx
-            .debug_bounds("MENU_ITEM-Toggle Terminal")
-            .expect("⋯ has Terminal");
-        let changes = cx
-            .debug_bounds("thread-options-changes")
-            .expect("⋯ has the changes");
-        assert!(terminal.top() < changes.top());
-        click("MENU_ITEM-Toggle Terminal", cx);
-        assert!(view.read_with(cx, |view, _| view.is_drawer_open));
-        assert!(cx.debug_bounds("thread-options-running").is_none());
         for width in [400., 360., 320.] {
             resize(width, cx);
-            let project = cx
-                .debug_bounds("thread-header-project")
-                .expect("the project is shown");
-            let title = cx
-                .debug_bounds("thread-header-title-slot")
-                .expect("the title is shown");
+            let project = bounds("thread-header-project", cx);
+            let title = bounds("thread-header-title-slot", cx);
             assert!(cx.debug_bounds("thread-header-project-name").is_none());
             // Its icon doesn't shrink under the "/" and the title.
             assert!(project.size.width >= px(20.), "{project:?}");
@@ -19253,38 +19275,30 @@ mod tests {
         }
     }
 
-    /// The header's Open in Editor (`design/open-in-editor`, topic 1A and 2B): with none found
-    /// a plain Open that lists Show in Files and Copy Path; else the last used editor's icon
-    /// and Open, which opens the folder there, and a chevron with the editors, the last used
-    /// first. A chat has no folder to open.
+    /// The panel's Open in Editor (`design/thread-panel`, topic 3 A; `design/open-in-editor`,
+    /// 2B): with none found "Open In…", whose chevron lists Show in Files and Copy Path; else
+    /// "Open in" the last used editor, which opens the folder there, and a chevron with the
+    /// editors, the last used first. A chat has no folder to open.
     #[gpui::test]
-    fn the_header_opens_the_folder_in_the_last_used_editor(cx: &mut TestAppContext) {
+    fn the_panel_opens_the_folder_in_the_last_used_editor(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
-        cx.simulate_resize(gpui::size(px(900.), px(700.)));
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
         cx.run_until_parked();
         let client = view.read_with(cx, |view, _| view.client.clone());
 
-        assert!(cx.debug_bounds("thread-header-open").is_some());
-        assert!(cx.debug_bounds("thread-header-open-editor").is_none());
-        click_selector("thread-header-open", cx);
+        assert!(cx.debug_bounds("panel-open").is_some());
+        click_selector("panel-open-menu", cx);
         assert!(cx.debug_bounds("MENU_ITEM-No editor found").is_some());
         assert!(cx.debug_bounds(SHOW_FOLDER).is_some());
         assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_some());
         dismiss_menu(cx);
 
         let requests = answer_editors(&client, &["cursor", "vscode", "zed"], cx);
-        let open = cx
-            .debug_bounds("thread-header-open")
-            .expect("the split button");
-        let changes = cx
-            .debug_bounds("thread-header-changes")
-            .expect("the changes");
-        assert!(open.right() <= changes.left());
-        click_selector("thread-header-open-editor", cx);
+        click_selector("panel-open", cx);
         assert_eq!(*requests.borrow(), [opened("cursor", "/tmp/demo")]);
 
         // The chevron lists them with the last used first, then the folder's own.
-        click_selector("thread-header-open-menu", cx);
+        click_selector("panel-open-menu", cx);
         let top = |selector: &'static str, cx: &mut VisualTestContext| {
             cx.debug_bounds(selector)
                 .unwrap_or_else(|| panic!("{selector} is listed"))
@@ -19305,8 +19319,8 @@ mod tests {
             Some("zed".to_string())
         );
 
-        // Zed is now first, and what the button and Cmd-Shift-O open.
-        click_selector("thread-header-open-menu", cx);
+        // Zed is now first, and what the row and Cmd-Shift-O open.
+        click_selector("panel-open-menu", cx);
         assert!(top("MENU_ITEM-Zed", cx) < top("MENU_ITEM-Cursor", cx));
         dismiss_menu(cx);
         view.update_in(cx, |view, window, cx| {
@@ -19326,7 +19340,7 @@ mod tests {
         let requests = answer_editors(&client, &["vscode"], cx);
         cx.simulate_resize(gpui::size(px(900.), px(700.)));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("thread-header-open").is_none());
+        assert!(cx.debug_bounds("panel-open").is_none());
         view.update_in(cx, |view, window, cx| {
             view.open_in_editor(&OpenInEditor, window, cx)
         });
@@ -19361,35 +19375,17 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
     }
 
-    /// Narrow, "⋯" heads the editors with "Open in <editor>" and an "Open in…" submenu
-    /// (`design/open-in-editor`, topic 1A), after Terminal and the changes.
+    /// Narrow, the floating panel opens the folder in an editor too.
     #[gpui::test]
-    fn a_narrow_header_opens_in_an_editor_from_its_menu(cx: &mut TestAppContext) {
+    fn a_narrow_thread_opens_in_an_editor_from_its_floating_panel(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
         let client = view.read_with(cx, |view, _| view.client.clone());
         let requests = answer_editors(&client, &["vscode", "zed"], cx);
         cx.simulate_resize(gpui::size(px(440.), px(700.)));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("thread-header-open").is_none());
-        click_selector("thread-options", cx);
-        let changes = cx
-            .debug_bounds("thread-options-changes")
-            .expect("⋯ has the changes");
-        let open = cx
-            .debug_bounds("MENU_ITEM-Open in VS Code")
-            .expect("⋯ has the editor");
-        assert!(changes.bottom() <= open.top());
-        // "Open in…" is the next row, and opens the whole menu beside it.
-        assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_none());
-        cx.simulate_mouse_move(
-            gpui::point(open.center().x, open.center().y + open.size.height),
-            None,
-            gpui::Modifiers::none(),
-        );
-        cx.executor().advance_clock(Duration::from_millis(500));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_some());
-        assert!(cx.debug_bounds(SHOW_FOLDER).is_some());
+        assert!(cx.debug_bounds("panel-open").is_none());
+        click_selector("thread-header-details", cx);
+        click_selector("panel-open-menu", cx);
         click_selector("MENU_ITEM-Zed", cx);
         assert_eq!(*requests.borrow(), [opened("zed", "/tmp/demo")]);
     }
@@ -19405,7 +19401,7 @@ mod tests {
         });
         let (_view, cx) = open_on(&devbox, 2, cx);
         let requests = answer_editors(&mac, &["webstorm", "vscode", "zed"], cx);
-        cx.simulate_resize(gpui::size(px(900.), px(700.)));
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
         cx.run_until_parked();
 
         let note = |cx: &mut VisualTestContext| {
@@ -19415,7 +19411,7 @@ mod tests {
             note(cx).as_deref(),
             Some("Opens over SSH. Needs your key on Devbox 1")
         );
-        click_selector("thread-header-open-menu", cx);
+        click_selector("panel-open-menu", cx);
         assert!(cx.debug_bounds("MENU_ITEM-VS Code").is_some());
         assert!(cx.debug_bounds("MENU_ITEM-Zed").is_some());
         assert!(cx.debug_bounds("MENU_ITEM-WebStorm").is_none());
@@ -19423,7 +19419,7 @@ mod tests {
         assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_some());
         dismiss_menu(cx);
 
-        click_selector("thread-header-open-editor", cx);
+        click_selector("panel-open", cx);
         assert_eq!(
             cx.opened_url().as_deref(),
             Some("vscode://vscode-remote/ssh-remote+devbox1/tmp/demo")

@@ -3638,10 +3638,10 @@ mod modal_tests {
         assert_eq!(panel_width(cx), None);
     }
 
-    /// A narrow thread's header has its changes in ⋯, which shows and hides the panel as the
-    /// header's button does.
+    /// A narrow thread's panel floats from its header's button, and its changes row shows and
+    /// hides the Changes panel.
     #[gpui::test]
-    fn a_narrow_threads_menu_shows_its_changes(cx: &mut TestAppContext) {
+    fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
             let client = ServerClient::new_for_test(
@@ -3663,6 +3663,13 @@ mod modal_tests {
                     ProjectsSnapshot {
                         projects: vec![demo_project(1, "/tmp/demo")],
                         threads: vec![thread],
+                        git_heads: vec![(
+                            "/tmp/demo".into(),
+                            projects::GitHead {
+                                branch: "main".into(),
+                                worktree: None,
+                            },
+                        )],
                         ..Default::default()
                     },
                     cx,
@@ -3690,12 +3697,11 @@ mod modal_tests {
             cx.run_until_parked();
         };
 
-        assert!(cx.debug_bounds("thread-header-changes").is_none());
-        click("thread-options", cx);
-        click("thread-options-changes", cx);
+        assert!(cx.debug_bounds("thread-inspector").is_none());
+        click("thread-header-details", cx);
+        click("inspector-changes", cx);
         assert!(cx.debug_bounds("diff-panel").is_some());
-        click("thread-options", cx);
-        click("thread-options-changes", cx);
+        click("inspector-changes", cx);
         assert!(cx.debug_bounds("diff-panel").is_none());
     }
 

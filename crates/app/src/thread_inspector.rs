@@ -1,8 +1,8 @@
-//! The thread's details card, floating at the right of its conversation (t3code's
-//! `ThreadDetailsCard`): where the thread works (its machine and folder), its branch, which
-//! switches or makes another, Commit, its changes against the base branch, its lineage (its
-//! parent, the subthreads it delegated and its subchats, with New Subchat) and how full the
-//! agent's context is.
+//! The thread's details (t3code's `ThreadDetailsCard`): where the thread works (its machine
+//! and folder), its branch, which switches or makes another, Commit, its changes against the
+//! base branch, its lineage (its parent, the subthreads it delegated and its subchats, with
+//! New Subchat) and how full the agent's context is. The thread's view lays these sections out
+//! in its panel, among its own rows (`AgentView::render_thread_panel`).
 
 use std::time::SystemTime;
 
@@ -17,6 +17,7 @@ use text_input::TextInput;
 use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::ToggleDiff;
 use crate::agent_view::{diff_stat, humanize_token_count, subthread_status};
 use crate::machines::{MachineId, Machines};
 use crate::project_info::workspace_icon;
@@ -24,9 +25,10 @@ use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
 
-/// t3code's card is 17rem wide.
-pub(crate) const INSPECTOR_WIDTH: Pixels = px(272.);
-/// Between the card and the window's edge, and between the card and the conversation.
+/// The panel docked at the thread's right (`design/thread-panel`, topic 1 A).
+pub(crate) const INSPECTOR_WIDTH: Pixels = px(280.);
+/// Between the floating panel and the view's edges, where the view is too narrow for it
+/// beside the conversation.
 pub(crate) const INSPECTOR_GAP: Pixels = px(12.);
 
 const KEY_CONTEXT: &str = "ThreadInspector";
@@ -411,7 +413,8 @@ impl ThreadInspector {
         Some((branch.into(), icon))
     }
 
-    fn render_row(id: &'static str, cx: &App) -> Stateful<Div> {
+    /// A row of the panel. The thread's view draws its own rows with it too.
+    pub(crate) fn render_row(id: &'static str, cx: &App) -> Stateful<Div> {
         h_flex()
             .id(id)
             .debug_selector(move || id.into())
@@ -422,14 +425,15 @@ impl ThreadInspector {
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
     }
 
-    fn render_section(cx: &App) -> Div {
+    /// A section of the panel, with a rule above it.
+    pub(crate) fn render_section(cx: &App) -> Div {
         v_flex()
             .p_1()
             .border_t_1()
             .border_color(cx.theme().colors().border_variant)
     }
 
-    fn render_machine_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_machine_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let machine = self.machine(cx);
         let machines = Machines::global(cx).read(cx);
         let label = machines.label(machine, cx);
@@ -438,9 +442,9 @@ impl ThreadInspector {
         let is_local = machine == MachineId::Local;
         h_flex()
             .debug_selector(|| "inspector-machine".into())
-            .min_h(px(34.))
-            .pl_3()
-            .pr_1()
+            .min_h(px(30.))
+            .pl_2()
+            .pr_0p5()
             .gap_2()
             .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
             .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
@@ -633,7 +637,13 @@ impl ThreadInspector {
             .into_any_element()
     }
 
-    fn render_git_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The branch, Commit and the changes against the base. With the Changes panel open, the
+    /// changes row hides it, as the header's changes button did.
+    pub(crate) fn render_git_section(
+        &self,
+        is_diff_open: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.is_chat(cx) {
             return None;
         }
@@ -655,6 +665,7 @@ impl ThreadInspector {
             .as_ref()
             .and_then(|changes| changes.base_ref.clone())
             .unwrap_or_else(|| "base".to_string());
+        let show_changes: SharedString = format!("Show Changes vs {base}").into();
         Some(
             Self::render_section(cx)
                 .child(
@@ -721,9 +732,22 @@ impl ThreadInspector {
                 .child(
                     Self::render_row("inspector-changes", cx)
                         .cursor_pointer()
-                        .tooltip(Tooltip::text(format!("Show Changes vs {base}")))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)
+                        .when(is_diff_open, |row| {
+                            row.bg(cx.theme().colors().ghost_element_selected)
+                        })
+                        .tooltip(move |_, cx| {
+                            if is_diff_open {
+                                Tooltip::for_action("Hide Changes", &ToggleDiff, cx)
+                            } else {
+                                Tooltip::simple(show_changes.clone(), cx)
+                            }
+                        })
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            if is_diff_open {
+                                window.dispatch_action(Box::new(ToggleDiff), cx)
+                            } else {
+                                cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)
+                            }
                         }))
                         .child(
                             Icon::new(IconName::FileDiff)
@@ -760,7 +784,7 @@ impl ThreadInspector {
 
     /// t3code's lineage: the parent, the subthreads this thread delegated, and its subchats
     /// with New Subchat.
-    fn render_lineage_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_lineage_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let thread = store.thread(self.thread_id);
         let parent = thread
@@ -975,7 +999,7 @@ impl ThreadInspector {
 
     /// t3code's context bar: how much of the agent's context the thread fills. With the
     /// agent's own compact command, a click compacts it.
-    fn render_context_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_context_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let usage = thread.context_usage()?;
         let can_compact = thread
@@ -1085,32 +1109,6 @@ fn context_ratio(used: u64, size: u64) -> f32 {
         return 0.;
     }
     (used as f32 / size as f32).clamp(0., 1.)
-}
-
-impl Render for ThreadInspector {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        // Opaque, as the panel's background is see-through over a blurred window and the
-        // conversation would show through.
-        let mut background = colors.elevated_surface_background;
-        background.a = 1.;
-        v_flex()
-            .id("thread-inspector")
-            .debug_selector(|| "thread-inspector".into())
-            .w(INSPECTOR_WIDTH)
-            .rounded_xl()
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(background)
-            .shadow_md()
-            .overflow_hidden()
-            // Its clicks stay in the card, not the conversation under it.
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.render_machine_row(cx))
-            .children(self.render_git_section(cx))
-            .child(self.render_lineage_section(cx))
-            .children(self.render_context_bar(cx))
-    }
 }
 
 #[cfg(test)]

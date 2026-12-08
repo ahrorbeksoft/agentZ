@@ -14,7 +14,7 @@ use agentz_protocol::editors::{self, Editor};
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow, bail};
 use gpui::{AnyElement, App, ClipboardItem, Task, Window};
-use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::OpenInEditor;
@@ -174,28 +174,6 @@ impl Choices {
                 }),
         )
     }
-
-    /// What a narrow header's ⋯ gets: "Open in <preferred>" with its key, and "Open in…" with
-    /// the whole menu.
-    pub fn add_to_compact_menu(
-        &self,
-        mut menu: ContextMenu,
-        folder: PathBuf,
-        open: OpenWith,
-    ) -> ContextMenu {
-        if let Some(preferred) = self.preferred() {
-            menu = menu.item(editor_entry(
-                preferred,
-                format!("Open in {}", preferred.label).into(),
-                true,
-                &open,
-            ));
-        }
-        let choices = self.clone();
-        menu.submenu_with_icon("Open in…", IconName::ArrowUpRight, move |menu, _, _| {
-            choices.add_to_menu(menu, &folder, &open)
-        })
-    }
 }
 
 fn editor_entry(
@@ -212,10 +190,10 @@ fn editor_entry(
         .handler(move |window, cx| open(editor, window, cx))
 }
 
-/// The header's split button (`design/open-in-editor`, topic 1A): the preferred editor's icon
-/// and "Open", which opens the folder there with one click, and a chevron for the menu. With
-/// no editor found, a plain "Open" with an outward arrow that opens the menu.
-pub fn render_split_button(
+/// The thread panel's row (`design/thread-panel`, topic 3 A): "Open in <editor>", which opens
+/// the folder there with one click, its key, and a chevron for the menu. With no editor found,
+/// "Open In…", whose chevron opens the menu.
+pub fn render_panel_row(
     machine: MachineId,
     folder: PathBuf,
     open: OpenWith,
@@ -223,7 +201,6 @@ pub fn render_split_button(
 ) -> AnyElement {
     let choices = Choices::of(machine, cx);
     let colors = cx.theme().colors();
-    let border = colors.border_variant;
     let menu = {
         let open = open.clone();
         // Asked again as the menu opens, so an editor installed since is there next time.
@@ -237,82 +214,52 @@ pub fn render_split_button(
             }))
         }
     };
-    let Some(editor) = choices.preferred() else {
-        return div()
-            .debug_selector(|| "thread-header-open".into())
-            .child(
-                PopoverMenu::new("open-in-editor-menu")
-                    .menu(menu)
-                    .trigger_with_tooltip(
-                        ButtonLike::new("open-in-editor")
-                            .style(ButtonStyle::Outlined)
-                            .size(ButtonSize::Compact)
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .px_1()
-                                    .child(Label::new("Open").size(LabelSize::Small))
-                                    .child(
-                                        Icon::new(IconName::ArrowUpRight)
-                                            .size(IconSize::XSmall)
-                                            .color(Color::Muted),
-                                    ),
-                            ),
-                        Tooltip::text("No editor found"),
-                    )
-                    .anchor(gpui::Anchor::TopRight),
+    let chevron = div().debug_selector(|| "panel-open-menu".into()).child(
+        PopoverMenu::new("panel-open-in-editor-menu")
+            .menu(menu)
+            .trigger_with_tooltip(
+                IconButton::new("panel-open-in-editor-chevron", IconName::ChevronDown)
+                    .icon_size(IconSize::XSmall)
+                    .icon_color(Color::Muted),
+                Tooltip::text("Open In…"),
             )
+            .anchor(gpui::Anchor::TopRight),
+    );
+    let row = h_flex()
+        .id("panel-open")
+        .debug_selector(|| "panel-open".into())
+        .min_h(px(30.))
+        .pl_2()
+        .pr_0p5()
+        .gap_2()
+        .rounded_md()
+        .hover(|style| style.bg(colors.ghost_element_hover));
+    let Some(editor) = choices.preferred() else {
+        return row
+            .child(
+                Icon::new(IconName::ArrowUpRight)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .child(Label::new("Open In…").color(Color::Muted)),
+            )
+            .child(chevron)
             .into_any_element();
     };
-    let tooltip: SharedString = format!("Open in {}", editor.label).into();
-    h_flex()
-        .debug_selector(|| "thread-header-open".into())
-        .flex_none()
-        .rounded_md()
-        .border_1()
-        .border_color(border)
-        .bg(colors.element_background)
-        .overflow_hidden()
-        .child(
-            div()
-                .debug_selector(|| "thread-header-open-editor".into())
-                .child(
-                    ButtonLike::new("open-in-editor")
-                        .style(ButtonStyle::Subtle)
-                        .size(ButtonSize::Compact)
-                        .child(
-                            h_flex()
-                                .gap_1()
-                                .child(Icon::new(editor_icon(editor)).size(IconSize::XSmall))
-                                .child(Label::new("Open").size(LabelSize::Small)),
-                        )
-                        .tooltip(move |_, cx| {
-                            Tooltip::for_action(tooltip.clone(), &OpenInEditor, cx)
-                        })
-                        .on_click(move |_, window, cx| open(editor, window, cx)),
-                ),
-        )
-        .child(div().w_px().h(px(12.)).flex_none().bg(border))
-        .child(
-            div()
-                .debug_selector(|| "thread-header-open-menu".into())
-                .child(
-                    PopoverMenu::new("open-in-editor-menu")
-                        .menu(menu)
-                        .trigger_with_tooltip(
-                            ButtonLike::new("open-in-editor-chevron")
-                                .style(ButtonStyle::Subtle)
-                                .size(ButtonSize::Compact)
-                                .child(
-                                    Icon::new(IconName::ChevronDown)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Muted),
-                                ),
-                            Tooltip::text("Open In…"),
-                        )
-                        .anchor(gpui::Anchor::TopRight),
-                ),
-        )
+    let label: SharedString = format!("Open in {}", editor.label).into();
+    row.cursor_pointer()
+        .tooltip({
+            let label = label.clone();
+            move |_, cx| Tooltip::for_action(label.clone(), &OpenInEditor, cx)
+        })
+        .on_click(move |_, window, cx| open(editor, window, cx))
+        .child(Icon::new(editor_icon(editor)).size(IconSize::Small))
+        .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
+        .child(ui::KeyBinding::for_action(&OpenInEditor, cx).size(rems_from_px(11_f32)))
+        .child(chevron)
         .into_any_element()
 }
 
