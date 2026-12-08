@@ -525,6 +525,8 @@ enum Starter {
     Terminal,
 }
 
+/// agentZ's command for a side question in a subchat (t3code's `/btw`).
+const BTW_COMMAND: &str = "btw";
 const COMPOSER_PLACEHOLDER: &str = "Message the agent…";
 /// As picked in `design/composer/`: one line, growing with the text to eight, then scrolling.
 const COMPOSER_MAX_LINES: usize = 8;
@@ -1608,7 +1610,7 @@ impl AgentView {
     /// Starts a subchat beside this thread (t3code's side chat), which opens full screen.
     fn start_subchat(&mut self, cx: &mut Context<Self>) {
         if let Some(inspector) = &self.inspector {
-            inspector.update(cx, |inspector, cx| inspector.new_subchat(cx));
+            inspector.update(cx, |inspector, cx| inspector.new_subchat(None, cx));
         }
     }
 
@@ -2613,14 +2615,37 @@ impl AgentView {
             return Vec::new();
         }
         let query = query.to_lowercase();
-        self.thread
+        let commands = self.thread.read(cx).available_commands();
+        // agentZ's own `/btw` (t3code's), unless the agent has a command of that name.
+        let btw = (self.can_start_subchat(cx)
+            && !commands.iter().any(|command| command.name == BTW_COMMAND))
+        .then(|| {
+            acp::AvailableCommand::new(
+                BTW_COMMAND,
+                "Ask a side question while this thread keeps working",
+            )
+        });
+        btw.into_iter()
+            .chain(commands.iter().cloned())
+            .filter(|command| command.name.to_lowercase().starts_with(&query))
+            .take(8)
+            .collect()
+    }
+
+    /// `/btw <question>`: the question, when the message is agentZ's `/btw` (an empty one for
+    /// `/btw` alone), and the thread can start a subchat.
+    fn btw_question(&self, text: &str, cx: &App) -> Option<String> {
+        let rest = text.trim().strip_prefix('/')?.strip_prefix(BTW_COMMAND)?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        let has_own = self
+            .thread
             .read(cx)
             .available_commands()
             .iter()
-            .filter(|command| command.name.to_lowercase().starts_with(&query))
-            .take(8)
-            .cloned()
-            .collect()
+            .any(|command| command.name == BTW_COMMAND);
+        (self.can_start_subchat(cx) && !has_own).then(|| rest.trim().to_string())
     }
 
     fn select_next_command(
@@ -2773,6 +2798,18 @@ impl AgentView {
         }
         let text = self.composer.read(cx).plain_text();
         if text.trim().is_empty() {
+            return;
+        }
+        // `/btw` asks in a subchat beside the thread, which keeps working
+        // (`design/thread-panel-2`, topic 6 A): the subchat opens with the question sent.
+        if let Some(question) = self.btw_question(&text, cx) {
+            self.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+            self.mentions.clear();
+            if let Some(inspector) = &self.inspector {
+                let prompt = (!question.is_empty()).then_some(question);
+                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx));
+            }
             return;
         }
         // As in Zed, `/login` and `/logout` bring up the agent's login methods, unless the agent
@@ -5949,11 +5986,13 @@ impl AgentView {
         h_flex()
             .flex_none()
             .gap_1p5()
-            .when(!is_chat, |this| this.child(self.render_terminal_button(cx)))
             .when(is_compact, |this| {
                 this.children(self.render_artifacts_menu(cx))
             })
+            // The panel's toggle, then the drawer's (`design/thread-panel-2`, topic 1 A): the
+            // right panel, then the bottom one.
             .children(self.render_details_toggle(cx))
+            .when(!is_chat, |this| this.child(self.render_terminal_button(cx)))
     }
 
     fn render_terminal_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -5968,17 +6007,24 @@ impl AgentView {
             .debug_selector(|| "thread-header-terminal".into())
             .relative()
             .child(
-                IconButton::new("toggle-terminal-drawer", IconName::Terminal)
-                    .icon_size(IconSize::Small)
-                    .toggle_state(self.is_drawer_open)
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action(tooltip.clone(), &ToggleTerminalDrawer, cx)
-                    })
-                    // Directly: dispatched, the action would start wherever focus is,
-                    // which may be outside this view.
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
-                    })),
+                IconButton::new(
+                    "toggle-terminal-drawer",
+                    if self.is_drawer_open {
+                        IconName::ThreadsBottomPanelOpen
+                    } else {
+                        IconName::ThreadsBottomPanelClosed
+                    },
+                )
+                .icon_size(IconSize::Small)
+                .toggle_state(self.is_drawer_open)
+                .tooltip(move |_, cx| {
+                    Tooltip::for_action(tooltip.clone(), &ToggleTerminalDrawer, cx)
+                })
+                // Directly: dispatched, the action would start wherever focus is,
+                // which may be outside this view.
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
+                })),
             )
             .when(!running.is_empty(), |button| {
                 button.child(indicator_dot(cx))
@@ -5986,10 +6032,10 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A), docked at its right or
-    /// floating over it: where it works with Open in and Terminal, its git, its lineage, its
-    /// agent with the agent's options, and its context. A new thread's has the pickers for
-    /// where it will work, then Open in and Terminal.
+    /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A; `design/thread-panel-2`),
+    /// docked at its right or floating over it, the same rows for a new thread and a sent one:
+    /// where it works with Open in, its git and its lineage, which scroll, over a foot that
+    /// stays with its context and its account's usage.
     fn render_thread_panel(
         &self,
         is_new_thread: bool,
@@ -5997,18 +6043,10 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let inspector = self.inspector.clone()?;
-        let is_chat = self.is_chat(cx);
         let mut sections: Vec<AnyElement> = Vec::new();
+        let mut foot: Vec<AnyElement> = Vec::new();
         if is_new_thread {
-            sections.push(self.render_panel_pickers(cx));
-            let tools = self.render_panel_tools(is_chat, cx);
-            if !tools.is_empty() {
-                sections.push(
-                    ThreadInspector::render_section(cx)
-                        .children(tools)
-                        .into_any_element(),
-                );
-            }
+            sections.extend(self.render_panel_pickers(cx));
         } else {
             let (machine, git, lineage, context) = inspector.update(cx, |inspector, cx| {
                 (
@@ -6022,22 +6060,40 @@ impl AgentView {
                 v_flex()
                     .p_1()
                     .child(machine)
-                    .children(self.render_panel_tools(is_chat, cx))
+                    .children(self.render_panel_open_in(cx))
                     .into_any_element(),
             );
             sections.extend(git);
-            sections.push(lineage);
-            sections.push(self.render_panel_agent(cx));
-            sections.extend(context);
+            sections.extend(lineage);
+            foot.extend(context);
         }
+        foot.extend(self.render_panel_usage(cx));
         let colors = cx.theme().colors();
         let panel = v_flex()
-            .id("thread-panel")
             .debug_selector(|| "thread-inspector".into())
             .w(INSPECTOR_WIDTH)
             .flex_none()
-            .overflow_y_scroll()
-            .children(sections);
+            .child(
+                v_flex()
+                    .id("thread-panel")
+                    // Fills the docked panel, so the foot sits at its bottom; floating, it
+                    // gives way under the card's height.
+                    .flex_auto()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(sections),
+            )
+            .when(!foot.is_empty(), |panel| {
+                panel.child(
+                    v_flex()
+                        .debug_selector(|| "thread-panel-foot".into())
+                        .flex_none()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .children(foot),
+                )
+            });
         Some(if is_floating {
             // Opaque, as the window's background is see-through over a blur and the
             // conversation would show through.
@@ -6056,6 +6112,7 @@ impl AgentView {
                 .border_color(colors.border)
                 .bg(background)
                 .shadow_md()
+                .overflow_hidden()
                 // Its clicks stay in the panel, not the conversation under it, which closes it.
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element()
@@ -6069,107 +6126,95 @@ impl AgentView {
         })
     }
 
-    /// Open in the editor and Terminal, under where the thread works. A chat has neither.
-    fn render_panel_tools(&self, is_chat: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = Vec::new();
-        if let Some((machine, folder)) = self.editor_target(cx) {
-            rows.push(open_in_editor::render_panel_row(
-                machine,
-                folder,
-                open_with(cx.weak_entity()),
-                cx,
-            ));
-        }
-        if !is_chat {
-            rows.push(self.render_panel_terminal(cx));
-        }
-        rows
+    /// Open in the editor, under where the thread works. A chat has none.
+    fn render_panel_open_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (machine, folder) = self.editor_target(cx)?;
+        Some(open_in_editor::render_panel_row(
+            machine,
+            folder,
+            open_with(cx.weak_entity()),
+            cx,
+        ))
     }
 
-    /// Terminal: toggles the drawer, and names what runs in it while it's hidden.
-    fn render_panel_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let running = self.hidden_running_commands(cx);
-        let colors = cx.theme().colors();
-        let accent = colors.text_accent;
-        ThreadInspector::render_row("panel-terminal", cx)
-            .cursor_pointer()
-            .when(self.is_drawer_open, |row| {
-                row.bg(colors.ghost_element_selected)
-            })
-            .tooltip(|_, cx| Tooltip::for_action("Toggle Terminal", &ToggleTerminalDrawer, cx))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
-            }))
-            .child(
-                Icon::new(IconName::Terminal)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(Label::new("Terminal")))
-            .when(!running.is_empty(), |row| {
-                row.child(
-                    h_flex()
-                        .debug_selector(|| "panel-terminal-running".into())
-                        .min_w_0()
-                        .max_w(px(140.))
-                        .gap_1()
-                        .child(div().flex_none().size(px(6.)).rounded_full().bg(accent))
-                        .child(
-                            Label::new(running.join(", "))
-                                .size(LabelSize::Small)
-                                .color(Color::Accent)
-                                .truncate(),
-                        ),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// The thread's agent, with its options in ⋯ (Reauthenticate, Log Out…, Reload Agent).
-    fn render_panel_agent(&self, cx: &mut Context<Self>) -> AnyElement {
-        ThreadInspector::render_section(cx)
-            .child(
-                h_flex()
-                    .debug_selector(|| "panel-agent".into())
-                    .min_h(px(30.))
-                    .pl_2()
-                    .pr_0p5()
-                    .gap_2()
-                    .child(self.thread_agent_icon(cx).size(IconSize::Small))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Label::new(self.agent_name(cx)).truncate()),
-                    )
-                    .child(self.render_agent_options(cx)),
-            )
-            .into_any_element()
-    }
-
-    /// A new thread's pickers for where it will work (`design/thread-panel`, topic 4 A), which
-    /// the strip under its composer had: the machine, the checkout and the branch (a
-    /// Workspaces thread's folder in place of the checkout; a chat's machine alone).
-    fn render_panel_pickers(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_chat = self.is_chat(cx);
-        let row = |id: &'static str, label: &'static str, picker: AnyElement| {
-            h_flex()
-                .debug_selector(move || id.into())
-                .min_h(px(30.))
-                .pl_2()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Label::new(label).color(Color::Muted)),
-                )
-                .child(div().min_w_0().child(picker))
-                .into_any_element()
+    /// The thread's account's usage in the panel's foot, under Context
+    /// (`design/thread-panel-2`, topic 4 A): the window the usage setting picks as a bar of
+    /// what's used, and what's left; a click opens the account's windows.
+    fn render_panel_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let window = self.gauged_window(cx)?;
+        let agent_id = self.agent_id.clone()?;
+        let account = self.store.read(cx).thread(self.thread_id)?.account;
+        let left = window.left_percent();
+        let status = cx.theme().status();
+        let fill = if left == 0 {
+            status.error
+        } else if left <= LOW_PERCENT {
+            status.warning
+        } else {
+            status.success
         };
-        let mut rows = Vec::new();
+        let used = 1. - (left as f32 / 100.).clamp(0., 1.);
+        let usage_page = self
+            .registry
+            .read(cx)
+            .agent(&agent_id)
+            .and_then(|agent| agent.accounts.as_ref())
+            .and_then(|support| support.usage_page.clone());
+        let client = self.client.clone();
+        let limit_reset = self.limit_reset_action(agent_id.clone(), account, cx);
+        let meter = ThreadInspector::render_meter(
+            "panel-usage",
+            window.label.clone().into(),
+            used,
+            fill,
+            format!("{left}% left").into(),
+            cx,
+        );
+        Some(
+            div()
+                .debug_selector(|| "panel-usage".into())
+                .px_1()
+                .child(
+                    PopoverMenu::new("panel-usage-menu")
+                        .full_width(true)
+                        .trigger_with_tooltip(
+                            ButtonLike::new("panel-usage")
+                                .style(ButtonStyle::Subtle)
+                                .height(px(28.).into())
+                                .full_width()
+                                .child(meter),
+                            Tooltip::text(format!("{}: {left}% left", window.label)),
+                        )
+                        .menu(move |window, cx| {
+                            Some(cx.new(|cx| {
+                                UsagePopover::new(
+                                    client.clone(),
+                                    agent_id.clone(),
+                                    account,
+                                    usage_page.clone(),
+                                    limit_reset.clone(),
+                                    window,
+                                    cx,
+                                )
+                            }))
+                        })
+                        .anchor(Anchor::BottomRight)
+                        .offset(gpui::point(px(0.), px(-4.))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// A new thread's pickers for where it will work (`design/thread-panel`, topic 4 A), drawn
+    /// as the sent thread's rows (`design/thread-panel-2`, topic 2 A): the machine and the
+    /// checkout (a Workspaces thread's folder; a chat's machine alone) with Open in, then the
+    /// branch (a planned worktree's "From").
+    fn render_panel_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let is_chat = self.is_chat(cx);
+        let style = ChipStyle::PanelRow;
+        let mut place = Vec::new();
         match &self.replacing {
-            Some(status) => rows.push(
+            Some(status) => place.push(
                 h_flex()
                     .min_h(px(30.))
                     .px_2()
@@ -6190,53 +6235,52 @@ impl AgentView {
             ),
             None => {
                 if self.in_workspaces(cx) {
-                    rows.push(row(
-                        "panel-machine",
-                        "Machine",
-                        self.render_machine_label("new-thread-machine", cx),
-                    ));
-                    rows.push(row("panel-folder", "Folder", self.render_folder_picker(cx)));
+                    place.push(self.render_machine_label("new-thread-machine", style, cx));
+                    place.push(self.render_folder_picker(style, cx));
                 } else if is_chat {
-                    let picker = self
-                        .render_chat_machine_picker(cx)
-                        .unwrap_or_else(|| self.render_machine_label("new-thread-machine", cx));
-                    rows.push(row("panel-machine", "Machine", picker));
+                    place.push(
+                        self.render_chat_machine_picker(style, cx)
+                            .unwrap_or_else(|| {
+                                self.render_machine_label("new-thread-machine", style, cx)
+                            }),
+                    );
                 } else {
-                    let picker = self
-                        .render_machine_picker(cx)
-                        .unwrap_or_else(|| self.render_machine_label("new-thread-machine", cx));
-                    rows.push(row("panel-machine", "Machine", picker));
-                    rows.push(row(
-                        "panel-checkout",
-                        "Checkout",
-                        self.render_checkout_picker(cx),
-                    ));
+                    place.push(self.render_machine_picker(style, cx).unwrap_or_else(|| {
+                        self.render_machine_label("new-thread-machine", style, cx)
+                    }));
+                    place.push(self.render_checkout_picker(style, cx));
                 }
             }
         }
+        place.extend(self.render_panel_open_in(cx));
+        let mut sections = vec![
+            v_flex()
+                .debug_selector(|| "panel-pickers".into())
+                // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's
+                // context.
+                .key_context(KEY_CONTEXT)
+                .p_1()
+                .children(place)
+                .into_any_element(),
+        ];
         if !is_chat {
-            match self.planned_workspace(cx) {
-                Some(plan) if self.replacing.is_none() => rows.push(row(
-                    "panel-branch",
-                    "Branch",
-                    self.render_base_picker(plan, cx),
-                )),
-                _ => rows.extend(
-                    self.render_strip_branch("new-thread-branch", cx)
-                        .map(|branch| row("panel-branch", "Branch", branch)),
-                ),
-            }
+            let branch = match self.planned_workspace(cx) {
+                Some(plan) if self.replacing.is_none() => {
+                    Some(self.render_base_picker(plan, style, cx))
+                }
+                _ => self.render_strip_branch("new-thread-branch", style, cx),
+            };
+            sections.extend(branch.map(|branch| {
+                ThreadInspector::render_section(cx)
+                    .key_context(KEY_CONTEXT)
+                    .child(branch)
+                    .into_any_element()
+            }));
         }
-        v_flex()
-            .debug_selector(|| "panel-pickers".into())
-            // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's context.
-            .key_context(KEY_CONTEXT)
-            .p_1()
-            .children(rows)
-            .into_any_element()
+        sections
     }
 
-    /// The header's button for the panel, beside Terminal.
+    /// The header's button for the panel, before the terminal's.
     fn render_details_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.inspector.as_ref()?;
         let is_shown = self.shows_inspector();
@@ -6330,44 +6374,8 @@ impl AgentView {
                 let thread = thread.clone();
                 let view = view.clone();
                 let agent_name = agent_name.clone();
-                let (has_auth_methods, supports_logout, can_reload) = {
-                    let thread = thread.read(cx);
-                    (
-                        !thread.auth_methods().is_empty(),
-                        thread.supports_logout() && thread.status() == &ConnectionStatus::Ready,
-                        !matches!(thread.status(), ConnectionStatus::Connecting),
-                    )
-                };
-                Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                    if has_auth_methods {
-                        let thread = thread.clone();
-                        menu = menu.entry("Reauthenticate", None, move |_, cx| {
-                            thread.update(cx, |thread, cx| thread.reauthenticate(cx))
-                        });
-                    }
-                    if supports_logout {
-                        let thread = thread.clone();
-                        let view = view.clone();
-                        let agent_name = agent_name.clone();
-                        // Asks first: logging out affects every thread with the agent.
-                        menu = menu.entry("Log Out…", None, move |_, cx| {
-                            let thread = thread.clone();
-                            let request = ConfirmRequest::logout(&agent_name, move |_, cx| {
-                                thread.update(cx, |thread, cx| thread.logout(cx))
-                            });
-                            view.update(cx, |_, cx| cx.emit(AgentViewEvent::Confirm(request)))
-                                .log_err();
-                        });
-                    }
-                    if has_auth_methods || supports_logout {
-                        menu = menu.separator();
-                    }
-                    menu.when(can_reload, |menu| {
-                        let thread = thread.clone();
-                        menu.entry("Reload Agent", None, move |_, cx| {
-                            thread.update(cx, |thread, cx| thread.reload(cx))
-                        })
-                    })
+                Some(ContextMenu::build(window, cx, move |menu, _, cx| {
+                    with_agent_options(menu, &thread, &view, &agent_name, cx)
                 }))
             })
             .trigger_with_tooltip(
@@ -12860,8 +12868,31 @@ impl AgentView {
         .cloned()
     }
 
+    /// The usage windows' Use Reset, which asks before using one of the account's limit
+    /// resets for this thread.
+    fn limit_reset_action(
+        &self,
+        agent_id: AgentId,
+        account: Option<AccountId>,
+        cx: &Context<Self>,
+    ) -> LimitResetAction {
+        LimitResetAction {
+            using: self.using_limit_reset.is_some(),
+            ask: Rc::new({
+                let view = cx.weak_entity();
+                move |_, cx| {
+                    let agent_id = agent_id.clone();
+                    view.update(cx, |view, cx| {
+                        view.confirm_limit_reset(agent_id, account, cx)
+                    })
+                    .log_err();
+                }
+            }),
+        }
+    }
+
     /// Beside the agent, what's left of the window the usage setting picks, opening the thread's
-    /// account's windows.
+    /// account's windows. Only in a workspace pane: elsewhere the thread's panel has it.
     fn render_usage_gauge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let window = self.gauged_window(cx)?;
         let agent_id = self.agent_id.clone()?;
@@ -12882,20 +12913,7 @@ impl AgentView {
             .and_then(|agent| agent.accounts.as_ref())
             .and_then(|support| support.usage_page.clone());
         let client = self.client.clone();
-        let limit_reset = LimitResetAction {
-            using: self.using_limit_reset.is_some(),
-            ask: Rc::new({
-                let view = cx.weak_entity();
-                let agent_id = agent_id.clone();
-                move |_, cx| {
-                    let agent_id = agent_id.clone();
-                    view.update(cx, |view, cx| {
-                        view.confirm_limit_reset(agent_id, account, cx)
-                    })
-                    .log_err();
-                }
-            }),
-        };
+        let limit_reset = self.limit_reset_action(agent_id.clone(), account, cx);
         Some(
             div()
                 .debug_selector(|| "usage-gauge".into())
@@ -13642,7 +13660,10 @@ impl AgentView {
                 }
                 None => controls.push(self.render_thread_agent_name(cx)),
             }
-            controls.extend(self.render_usage_gauge(cx));
+            // The thread's panel has the usage at its foot.
+            if self.inspector.is_none() {
+                controls.extend(self.render_usage_gauge(cx));
+            }
         } else {
             controls.push(self.render_agent_picker(PickerFor::NewThread, cx));
         }
@@ -13658,9 +13679,9 @@ impl AgentView {
         let mut left = Vec::new();
         let mut right = Vec::new();
         if is_sent_thread {
-            left.push(self.render_machine_label("thread-machine", cx));
+            left.push(self.render_machine_label("thread-machine", ChipStyle::Strip, cx));
             if !is_chat {
-                right.extend(self.render_strip_branch("thread-branch", cx));
+                right.extend(self.render_strip_branch("thread-branch", ChipStyle::Strip, cx));
             }
         } else {
             match &self.replacing {
@@ -13685,26 +13706,48 @@ impl AgentView {
                 ),
                 None => {
                     if self.in_workspaces(cx) {
-                        left.push(self.render_folder_picker(cx));
-                        left.push(self.render_machine_label("new-thread-machine", cx));
+                        left.push(self.render_folder_picker(ChipStyle::Strip, cx));
+                        left.push(self.render_machine_label(
+                            "new-thread-machine",
+                            ChipStyle::Strip,
+                            cx,
+                        ));
                     } else if is_chat {
-                        left.push(self.render_chat_machine_picker(cx).unwrap_or_else(|| {
-                            self.render_machine_label("new-thread-machine", cx)
-                        }));
+                        left.push(
+                            self.render_chat_machine_picker(ChipStyle::Strip, cx)
+                                .unwrap_or_else(|| {
+                                    self.render_machine_label(
+                                        "new-thread-machine",
+                                        ChipStyle::Strip,
+                                        cx,
+                                    )
+                                }),
+                        );
                     } else {
-                        left.push(self.render_checkout_picker(cx));
-                        left.push(self.render_machine_picker(cx).unwrap_or_else(|| {
-                            self.render_machine_label("new-thread-machine", cx)
-                        }));
+                        left.push(self.render_checkout_picker(ChipStyle::Strip, cx));
+                        left.push(
+                            self.render_machine_picker(ChipStyle::Strip, cx)
+                                .unwrap_or_else(|| {
+                                    self.render_machine_label(
+                                        "new-thread-machine",
+                                        ChipStyle::Strip,
+                                        cx,
+                                    )
+                                }),
+                        );
                     }
                 }
             }
             if !is_chat {
                 match self.planned_workspace(cx) {
                     Some(plan) if self.replacing.is_none() => {
-                        right.push(self.render_base_picker(plan, cx))
+                        right.push(self.render_base_picker(plan, ChipStyle::Strip, cx))
                     }
-                    _ => right.extend(self.render_strip_branch("new-thread-branch", cx)),
+                    _ => right.extend(self.render_strip_branch(
+                        "new-thread-branch",
+                        ChipStyle::Strip,
+                        cx,
+                    )),
                 }
             }
         }
@@ -13756,16 +13799,18 @@ impl AgentView {
 
     /// The machine the thread is on, where there's nothing to pick: a sent thread stays on
     /// its machine.
-    fn render_machine_label(&self, id: &'static str, cx: &App) -> AnyElement {
+    fn render_machine_label(&self, id: &'static str, style: ChipStyle, cx: &App) -> AnyElement {
         let machines = Machines::global(cx).read(cx);
         let machine = self.store.read(cx).machine();
         div()
             .debug_selector(move || id.into())
+            .when(style == ChipStyle::PanelRow, |this| this.w_full())
             .child(
                 static_chip(
                     id,
                     Icon::new(machines.machine_icon(machine, cx)),
                     machines.label(machine, cx),
+                    style,
                 )
                 .tooltip(Tooltip::text("Machine")),
             )
@@ -14241,7 +14286,12 @@ impl AgentView {
                 if is_compact {
                     icon_picker_chip(trigger_id, self.thread_agent_icon(cx))
                 } else {
-                    picker_chip(trigger_id, self.thread_agent_icon(cx), agent_name)
+                    picker_chip(
+                        trigger_id,
+                        self.thread_agent_icon(cx),
+                        agent_name,
+                        ChipStyle::Strip,
+                    )
                 }
                 .disabled(disabled),
                 Tooltip::text(tooltip),
@@ -14294,8 +14344,20 @@ impl AgentView {
 
     /// The branch the thread's folder has checked out, marked as a worktree's or pasture's,
     /// with its folder in the tooltip.
-    fn render_strip_branch(&self, id: &'static str, cx: &App) -> Option<AnyElement> {
+    fn render_strip_branch(
+        &self,
+        id: &'static str,
+        style: ChipStyle,
+        cx: &App,
+    ) -> Option<AnyElement> {
         self.thread_branch(cx).map(|(branch, icon, folder)| {
+            let tooltip = Tooltip::text(folder.display().to_string());
+            if style == ChipStyle::PanelRow {
+                return static_chip(id, Icon::new(icon), branch, style)
+                    .debug_selector(move || id.into())
+                    .tooltip(tooltip)
+                    .into_any_element();
+            }
             h_flex()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -14313,14 +14375,19 @@ impl AgentView {
                             .truncate(),
                     ),
                 )
-                .tooltip(Tooltip::text(folder.display().to_string()))
+                .tooltip(tooltip)
                 .into_any_element()
         })
     }
 
     /// What a planned worktree or pasture starts from, "From main", opening the branch list
     /// (t3code's branch toolbar).
-    fn render_base_picker(&self, plan: PlannedWorkspace, cx: &mut Context<Self>) -> AnyElement {
+    fn render_base_picker(
+        &self,
+        plan: PlannedWorkspace,
+        style: ChipStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let git = self.draft_git.clone().unwrap_or_default();
         let base = match &plan.base {
             Some(base) => base.clone(),
@@ -14335,6 +14402,7 @@ impl AgentView {
             "new-thread-base-trigger",
             Icon::new(IconName::GitBranch),
             format!("From {base}").into(),
+            style,
         );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-base")
@@ -14358,10 +14426,12 @@ impl AgentView {
                 }))
             })
             .trigger_with_tooltip(chip, Tooltip::text("What the Branch Starts From"))
+            .full_width(style == ChipStyle::PanelRow)
             .anchor(gpui::Anchor::TopRight)
             .offset(gpui::point(px(0.), px(4.)));
         div()
             .debug_selector(|| "new-thread-base".into())
+            .when(style == ChipStyle::PanelRow, |this| this.w_full())
             .min_w_0()
             .child(menu)
             .into_any_element()
@@ -14396,7 +14466,7 @@ impl AgentView {
 
     /// Where the new thread works: the project's own folder, a new worktree or pasture, or
     /// one of its worktrees and pastures.
-    fn render_checkout_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_checkout_picker(&self, style: ChipStyle, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let current = store
             .thread(self.thread_id)
@@ -14435,14 +14505,19 @@ impl AgentView {
             Some(PastureSupport::Unsupported(_))
         );
         if !is_repository && existing.is_empty() {
-            return static_chip("new-thread-checkout", Icon::new(icon), label.into())
+            return static_chip("new-thread-checkout", Icon::new(icon), label.into(), style)
                 .debug_selector(|| "new-thread-checkout".into())
                 .tooltip(Tooltip::text(
                     "Not a git repository: threads work in its folder",
                 ))
                 .into_any_element();
         }
-        let chip = picker_chip("new-thread-checkout-trigger", Icon::new(icon), label.into());
+        let chip = picker_chip(
+            "new-thread-checkout-trigger",
+            Icon::new(icon),
+            label.into(),
+            style,
+        );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-checkout")
             .menu(move |window, cx| {
@@ -14517,17 +14592,19 @@ impl AgentView {
                 }))
             })
             .trigger_with_tooltip(chip, Tooltip::text("Where the Thread Works"))
+            .full_width(style == ChipStyle::PanelRow)
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
         div()
             .debug_selector(|| "new-thread-checkout-menu".into())
+            .when(style == ChipStyle::PanelRow, |this| this.w_full())
             .child(menu)
             .into_any_element()
     }
 
     /// Where a Workspaces thread works: the folder it was started in, shown as its path, or a
     /// new worktree or pasture of that folder's repository.
-    fn render_folder_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_folder_picker(&self, style: ChipStyle, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let (Some(thread), Some(folder)) = (
             store.thread(self.thread_id),
@@ -14552,7 +14629,7 @@ impl AgentView {
         // Offered only once the folder is known to be in git.
         let is_repository = self.draft_git.as_ref().is_some_and(|git| git.is_repository);
         if !is_repository {
-            return static_chip("new-thread-folder", Icon::new(icon), label)
+            return static_chip("new-thread-folder", Icon::new(icon), label, style)
                 .debug_selector(|| "new-thread-folder".into())
                 .tooltip(Tooltip::text(tooltip))
                 .into_any_element();
@@ -14561,7 +14638,7 @@ impl AgentView {
             self.draft_git.as_ref().map(|git| &git.pastures),
             Some(PastureSupport::Unsupported(_))
         );
-        let chip = picker_chip("new-thread-folder-trigger", Icon::new(icon), label);
+        let chip = picker_chip("new-thread-folder-trigger", Icon::new(icon), label, style);
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-folder")
             .menu(move |window, cx| {
@@ -14619,10 +14696,12 @@ impl AgentView {
                 }))
             })
             .trigger_with_tooltip(chip, Tooltip::text(tooltip))
+            .full_width(style == ChipStyle::PanelRow)
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
         div()
             .debug_selector(|| "new-thread-folder-menu".into())
+            .when(style == ChipStyle::PanelRow, |this| this.w_full())
             .child(menu)
             .into_any_element()
     }
@@ -14630,7 +14709,11 @@ impl AgentView {
     /// The machine the new thread runs on, with the project's checkouts on other machines to
     /// move it to. Shown only when there are other machines, and not in a workspace pane,
     /// which belongs to its machine.
-    fn render_machine_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_machine_picker(
+        &self,
+        style: ChipStyle,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let machines = Machines::global(cx).read(cx);
         if !machines.has_remotes() || self.is_in_pane {
             return None;
@@ -14646,7 +14729,7 @@ impl AgentView {
         let icon = Icon::new(machines.machine_icon(machine, cx));
         let label = machines.label(machine, cx);
         if members.len() < 2 {
-            return Some(static_chip("new-thread-machine", icon, label).into_any_element());
+            return Some(static_chip("new-thread-machine", icon, label, style).into_any_element());
         }
         let current = ProjectKey {
             machine,
@@ -14686,7 +14769,7 @@ impl AgentView {
                 (key, row)
             })
             .collect();
-        let chip = picker_chip("new-thread-machine-trigger", icon, label);
+        let chip = picker_chip("new-thread-machine-trigger", icon, label, style);
         let view = cx.weak_entity();
         Some(
             PopoverMenu::new("new-thread-machine")
@@ -14727,6 +14810,7 @@ impl AgentView {
                     }))
                 })
                 .trigger_with_tooltip(chip, Tooltip::text("Machine"))
+                .full_width(style == ChipStyle::PanelRow)
                 .anchor(gpui::Anchor::TopLeft)
                 .offset(gpui::point(px(0.), px(4.)))
                 .into_any_element(),
@@ -14734,6 +14818,7 @@ impl AgentView {
         .map(|menu| {
             div()
                 .debug_selector(|| "new-thread-machine-picker".into())
+                .when(style == ChipStyle::PanelRow, |this| this.w_full())
                 .child(menu)
                 .into_any_element()
         })
@@ -14741,7 +14826,11 @@ impl AgentView {
 
     /// A chat's machine: any machine, as a chat starts on this one and can move before its
     /// first message.
-    fn render_chat_machine_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_chat_machine_picker(
+        &self,
+        style: ChipStyle,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let machines = Machines::global(cx).read(cx);
         if !machines.has_remotes() || self.is_in_pane {
             return None;
@@ -14770,6 +14859,7 @@ impl AgentView {
             "new-thread-machine-trigger",
             Icon::new(machines.machine_icon(machine, cx)),
             machines.label(machine, cx),
+            style,
         );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-machine")
@@ -14801,11 +14891,13 @@ impl AgentView {
                 }))
             })
             .trigger_with_tooltip(chip, Tooltip::text("Machine"))
+            .full_width(style == ChipStyle::PanelRow)
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
         Some(
             div()
                 .debug_selector(|| "new-thread-machine-picker".into())
+                .when(style == ChipStyle::PanelRow, |this| this.w_full())
                 .child(menu)
                 .into_any_element(),
         )
@@ -15861,18 +15953,92 @@ fn agent_on_machine(
     }
 }
 
-/// A borderless button that opens one of the new thread's pickers.
-fn picker_chip(id: &'static str, icon: impl Into<AgentIcon>, label: SharedString) -> ButtonLike {
-    ButtonLike::new(id)
-        .style(ButtonStyle::Subtle)
-        .size(ButtonSize::Compact)
-        .child(
-            chip_content(icon, label).child(
-                Icon::new(IconName::ChevronDown)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            ),
+/// The agent's options: Reauthenticate, Log Out… and Reload Agent, as the agent offers them.
+fn with_agent_options(
+    mut menu: ContextMenu,
+    thread: &Entity<AgentThread>,
+    view: &WeakEntity<AgentView>,
+    agent_name: &SharedString,
+    cx: &App,
+) -> ContextMenu {
+    let (has_auth_methods, supports_logout, can_reload) = {
+        let thread = thread.read(cx);
+        (
+            !thread.auth_methods().is_empty(),
+            thread.supports_logout() && thread.status() == &ConnectionStatus::Ready,
+            !matches!(thread.status(), ConnectionStatus::Connecting),
         )
+    };
+    if has_auth_methods {
+        let thread = thread.clone();
+        menu = menu.entry("Reauthenticate", None, move |_, cx| {
+            thread.update(cx, |thread, cx| thread.reauthenticate(cx))
+        });
+    }
+    if supports_logout {
+        let thread = thread.clone();
+        let view = view.clone();
+        let agent_name = agent_name.clone();
+        // Asks first: logging out affects every thread with the agent.
+        menu = menu.entry("Log Out…", None, move |_, cx| {
+            let thread = thread.clone();
+            let request = ConfirmRequest::logout(&agent_name, move |_, cx| {
+                thread.update(cx, |thread, cx| thread.logout(cx))
+            });
+            view.update(cx, |_, cx| cx.emit(AgentViewEvent::Confirm(request)))
+                .log_err();
+        });
+    }
+    if has_auth_methods || supports_logout {
+        menu = menu.separator();
+    }
+    menu.when(can_reload, |menu| {
+        let thread = thread.clone();
+        menu.entry("Reload Agent", None, move |_, cx| {
+            thread.update(cx, |thread, cx| thread.reload(cx))
+        })
+    })
+}
+
+/// How a new thread's picker is drawn: a chip in the strip under a workspace pane's
+/// composer, or a row of the thread's panel, as the sent thread's rows are
+/// (`design/thread-panel-2`, topic 2 A).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChipStyle {
+    Strip,
+    PanelRow,
+}
+
+/// A borderless button that opens one of the new thread's pickers.
+fn picker_chip(
+    id: &'static str,
+    icon: impl Into<AgentIcon>,
+    label: SharedString,
+    style: ChipStyle,
+) -> ButtonLike {
+    match style {
+        ChipStyle::Strip => ButtonLike::new(id)
+            .style(ButtonStyle::Subtle)
+            .size(ButtonSize::Compact)
+            .child(
+                chip_content(icon, label).child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                ),
+            ),
+        ChipStyle::PanelRow => ButtonLike::new(id)
+            .style(ButtonStyle::Subtle)
+            .height(px(30.).into())
+            .full_width()
+            .child(
+                panel_row_content(icon, label).child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                ),
+            ),
+    }
 }
 
 /// A picker's chip with only its icon, for a narrow composer.
@@ -15944,8 +16110,28 @@ fn new_workspace_label(kind: WorkspaceKind) -> &'static str {
 }
 
 /// A picker's chip when there's nothing else to pick.
-fn static_chip(id: &'static str, icon: Icon, label: SharedString) -> gpui::Stateful<Div> {
-    chip_content(icon, label).id(id).h(px(22.)).px_1p5()
+fn static_chip(
+    id: &'static str,
+    icon: Icon,
+    label: SharedString,
+    style: ChipStyle,
+) -> gpui::Stateful<Div> {
+    match style {
+        ChipStyle::Strip => chip_content(icon, label).id(id).h(px(22.)).px_1p5(),
+        // As wide inside as a picker row, whose button pads its content too.
+        ChipStyle::PanelRow => panel_row_content(icon, label).id(id).h(px(30.)).px_2(),
+    }
+}
+
+/// A panel row's icon and label, as `ThreadInspector::render_row`'s rows have them.
+fn panel_row_content(icon: impl Into<AgentIcon>, label: SharedString) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .px_1()
+        .gap_2()
+        .child(icon.into().size(IconSize::Small).color(Color::Muted))
+        .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
 }
 
 fn chip_content(icon: impl Into<AgentIcon>, label: SharedString) -> Div {
@@ -17913,8 +18099,9 @@ mod tests {
     }
 
     /// A draft picks its agent in the card, beside +. Where it will work (the machine, the
-    /// checkout and the branch) is in the panel at its right, in that order, and the composer
-    /// has no strip under it (`design/thread-panel`, topic 4 A).
+    /// checkout and the branch) is in the panel at its right, as the sent thread's rows, and
+    /// the composer has no strip under it (`design/thread-panel`, topic 4 A;
+    /// `design/thread-panel-2`, topic 2 A).
     #[gpui::test]
     fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(Some("Fix the login"));
@@ -17946,10 +18133,15 @@ mod tests {
             assert!(panel.contains(&part.center()));
         }
         assert!(footer.right() < panel.left());
+        // As a sent thread's rows (`design/thread-panel-2`, topic 2 A): the machine, the
+        // checkout and Open in, then the branch; the terminal is the header's.
+        let open_in = bounds("panel-open", cx);
         assert!(machine.bottom() <= checkout.top());
-        assert!(checkout.bottom() <= branch.top());
-        assert!(cx.debug_bounds("panel-open").is_some());
-        assert!(cx.debug_bounds("panel-terminal").is_some());
+        assert!(checkout.bottom() <= open_in.top());
+        assert!(open_in.bottom() <= branch.top());
+        assert!(cx.debug_bounds("panel-terminal").is_none());
+        // Its rows are as wide as the panel's, not chips.
+        assert!(checkout.size.width > panel.size.width * 0.8);
     }
 
     /// In a small pane (one of nine in the Workspaces view) the new thread screen shrinks its
@@ -18969,7 +19161,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("limit-notice").is_none());
         let gauge = cx
-            .debug_bounds("usage-gauge")
+            .debug_bounds("panel-usage")
             .expect("the composer has the gauge");
         cx.simulate_click(gauge.center(), gpui::Modifiers::none());
         cx.run_until_parked();
@@ -18998,10 +19190,10 @@ mod tests {
         assert_eq!(sent()[2], reset);
     }
 
-    /// The composer gauges the thread's account by the window the usage setting picks, and opens
-    /// that account's windows. A logged-out account's last read isn't gauged.
+    /// The panel's foot gauges the thread's account by the window the usage setting picks, and
+    /// opens that account's windows. A logged-out account's last read isn't gauged.
     #[gpui::test]
-    fn the_composer_gauges_the_threads_account(cx: &mut TestAppContext) {
+    fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
         use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
         let (view, cx) = open(2, false, cx);
@@ -19095,7 +19287,7 @@ mod tests {
         });
         cx.run_until_parked();
         let gauge = cx
-            .debug_bounds("usage-gauge")
+            .debug_bounds("panel-usage")
             .expect("the composer has the gauge");
         cx.simulate_click(gauge.center(), gpui::Modifiers::none());
         cx.run_until_parked();
@@ -19121,7 +19313,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(gauged(cx), None);
-        assert!(cx.debug_bounds("usage-gauge").is_none());
+        assert!(cx.debug_bounds("panel-usage").is_none());
     }
 
     /// A sent thread's agent picker has, with several, the agent's accounts in a submenu:
@@ -19269,12 +19461,12 @@ mod tests {
         assert!(cx.debug_bounds("thread-agent-mock").is_none());
     }
 
-    /// The header keeps the title, Terminal and the panel's toggle (`design/thread-panel`,
-    /// topic 2): the rest is in the panel docked at the right, which floats from the toggle
-    /// where it would leave the conversation too narrow, and closes on a click outside it
-    /// (topic 5 A). Terminal's row names what runs while the drawer is hidden. As the thread
-    /// narrows the title keeps at least 120 px, and at 360 and under the project shows only
-    /// its icon.
+    /// The header keeps the title, the panel's toggle and then the terminal's
+    /// (`design/thread-panel`, topic 2; `design/thread-panel-2`, topic 1 A): the rest is in the
+    /// panel docked at the right, which floats from the toggle where it would leave the
+    /// conversation too narrow, and closes on a click outside it (topic 5 A). The terminal's
+    /// toggle has a dot while something runs in the hidden drawer. As the thread narrows the
+    /// title keeps at least 120 px, and at 360 and under the project shows only its icon.
     #[gpui::test]
     fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(Some("Fix the login"));
@@ -19325,19 +19517,19 @@ mod tests {
         for row in [
             "inspector-machine",
             "panel-open",
-            "panel-terminal",
             "inspector-branch",
             "inspector-commit",
             "inspector-changes",
-            "panel-agent",
         ] {
             assert!(panel.contains(&bounds(row, cx).center()), "{row}");
         }
         assert!(bounds("inspector-machine", cx).bottom() <= bounds("panel-open", cx).top());
-        assert!(bounds("panel-open", cx).bottom() <= bounds("panel-terminal", cx).top());
-        assert!(bounds("panel-terminal", cx).bottom() <= bounds("inspector-branch", cx).top());
-        assert!(bounds("inspector-changes", cx).bottom() <= bounds("panel-agent", cx).top());
-        assert!(cx.debug_bounds("panel-terminal-running").is_some());
+        assert!(bounds("panel-open", cx).bottom() <= bounds("inspector-branch", cx).top());
+        // No Terminal or agent rows: the terminal is the header's, the agent's options the
+        // title's menu's.
+        for gone in ["panel-terminal", "panel-agent", "thread-options"] {
+            assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+        }
         // The header: no Open, changes or ⋯, only Terminal and the panel's toggle.
         for gone in [
             "thread-header-open",
@@ -19346,16 +19538,13 @@ mod tests {
         ] {
             assert!(cx.debug_bounds(gone).is_none(), "{gone}");
         }
-        // The agent's options are on its row in the panel.
-        assert!(panel.contains(&bounds("thread-options", cx).center()));
         assert!(
-            bounds("thread-header-terminal", cx).right()
-                <= bounds("thread-header-details", cx).left()
+            bounds("thread-header-details", cx).right()
+                <= bounds("thread-header-terminal", cx).left()
         );
-        click("panel-terminal", cx);
+        click("thread-header-terminal", cx);
         assert!(view.read_with(cx, |view, _| view.is_drawer_open));
-        assert!(cx.debug_bounds("panel-terminal-running").is_none());
-        click("panel-terminal", cx);
+        click("thread-header-terminal", cx);
         assert!(!view.read_with(cx, |view, _| view.is_drawer_open));
 
         // Too narrow for it beside the conversation, the panel hides until its button floats
@@ -21610,7 +21799,8 @@ mod tests {
     }
 
     /// The details card beside the conversation (t3code's): the machine and folder, the branch,
-    /// Commit, the changes against the base, the lineage with New Subchat, and the context.
+    /// Commit, the changes against the base and the lineage, over a foot with the context
+    /// (`design/thread-panel-2`). `/btw` starts a subchat with its question.
     #[gpui::test]
     fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         use std::cell::RefCell;
@@ -21687,7 +21877,6 @@ mod tests {
             "inspector-subthread-stop-10",
             "inspector-subthread-11",
             "inspector-subchat-12",
-            "inspector-new-subchat",
             "inspector-context",
             "inspector-context-fill",
         ] {
@@ -21708,6 +21897,23 @@ mod tests {
             .size
             .width;
         assert!(fill.size.width < bar_width * 0.3);
+        // The context is in the foot, at the panel's bottom under the lineage.
+        let foot = cx.debug_bounds("thread-panel-foot").expect("the foot");
+        assert!(
+            foot.contains(
+                &cx.debug_bounds("inspector-context")
+                    .expect("the bar")
+                    .center()
+            )
+        );
+        assert!(foot.bottom() >= card.bottom() - px(2.));
+        assert!(
+            cx.debug_bounds("inspector-lineage")
+                .expect("the lineage")
+                .bottom()
+                <= foot.top()
+        );
+        assert!(cx.debug_bounds("inspector-new-subchat").is_none());
 
         // The branch's menu lists the branches; picking one switches to it.
         click_on("inspector-branch", cx);
@@ -21727,21 +21933,36 @@ mod tests {
             Request::GitCommit { message, push: false, .. } if message == "Fix the login"
         )));
 
-        // The lineage opens its threads full screen, and New Subchat opens the new one.
+        // The lineage opens its threads full screen, and `/btw` opens a subchat with the
+        // question, leaving the composer empty.
         let opened = opened_threads(&view, cx);
         click_on("inspector-subchat-12", cx);
         click_on("inspector-subthread-10", cx);
-        click_on("inspector-new-subchat", cx);
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        view.update(cx, |view, cx| {
+            view.composer.update(cx, |composer, cx| {
+                composer.set_text("/btw why so slow?", cx)
+            });
+            view.send_message(cx);
+        });
+        cx.run_until_parked();
         assert_eq!(
             *opened.borrow(),
             vec![ThreadId(12), ThreadId(10), ThreadId(13)]
         );
+        assert!(requests.borrow().iter().any(|request| matches!(
+            request,
+            Request::ForkSubchat { prompt: Some(prompt), .. } if prompt == "why so slow?"
+        )));
         assert!(
-            requests
+            !requests
                 .borrow()
                 .iter()
-                .any(|request| matches!(request, Request::ForkSubchat { .. }))
+                .any(|request| matches!(request, Request::Prompt { .. }))
         );
+        assert!(view.read_with(cx, |view, cx| {
+            view.composer.read(cx).plain_text().is_empty()
+        }));
 
         // The header's button hides it, and the conversation takes the room.
         click_on("thread-header-details", cx);

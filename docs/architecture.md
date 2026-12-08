@@ -940,38 +940,48 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs`, `AgentView::render_thread_panel`; t3code's
-  `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design round
-  `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A): a column docked at the
-  thread's right, 280 px wide (`INSPECTOR_WIDTH`), under the header and beside the conversation
-  and the drawer, with a border at its left (not in a workspace pane). `ThreadInspector` holds
-  the details' state and draws its sections; the view lays them out among its own rows, in one
-  list with rules between: the machine, with the folder's Reveal in Finder (this Mac only);
-  "Open in <editor>" (`open_in_editor::render_panel_row`, below) and Terminal, which toggles
-  the drawer and names the commands running while it's hidden; the branch, whose menu lists
-  the checkout's branches (`Request::ListBranches`) to switch to, with a field that makes a new
-  one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or commits and
-  pushes (`Request::GitCommit`), saying how it went under the row; "Changes vs origin/main"
-  with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
-  which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
-  `DiffPanel::set_scope`), or with the diff panel open hides it (`ToggleDiff`); the lineage:
-  the parent, the subthreads (their state, title, role, model and time, Stop while they run)
-  and subchats, each opening full screen, and New Subchat (`Request::ForkSubchat`), which opens
-  the new one; the agent, with its options in ⋯ (Reauthenticate, Log Out…, Reload Agent); and
-  t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%. A
-  chat has no Open in, Terminal or git rows. On the new thread screen the panel has the
-  pickers the strip under the composer had (`render_panel_pickers`): Machine, Checkout (Local,
-  New Worktree, New Pasture; a Workspaces thread's Folder) and Branch (a planned worktree's
-  "From"), then Open in and Terminal; the composer then has no strip. Where the panel would
+  `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
+  `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
+  `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
+  (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
+  border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
+  draws its sections; the view lays them out among its own rows, in one list with rules
+  between, which scrolls over a foot that stays at the panel's bottom
+  (`thread-panel-foot`). The list: the machine, with the folder's Reveal in Finder (this Mac
+  only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
+  menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
+  makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
+  commits and pushes (`Request::GitCommit`), saying how it went under the row; "Changes vs
+  origin/main" with the lines added and removed (`DiffScope::AgainstBase`, asked again as each
+  turn ends), which opens the diff panel at that scope
+  (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
+  open hides it (`ToggleDiff`); and t3code's lineage, only when there is one ("Lineage · 1
+  running", then "Subchats"): the parent (t3code's corner-up arrow), the subthreads (their
+  agent's icon, the time they've worked or took, Stop while they run, their role, model and
+  state in the tooltip) and subchats (t3code's speech bubbles), each icon with t3code's dot
+  (blue running, green done, red failed, grey otherwise), each opening full screen. The foot
+  has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
+  and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
+  as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,
+  opening the account's windows as the composer's gauge did; both bars from
+  `ThreadInspector::render_meter`. A chat has no Open in or git rows. On the new thread screen
+  the panel has the pickers the strip under the composer had (`render_panel_pickers`), drawn as
+  the sent thread's rows (`ChipStyle::PanelRow`; the strip's chips are `ChipStyle::Strip`):
+  the machine, the checkout (Local, New Worktree, New Pasture; a Workspaces thread's folder)
+  and Open in, then the branch (a planned worktree's "From"); the composer then has no strip.
+  There's no Terminal row (the header's bottom toggle opens the drawer) and no agent row (the
+  user's word: agents change, and the options aren't wanted there). Where the panel would
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
   and the header's toggle floats it over the conversation as a card, which a click outside
-  closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Start Subchat
-  (`agent::StartSubchat`) is also in the title's menu and under each finished reply.
+  closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
+  from `/btw` (below); Start Subchat (`agent::StartSubchat`) is also in the title's menu and
+  under each finished reply.
 - **Composer** (`agent_view.rs`, `text_input`'s several-line mode; picked in `design/composer/`
   and `design/composer-2/`): Zed's message editor, in a card (rounded, outlined, with a
   shadow) in a sent thread as on the new thread screen, 16 px in from the thread's sides
   (`render_thread_composer`, composer-2 topic 1 B, from t3code's context strip). The card holds
   what's sent and who answers: the text, then + with the agent picker (an agent's accounts in
-  its submenu) and a sent thread's usage gauge (`render_who_answers`; the user moved them back into the card
+  its submenu) and, in a workspace pane, a sent thread's usage gauge (`render_who_answers`; the user moved them back into the card
   from the strip), and at the right the agent's settings and Send. A thread's machine,
   branch and context are in its panel (t3code's compact composer, the user's screenshots of
   December 8, 2026; on the new thread screen its pickers, see Thread panel), so its composer is
@@ -1319,9 +1329,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   titles can be, except on a draft, Archive, Delete…), and a double-click
   renames it in place, as you type, as the sidebar does (`TitleButton`: the second click closes
   the menu the first opened; the field takes focus after the menu's delayed focus). Then
-  Terminal and the panel's toggle (`design/thread-panel`, topic 2 A with B's Terminal): the
-  branch, Open in Editor, the changes and the agent's options are in the panel (Thread
-  panel). A workspace pane keeps its own header with the title and the agent's options. A fork
+  the panel's toggle and then the terminal's (`design/thread-panel`, topic 2 A with B's
+  Terminal; `design/thread-panel-2`, topic 1 A): a bottom-panel icon drawn as the panel's
+  (`ThreadsBottomPanelOpen`/`Closed`), with a dot while something runs in the hidden drawer.
+  The branch, Open in Editor and the changes are in the panel (Thread panel). A workspace pane keeps its own header with the title and the agent's options. A fork
   has its source's title in a pill before the buttons, opening Open Source Thread and Merge
   Back (below). A Workspaces thread has its folder (icon and name, the path in its tooltip)
   where the project goes, and no Archive. A chat has Chat there (a click starts another), and
@@ -1440,7 +1451,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   composer) brings two handoffs (`subchat_handoff`): the parent's conversation up to its last
   finished turn (`HandoffSource::Fork`, dropped when its agent forks the parent's idle session),
   and what a subchat is with the parent's activity since, within 8,000 bytes
-  (`HandoffSource::Subchat`). The app doesn't show subchats yet.
+  (`HandoffSource::Subchat`). In the app, `/btw <question>` in a thread's composer (t3code's
+  `/side` and `/btw`; listed in its slash menu, unless the agent has its own `/btw`) starts one
+  with the question sent, which opens full screen as a subthread does (`AgentView::btw_question`,
+  `ThreadInspector::new_subchat`; `design/thread-panel-2`, topics 5 and 6).
 - **Model switches** (`ThreadView::model_switch`, t3code's `modelSwitchSince`): the model or
   effort a turn of the same agent and account went on with, compared with the turn before it
   (`TurnTime::model`, `effort`; the thread's current choice for a turn still running), for
@@ -1500,7 +1514,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   text); an archived thread doesn't continue, and a subthread
   never waits.
 - **The usage gauge** (`AgentView::render_usage_gauge`, `usage_limits::UsagePopover`;
-  t3code's `ComposerUsageLimits`, accounts topic 16, usage round topic 3): beside the agent in
+  t3code's `ComposerUsageLimits`, accounts topic 16, usage round topic 3): in a workspace pane (elsewhere the thread panel's foot has it, Thread panel), beside the agent in
   a started thread's composer card, what's left of one of its account's windows ("62%", leaving out
   windows past their reset) on a borderless button like the pickers' beside it, yellow at 15%
   or less and red when used up, with the window's name in its tooltip ("Weekly: 3% left").

@@ -1,0 +1,55 @@
+{
+  "topics": {
+    "toggles": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "rows": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "A": "use lineage thread icons just like in t3code, (no new subchat needed), and lineaage icon is also incorrect here"
+      },
+      "note": "",
+      "also": []
+    },
+    "agent": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "foot": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "(Picked in chat: “context, usage A”; the board wouldn’t take the pick.)",
+      "also": []
+    },
+    "subchat": {
+      "pick": null,
+      "picks": [],
+      "none": true,
+      "comments": {},
+      "note": "it is started with /btw and then looks like any other subthread in t3code you know that can be back to the parent via lineage or header title presss or card press on the left sidebar",
+      "also": []
+    },
+    "start": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    }
+  },
+  "updated": "2026-12-08T06:36:38.587Z"
+}
