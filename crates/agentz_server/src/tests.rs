@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use agent_client_protocol::schema::v1 as acp;
 use agentz_protocol::accounts::{
     AccountChange, AccountChoice, AccountId, AgentAccounts, AtLimit, DuplicateLogin,
-    OveragePreference, SettingsSource, SharedAccountSection,
+    SettingsSource, SharedAccountSection,
 };
 use agentz_protocol::agents::{AgentId, AgentSessions, CustomAgentChange};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange, RestoreAvailability, ThreadDiff};
@@ -358,7 +358,6 @@ fn mock_accounts() -> crate::AgentDescription {
             reader: None,
         }),
         usage_page: None,
-        extra_usage_page: None,
     }
 }
 
@@ -2981,10 +2980,10 @@ async fn accounts_run_in_homes_of_their_own() {
     );
 }
 
-/// An account can log in with a key its agent reads from its environment, as with Droid's
-/// "Factory API Key": agentZ asks for the key, keeps it in the account's folder for the user
-/// only, and starts the account's agents with it. A key its reader refuses isn't tried, as
-/// Droid would take any key, and Log Out forgets it.
+/// An account can log in with a key its agent reads from its environment, as with Qoder's API
+/// key: agentZ asks for the key, keeps it in the account's folder for the user only, and starts
+/// the account's agents with it. A key its reader refuses isn't tried, as the agent might take
+/// any key, and Log Out forgets it.
 #[tokio::test(flavor = "multi_thread")]
 async fn api_key_accounts_keep_their_key() {
     let Some(mut command) = mock_agent() else {
@@ -4122,90 +4121,6 @@ async fn accounts_are_read_again_at_their_reset() {
         .map(|read| read.read_at)
         .expect("a read");
     assert!(read_at >= resets_at);
-}
-
-/// Switch to Droid Core is saved through the account's reader, as Droid's `/limits` saves it,
-/// and answered once the read after it says it's chosen.
-#[tokio::test(flavor = "multi_thread")]
-async fn droid_core_is_chosen_through_the_reader() {
-    let Some(command) = mock_agent() else {
-        return;
-    };
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let description = crate::AgentDescription {
-        reader: Some(mock_usage_reader(&command)),
-        ..mock_accounts()
-    };
-    let work = add_an_account_before_start(data_dir.path());
-    let home = account_home(data_dir.path(), work);
-    // Droid-like, with nothing chosen.
-    std::fs::write(home.join("overage"), "").expect("write the choice");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        description,
-    ) else {
-        return;
-    };
-    let mock = AgentId::new("mock");
-    let mut client = server.connect().await;
-    let overage = |client: &TestClient| {
-        client
-            .accounts("mock")
-            .status(Some(work))
-            .and_then(|read| read.status.overage)
-    };
-    client.ok(Request::SubscribeSession).await;
-    client.wait_until(|client| overage(client).is_some()).await;
-    let read = client
-        .accounts("mock")
-        .status(Some(work))
-        .cloned()
-        .expect("a read");
-    assert_eq!(read.status.pool.as_deref(), Some("Standard"));
-    assert_eq!(read.status.other_pools[0].label, "Droid Core");
-    assert_eq!(read.status.credits.as_deref(), Some("$18.20"));
-    assert_eq!(
-        overage(&client).and_then(|overage| overage.preference),
-        None
-    );
-
-    client
-        .ok(Request::SwitchToDroidCore {
-            agent_id: mock.clone(),
-            account: Some(work),
-        })
-        .await;
-    assert_eq!(
-        overage(&client).and_then(|overage| overage.preference),
-        Some(OveragePreference::DroidCore)
-    );
-    assert_eq!(
-        std::fs::read_to_string(home.join("overage")).expect("the choice"),
-        "DroidCore"
-    );
-
-    // An account without the choice, or none at all.
-    std::fs::remove_file(home.join("overage")).expect("no choice");
-    client
-        .ok(Request::RefreshUsage {
-            agent_id: mock.clone(),
-            account: Some(work),
-        })
-        .await;
-    client.wait_until(|client| overage(client).is_none()).await;
-    for account in [Some(work), Some(AccountId(9))] {
-        assert!(
-            client
-                .request(Request::SwitchToDroidCore {
-                    agent_id: mock.clone(),
-                    account,
-                })
-                .await
-                .is_err()
-        );
-    }
 }
 
 /// Use Reset spends one of the account's limit resets through its reader, as Codex's does,
@@ -10041,8 +9956,7 @@ async fn queued_messages_outlive_the_app_and_the_server() {
 }
 
 /// A thread's conversation outlives the server in its transcript, though the agent replays
-/// only its end, as Factory Droid replays only its last 100 messages, and goes with the
-/// thread.
+/// only its end, and goes with the thread.
 #[tokio::test(flavor = "multi_thread")]
 async fn conversations_outlive_the_server() {
     let Some(mut command) = mock_agent() else {
@@ -10743,45 +10657,9 @@ async fn images_are_kept_for_the_thread() {
     };
     assert_eq!(original.mime_type, "image/png");
 
-    // A read of an image that gives back only text, as Droid's do, shows the file it read.
+    // A reply's markdown names image files by their path in the thread's folder.
     let cart = server.project_dir.path().join("cart.png");
     std::fs::write(&cart, &png).expect("written");
-    let read = json!({
-        "title": "Read cart.png",
-        "kind": "read",
-        "locations": [{"path": cart}],
-        "content": [{"type": "content", "content": {
-            "type": "text",
-            "text": "Image file: cart.png\n[Image: image/png]",
-        }}],
-    });
-    client
-        .prompt_and_wait(thread_id, &format!("tool-call {read}"))
-        .await;
-    let (read_images, read_sizes) = client
-        .thread(connection)
-        .entries()
-        .iter()
-        .find_map(|entry| match entry {
-            Entry::ToolCall(tool_call) if tool_call.title == "Read cart.png" => {
-                Some((tool_call.images.clone(), tool_call.image_sizes.clone()))
-            }
-            _ => None,
-        })
-        .expect("the read");
-    assert_eq!(
-        read_images,
-        [AttachmentId::for_image(&png, "image/png").expect("an id")]
-    );
-    assert_eq!(
-        read_sizes
-            .iter()
-            .map(|size| size.map(|size| (size.width, size.height)))
-            .collect::<Vec<_>>(),
-        [Some((1200, 600))]
-    );
-
-    // A reply's markdown names image files by their path in the thread's folder.
     let Response::AttachmentData(file) = client
         .ok(Request::ImageFile {
             thread_id,

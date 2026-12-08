@@ -12,8 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::schema::v1 as acp;
 use agentz_protocol::accounts::{
-    AccountChoice, AccountId, AccountStatus, AgentAccounts, LimitWindow, OveragePreference,
-    used_up_window,
+    AccountChoice, AccountId, AccountStatus, AgentAccounts, LimitWindow, used_up_window,
 };
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::agents::InstallState;
@@ -716,7 +715,7 @@ pub struct AgentView {
     /// [`Self::fork_divider_rows`] as last measured.
     synced_fork_rows: Vec<usize>,
     /// Why a switch to another agent or account, a fork or its merge back, or the limit
-    /// notice's Continue at the reset, Snooze Until Reset, Switch to Droid Core or Use Reset,
+    /// notice's Continue at the reset, Snooze Until Reset or Use Reset,
     /// didn't work.
     continue_error: Option<SharedString>,
     /// Fork from This Response, while the fork is being made.
@@ -725,8 +724,6 @@ pub struct AgentView {
     merging: Option<Task<()>>,
     /// The composer's switch to another agent or account, while it's on its way.
     switching_agent: Option<Task<()>>,
-    /// The limit notice's Switch to Droid Core, while it's on its way.
-    switching_to_core: Option<Task<()>>,
     /// Use Reset, from the limit notice or the usage gauge, while it's on its way.
     using_limit_reset: Option<Task<()>>,
     /// The limit notice was closed, until the next turn.
@@ -941,7 +938,6 @@ impl AgentView {
             forking: None,
             merging: None,
             switching_agent: None,
-            switching_to_core: None,
             using_limit_reset: None,
             limit_notice_dismissed: false,
             draft_git: None,
@@ -7179,12 +7175,6 @@ impl AgentView {
         let action = tool_call_action(tool_call, &kind, names_questions);
         let has_content = match &kind {
             ToolCallKind::ToolSearch(_) => false,
-            // Droid's summary of a read says what the lines are; the file has them.
-            _ if matches!(action, AgentAction::Read { .. })
-                && tool_calls::is_read_summary(tool_call) =>
-            {
-                false
-            }
             _ => {
                 !tool_call.text.is_empty()
                     || !tool_call.diffs.is_empty()
@@ -7240,10 +7230,6 @@ impl AgentView {
                     cx.notify();
                 }
             })
-        };
-        let found = match &kind {
-            ToolCallKind::ToolSearch(search) => search.found(),
-            _ => None,
         };
         let opens = sentence.as_ref().and_then(|sentence| sentence.opens);
         // What came of one of agentZ's tools, after its sentence; one that made something has
@@ -7348,15 +7334,6 @@ impl AgentView {
                         element.child(diff_stat(added as usize, removed as usize))
                     }
                 })
-            })
-            .when_some(found, |this, found| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .text_size(rems_from_px(12_f32))
-                        .text_color(colors.text_placeholder)
-                        .child(format!("{found} found")),
-                )
             })
             .when_some(opens, |this, thread_id| {
                 this.child(
@@ -9417,7 +9394,7 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// An opened subagent that reports no steps (Factory Droid's): its report, then "Task", a
+    /// An opened subagent that reports no steps (Claude Agent's Task): its report, then "Task", a
     /// line that opens its options as tags and its prompt as text, as "Input" opens JSON. One
     /// sent to the background came back with only the agent's notice that it was, and one
     /// still at work with nothing yet, so they open to their task.
@@ -10409,39 +10386,8 @@ impl AgentView {
         })
     }
 
-    /// The limit notice's Switch to Droid Core: saved as Droid's `/limits` saves it, then the
-    /// thread's last message goes again, as Copy Message copies it.
-    fn switch_to_droid_core(
-        &mut self,
-        agent_id: AgentId,
-        account: Option<AccountId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.continue_error = None;
-        let response = self
-            .client
-            .read(cx)
-            .request(Request::SwitchToDroidCore { agent_id, account });
-        self.switching_to_core = Some(cx.spawn(async move |this, cx| {
-            let result = response.await;
-            this.update(cx, |this, cx| {
-                this.switching_to_core = None;
-                match result {
-                    Ok(_) => this.send_last_message_again(cx),
-                    Err(error) => {
-                        this.continue_error =
-                            Some(format!("Couldn't switch to Droid Core: {error:#}").into());
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
-        cx.notify();
-    }
-
     /// Use Reset, which asks first: a reset can't be given back. At the limit, the thread's
-    /// last message goes again once the limits are cleared, as with Switch to Droid Core.
+    /// last message goes again once the limits are cleared.
     fn confirm_limit_reset(
         &mut self,
         agent_id: AgentId,
@@ -10570,7 +10516,7 @@ impl AgentView {
 
     /// t3code's banner for a thread stopped by a usage limit, as Zed's warning callout over the
     /// composer: whose limit ran out and when it resets, then the account's own ways on (Use
-    /// Reset, Droid's) and Continue at the reset (or its cancel, once agentZ waits for it). To go
+    /// Reset) and Continue at the reset (or its cancel, once agentZ waits for it). To go
     /// on with another account, the user picks it in the composer.
     fn render_limit_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.limit_notice_dismissed {
@@ -10582,7 +10528,7 @@ impl AgentView {
         let own = account_entry(&reached.accounts, reached.account);
         let who = has_accounts.then(|| account_phrase(&own, true));
         let agent_name = self.agent_name(cx);
-        let (title, mut body) = limit_notice_text(
+        let (title, body) = limit_notice_text(
             who.as_deref(),
             &agent_name,
             &reached.window,
@@ -10590,30 +10536,11 @@ impl AgentView {
             reached.continues_at,
             now,
         );
-        let support = self
+        let usage_page = self
             .registry
             .read(cx)
             .agent(&reached.agent_id)
-            .and_then(|agent| agent.accounts.clone());
-        let usage_page = support
-            .as_ref()
-            .and_then(|support| support.usage_page.clone());
-        // Droid's own ways on (decisions.md §8), where the login can choose them.
-        let overage = reached.status.overage.filter(|overage| overage.can_change);
-        let can_switch = overage.is_some_and(|overage| {
-            overage.preference != Some(OveragePreference::DroidCore)
-                && reached
-                    .status
-                    .other_pools
-                    .iter()
-                    .all(|pool| used_up_window(&pool.windows, now).is_none())
-        });
-        let extra_usage_page = support
-            .and_then(|support| support.extra_usage_page)
-            .filter(|_| overage.is_some_and(|overage| overage.extra_usage_allowed));
-        if can_switch || extra_usage_page.is_some() {
-            body.push_str(&format!(" {agent_name} can keep going:"));
-        }
+            .and_then(|agent| agent.accounts.as_ref()?.usage_page.clone());
         let limit_reset_button = reached.status.limit_resets.map(|_| {
             let agent_id = reached.agent_id.clone();
             let account = reached.account;
@@ -10631,47 +10558,6 @@ impl AgentView {
                 })),
             )
         });
-        let switch_button = can_switch.then(|| {
-            let agent_id = reached.agent_id.clone();
-            let account = reached.account;
-            let switching = self.switching_to_core.is_some();
-            div()
-                .debug_selector(|| "limit-switch-to-droid-core".into())
-                .child(
-                    Button::new(
-                        "limit-switch-to-droid-core",
-                        if switching {
-                            "Switching to Droid Core…"
-                        } else {
-                            "Switch to Droid Core"
-                        },
-                    )
-                    .style(ButtonStyle::Outlined)
-                    .label_size(LabelSize::Small)
-                    .disabled(switching)
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.switch_to_droid_core(agent_id.clone(), account, cx)
-                        },
-                    )),
-                )
-        });
-        let extra_usage_button = extra_usage_page.map(|url| {
-            let label = match &reached.status.credits {
-                Some(credits) => format!("Use Extra Usage · {credits} left"),
-                None => "Use Extra Usage".to_string(),
-            };
-            Button::new("limit-extra-usage", label)
-                .style(ButtonStyle::Outlined)
-                .label_size(LabelSize::Small)
-                .end_icon(
-                    Icon::new(IconName::ArrowUpRight)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        });
-
         let usage_button = usage_page.map(|url| {
             Button::new("limit-usage-page", "Usage")
                 .label_size(LabelSize::Small)
@@ -10724,8 +10610,6 @@ impl AgentView {
                     )
             });
         let has_buttons = limit_reset_button.is_some()
-            || switch_button.is_some()
-            || extra_usage_button.is_some()
             || reset_button.is_some()
             || snooze_button.is_some()
             || usage_button.is_some();
@@ -10751,8 +10635,6 @@ impl AgentView {
                                 .flex_wrap()
                                 .gap_1()
                                 .children(limit_reset_button)
-                                .children(switch_button)
-                                .children(extra_usage_button)
                                 .children(reset_button)
                                 .children(snooze_button)
                                 .children(usage_button),
@@ -18895,114 +18777,6 @@ mod tests {
         assert!(cx.debug_bounds("snooze-notice").is_none());
         assert!(cx.debug_bounds("limit-snooze-until-reset").is_some());
     }
-    /// Droid's ways on: the notice names the pool that ran out, and Switch to Droid Core saves
-    /// it, then sends the thread's last message again. It's gone once Droid Core is chosen.
-    #[gpui::test]
-    fn the_limit_notice_switches_to_droid_core(cx: &mut TestAppContext) {
-        use agentz_protocol::accounts::{AccountStatus, LimitPool, Overage, StatusRead};
-        use std::cell::RefCell;
-
-        let (view, cx) = open(2, false, cx);
-        let mock = AgentId::new("mock");
-        let now = SystemTime::now();
-        let window = |used_percent| LimitWindow {
-            label: "5-hour".into(),
-            used_percent,
-            resets_at: Some(now + Duration::from_secs(2 * 60 * 60)),
-            length: None,
-        };
-        let accounts = |preference| AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: AccountStatus {
-                    windows: vec![window(100.)],
-                    pool: Some("Standard".into()),
-                    other_pools: vec![LimitPool {
-                        label: "Droid Core".into(),
-                        windows: vec![window(4.)],
-                    }],
-                    overage: Some(Overage {
-                        preference,
-                        can_change: true,
-                        extra_usage_allowed: true,
-                    }),
-                    ..AccountStatus::default()
-                },
-                read_at: now,
-            }),
-            ..AgentAccounts::default()
-        };
-        let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
-        let client = view.read_with(cx, |view, _| view.client.clone());
-        client.update(cx, |client, cx| {
-            let requests = requests.clone();
-            client.answer_for_test(move |request| {
-                requests.borrow_mut().push(request.clone());
-                matches!(
-                    request,
-                    Request::SwitchToDroidCore { .. } | Request::Prompt { .. }
-                )
-                .then_some(Response::Ok)
-            });
-            client.set_accounts_for_test([(mock.clone(), accounts(None))].into(), cx);
-        });
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
-        thread.update(cx, |thread, cx| {
-            thread.set_entries_for_test(
-                vec![
-                    Entry::UserMessage("Fix the login".into()),
-                    Entry::UserMessage("Then the docs".into()),
-                ],
-                cx,
-            );
-            thread.set_turn_error_for_test("Usage limit reached", cx);
-        });
-        cx.run_until_parked();
-        let button = cx
-            .debug_bounds("limit-switch-to-droid-core")
-            .expect("Switch to Droid Core is offered");
-        cx.simulate_click(button.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        let sent: Vec<Request> = requests
-            .borrow()
-            .iter()
-            .filter(|request| {
-                matches!(
-                    request,
-                    Request::SwitchToDroidCore { .. } | Request::Prompt { .. }
-                )
-            })
-            .cloned()
-            .collect();
-        assert!(
-            matches!(&sent[..], [
-                Request::SwitchToDroidCore { agent_id, account: None },
-                Request::Prompt { prompt, .. },
-            ] if *agent_id == mock && *prompt == PromptPart::text("Then the docs")),
-            "{sent:?}"
-        );
-
-        // Chosen already, or Droid Core used up too: Droid can't go on that way.
-        client.update(cx, |client, cx| {
-            client.set_accounts_for_test(
-                [(mock.clone(), accounts(Some(OveragePreference::DroidCore)))].into(),
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("limit-notice").is_some());
-        assert!(cx.debug_bounds("limit-switch-to-droid-core").is_none());
-        let mut used_up = accounts(None);
-        if let Some(read) = &mut used_up.external_status {
-            read.status.other_pools[0].windows = vec![window(100.)];
-        }
-        client.update(cx, |client, cx| {
-            client.set_accounts_for_test([(mock, used_up)].into(), cx);
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("limit-switch-to-droid-core").is_none());
-    }
-
     /// Codex's way on: Use Reset, from the notice or the gauge's popover, asks first. From the
     /// notice, the thread's last message goes again once it's used.
     #[gpui::test]
@@ -20268,16 +20042,16 @@ mod tests {
         assert_eq!(body, "Claude Agent stopped.");
         let (title, _) = limit_notice_text(
             Some("Work"),
-            "Factory Droid",
+            "Antigravity",
             &LimitWindow {
                 label: "5-hour".into(),
                 ..window
             },
-            Some("Standard"),
+            Some("Gemini"),
             None,
             now,
         );
-        assert_eq!(title, "Work reached its 5-hour limit on standard models");
+        assert_eq!(title, "Work reached its 5-hour limit on gemini models");
     }
 
     /// An archived thread takes no messages, so there's nothing to start.
@@ -24632,8 +24406,8 @@ mod tests {
     }
 
     /// The agent's own subagents are rows of their own, with their type and how long they ran.
-    /// Droid's opens to its report, its task behind "Task", and one sent to the background
-    /// says so and opens to its task. Claude Agent's works in a subthread: while it runs it's
+    /// A Task call opens to its report, its task behind "Task", and one sent to the background
+    /// says so and opens to its task. Claude Agent's native one works in a subthread: while it runs it's
     /// Zed's card, with the step it's on and the strip that opens it full screen, opening to
     /// Zed's preview of its work; once it ends, it's a row ending in Open again.
     #[gpui::test]
@@ -24665,22 +24439,20 @@ mod tests {
                 cx,
             )
         });
-        let mut droid = subagent_call("task", "Task", acp::ToolCallStatus::Completed);
-        droid.raw_input = Some(
+        let mut task = subagent_call("task", "Task", acp::ToolCallStatus::Completed);
+        task.raw_input = Some(
             "```json\n{\"subagent_type\": \"worker\", \"description\": \"Build subthreads round \
-             picks\", \"await\": true, \"complexity\": \"heavy\", \"prompt\": \"Build what the \
-             user picked.\"}\n```"
+             picks\", \"model\": \"haiku\", \"prompt\": \"Build what the user picked.\"}\n```"
                 .into(),
         );
-        droid.text = vec!["Built the seven picks.".into()];
-        droid.duration = Some(Duration::from_secs(252));
+        task.text = vec!["Built the seven picks.".into()];
+        task.duration = Some(Duration::from_secs(252));
         let mut background = subagent_call("task-2", "Task", acp::ToolCallStatus::Completed);
         background.raw_input = Some(
             "{\"subagent_type\": \"worker\", \"description\": \"Review the picks\", \
-             \"await\": false, \"prompt\": \"Review what was built.\"}"
+             \"run_in_background\": true, \"prompt\": \"Review what was built.\"}"
                 .into(),
         );
-        background.text = vec!["Task launched in background.\ntask_id: 7".into()];
         background.duration = Some(Duration::from_millis(448));
         let claude = |status: acp::ToolCallStatus| {
             let mut claude = subagent_call(
@@ -24699,7 +24471,7 @@ mod tests {
                 thread.set_entries_for_test(
                     vec![
                         Entry::UserMessage("Build it".into()),
-                        Entry::ToolCall(droid.clone()),
+                        Entry::ToolCall(task.clone()),
                         Entry::ToolCall(claude),
                         Entry::ToolCall(background.clone()),
                     ],
@@ -24733,8 +24505,8 @@ mod tests {
             assert!(cx.debug_bounds(selector).is_none(), "{selector} is hidden");
         }
 
-        let droid_row = cx.debug_bounds("tool-call-row-1").expect("Droid's row");
-        cx.simulate_click(droid_row.center(), gpui::Modifiers::none());
+        let task_row = cx.debug_bounds("tool-call-row-1").expect("the Task's row");
+        cx.simulate_click(task_row.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         let report = cx.debug_bounds("subagent-report-1").expect("its report");
         let toggle = cx.debug_bounds("subagent-task-toggle-1").expect("Task");

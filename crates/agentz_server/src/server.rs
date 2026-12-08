@@ -252,7 +252,7 @@ pub(crate) struct Server {
     /// The accounts whose identity and limits are being read.
     reading_accounts: HashSet<(AgentId, Option<AccountId>)>,
     /// Held by each read of an account and each change to it, so two never run its agent's
-    /// terminal UI at once: Droid's reads all resume one session.
+    /// reader at once.
     account_locks: HashMap<(AgentId, Option<AccountId>), Arc<tokio::sync::Mutex<()>>>,
     /// The attempt each account's limit reset is on until the agent answers it, so a retry
     /// after a timeout (or a second click) is the same attempt and can't spend a second reset.
@@ -829,11 +829,6 @@ impl Server {
                 id,
                 request: Request::ListAgentSessions { agent_id, account },
             } => self.list_agent_sessions(client, id, agent_id, account),
-            Input::Request {
-                client,
-                id,
-                request: Request::SwitchToDroidCore { agent_id, account },
-            } => self.switch_to_droid_core(client, id, agent_id, account),
             Input::Request {
                 client,
                 id,
@@ -1475,9 +1470,6 @@ impl Server {
             } => self.import_agent_sessions(agent_id, account, sessions, archived),
             Request::ListAgentSessions { .. } => {
                 Err(anyhow!("listing sessions is handled separately"))
-            }
-            Request::SwitchToDroidCore { .. } => {
-                Err(anyhow!("switching to Droid Core is handled separately"))
             }
             Request::UseLimitReset { .. } => {
                 Err(anyhow!("using a limit reset is handled separately"))

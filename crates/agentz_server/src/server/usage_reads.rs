@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use agentz_protocol::Response;
-use agentz_protocol::accounts::{
-    AccountId, AccountStatus, DuplicateLogin, OveragePreference, StatusRead,
-};
+use agentz_protocol::accounts::{AccountId, AccountStatus, DuplicateLogin, StatusRead};
 use agentz_protocol::agents::{AgentId, InstallState};
 use anyhow::{Context as _, Result, anyhow};
 use util::ResultExt as _;
@@ -156,44 +154,6 @@ impl Server {
         });
     }
 
-    /// Droid's "Switch to Droid Core" on the account, through its reader, answered once the
-    /// read that follows says it's chosen.
-    pub(super) fn switch_to_droid_core(
-        &mut self,
-        client: ClientId,
-        id: u64,
-        agent_id: AgentId,
-        account: Option<AccountId>,
-    ) {
-        let reader = self.overage_reader(&agent_id, account);
-        let reader = match reader {
-            Ok(reader) => reader,
-            Err(error) => return self.respond(client, id, Err(error)),
-        };
-        let command = self.agent_command(&agent_id, account, true);
-        let http = self.http_client.clone();
-        let folder = accounts::reader_folder(&self.data_dir, &agent_id);
-        let lock = self.account_lock(&agent_id, account);
-        let switch = async move {
-            let _held = lock.lock().await;
-            reader
-                .switch_to_droid_core(command.await?, http, &folder?)
-                .await
-        };
-        self.spawn_then(switch, move |server, read: Result<Read>| {
-            let switched = read.and_then(|read| {
-                let preference = read.status.overage.and_then(|overage| overage.preference);
-                server.keep_read(&agent_id, account, read);
-                anyhow::ensure!(
-                    preference == Some(OveragePreference::DroidCore),
-                    "Droid didn't save the choice."
-                );
-                Ok(Response::Ok)
-            });
-            server.respond(client, id, switched);
-        });
-    }
-
     /// Uses one of the account's limit resets through its reader, answered with the outcome.
     /// Tries of one use share an attempt, kept until the agent answers it (t3code's
     /// `ResetCreditCoordinator`), so one that timed out and is tried again can't spend twice.
@@ -265,24 +225,6 @@ impl Server {
             .status(account)
             .and_then(|read| read.status.limit_resets)
             .context("the account has no limit resets")?;
-        self.usage_reader(agent_id, account)
-            .with_context(|| format!("agentZ can't read {}'s usage", self.agent_name(agent_id)))
-    }
-
-    /// The reader of an account whose last read says it can change what Droid does at a limit.
-    fn overage_reader(&self, agent_id: &AgentId, account: Option<AccountId>) -> Result<Reader> {
-        let accounts = self.accounts.get(agent_id);
-        if let Some(id) = account {
-            accounts.account(id).context("there's no such account")?;
-        }
-        let overage = accounts
-            .status(account)
-            .and_then(|read| read.status.overage)
-            .with_context(|| format!("{} has no choice at a limit", self.agent_name(agent_id)))?;
-        anyhow::ensure!(
-            overage.can_change,
-            "This login can't change it: its organization sets it."
-        );
         self.usage_reader(agent_id, account)
             .with_context(|| format!("agentZ can't read {}'s usage", self.agent_name(agent_id)))
     }

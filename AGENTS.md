@@ -144,8 +144,7 @@ From Zed's guidelines, which this code follows:
   `mcp <tool> <json>`), `slow`, `demo`, `form`, `write <path> <text>`, `delete <path>` and
   `tool-call <json>` (tool calls as given, as any agent would send them) script different
   turns (see its docstring), and `network-error` fails its first turn as a lost connection
-  does, and `running` leaves a command running until the turn is stopped, and `lost-turn`
-  never answers its prompt, even once stopped, as Factory Droid loses a turn. `question` and
+  does, and `running` leaves a command running until the turn is stopped. `question` and
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open
   a page. `notice` sends ACP notices, and `/compact` compacts the context with a summary
@@ -157,14 +156,7 @@ From Zed's guidelines, which this code follows:
   Claude Agent does with AIR's native subagent sessions (`subagents permission` has the first
   ask for permission; `subagents standard` runs them in ACP's subagent sessions, and
   `subagents standard resume` then sends the first more work; `subagent-stop` runs one there
-  that searches until it's stopped), and `droid-task [seconds]` runs one as Factory Droid's Task call does
-  (`droid-task background` sends it to the background, as Droid's Task with `await: false`;
-  `droid-tasks <n> <seconds>` sends n there, wakes by itself once per report and sends one
-  more off in its first wake, and `droid-exec-bg <seconds>` leaves a command running as Droid's
-  Execute with `fireAndForget` does, then wakes once it exits, ending with a usage update as
-  Droid ends a model call; `droid-exec-bg <seconds> detached` never wakes, as Droid without
-  its completion wake, and `droid-exec-bg <seconds> in-turn` waits for the command in its
-  turn, as Droid gets the result of one that ends while it works).
+  that searches until it's stopped).
   With `MOCK_LOGIN_FILE` in its env it needs a login, and
   offers every kind: plain, terminal, browser (a page to open), API key and gateway; with
   `MOCK_BROWSER_OPEN` too, a browser login that runs `xdg-open` and waits on a `127.0.0.1`
@@ -187,7 +179,7 @@ From Zed's guidelines, which this code follows:
   the call as soon as it's sent ("MCP: error -32800").
   For accounts, `MOCK_HOME` is its home (the login is then `login` there) and `MOCK_API_KEY`
   logs it in (unless it's `refused`), as does its `mock-env-key` login in a home, which reads
-  that variable as Droid's "Factory API Key" does; the server tests' mock is described with
+  that variable as a key login does; the server tests' mock is described with
   all three, so it can have accounts. Run with `--status`, it prints `{"logged_in": …}` as
   agents' status commands do, and with `MOCK_OPENS_LOGGED_OUT` its sessions open while it's
   logged out, as Claude Agent's do, and their prompts ask for the login. Run with `--usage`, it prints a read of its account
@@ -198,10 +190,7 @@ From Zed's guidelines, which this code follows:
   several windows at different paces. A `usage_fails` file there makes `--usage` fail, as a
   read does when the vendor doesn't answer. An `email` file there gives its login that email in place
   of mock@example.com, and a session recorded with a history path (its argument) then loads
-  only for the login that prompted it, as agents keep sessions per account. An `overage` file
-  in the home (empty, `DroidCore` or
-  `ExtraUsage`) makes it Droid-like at its limit: the read has Droid's pools, a balance and
-  that choice, and with a choice, prompts go on past the limit. A `limit_resets` file (a
+  only for the login that prompted it, as agents keep sessions per account. A `limit_resets` file (a
   count) gives it Codex's limit resets, which `--usage` with `AGENTZ_LIMIT_RESET_ATTEMPT`
   uses, answering with Codex's outcome. A `models` list in
   `.mock/settings.json` in its home limits the models it offers, as a plan can.
@@ -289,8 +278,7 @@ From Zed's guidelines, which this code follows:
   Google keeps a refresh token as it is, so its reader gets an access token from each
   account's stored login and writes nothing back. Its External account reads the `agy` CLI's
   login instead, which `agy` renews itself, run where `open` does nothing: a login it can't
-  renew opens Google's login page in the user's browser. Don't read an agent's terminal UI for its quota: the
-  user allows only Droid's (`accounts/hidden_terminal.rs`).
+  renew opens Google's login page in the user's browser. Don't read an agent's terminal UI for its quota.
 - **Threads from older builds may lack `session_id` or `model`.** They fill in the next time the
   thread is opened.
 - **`agentz-server proxy` must not wait for stdin when it exits.** Tokio reads stdin on a

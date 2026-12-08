@@ -26,8 +26,8 @@ use crate::machines::{GroupKey, MachineId, Machines, ProjectGroupingMode, Projec
 use crate::project_store::ProjectStore;
 use agentz_protocol::accounts::{
     AccountChange, AccountChoice, AccountChoices, AccountId, AccountStatus, AccountSupport,
-    AgentAccounts, AtLimit, LimitResets, LimitWindow, Overage, OveragePreference, SettingsSource,
-    SharedAccountSection, SharedAccountSettings,
+    AgentAccounts, AtLimit, LimitResets, LimitWindow, SettingsSource, SharedAccountSection,
+    SharedAccountSettings,
 };
 use agentz_protocol::agents::{
     AgentCommand, AgentId, AgentListing, AgentSession, AgentSessions, AgentSettings,
@@ -86,8 +86,7 @@ use crate::slider::Slider;
 use crate::sound::{self, Sound};
 use crate::thread_entity::AgentThread;
 use crate::usage_limits::{
-    is_resetting, render_balance, render_extra_usage, render_limit_cell, render_limit_resets,
-    render_limit_windows,
+    is_resetting, render_extra_usage, render_limit_cell, render_limit_resets, render_limit_windows,
 };
 use crate::usage_timeline::{TimelineAgent, TimelineZoom, UsageTimeline};
 use crate::window_background;
@@ -3733,7 +3732,6 @@ impl SettingsPage {
             importing: HashSet::new(),
             import_error: None,
             limit_tabs: HashMap::new(),
-            switching_to_core: HashSet::new(),
             using_limit_reset: HashSet::new(),
             dialog: None,
             _subscriptions: vec![accounts_changed, models_filtered],
@@ -5631,32 +5629,19 @@ impl SettingsPage {
                 support.usage_page.clone(),
             ))
         });
-        let overage = status.as_ref().and_then(|status| {
-            let overage = status.overage?;
-            Some(self.render_overage(
-                account,
-                overage,
-                status.credits.as_deref(),
-                support.extra_usage_page.clone(),
-                panel.switching_to_core.contains(&account),
-                window,
-                cx,
-            ))
-        });
         let shows_login = account.is_some()
             && has_auth_methods
             && matches!(state, AccountState::LoggedOut | AccountState::LoggingIn);
-        // Continuing at the reset needs the reset, from the account's limits. Beside the
-        // agent's own choice, it's what agentZ does once the agent stops.
-        let at_limit_title = if overage.is_some() {
-            format!("When {agent_name} stops at a limit")
-        } else {
-            "When a limit is reached".to_string()
-        };
-        let at_limit = support
-            .reads_usage
-            .then(|| self.render_at_limit(account, choices.at_limit, at_limit_title, window, cx));
-        let settings: Vec<AnyElement> = overage.into_iter().chain(at_limit).collect();
+        // Continuing at the reset needs the reset, from the account's limits.
+        let at_limit = support.reads_usage.then(|| {
+            self.render_at_limit(
+                account,
+                choices.at_limit,
+                "When a limit is reached".to_string(),
+                window,
+                cx,
+            )
+        });
 
         card.child(
             h_flex()
@@ -5701,13 +5686,13 @@ impl SettingsPage {
                 )
             },
         )
-        .when(!settings.is_empty(), |card| {
+        .when_some(at_limit, |card, at_limit| {
             card.child(
                 v_flex()
                     .py(px(6.))
                     .border_t_1()
                     .border_color(colors.border_variant)
-                    .children(settings),
+                    .child(at_limit),
             )
         })
         .when(shows_login, |card| card.child(session.login.clone()))
@@ -5726,8 +5711,7 @@ impl SettingsPage {
         }
     }
 
-    /// The account's windows. An account with pools of limits has a tab for each over them, as
-    /// Droid's `/limits` does, and one for its extra usage balance when it can turn it on.
+    /// The account's windows. An account with pools of limits has a tab for each over them.
     fn render_limits(
         &self,
         selector: &str,
@@ -5740,22 +5724,19 @@ impl SettingsPage {
         let Some(pool) = &status.pool else {
             return render_limit_windows(selector, &status.windows, now, cx);
         };
-        let mut tabs: Vec<(SharedString, Option<&[LimitWindow]>)> =
-            vec![(pool.clone().into(), Some(&status.windows))];
+        let mut tabs: Vec<(SharedString, &[LimitWindow])> =
+            vec![(pool.clone().into(), &status.windows)];
         tabs.extend(
             status
                 .other_pools
                 .iter()
-                .map(|pool| (pool.label.clone().into(), Some(&pool.windows[..]))),
+                .map(|pool| (pool.label.clone().into(), &pool.windows[..])),
         );
-        if status.overage.is_some_and(|overage| overage.can_change) {
-            tabs.push(("Extra usage".into(), None));
-        }
         let tab = tab.min(tabs.len() - 1);
-        let shown = match tabs[tab].1 {
-            Some(windows) if tab == 0 => render_limit_windows(selector, windows, now, cx),
-            Some(windows) => render_limit_windows(&format!("{selector}-{tab}"), windows, now, cx),
-            None => render_balance(selector, status.credits.as_deref()),
+        let shown = if tab == 0 {
+            render_limit_windows(selector, tabs[tab].1, now, cx)
+        } else {
+            render_limit_windows(&format!("{selector}-{tab}"), tabs[tab].1, now, cx)
         };
         let buttons: Vec<ToggleButtonSimple> = tabs
             .iter()
@@ -5778,128 +5759,6 @@ impl SettingsPage {
             .children(render_limit_tabs(id, buttons, tab))
             .child(shown)
             .into_any_element()
-    }
-
-    /// Droid's "When limit is reached" (decisions.md §8), which it keeps on Factory's server.
-    /// "Use extra usage" opens Factory's page, as Droid's own does: Droid never saves it.
-    #[allow(clippy::too_many_arguments)]
-    fn render_overage(
-        &self,
-        account: Option<AccountId>,
-        overage: Overage,
-        credits: Option<&str>,
-        extra_usage_page: Option<String>,
-        switching: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let selector = account_selector(account);
-        let current = match overage.preference {
-            Some(OveragePreference::DroidCore) => "Switch to Droid Core",
-            Some(OveragePreference::ExtraUsage) => "Use extra usage",
-            None => "Not chosen",
-        };
-        let id = format!("overage-{selector}");
-        let control = if !overage.can_change {
-            Label::new(format!("{current}, set by your organization"))
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .into_any_element()
-        } else {
-            let page = cx.weak_entity();
-            let extra_usage_page = extra_usage_page.filter(|_| overage.extra_usage_allowed);
-            let balance = credits.map_or_else(String::new, |credits| format!(" ({credits})"));
-            let menu = ContextMenu::build(window, cx, {
-                move |menu, _, _| {
-                    let chosen = overage.preference;
-                    let core_selector = format!("overage-{selector}-droid-core");
-                    let menu = menu.custom_entry(
-                        move |_, _| {
-                            let selector = core_selector.clone();
-                            v_flex()
-                                .w(px(280.))
-                                .debug_selector(move || selector)
-                                .child(render_check_entry(
-                                    "Switch to Droid Core",
-                                    chosen == Some(OveragePreference::DroidCore),
-                                ))
-                                .child(
-                                    Label::new(
-                                        "Keep working on Droid Core models, at no extra cost.",
-                                    )
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                                )
-                                .into_any_element()
-                        },
-                        on_page(&page, move |page, _, cx| {
-                            page.switch_to_droid_core(account, cx)
-                        }),
-                    );
-                    let Some(url) = extra_usage_page else {
-                        return menu;
-                    };
-                    let selector = format!("overage-{selector}-extra-usage");
-                    menu.custom_entry(
-                        move |_, _| {
-                            let selector = selector.clone();
-                            v_flex()
-                                .w(px(280.))
-                                .debug_selector(move || selector)
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(render_check_entry(
-                                            "Use extra usage",
-                                            chosen == Some(OveragePreference::ExtraUsage),
-                                        ))
-                                        .child(
-                                            Icon::new(IconName::ArrowUpRight)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Muted),
-                                        ),
-                                )
-                                .child(
-                                    Label::new(format!(
-                                        "Keep working on the same models, billed from your \
-                                         extra usage balance{balance}. Turned on in Factory's \
-                                         settings."
-                                    ))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                                )
-                                .into_any_element()
-                        },
-                        move |_, cx| cx.open_url(&url),
-                    )
-                }
-            });
-            let label = if switching {
-                "Switching to Droid Core…"
-            } else {
-                current
-            };
-            div()
-                .flex_none()
-                .debug_selector({
-                    let id = id.clone();
-                    move || id
-                })
-                .child(DropdownMenu::new(SharedString::from(id), label, menu).disabled(switching))
-                .into_any_element()
-        };
-        render_card_setting("When a limit is reached", control)
-    }
-
-    /// The card's Switch to Droid Core, which takes a moment: Droid's terminal UI saves it.
-    fn switch_to_droid_core(&mut self, account: Option<AccountId>, cx: &mut Context<Self>) {
-        self.send_pending_account_request(
-            account,
-            |agent_id| Request::SwitchToDroidCore { agent_id, account },
-            |panel| &mut panel.switching_to_core,
-            "Couldn't switch to Droid Core",
-            cx,
-        );
     }
 
     /// The card's Use Reset, which asks first: a reset can't be given back.
@@ -8771,11 +8630,8 @@ struct AgentPanel {
     /// Sessions whose import hasn't been answered yet.
     importing: HashSet<String>,
     import_error: Option<SharedString>,
-    /// The tab each card shows over its limits, for an account with pools: its own first, as
-    /// Droid's `/limits` opens on Standard.
+    /// The tab each card shows over its limits, for an account with pools: its own first.
     limit_tabs: HashMap<Option<AccountId>, usize>,
-    /// Accounts whose Switch to Droid Core is on its way.
-    switching_to_core: HashSet<Option<AccountId>>,
     /// Accounts whose Use Reset is on its way.
     using_limit_reset: HashSet<Option<AccountId>>,
     /// The account dialog over the page, while it's open.
@@ -11392,7 +11248,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("add-account-reading").is_some());
         assert!(cx.debug_bounds("add-account-added").is_none());
-        accounts.accounts[0].read_error = Some("Factory didn't answer".into());
+        accounts.accounts[0].read_error = Some("Anthropic didn't answer".into());
         publish(&accounts, cx);
         assert!(cx.debug_bounds("add-account-reading").is_none());
         assert!(cx.debug_bounds("add-account-read-failed").is_some());
@@ -11525,7 +11381,6 @@ mod tests {
             folder: "/tmp/agentz-test/accounts/mock".into(),
             reads_usage: true,
             usage_page: Some("https://example.com/usage".into()),
-            extra_usage_page: Some("https://example.com/extra-usage".into()),
             copies_settings_files: true,
             loads_skills: false,
         });
@@ -11552,25 +11407,19 @@ mod tests {
             default_account: Some(AccountId(1)),
             external_logged_in: Some(true),
             external_status: Some(StatusRead {
-                // Droid-like: pools, a balance and its choice at a limit.
+                // Antigravity-like: pools of limits.
                 status: AccountStatus {
                     email: Some("alex@hey.com".into()),
                     plan: Some("Max 5x".into()),
                     windows: vec![limit("5-hour", 38., 2 * hour, 5 * hour)],
-                    pool: Some("Standard".into()),
+                    pool: Some("Gemini Models".into()),
                     other_pools: vec![LimitPool {
-                        label: "Droid Core".into(),
+                        label: "Claude Models".into(),
                         windows: vec![
                             limit("5-hour", 3., 2 * hour, 5 * hour),
                             limit("Weekly", 4., 72 * hour, 168 * hour),
                         ],
                     }],
-                    credits: Some("$12.40".into()),
-                    overage: Some(Overage {
-                        preference: None,
-                        can_change: true,
-                        extra_usage_allowed: true,
-                    }),
                     ..AccountStatus::default()
                 },
                 read_at: SystemTime::now(),
@@ -11616,7 +11465,6 @@ mod tests {
                         Request::RemoveAccount { .. }
                         | Request::UpdateAccount { .. }
                         | Request::RefreshUsage { .. }
-                        | Request::SwitchToDroidCore { .. }
                         | Request::UseLimitReset { .. } => Some(Response::Ok),
                         _ => None,
                     }
@@ -11697,41 +11545,21 @@ mod tests {
         let share = f32::from(hairline.left() - bar.left()) / f32::from(bar.size.width);
         assert!((share - 0.4).abs() < 0.02, "the line is at {share}");
 
-        // An account with pools has a tab for each, and one for its extra usage balance.
+        // An account with pools has a tab for each.
         let tabs = cx
             .debug_bounds("limit-tabs-external")
             .expect("the External account's pools are tabs");
         assert!(tabs.bottom() <= bar.top());
         assert!(cx.debug_bounds("limit-external-1-window-1").is_none());
-        cx.simulate_click(tabs.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("limit-external-1-window-1").is_some());
-        assert!(cx.debug_bounds("limit-external-window-0").is_none());
-        // The dialog is centered, so it moves as the tab changes its height.
-        let tabs = cx
-            .debug_bounds("limit-tabs-external")
-            .expect("the tabs are still there");
         cx.simulate_click(
             gpui::point(tabs.right() - px(4.), tabs.center().y),
             gpui::Modifiers::none(),
         );
         cx.run_until_parked();
-        assert!(cx.debug_bounds("limit-external-balance").is_some());
-        assert!(cx.debug_bounds("limit-external-1-window-1").is_none());
+        assert!(cx.debug_bounds("limit-external-1-window-1").is_some());
+        assert!(cx.debug_bounds("limit-external-window-0").is_none());
 
-        // Droid's own "When a limit is reached" saves Switch to Droid Core.
-        let overage = cx
-            .debug_bounds("overage-external")
-            .expect("the External account has Droid's choice");
         assert!(cx.debug_bounds("at-limit-external").is_some());
-        cx.simulate_click(overage.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("overage-external-extra-usage").is_some());
-        click("overage-external-droid-core", cx);
-        assert!(sent(&Request::SwitchToDroidCore {
-            agent_id: mock.clone(),
-            account: None,
-        }));
         assert!(cx.debug_bounds("limit-resets-external").is_none());
         assert!(cx.debug_bounds("extra-usage-external").is_none());
         click("account-dialog-close", cx);
@@ -11741,7 +11569,6 @@ mod tests {
         // asks first.
         click("account-line-1", cx);
         assert!(cx.debug_bounds("account-tag-default-1").is_some());
-        assert!(cx.debug_bounds("overage-1").is_none());
         assert!(cx.debug_bounds("limit-tabs-1").is_none());
         let resets = cx
             .debug_bounds("limit-resets-1")
@@ -11904,7 +11731,6 @@ mod tests {
             folder: "/tmp/agentz-test/accounts/mock".into(),
             reads_usage: true,
             usage_page: None,
-            extra_usage_page: None,
             copies_settings_files: false,
             loads_skills: false,
         });

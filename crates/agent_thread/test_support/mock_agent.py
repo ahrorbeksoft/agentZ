@@ -29,18 +29,7 @@ sessions, a step every 0.2 seconds (or the seconds given), and ends each with
 permission" has the first ask for permission in its session first, "subagents standard" uses
 ACP's sessions with any client that takes them, as an agent that doesn't know AIR does, and
 "subagents standard resume" then sends the first another message, which sets it working again.
-"subagent-stop" runs one in ACP's sessions that searches until `session/cancel` stops it. "droid-task [seconds]" runs
-a subagent as Factory Droid does: a "Task" tool call, with its type, description, complexity and
-prompt as input, that completes with the report after half a second (or the seconds given);
-"droid-task background" sends it to the background, so it ends at once with Droid's notice
-that it was launched. "droid-tasks <n> <seconds>" sends n there and ends its turn, then wakes by
-itself once per report, the seconds apart, sending another off in its first wake, and ends
-with "All reports are in.". "droid-exec-bg <seconds>" leaves a command ("sleep") running as
-Droid's Execute with fireAndForget does, with its PID, ends its turn, and wakes a second after
-the command exits with "The command finished." and a usage update, as Droid ends a model call;
-"droid-exec-bg <seconds> detached" says the process goes on after it, as Droid without its
-completion wake does, and never wakes, and "droid-exec-bg <seconds> in-turn" waits for the
-command in its turn, saying "The command finished." before it ends, and never wakes either.
+"subagent-stop" runs one in ACP's sessions that searches until `session/cancel` stops it.
 A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
 word at a time, 500 ms apart, then replies. To a client that takes ACP's notices, "notice" sends
@@ -55,16 +44,12 @@ the tool call (or array of them) in the JSON as completed, as given (title, kind
 content, locations), and ends the turn. "running" starts a command ("sleep 60") that runs
 until the turn is cancelled, which it then answers as cancelled, without ending the command's
 tool call. "network-error" starts a reply, then fails as a turn
-does once an agent gives up on a lost connection; sent again, it's echoed. "lost-turn" replies
-but never answers the prompt, even once the turn is cancelled, as Factory Droid loses a turn
-once it has put a session that waited on the user to sleep. "late-shell" answers its prompt,
+does once an agent gives up on a lost connection; sent again, it's echoed. "late-shell" answers its prompt,
 then starts a command with a tool call update and completes it two seconds later, ending with
-a usage update with its cost, as OpenCode's shell runs after its turn. "droid-wake" answers its prompt, then
-goes on without one for twenty seconds, no matter that it's cancelled, as Droid does when its
-subagents report.
+a usage update with its cost, as OpenCode's shell runs after its turn.
 
 With MOCK_LOGIN_FILE set, sessions need that file to exist (otherwise they fail with
-"authentication required" and a pairing code, as Factory Droid does); "mock-login" creates
+"authentication required" and a pairing code); "mock-login" creates
 it, and so does the terminal login "mock-terminal-login", offered to clients that support
 terminal logins: it runs this script with `--login`, which waits for Enter, then creates the
 file and exits (with MOCK_BROWSER_OPEN set, it first opens a page with `xdg-open`). The other
@@ -81,10 +66,11 @@ logins, as real agents offer them:
   with a `baseUrl`, as Claude Agent's does.
 Every login and logout is reported with `_auth/status_update`, as Claude Agent and Codex do.
 
-MOCK_HOME is its home, as FACTORY_HOME_OVERRIDE is Factory Droid's: with it set, the login
+MOCK_HOME is its home, as CLAUDE_CONFIG_DIR is Claude's: with it set, the login
 MOCK_LOGIN_FILE asks for is the file `login` there instead. MOCK_API_KEY logs it in whatever
-the file says, as FACTORY_API_KEY does, unless it's "refused". In a home, it also offers
-"mock-env-key", which logs in with that variable, as Droid's "Factory API Key" does. Run with
+the file says, as an agent's API key variable does, unless it's "refused". In a home, it also
+offers "mock-env-key", which logs in with that variable, as a login read from the environment
+does. Run with
 `--status`, it prints {"logged_in": …} and exits with 1 when logged out, as agents' own status
 commands do. With MOCK_OPENS_LOGGED_OUT set, sessions open while it's logged out, as Claude
 Agent's do, and their prompts fail with "authentication required" until it's logged in. Run with `--usage`, it prints what agentZ reads of an account: the email, plan and
@@ -97,12 +83,6 @@ in `--usage` with those, to show several windows at different paces. An `email` 
 gives the login that email in place of mock@example.com, and while a `usage_fails` file is
 there, `--usage` fails (it exits with 1). A `.mock/settings.json`
 in MOCK_HOME with a list of `models` offers only those, as an organization's plan offers fewer.
-
-An `overage` file in MOCK_HOME makes it Droid-like at its limit: `--usage` then reports its
-Standard and Droid Core pools, an extra usage balance, and Droid's "When limit is reached"
-choice, which is the file's text: empty for none, "DroidCore" or "ExtraUsage". With either
-one, prompts go on past the limit, as Droid's do. `--usage` with AGENTZ_OVERAGE_PREFERENCE set
-first saves that choice, as agentZ's Switch to Droid Core does through Droid.
 
 A `limit_resets` file in MOCK_HOME holds how many limit resets the home has, as Codex grants
 them: `--usage` reports them, the first expiring in 27 days. `--usage` with
@@ -129,8 +109,7 @@ Claude Agent's Yes, "Yes, and don't ask again for npm test commands" and No, rep
 
 It supports `session/close`, and with MOCK_CLOSED_FILE set, notes each closed session there.
 
-With MOCK_REJECT_MCP set, `session/new` and `session/load` fail when given any MCP server, as
-Factory Droid 0.233.0's do. With MOCK_MCP_HTTP set, it announces that it takes HTTP MCP
+With MOCK_MCP_HTTP set, it announces that it takes HTTP MCP
 servers. A prompt of "mcp-servers" replies "MCP servers: <names>", with "(http)" after the
 HTTP ones and "(acp)" after those on the ACP connection, or "MCP servers: none".
 
@@ -140,7 +119,7 @@ whose reply ends " (steered: <text>)". With no turn running it answers `promptRe
 Claude Agent does when asked to, and it refuses a message of "refuse" (with MOCK_STEERING=refuse,
 every message, as an agent whose steering fails).
 
-With MOCK_CHILD_PID_FILE set, it starts a long `sleep` as Factory Droid starts a worker for each
+With MOCK_CHILD_PID_FILE set, it starts a long `sleep` as an agent starts a worker for each
 session, and writes its process id to that file.
 
 Given a path as its argument, it records the session's updates there, for `session/load` to
@@ -200,9 +179,6 @@ RESETS_AT_FILE = (os.path.join(os.environ["MOCK_HOME"], "resets_at")
 # The windows `--usage` reports instead of its 5-hour one.
 WINDOWS_FILE = (os.path.join(os.environ["MOCK_HOME"], "windows")
                 if os.environ.get("MOCK_HOME") else None)
-# Droid's "When limit is reached", when the home has one.
-OVERAGE_FILE = (os.path.join(os.environ["MOCK_HOME"], "overage")
-                if os.environ.get("MOCK_HOME") else None)
 # How many limit resets the home has, and the attempt that last used one.
 LIMIT_RESETS_FILE = (os.path.join(os.environ["MOCK_HOME"], "limit_resets")
                      if os.environ.get("MOCK_HOME") else None)
@@ -216,7 +192,7 @@ USAGE_FAILS_FILE = (os.path.join(os.environ["MOCK_HOME"], "usage_fails")
 
 
 def stored_login():
-    # A key overrides the stored login, as FACTORY_API_KEY does, refused or not.
+    # A key overrides the stored login, refused or not.
     if os.environ.get("MOCK_API_KEY"):
         return os.environ["MOCK_API_KEY"] != "refused"
     return not LOGIN_FILE or os.path.exists(LOGIN_FILE)
@@ -234,15 +210,6 @@ def set_reset():
 
 def resets_at():
     return set_reset() or int(time.time()) + 3600
-
-
-def overage():
-    """The home's choice at its limit: None without one, "" when nothing is chosen."""
-    try:
-        with open(OVERAGE_FILE) as file:
-            return file.read().strip()
-    except (TypeError, OSError):
-        return None
 
 
 def read_text(path):
@@ -287,7 +254,7 @@ def use_limit_reset(attempt):
 
 
 def stops_at_limit():
-    return USAGE_FILE and used_percent() >= 100 and overage() not in ("DroidCore", "ExtraUsage")
+    return USAGE_FILE and used_percent() >= 100
 
 
 def used_percent():
@@ -320,9 +287,6 @@ if sys.argv[-1] == "--usage":
         outcome = use_limit_reset(os.environ["AGENTZ_LIMIT_RESET_ATTEMPT"])
         print(json.dumps({"outcome": outcome}), flush=True)
         sys.exit(0)
-    if os.environ.get("AGENTZ_OVERAGE_PREFERENCE") and OVERAGE_FILE:
-        with open(OVERAGE_FILE, "w") as file:
-            file.write(os.environ["AGENTZ_OVERAGE_PREFERENCE"])
     used = used_percent()
     five_hours = {"secs": 5 * 3600, "nanos": 0}
     read = {"logged_in": True, "email": email(), "plan": "Pro",
@@ -337,14 +301,6 @@ if sys.argv[-1] == "--usage":
                                           "nanos_since_epoch": 0},
                             "length": {"secs": window["length"], "nanos": 0}}
                            for window in json.loads(windows)]
-    if overage() is not None:
-        read["pool"] = "Standard"
-        read["other_pools"] = [{"label": "Droid Core",
-                                "windows": [{"label": "5-hour", "used_percent": 0,
-                                             "length": five_hours}]}]
-        read["credits"] = "$18.20"
-        read["overage"] = {"preference": overage() or None, "can_change": True,
-                           "extra_usage_allowed": True}
     if limit_resets():
         expires_at = int(time.time()) + 27 * 24 * 3600
         read["limit_resets"] = {"available": limit_resets(),
@@ -618,13 +574,6 @@ def work_in_background(session_id):
             "sessionId": session_id, "update": text_chunk("agent_message_chunk", ".")}})
     send_result_cost(session_id)
     send_state(session_id, "idle", stopReason="end_turn")
-
-
-def work_without_prompt(session_id):
-    for _ in range(40):
-        time.sleep(0.5)
-        send({"jsonrpc": "2.0", "method": "session/update", "params": {
-            "sessionId": session_id, "update": text_chunk("agent_message_chunk", ".")}})
 
 
 def run_late_shell(session_id):
@@ -908,111 +857,6 @@ def run_subagents(request_id, session_id, pause, asks_permission, standard=False
             time.sleep(pause)
     update(session_id, text_chunk("agent_message_chunk", "Both subagents are done."))
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
-
-
-def run_droid_task(request_id, session_id, seconds, background=False):
-    """A subagent as Factory Droid runs it: a tool call, with no steps of its own. One it
-    doesn't wait for ends at once, with only the notice that it was launched."""
-    call_id = f"task-{request_id}"
-    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id, "title": "Task",
-                        "kind": "other", "status": "in_progress",
-                        "rawInput": {"subagent_type": "worker",
-                                     "description": "Build subthreads round picks",
-                                     "await": not background, "complexity": "heavy",
-                                     "prompt": "Build what the user picked in the Subthreads "
-                                               "design round. Read "
-                                               "design/subthreads/decisions.md first."}})
-    time.sleep(seconds)
-    if background:
-        report = f"Task launched in background.\ntask_id: bg-{request_id}"
-    else:
-        report = ("Built the seven picks in `design/subthreads/decisions.md`. "
-                  "`cargo test -p app` passes.")
-    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
-                        "status": "completed",
-                        "content": [{"type": "content", "content": {
-                            "type": "text", "text": report}}]})
-    update(session_id, text_chunk("agent_message_chunk",
-                                  "The worker runs on its own." if background
-                                  else "The worker is done."))
-    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
-
-
-def launch_droid_task(session_id, call_id):
-    """A Task Factory Droid doesn't wait for: a call that ends at once with its launch notice."""
-    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id, "title": "Task",
-                        "kind": "other", "status": "in_progress",
-                        "rawInput": {"subagent_type": "worker", "description": call_id,
-                                     "await": False, "prompt": "Work on your own."}})
-    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
-                        "status": "completed",
-                        "content": [{"type": "content", "content": {
-                            "type": "text",
-                            "text": f"Task launched in background.\ntask_id: {call_id}"}}]})
-
-
-def run_droid_tasks(request_id, session_id, count, seconds):
-    """As Factory Droid sends subagents off and wakes by itself with each one's report."""
-    for index in range(count):
-        launch_droid_task(session_id, f"task-{request_id}-{index}")
-    update(session_id, text_chunk("agent_message_chunk", "The workers run on their own."))
-    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
-
-    def wake():
-        for report in range(count + 1):
-            time.sleep(seconds)
-            update(session_id, text_chunk("agent_message_chunk", f"Report {report + 1}."))
-            if report == 0:
-                launch_droid_task(session_id, f"task-{request_id}-more")
-        update(session_id, text_chunk("agent_message_chunk", "All reports are in."))
-
-    threading.Thread(target=wake, daemon=True).start()
-
-
-def run_droid_background_command(request_id, session_id, seconds, wakes=True, in_turn=False):
-    """As Factory Droid's Execute with fireAndForget leaves a command running, and Droid wakes
-    once it exits, ending its reply with a usage update as Droid ends each model call. Without
-    `wakes`, as Droid without its completion wake, it never does. With `in_turn`, the command
-    ends while Droid still works, which then gets its result in that turn, so nothing wakes it
-    after."""
-    process = subprocess.Popen(["sleep", str(seconds)])
-    ending = ("The command's result will be delivered automatically when it finishes."
-              if wakes else
-              "Note: Process will continue after CLI exits. Use 'ps' or 'kill' commands to "
-              "manage.")
-    call_id = f"exec-{request_id}"
-    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
-                        "title": f"sleep {seconds}", "kind": "execute", "status": "in_progress",
-                        "rawInput": {"command": f"sleep {seconds}", "fireAndForget": True}})
-    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
-                        "status": "completed",
-                        "content": [{"type": "content", "content": {
-                            "type": "text",
-                            "text": f"Background process started (PID: {process.pid})\n"
-                                    f"Command: sleep {seconds}\n"
-                                    "Output: /tmp/droid-bg.out\n"
-                                    "Status: Running in background\n"
-                                    f"{ending}"}}]})
-    if in_turn:
-        process.wait()
-        update(session_id, text_chunk("agent_message_chunk", "The command finished."))
-        update(session_id, {"sessionUpdate": "usage_update", "used": 2000, "size": 200000})
-        send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
-        return
-    update(session_id, text_chunk("agent_message_chunk", "The command runs in the background."))
-    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
-
-    def wake():
-        process.wait()
-        if not wakes:
-            return
-        time.sleep(1)
-        for word in ["The", " command", " finished."]:
-            update(session_id, text_chunk("agent_message_chunk", word))
-            time.sleep(0.2)
-        update(session_id, {"sessionUpdate": "usage_update", "used": 2000, "size": 200000})
-
-    threading.Thread(target=wake, daemon=True).start()
 
 
 def logged_in():
@@ -1360,11 +1204,6 @@ for message in incoming():
           and not logged_in() and not os.environ.get("MOCK_OPENS_LOGGED_OUT")):
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32000, "message": "\n\nYour code: MOCK-1234\n\nClick Log In."}})
-    elif (method in ("session/new", "session/load", "session/resume", "session/fork")
-          and os.environ.get("MOCK_REJECT_MCP") and message["params"].get("mcpServers")):
-        send({"jsonrpc": "2.0", "id": message["id"],
-              "error": {"code": -32603, "message": "Internal error", "data": {
-                  "details": "Droid process exited unexpectedly (exit code 1)"}}})
     elif method == "session/new":
         mcp_servers = message["params"].get("mcpServers", [])
         session_cwd = message["params"].get("cwd", session_cwd)
@@ -1523,21 +1362,10 @@ for message in incoming():
                 "agent_message_chunk",
                 "MCP: " + call_mcp_tool(name, arguments, cancel=parts[0] == "mcp-cancel")))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
-        elif prompt_text == "lost-turn":
-            # As Factory Droid loses a turn once it has put a session that waited on the user
-            # to sleep: it replies, but never answers the prompt, even once it's cancelled.
-            update(params["sessionId"], text_chunk("agent_message_chunk", "Done, with the turn lost."))
         elif prompt_text == "late-shell":
             update(params["sessionId"], text_chunk("agent_message_chunk", "Started the sets."))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
             threading.Thread(target=run_late_shell, args=(params["sessionId"],),
-                             daemon=True).start()
-        elif prompt_text == "droid-wake":
-            # As Factory Droid goes on by itself once its subagents report: a turn with no
-            # prompt that ignores a cancel, since it has no prompt to cancel.
-            update(params["sessionId"], text_chunk("agent_message_chunk", "Waiting for the reports."))
-            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
-            threading.Thread(target=work_without_prompt, args=(params["sessionId"],),
                              daemon=True).start()
         elif prompt_text == "running":
             update(params["sessionId"], {"sessionUpdate": "tool_call", "toolCallId": "running-1",
@@ -1681,19 +1509,6 @@ for message in incoming():
                           standard="standard" in words, resumes="resume" in words)
         elif prompt_text == "subagent-stop":
             start_stoppable_subagent(message["id"], params["sessionId"])
-        elif prompt_text == "droid-task background":
-            run_droid_task(message["id"], params["sessionId"], 0, background=True)
-        elif prompt_text.startswith("droid-tasks "):
-            count, seconds = prompt_text.split(" ")[1:3]
-            run_droid_tasks(message["id"], params["sessionId"], int(count), float(seconds))
-        elif prompt_text.startswith("droid-exec-bg "):
-            words = prompt_text.split(" ")
-            run_droid_background_command(message["id"], params["sessionId"], float(words[1]),
-                                         wakes="detached" not in words,
-                                         in_turn="in-turn" in words)
-        elif prompt_text == "droid-task" or prompt_text.startswith("droid-task "):
-            seconds = float(prompt_text.split(" ", 1)[1]) if " " in prompt_text else 0.5
-            run_droid_task(message["id"], params["sessionId"], seconds)
         elif prompt_text == "notice" and takes_notices:
             session_id = params["sessionId"]
             update(session_id, {"sessionUpdate": "notice", "severity": "warning",

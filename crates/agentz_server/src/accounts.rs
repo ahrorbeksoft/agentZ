@@ -6,9 +6,7 @@ mod claude;
 mod codex;
 mod descriptions;
 mod devin;
-mod droid;
 mod grok;
-mod hidden_terminal;
 mod login_checks;
 mod qoder;
 mod readers;
@@ -121,7 +119,7 @@ pub fn agent_folder(data_dir: &Path, agent_id: &AgentId) -> Result<PathBuf> {
 }
 
 /// The folder the agent's reader runs in, for any of its accounts: one the user never works
-/// in, so what the reader leaves there (Droid's sessions) is its own.
+/// in, so what the reader leaves there (an agent's sessions) is its own.
 pub fn reader_folder(data_dir: &Path, agent_id: &AgentId) -> Result<PathBuf> {
     Ok(agent_folder(data_dir, agent_id)?.join("reader"))
 }
@@ -295,7 +293,7 @@ mod tests {
         let mock = AgentId::new("mock");
         remove_home(dir.path(), &mock, AccountId(1)).expect("nothing to remove");
         let home = home(dir.path(), &mock, AccountId(1)).expect("home");
-        std::fs::create_dir_all(home.join(".factory")).expect("create");
+        std::fs::create_dir_all(home.join(".mock")).expect("create");
         remove_home(dir.path(), &mock, AccountId(1)).expect("remove");
         assert!(!home.exists());
         assert!(dir.path().join("accounts").join("mock").exists());
@@ -305,7 +303,7 @@ mod tests {
     fn finds_account_folders_inherited_from_an_accounts_agent() {
         let data_dir = Path::new("/data");
         let descriptions = [
-            built_in_description("factory-droid").expect("droid"),
+            built_in_description("claude-acp").expect("claude"),
             built_in_description("devin").expect("devin"),
         ];
         let inherited = |environment: &[(&str, &str)]| {
@@ -317,21 +315,18 @@ mod tests {
 
         assert_eq!(
             inherited(&[
-                ("FACTORY_HOME_OVERRIDE", "/data/accounts/factory-droid/3"),
+                ("CLAUDE_CONFIG_DIR", "/data/accounts/claude-acp/3"),
                 ("XDG_DATA_HOME", "/data/accounts/devin/1/.local/share"),
                 // The user's own.
                 ("XDG_CONFIG_HOME", "/Users/me/.config"),
                 // Not a home variable.
-                ("PWD", "/data/accounts/factory-droid/3"),
+                ("PWD", "/data/accounts/claude-acp/3"),
             ]),
-            BTreeSet::from([
-                "FACTORY_HOME_OVERRIDE".to_string(),
-                "XDG_DATA_HOME".to_string()
-            ])
+            BTreeSet::from(["CLAUDE_CONFIG_DIR".to_string(), "XDG_DATA_HOME".to_string()])
         );
-        // The user's own home for Droid, even beside agentZ's data.
-        assert!(inherited(&[("FACTORY_HOME_OVERRIDE", "/Users/me/factory")]).is_empty());
-        assert!(inherited(&[("FACTORY_HOME_OVERRIDE", "/data/accounts-old/1")]).is_empty());
+        // The user's own home for Claude, even beside agentZ's data.
+        assert!(inherited(&[("CLAUDE_CONFIG_DIR", "/Users/me/claude")]).is_empty());
+        assert!(inherited(&[("CLAUDE_CONFIG_DIR", "/data/accounts-old/1")]).is_empty());
         assert!(inherited(&[]).is_empty());
     }
 }

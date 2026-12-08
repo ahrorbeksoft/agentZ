@@ -3,18 +3,15 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use agentz_protocol::accounts::{
-    AccountStatus, LimitPool, LimitWindow, Overage, OveragePreference,
-};
+use agentz_protocol::accounts::AccountStatus;
 use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::AsyncReadExt as _;
-use http_client::{AsyncBody, HttpClient, Method, Request, StatusCode};
+use http_client::{AsyncBody, HttpClient, Request, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use super::droid::{CORE_POOL, STANDARD_POOL, WINDOW_LABELS, WINDOW_LENGTHS};
 use super::login_checks::run_with_account_env;
 
 /// How long an HTTP reader waits for its answer.
@@ -26,12 +23,6 @@ pub enum Reader {
     /// A command that prints a [`Read`] as JSON, run with the account's environment, as the
     /// mock agent's `--usage` does.
     Command(ReaderCommand),
-    /// Factory's billing API, called with the account's `FACTORY_API_KEY` (plan.md, reader
-    /// kind 6), as Droid's `/limits` calls it.
-    FactoryApi { base_url: String },
-    /// Droid's `/status` and `/limits`, in its terminal UI run where nobody sees it (plan.md,
-    /// reader kind 5).
-    DroidTerminal,
     /// Claude Code's `auth status` and its `get_usage` control request, through the adapter's
     /// `--cli` (plan.md, reader kinds 1 and 2).
     ClaudeCode,
@@ -79,7 +70,6 @@ impl Reader {
         folder: &Path,
     ) -> Result<Read> {
         match self {
-            Reader::DroidTerminal => super::droid::read(agent, folder).await,
             Reader::ClaudeCode => super::claude::read(agent, folder).await,
             Reader::CodexAppServer => super::codex::read(agent, folder).await,
             Reader::DevinApi => super::devin::read(agent, http).await,
@@ -92,76 +82,6 @@ impl Reader {
                     bail!("it exited with {}", output.status);
                 }
                 serde_json::from_slice(&output.stdout).context("its output isn't a read")
-            }
-            Reader::FactoryApi { base_url } => {
-                let key = factory_key(&agent)?;
-                let url = format!("{}/api/billing/limits", base_url.trim_end_matches('/'));
-                let (status, body) = send_with_key(http, Method::GET, &url, key, None).await?;
-                // As for Droid, a key that's refused (or revoked) logs nothing in.
-                if status == StatusCode::UNAUTHORIZED {
-                    return Ok(Read {
-                        logged_in: Some(false),
-                        status: AccountStatus::default(),
-                    });
-                }
-                if !status.is_success() {
-                    bail!("Factory answered {status}");
-                }
-                Ok(Read {
-                    logged_in: Some(true),
-                    status: factory_limits(&body, SystemTime::now())?,
-                })
-            }
-        }
-    }
-
-    /// Droid's "Switch to Droid Core" for the account (decisions.md §8), then a read, which
-    /// says whether it took.
-    pub async fn switch_to_droid_core(
-        &self,
-        agent: AgentCommand,
-        http: Arc<dyn HttpClient>,
-        folder: &Path,
-    ) -> Result<Read> {
-        match self {
-            Reader::DroidTerminal => super::droid::switch_to_droid_core(agent, folder).await,
-            // As Droid's `/limits` saves it.
-            Reader::FactoryApi { base_url } => {
-                let key = factory_key(&agent)?;
-                let url = format!(
-                    "{}/api/organization/subscription/set-overage-preference",
-                    base_url.trim_end_matches('/')
-                );
-                let body = serde_json::json!({ "overagePreference": "droidCore" }).to_string();
-                let (status, answer) =
-                    send_with_key(http.clone(), Method::POST, &url, key, Some(body)).await?;
-                if !status.is_success() {
-                    let message = serde_json::from_slice::<serde_json::Value>(&answer)
-                        .ok()
-                        .and_then(|answer| Some(answer.get("message")?.as_str()?.to_string()));
-                    bail!(
-                        "Factory answered {status}{}",
-                        message
-                            .map(|message| format!(": {message}"))
-                            .unwrap_or_default()
-                    );
-                }
-                self.read(agent, http, folder).await
-            }
-            // The mock agent's `--usage` saves the preference it's given.
-            Reader::Command(_) => {
-                let mut agent = agent;
-                agent
-                    .env
-                    .insert("AGENTZ_OVERAGE_PREFERENCE".into(), "DroidCore".into());
-                self.read(agent, http, folder).await
-            }
-            Reader::ClaudeCode
-            | Reader::CodexAppServer
-            | Reader::DevinApi
-            | Reader::GrokExtensions
-            | Reader::GoogleCloudCode => {
-                bail!("only Factory Droid has Droid Core")
             }
         }
     }
@@ -195,9 +115,7 @@ impl Reader {
                     read: self.read(agent, http, folder).await,
                 })
             }
-            Reader::FactoryApi { .. }
-            | Reader::DroidTerminal
-            | Reader::ClaudeCode
+            Reader::ClaudeCode
             | Reader::DevinApi
             | Reader::GrokExtensions
             | Reader::GoogleCloudCode => bail!("only Codex has limit resets"),
@@ -229,33 +147,6 @@ pub enum LimitResetOutcome {
 #[derive(Deserialize)]
 struct OutcomeAnswer {
     outcome: LimitResetOutcome,
-}
-
-fn factory_key(agent: &AgentCommand) -> Result<&str> {
-    agent
-        .env
-        .get("FACTORY_API_KEY")
-        .map(String::as_str)
-        .context("the account has no Factory API key")
-}
-
-async fn send_with_key(
-    http: Arc<dyn HttpClient>,
-    method: Method,
-    url: &str,
-    key: &str,
-    json: Option<String>,
-) -> Result<(StatusCode, Vec<u8>)> {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(url)
-        .header("Authorization", format!("Bearer {key}"))
-        .header("Accept", "application/json");
-    if json.is_some() {
-        request = request.header("Content-Type", "application/json");
-    }
-    let request = request.body(json.map(AsyncBody::from).unwrap_or_default())?;
-    send(http, request).await
 }
 
 /// One answer in a JSON-RPC server's output: its id, and its result or the message of its
@@ -311,105 +202,6 @@ pub(super) async fn send(
         .map_err(|_| anyhow!("{url} didn't answer in {}s", HTTP_TIMEOUT.as_secs()))?
 }
 
-/// `GET /api/billing/limits`, as Droid 0.235.0's `/limits` reads it: windows for its Standard
-/// Usage and Droid Core, its other pool, the Extra Usage balance, and Droid's "When limit is
-/// reached" (decisions.md §8).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FactoryLimits {
-    limits: Option<FactoryPools>,
-    extra_usage_balance_cents: Option<f64>,
-    overage_preference: Option<String>,
-    can_manage_overage: Option<bool>,
-    extra_usage_allowed: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct FactoryPools {
-    standard: Option<FactoryWindows>,
-    core: Option<FactoryWindows>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FactoryWindows {
-    five_hour: Option<FactoryWindow>,
-    weekly: Option<FactoryWindow>,
-    monthly: Option<FactoryWindow>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FactoryWindow {
-    used_percent: f64,
-    window_end: Option<String>,
-}
-
-/// The Standard Usage windows, by Droid's names for them, with Droid Core's as another pool.
-fn factory_limits(body: &[u8], now: SystemTime) -> Result<AccountStatus> {
-    let limits: FactoryLimits =
-        serde_json::from_slice(body).context("Factory's limits aren't in the expected shape")?;
-    let FactoryPools { standard, core } =
-        limits.limits.context("Factory's answer has no limits")?;
-    let standard = standard.context("Factory's answer has no Standard Usage limits")?;
-    let credits = limits
-        .extra_usage_balance_cents
-        .filter(|cents| *cents > 0.0)
-        .map(|cents| format!("${:.2}", cents / 100.0));
-    // As Droid reads it: anything else is no choice yet.
-    let preference = match limits.overage_preference.as_deref() {
-        Some("droidCore") => Some(OveragePreference::DroidCore),
-        Some("extraUsage") => Some(OveragePreference::ExtraUsage),
-        _ => None,
-    };
-    Ok(AccountStatus {
-        windows: factory_windows(standard, now),
-        pool: Some(STANDARD_POOL.into()),
-        other_pools: core
-            .map(|core| LimitPool {
-                label: CORE_POOL.into(),
-                windows: factory_windows(core, now),
-            })
-            .into_iter()
-            .collect(),
-        credits,
-        overage: Some(Overage {
-            preference,
-            can_change: limits.can_manage_overage == Some(true),
-            extra_usage_allowed: limits.extra_usage_allowed == Some(true),
-        }),
-        ..AccountStatus::default()
-    })
-}
-
-fn factory_windows(windows: FactoryWindows, now: SystemTime) -> Vec<LimitWindow> {
-    WINDOW_LABELS
-        .into_iter()
-        .zip(WINDOW_LENGTHS)
-        .zip([windows.five_hour, windows.weekly, windows.monthly])
-        .filter_map(|((label, length), window)| {
-            let window = window?;
-            let ends_at = window
-                .window_end
-                .as_deref()
-                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-                .map(SystemTime::from);
-            // A window that ended hasn't started again: Droid shows "Use Droid to start".
-            let active = ends_at.filter(|ends_at| *ends_at > now);
-            Some(LimitWindow {
-                label: label.to_string(),
-                used_percent: if active.is_some() {
-                    window.used_percent
-                } else {
-                    0.0
-                },
-                resets_at: active,
-                length: Some(length),
-            })
-        })
-        .collect()
-}
-
 /// A non-negative `amount` as JavaScript's `toLocaleString("en-US")` writes it with at most
 /// `decimals` places, as the agents' own screens do: "1,240", "12.4" with 1, "12.40" with
 /// `fixed`.
@@ -437,7 +229,9 @@ pub(super) fn format_number(amount: f64, decimals: usize, fixed: bool) -> String
 
 #[cfg(test)]
 mod tests {
-    use http_client::{BlockedHttpClient, FakeHttpClient, Response};
+    use std::time::SystemTime;
+
+    use http_client::BlockedHttpClient;
 
     use super::*;
 
@@ -513,207 +307,6 @@ mod tests {
         assert!(
             shell("echo 5-hour: 40%")
                 .read(agent, no_http(), unused_folder())
-                .await
-                .is_err()
-        );
-    }
-
-    /// A real answer of `GET /api/billing/limits` (October 2026), with other numbers: the
-    /// weekly window ended.
-    const FACTORY_LIMITS: &str = r#"{
-        "usesTokenRateLimitsBilling": true,
-        "limits": {
-            "standard": {
-                "fiveHour": {"usedPercent": 42, "windowEnd": "2026-10-07T12:30:00.000Z",
-                    "secondsRemaining": 9000},
-                "weekly": {"usedPercent": 100, "windowEnd": "2026-10-01T00:00:00.000Z",
-                    "secondsRemaining": 0},
-                "monthly": {"usedPercent": 12.5, "windowEnd": "2026-11-01T19:56:38.307Z",
-                    "secondsRemaining": 2195798}
-            },
-            "core": {
-                "fiveHour": {"usedPercent": 3, "windowEnd": "2026-10-07T12:30:00.000Z",
-                    "secondsRemaining": 9000},
-                "weekly": {"usedPercent": 4, "windowEnd": "2026-10-13T20:21:42.847Z",
-                    "secondsRemaining": 555702},
-                "monthly": {"usedPercent": 3, "windowEnd": "2026-11-05T20:21:42.847Z",
-                    "secondsRemaining": 2542902}
-            }
-        },
-        "overagePreference": "droidCore",
-        "canManageOverage": true,
-        "extraUsageBalanceCents": 1240,
-        "extraUsageAllowed": true
-    }"#;
-
-    #[test]
-    fn factory_limits_name_droids_windows() {
-        let now = SystemTime::from(
-            chrono::DateTime::parse_from_rfc3339("2026-10-07T10:00:00Z").expect("time"),
-        );
-        let status = factory_limits(FACTORY_LIMITS.as_bytes(), now).expect("parse");
-        let windows: Vec<(&str, f64, bool)> = status
-            .windows
-            .iter()
-            .map(|window| {
-                (
-                    window.label.as_str(),
-                    window.used_percent,
-                    window.resets_at.is_some(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            windows,
-            [
-                ("5-hour", 42.0, true),
-                ("Weekly", 0.0, false),
-                ("Monthly", 12.5, true)
-            ]
-        );
-        assert_eq!(
-            status.windows[0].resets_at,
-            Some(now + Duration::from_secs(150 * 60))
-        );
-        assert_eq!(status.credits.as_deref(), Some("$12.40"));
-        assert_eq!(status.email, None);
-        assert_eq!(status.pool.as_deref(), Some("Standard"));
-        let [core] = &status.other_pools[..] else {
-            panic!("expected Droid Core's pool");
-        };
-        assert_eq!(core.label, "Droid Core");
-        let used: Vec<f64> = core
-            .windows
-            .iter()
-            .map(|window| window.used_percent)
-            .collect();
-        assert_eq!(used, [3.0, 4.0, 3.0]);
-        assert_eq!(
-            status.overage,
-            Some(Overage {
-                preference: Some(OveragePreference::DroidCore),
-                can_change: true,
-                extra_usage_allowed: true,
-            })
-        );
-
-        // An organization's member, with nothing chosen.
-        let member = FACTORY_LIMITS
-            .replace(
-                r#""overagePreference": "droidCore""#,
-                r#""overagePreference": null"#,
-            )
-            .replace(
-                r#""canManageOverage": true"#,
-                r#""canManageOverage": false"#,
-            );
-        let status = factory_limits(member.as_bytes(), now).expect("parse");
-        assert_eq!(
-            status.overage,
-            Some(Overage {
-                preference: None,
-                can_change: false,
-                extra_usage_allowed: true,
-            })
-        );
-
-        assert!(factory_limits(br#"{"limits": {}}"#, now).is_err());
-        assert!(factory_limits(b"<html>", now).is_err());
-    }
-
-    #[tokio::test]
-    async fn the_factory_api_takes_the_accounts_key() {
-        // What the fake Factory keeps: the preference it was last sent.
-        let preference = Arc::new(std::sync::Mutex::new(None::<String>));
-        let http = FakeHttpClient::create({
-            let preference = preference.clone();
-            move |mut request| {
-                let preference = preference.clone();
-                async move {
-                    let authorization = request
-                        .headers()
-                        .get("Authorization")
-                        .and_then(|value| value.to_str().ok())
-                        .map(str::to_string);
-                    let mut sent = String::new();
-                    request.body_mut().read_to_string(&mut sent).await?;
-                    let (status, body) = match (request.uri().path(), authorization.as_deref()) {
-                        (_, Some(key)) if key != "Bearer fk-good" => {
-                            (401, r#"{"error": "unauthorized"}"#.to_string())
-                        }
-                        ("/api/billing/limits", _) => {
-                            let chosen = preference.lock().expect("lock").clone();
-                            let limits = match chosen {
-                                Some(chosen) => FACTORY_LIMITS.replace(
-                                    r#""overagePreference": "droidCore""#,
-                                    &format!(r#""overagePreference": "{chosen}""#),
-                                ),
-                                None => FACTORY_LIMITS.to_string(),
-                            };
-                            (200, limits)
-                        }
-                        ("/api/organization/subscription/set-overage-preference", _)
-                            if request.method() == Method::POST =>
-                        {
-                            let sent: serde_json::Value = serde_json::from_str(&sent)?;
-                            let chosen = sent["overagePreference"].as_str().map(str::to_string);
-                            *preference.lock().expect("lock") = chosen;
-                            (200, "{}".to_string())
-                        }
-                        _ => (404, String::new()),
-                    };
-                    Ok(Response::builder()
-                        .status(status)
-                        .body(AsyncBody::from(body))?)
-                }
-            }
-        });
-        let reader = Reader::FactoryApi {
-            base_url: "https://api.factory.test/".into(),
-        };
-        let with_key = |key: &str| AgentCommand {
-            env: [("FACTORY_API_KEY".to_string(), key.to_string())]
-                .into_iter()
-                .collect(),
-            ..AgentCommand::default()
-        };
-
-        let read = reader
-            .read(with_key("fk-good"), http.clone(), unused_folder())
-            .await
-            .expect("read");
-        assert_eq!(read.logged_in, Some(true));
-        assert_eq!(read.status.windows.len(), 3);
-
-        let refused = reader
-            .read(with_key("fk-revoked"), http.clone(), unused_folder())
-            .await
-            .expect("read");
-        assert_eq!(refused.logged_in, Some(false));
-
-        // Switching saves the preference as Droid does, and reads it back.
-        *preference.lock().expect("lock") = Some("extraUsage".into());
-        let switched = reader
-            .switch_to_droid_core(with_key("fk-good"), http.clone(), unused_folder())
-            .await
-            .expect("switch");
-        assert_eq!(
-            switched
-                .status
-                .overage
-                .and_then(|overage| overage.preference),
-            Some(OveragePreference::DroidCore)
-        );
-        assert!(
-            reader
-                .switch_to_droid_core(with_key("fk-revoked"), http.clone(), unused_folder())
-                .await
-                .is_err()
-        );
-
-        assert!(
-            reader
-                .read(AgentCommand::default(), http, unused_folder())
                 .await
                 .is_err()
         );

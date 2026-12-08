@@ -176,14 +176,14 @@ async fn leaves_out_an_account_folder_it_inherited() {
         .arg("start")
         .env("AGENTZ_DATA_DIR", data_dir.path())
         .env(
-            "FACTORY_HOME_OVERRIDE",
-            data_dir.path().join("accounts/factory-droid/3"),
+            "CLAUDE_CONFIG_DIR",
+            data_dir.path().join("accounts/claude-acp/3"),
         )
         .env("AGENTZ_TEST_KEPT", "kept")
         .status()
         .expect("start");
     assert!(status.success());
-    let check = r#"echo "inherited-[$FACTORY_HOME_OVERRIDE]-$AGENTZ_TEST_KEPT""#;
+    let check = r#"echo "inherited-[$CLAUDE_CONFIG_DIR]-$AGENTZ_TEST_KEPT""#;
 
     let connection = connect(&socket).await.expect("connects");
     let old_pid = connection.welcome().pid;

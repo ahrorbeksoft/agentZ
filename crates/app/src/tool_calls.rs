@@ -120,8 +120,8 @@ pub fn is_delegation(tool_call: &ToolCall) -> bool {
 }
 
 /// One of the agent's own subagents: Claude Agent's, which work in a subthread of their own and
-/// show as the card the server adds, or a call that names a `subagent_type` (Factory Droid's
-/// Task, and Claude Agent's own Task without subagent sessions).
+/// show as the card the server adds, or a call that names a `subagent_type` (Claude Agent's
+/// own Task without subagent sessions).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubagentCall {
     /// What it's doing: the call's description, or its title.
@@ -130,7 +130,7 @@ pub struct SubagentCall {
     pub kind: Option<String>,
     /// What the agent asked of it.
     pub prompt: Option<String>,
-    /// The values of its other options ("heavy" for Droid's complexity).
+    /// The values of its other options (the model Claude Agent's Task names).
     pub options: Vec<String>,
     /// The subthread it works in.
     pub subthread: Option<ThreadId>,
@@ -162,14 +162,7 @@ impl SubagentCall {
             .filter(|(key, _)| !matches!(key.as_str(), "subagent_type" | "description" | "prompt"))
             .filter_map(|(_, value)| text_in(Some(value)))
             .collect();
-        // Droid's Task answers one it doesn't wait for with "Task launched in background.",
-        // its id, and how it reports.
-        let in_background = input.get("await").and_then(Value::as_bool) == Some(false)
-            || input.get("run_in_background").and_then(Value::as_bool) == Some(true)
-            || tool_call
-                .text
-                .first()
-                .is_some_and(|text| text.trim_start().starts_with("Task launched in background"));
+        let in_background = input.get("run_in_background").and_then(Value::as_bool) == Some(true);
         Some(Self {
             description: text_in(input.get("description"))
                 .unwrap_or_else(|| tool_call.title.trim().to_string()),
@@ -218,8 +211,8 @@ pub fn published_artifact(tool_call: &ToolCall) -> Option<(ArtifactId, u32)> {
     Some((ArtifactId(id.to_string()), version))
 }
 
-/// Most calls can't be a subagent, and are told apart without parsing their input: Droid's
-/// Task is of kind "other", and Claude Agent's "think".
+/// Most calls can't be a subagent, and are told apart without parsing their input: Claude
+/// Agent's Task is of kind "think", or "other".
 fn may_be_subagent(tool_call: &ToolCall) -> bool {
     matches!(tool_call.kind, acp::ToolKind::Other | acp::ToolKind::Think)
         && tool_call
@@ -253,8 +246,8 @@ pub fn tool_words(tool: &str) -> String {
     }
 }
 
-/// The server and tool a call's name joins, as each agent spells it: `<server>___<tool>`
-/// (Factory Droid), `mcp__<server>__<tool>` (Claude Agent, Qwen Code, Amp), "Tool:
+/// The server and tool a call's name joins, as each agent spells it: `mcp__<server>__<tool>`
+/// (Claude Agent, Qwen Code, Amp), "Tool:
 /// <server>/<tool>" with both in its input (Codex), and "<tool> (<server> MCP Server)" (Gemini
 /// CLI, and Qwen Code with ": <arguments>" after it). t3code's survey of ACP agents found these.
 pub fn mcp_name(title: &str, codex_input: Option<&Value>) -> Option<McpName> {
@@ -280,9 +273,6 @@ pub fn mcp_name(title: &str, codex_input: Option<&Value>) -> Option<McpName> {
     }
     if let Some(rest) = title.strip_prefix("mcp__") {
         let (server, tool) = rest.split_once("__")?;
-        return named(server, tool);
-    }
-    if let Some((server, tool)) = title.split_once("___") {
         return named(server, tool);
     }
     let (tool, rest) = title.split_once(" (")?;
@@ -1718,10 +1708,8 @@ fn is_tool_search(title: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub struct ToolSearch {
     pub query: ToolQuery,
-    /// The tools it loaded or found, by the names agents call them.
+    /// The tools it loaded, by the names agents call them.
     pub tools: Vec<String>,
-    /// Whether its output named them, so it's known what a search found.
-    pub listed: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -1748,22 +1736,11 @@ impl ToolSearch {
             ),
             None => ToolQuery::Words(query),
         };
-        let listed = tool_call
-            .text
-            .iter()
-            .map(|text| listed_tools(text))
-            .find(|tools| !tools.is_empty())
-            .unwrap_or_default();
-        let is_listed = !listed.is_empty();
-        let tools = match (&query, is_listed) {
-            (ToolQuery::Select(names), false) => names.clone(),
-            _ => listed,
+        let tools = match &query {
+            ToolQuery::Select(names) => names.clone(),
+            ToolQuery::Words(_) => Vec::new(),
         };
-        Self {
-            query,
-            tools,
-            listed: is_listed,
-        }
+        Self { query, tools }
     }
 
     /// "Loaded Create issue, List issues and Add comment", or "Searched tools for “subthread”".
@@ -1796,14 +1773,6 @@ impl ToolSearch {
         }
     }
 
-    /// How many tools a search by words found, once its output says.
-    pub fn found(&self) -> Option<usize> {
-        match self.query {
-            ToolQuery::Words(_) if self.listed => Some(self.tools.len()),
-            _ => None,
-        }
-    }
-
     /// The server of every tool it loaded by name, when they share one: "github", or "agentZ"
     /// for agentZ's own.
     pub fn server(&self) -> Option<String> {
@@ -1826,22 +1795,6 @@ pub fn join_words(words: &[String]) -> String {
         [only] => only.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// The tool names in a ToolSearch's output, which lists them after a colon: Factory Droid's
-/// "Loaded 8 tool(s): agentz___delegate_task, …".
-fn listed_tools(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| line.split_once(": "))
-        .map(|(_, list)| {
-            list.split(',')
-                .map(str::trim)
-                .filter(|name| is_name(name))
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .find(|tools| !tools.is_empty())
-        .unwrap_or_default()
 }
 
 /// A tool as an opened ToolSearch lists it, by what it does.
@@ -2348,9 +2301,6 @@ fn read_lines(tool_call: &ToolCall) -> Option<String> {
         return None;
     }
     let text = output_text(tool_call)?;
-    if let Some(range) = read_summary(&text) {
-        return Some(range);
-    }
     let count = text
         .lines()
         .filter(|line| !line.starts_with("[File truncated"))
@@ -2361,39 +2311,6 @@ fn read_lines(tool_call: &ToolCall) -> Option<String> {
     })
 }
 
-/// The lines a read got, from the one line Factory Droid sends in place of them once it has put
-/// the file's bytes aside: "Read /src/app.html: lines 1-109 (109 lines, 3.4 KiB); the file
-/// holds the bytes", or "last 5 lines (210 B)" for a read from the end.
-fn read_summary(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.lines().count() != 1 {
-        return None;
-    }
-    let head = text
-        .strip_prefix("Read ")?
-        .strip_suffix("; the file holds the bytes")?;
-    let (head, size) = head.rsplit_once(" (")?;
-    if !size.ends_with(')') {
-        return None;
-    }
-    if let Some((_, range)) = head.rsplit_once(": lines ") {
-        let (start, end) = range.split_once('-')?;
-        let (start, end) = (start.parse::<u32>().ok()?, end.parse::<u32>().ok()?);
-        return Some(format!("lines {start}–{end}"));
-    }
-    let (_, last) = head.rsplit_once(": last ")?;
-    let count = last
-        .strip_suffix(" lines")
-        .or_else(|| last.strip_suffix(" line"))?;
-    count.parse::<u32>().ok()?;
-    Some(format!("last {last}"))
-}
-
-/// Whether a read's output is only that summary, so there are no lines to show.
-pub fn is_read_summary(tool_call: &ToolCall) -> bool {
-    output_text(tool_call).is_some_and(|text| read_summary(&text).is_some())
-}
-
 /// A read's title without the range Claude Agent adds after its path.
 /// What a read got, as a file's lines from the number of its first. Claude Agent numbers each
 /// line itself ("845→text", or `cat -n`'s "   845\ttext"), and those move to the gutter
@@ -2401,9 +2318,6 @@ pub fn is_read_summary(tool_call: &ToolCall) -> bool {
 /// the read started at.
 pub fn read_file_lines(tool_call: &ToolCall) -> Option<(u32, Vec<String>)> {
     let text = output_text(tool_call)?;
-    if read_summary(&text).is_some() {
-        return None;
-    }
     let lines: Vec<&str> = text.lines().collect();
     let numbered: Option<Vec<(u32, &str)>> = lines.iter().map(|line| numbered_line(line)).collect();
     if let Some(numbered) = numbered
@@ -2497,8 +2411,7 @@ fn moved_paths(tool_call: &ToolCall, input: Option<&Value>) -> Option<(PathBuf, 
 }
 
 /// A search, as a grep or a glob, from its input or each agent's title: Claude Agent's `grep
-/// -i "pattern" path` and "Find `path` `pattern`", Codex's "Search for 'pattern' in path",
-/// Factory Droid's "Grep pattern in path".
+/// -i "pattern" path` and "Find `path` `pattern`", Codex's "Search for 'pattern' in path".
 fn search_of(tool_call: &ToolCall, input: Option<&Value>, name: Option<&str>) -> AgentAction {
     let title = tool_call.title.trim();
     let input_text = |keys: &[&str]| {
@@ -2558,8 +2471,7 @@ fn grep_title(title: &str) -> Option<(String, Option<String>)> {
     }
     let rest = title
         .strip_prefix("Search for ")
-        .or_else(|| title.strip_prefix("Search "))
-        .or_else(|| title.strip_prefix("Grep "))?;
+        .or_else(|| title.strip_prefix("Search "))?;
     let (pattern, path) = match rest.rsplit_once(" in ") {
         Some((pattern, path)) => (pattern, some_path(path)),
         None => (rest, None),
@@ -2822,7 +2734,7 @@ fn first_number(text: &str) -> Option<usize> {
 }
 
 /// How a command ended, when its output says: Claude Agent's "Exit code 1", or "Process exited
-/// with code 1" as agentZ's and Factory Droid's commands print it.
+/// with code 1" as agentZ's commands print it.
 pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
     tool_call.text.iter().rev().find_map(|text| {
         text.lines().rev().find_map(|line| {
@@ -3046,8 +2958,7 @@ mod tests {
             server: "github".into(),
             tool: "create_issue".into(),
         });
-        // Factory Droid, Claude Agent, Gemini CLI, Qwen Code.
-        assert_eq!(mcp_name("github___create_issue", None), github);
+        // Claude Agent, Gemini CLI, Qwen Code.
         assert_eq!(mcp_name("mcp__github__create_issue", None), github);
         assert_eq!(mcp_name("create_issue (github MCP Server)", None), github);
         assert_eq!(
@@ -3124,7 +3035,7 @@ mod tests {
             _ => panic!("Codex's call to agentZ's tool"),
         }
         assert!(matches!(
-            ToolCallKind::of(&tool_call("github___create_issue", None, None)),
+            ToolCallKind::of(&tool_call("mcp__github__create_issue", None, None)),
             ToolCallKind::Mcp(_)
         ));
         assert!(matches!(
@@ -3517,7 +3428,7 @@ mod tests {
                  "agentName": "Claude Agent", "model": "Opus 4.1",
                  "lastActivityAt": "2025-10-09T18:02:11Z"},
                 {"threadId": 398, "title": "Checkout flow review", "status": "idle",
-                 "agentName": "Factory Droid", "model": null},
+                 "agentName": "Codex", "model": null},
             ]}),
         );
         assert_eq!(
@@ -3531,7 +3442,7 @@ mod tests {
                 }),
                 OwnPart::Thread(ThreadLine {
                     title: "Checkout flow review".into(),
-                    details: vec!["Factory Droid".into(), "idle".into()],
+                    details: vec!["Codex".into(), "idle".into()],
                     state: ThreadState::Idle,
                     at: None,
                 }),
@@ -3609,14 +3520,8 @@ mod tests {
         );
         assert_eq!(
             task(
-                json!({"subagent_type": "explorer", "description": "Trace", "prompt": "x"}),
-                "Task launched in background.\ntask_id: 2a17"
-            ),
-            Some(true)
-        );
-        assert_eq!(
-            task(
-                json!({"subagent_type": "explorer", "description": "Trace", "await": false}),
+                json!({"subagent_type": "explorer", "description": "Trace",
+                    "run_in_background": true}),
                 ""
             ),
             Some(true)
@@ -3627,8 +3532,8 @@ mod tests {
     fn a_tool_search_says_what_it_loaded_or_looked_for() {
         let loaded = tool_call(
             "ToolSearch",
-            Some(json!({"query": "select:agentz___delegate_task,agentz___task_status"})),
-            Some("Loaded 2 tool(s): agentz___delegate_task, agentz___task_status"),
+            Some(json!({"query": "select:mcp__agentz__delegate_task,mcp__agentz__task_status"})),
+            None,
         );
         let ToolCallKind::ToolSearch(search) = ToolCallKind::of(&loaded) else {
             panic!("a ToolSearch");
@@ -3642,7 +3547,6 @@ mod tests {
             "Loading Delegate a child task and Get delegated task status"
         );
         assert_eq!(search.server().as_deref(), Some("agentZ"));
-        assert_eq!(search.found(), None);
         assert_eq!(
             search
                 .tools
@@ -3681,11 +3585,7 @@ mod tests {
             ListedTool::Other("WebFetch".into())
         );
 
-        let words = tool_call(
-            "ToolSearch",
-            Some(json!({"query": "subthread"})),
-            Some("```\nFound 2 tool(s): agentz___delegate_task, agentz___task_status\n```"),
-        );
+        let words = tool_call("ToolSearch", Some(json!({"query": "subthread"})), None);
         let ToolCallKind::ToolSearch(search) = ToolCallKind::of(&words) else {
             panic!("a ToolSearch");
         };
@@ -3693,7 +3593,6 @@ mod tests {
             search.label(CallState::Done),
             "Searched tools for “subthread”"
         );
-        assert_eq!(search.found(), Some(2));
     }
 
     #[test]
@@ -3742,10 +3641,10 @@ mod tests {
         let table = tool_call("Read ids.tsv", None, Some("3\tthree\n7\tseven"));
         assert_eq!(lines(&table), Some((1, owned(&["3\tthree", "7\tseven"]))));
 
-        let mut droid = tool_call("Read src/cart.rs", None, Some("a\nb"));
-        assert_eq!(lines(&droid), Some((1, owned(&["a", "b"]))));
-        droid.location_lines = vec![Some(40)];
-        assert_eq!(lines(&droid).map(|(start, _)| start), Some(40));
+        let mut bare = tool_call("Read src/cart.rs", None, Some("a\nb"));
+        assert_eq!(lines(&bare), Some((1, owned(&["a", "b"]))));
+        bare.location_lines = vec![Some(40)];
+        assert_eq!(lines(&bare).map(|(start, _)| start), Some(40));
         let offset = tool_call(
             "Read src/cart.rs",
             Some(json!({"file_path": "src/cart.rs", "offset": 70, "limit": 35})),
@@ -3760,57 +3659,20 @@ mod tests {
         assert_eq!(lines(&tool_call("Read src/cart.rs", None, None)), None);
     }
 
-    /// Factory Droid sends one line about a read in place of its lines: that line isn't the
-    /// file's text, so it says which lines the read got and the card has nothing to open.
-    #[test]
-    fn a_reads_summary_line_is_not_its_lines() {
-        let summary = tool_call(
-            "Read src/app.html",
-            None,
-            Some(
-                "Read /Users/me/web/src/app.html: lines 1-109 (109 lines, 3.4 KiB); the file holds the bytes",
-            ),
-        );
-        assert_eq!(read_file_lines(&summary), None);
-        assert!(is_read_summary(&summary));
-        let mut completed = summary;
-        completed.status = acp::ToolCallStatus::Completed;
-        assert_eq!(read_lines(&completed).as_deref(), Some("lines 1–109"));
-
-        let from_end = tool_call(
-            "Read log.txt",
-            None,
-            Some("Read /tmp/log.txt: last 5 lines (210 B); the file holds the bytes"),
-        );
-        assert!(is_read_summary(&from_end));
-        let mut completed = from_end;
-        completed.status = acp::ToolCallStatus::Completed;
-        assert_eq!(read_lines(&completed).as_deref(), Some("last 5 lines"));
-
-        // A file whose own text reads like it is still a file.
-        let file = tool_call(
-            "Read notes.md",
-            None,
-            Some("Read the docs first\nthen start"),
-        );
-        assert!(!is_read_summary(&file));
-        assert!(read_file_lines(&file).is_some());
-    }
-
     #[test]
     fn subagents_read_as_what_they_do() {
-        let droid = tool_call(
+        let mut task = tool_call(
             "Task",
             Some(json!({
                 "subagent_type": "worker",
                 "description": "Build subthreads round picks",
-                "await": true,
-                "complexity": "heavy",
+                "model": "haiku",
                 "prompt": "Build what the user picked.",
             })),
             None,
         );
-        let ToolCallKind::Subagent(subagent) = ToolCallKind::of(&droid) else {
+        task.kind = acp::ToolKind::Think;
+        let ToolCallKind::Subagent(subagent) = ToolCallKind::of(&task) else {
             panic!("a subagent");
         };
         assert_eq!(
@@ -3819,7 +3681,7 @@ mod tests {
                 description: "Build subthreads round picks".into(),
                 kind: Some("worker".into()),
                 prompt: Some("Build what the user picked.".into()),
-                options: vec!["heavy".into()],
+                options: vec!["haiku".into()],
                 subthread: None,
                 in_background: false,
             }
@@ -3925,7 +3787,6 @@ mod tests {
         for title in [
             "grep -n \"roundTotal\" src",
             "Search for 'roundTotal' in src",
-            "Grep roundTotal in src",
         ] {
             let mut search = tool_call(title, None, Some(output));
             search.kind = acp::ToolKind::Search;
@@ -4093,9 +3954,9 @@ mod tests {
         let mut claude = tool_call("npm test", None, Some("FAIL src/cart\nExit code 1"));
         claude.kind = acp::ToolKind::Execute;
         assert_eq!(exit_code(&claude), Some(1));
-        let mut droid = tool_call("npm test", None, Some("ok\n[Process exited with code 0]"));
-        droid.kind = acp::ToolKind::Execute;
-        assert_eq!(exit_code(&droid), Some(0));
+        let mut agentz = tool_call("npm test", None, Some("ok\n[Process exited with code 0]"));
+        agentz.kind = acp::ToolKind::Execute;
+        assert_eq!(exit_code(&agentz), Some(0));
         let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
         cwd.kind = acp::ToolKind::Execute;
         assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));

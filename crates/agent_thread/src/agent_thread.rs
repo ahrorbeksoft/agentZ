@@ -78,42 +78,17 @@ const OWN_WORK_QUIET: Duration = Duration::from_millis(1500);
 /// result, as Claude Agent does, before the thread counts as done without it.
 const OWN_WORK_GRACE: Duration = Duration::from_secs(15);
 
-/// How long a stopped turn waits for the agent to answer its prompt, as ACP says it must,
-/// before it ends without the answer.
+/// How long after the user stopped the agent's work of its own what it sends isn't new work.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How many quiet checks ([`OWN_WORK_QUIET`] apart) in a row a turn waits for subagents the
-/// agent sent to the background, or for a tool call that never ends, before it counts as done:
-/// twenty minutes. Background tasks the agent reports, and commands it said it wakes with, are
+/// How many quiet checks ([`OWN_WORK_QUIET`] apart) in a row a turn waits for a tool call that
+/// never ends before it counts as done: twenty minutes. Background tasks the agent reports are
 /// waited for as long as they run.
 #[cfg(not(test))]
 const OWN_WORK_QUIET_ROUNDS: u32 = 40;
 /// Fewer, for the tests that wait past it.
 #[cfg(test)]
 const OWN_WORK_QUIET_ROUNDS: u32 = 6;
-
-/// How many quiet checks in a row end the agent's work of its own once it woke with what its
-/// background work brought: Factory Droid sends nothing for most of a minute as it writes its
-/// next call.
-const OWN_WORK_WAKE_QUIET_ROUNDS: u32 = 3;
-
-/// How many quiet checks the agent may take to wake once a command it left running ended:
-/// Factory Droid took almost two minutes.
-const PROCESS_WAKE_QUIET_ROUNDS: u32 = 6;
-
-/// How long the agent, woken by its background work, may send nothing after a reply that
-/// ended a model call (its usage update after a message, with nothing running) before its wake
-/// counts as done. A call that goes on to a tool sends it at once.
-#[cfg(not(test))]
-const OWN_WORK_SETTLE: Duration = Duration::from_secs(5);
-#[cfg(test)]
-const OWN_WORK_SETTLE: Duration = Duration::from_millis(300);
-
-/// How often commands the agent left running in the background are checked.
-#[cfg(not(test))]
-const PROCESS_CHECK: Duration = Duration::from_secs(5);
-#[cfg(test)]
-const PROCESS_CHECK: Duration = Duration::from_millis(200);
 
 pub enum AgentThreadEvent {
     /// The agent started or finished working on a prompt.
@@ -298,16 +273,8 @@ enum MessageKind {
     /// [`OWN_WORK_QUIET`] passed since the agent, working without a prompt, had sent this many
     /// updates.
     OwnWorkQuiet(u64),
-    /// [`OWN_WORK_SETTLE`] passed since the agent, woken by its background work, ended a
-    /// model call with a reply, after this many updates.
-    OwnWorkSettled(u64),
     /// [`OWN_WORK_GRACE`] passed since the background task with this count ended.
     OwnWorkOverdue(u64),
-    /// [`PROCESS_CHECK`] passed in the checks with this count of
-    /// [`AgentThread::background_processes`].
-    ProcessCheck(u64),
-    /// [`STOP_TIMEOUT`] passed since the turn with this count was stopped.
-    StopOverdue(u64),
     /// [`STOP_TIMEOUT`] passed since the agent's work of its own was stopped.
     OwnWorkStopOverdue,
     /// The owner's work after the agent's work of its own is done.
@@ -531,8 +498,6 @@ pub struct AgentThread {
     turn_hook: Option<TurnHook>,
     /// Set by [`Self::cancel`] for the turn in flight, in case its prompt hasn't gone out yet.
     turn_cancelled: Option<Arc<AtomicBool>>,
-    /// Counts the prompts sent, so a stop's [`STOP_TIMEOUT`] ends only the turn it stopped.
-    prompts_sent: u64,
     stderr_lines: VecDeque<String>,
     /// False for a connection made only to log in or out (from settings), which never opens a
     /// session.
@@ -586,32 +551,12 @@ pub struct AgentThread {
     own_work_from: usize,
     /// The agent's work of its own ended, and the owner's work after a turn is being done.
     own_work_ending: bool,
-    /// Subagents the agent sent to the background (Factory Droid's Task that doesn't wait), by
-    /// their calls, whose reports haven't come yet. Droid wakes itself with each report, with
-    /// no prompt, so each wake counts as one.
-    detached_subagents: Vec<acp::ToolCallId>,
-    /// Commands the agent left running in the background (Factory Droid's Execute with
-    /// `fireAndForget`), watched until they exit: Droid wakes itself with each one's end.
-    background_processes: Vec<BackgroundProcess>,
-    /// Counts the chains of checks of [`Self::background_processes`], so only the latest goes on.
-    process_checks: u64,
-    /// The calls counted in those two already.
-    counted_background_calls: HashSet<acp::ToolCallId>,
-    /// Background commands that ended, whose wake hasn't come yet.
-    process_wakes_due: u32,
-    /// The agent sent updates since the last quiet check of its work of its own: it's awake.
-    waking: bool,
-    /// The agent's work of its own is what its background work woke it for, so it may pause
-    /// between steps ([`OWN_WORK_WAKE_QUIET_ROUNDS`]).
-    own_work_woke: bool,
     /// How many checks in a row found the agent's work of its own quiet while background work
     /// kept it going, to give up on work that never ends.
     own_work_quiet_rounds: u32,
     /// The user stopped the agent's work of its own, and [`STOP_TIMEOUT`] hasn't passed: what
-    /// the agent sends meanwhile isn't new work, unless it never stops.
+    /// the agent sends meanwhile isn't new work.
     own_work_stopped: bool,
-    /// The updates the agent sent after that stop.
-    updates_after_stop: u64,
     /// A background task ended by itself while the agent was idle, and the agent is expected
     /// to go on with its result for up to [`OWN_WORK_GRACE`].
     own_work_due: bool,
@@ -666,8 +611,8 @@ impl Drop for ProcessGuard {
     }
 }
 
-/// Kills the agent with what it started (Zed's `util::process::Child::kill`): Factory Droid's
-/// `acp-daemon` runs each session in a worker, and agents start tools and MCP servers.
+/// Kills the agent with what it started (Zed's `util::process::Child::kill`): agents start
+/// tools and MCP servers.
 fn kill(pid: u32) {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return;
@@ -684,26 +629,6 @@ fn kill(pid: u32) {
             std::io::Error::last_os_error()
         );
     }
-}
-
-/// A command the agent left running in the background, by its process id, and the entry of
-/// the call that started it.
-struct BackgroundProcess {
-    id: u32,
-    entry: usize,
-}
-
-/// Whether the process still runs. The agent runs on this machine, so its commands do too.
-fn process_is_alive(id: u32) -> bool {
-    let Ok(id) = libc::pid_t::try_from(id) else {
-        return false;
-    };
-    // SAFETY: signal 0 sends nothing; it only checks that the process exists.
-    if unsafe { libc::kill(id, 0) } == 0 {
-        return true;
-    }
-    // One that runs as another user can't be signalled, but exists.
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[derive(Default)]
@@ -755,7 +680,7 @@ pub struct AgentSnapshot {
 
 /// A thread's conversation as its server keeps it, as t3code keeps each thread's messages, so
 /// the thread opens with all of it: an agent's `session/load` may replay only the end of a long
-/// conversation (Factory Droid replays its last 100 messages), and some can't replay at all.
+/// conversation, and some can't replay at all.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Transcript {
@@ -1019,7 +944,6 @@ impl AgentThread {
             mcp_host: None,
             turn_hook: None,
             turn_cancelled: None,
-            prompts_sent: 0,
             stderr_lines: VecDeque::new(),
             opens_session: true,
             acp_v2: false,
@@ -1044,16 +968,8 @@ impl AgentThread {
             own_work_updates: 0,
             own_work_from: 0,
             own_work_ending: false,
-            detached_subagents: Vec::new(),
-            background_processes: Vec::new(),
-            process_checks: 0,
-            counted_background_calls: HashSet::new(),
-            process_wakes_due: 0,
-            waking: false,
-            own_work_woke: false,
             own_work_quiet_rounds: 0,
             own_work_stopped: false,
-            updates_after_stop: 0,
             own_work_due: false,
             tasks_ended: 0,
             stops_in_flight: 0,
@@ -1515,35 +1431,15 @@ impl AgentThread {
                 } else {
                     0
                 };
-                if is_quiet {
-                    self.waking = false;
-                }
                 // What the agent reports, or asks of the user, is waited for as long as it
-                // lasts. What it only seems to be doing (a call it never ended, subagents it
-                // sent off that may have reported already, commands it left running, the wake
-                // a command's end brings) is given up on after a while.
+                // lasts. What it only seems to be doing (a call it never ended) is given up on
+                // after a while.
                 let is_reported = self.background_tasks_hold_turn()
-                    || self.processes_hold_turn()
                     || !self.view.state.permission_requests.is_empty()
                     || !self.view.state.elicitations.is_empty();
-                let holds_turn = self.holds_turn_in_background();
-                let seems_going = holds_turn
-                    || self.process_wakes_due > 0
-                    || self.has_running_tool_call_since(self.own_work_from);
-                let gives_up = self.own_work_quiet_rounds >= OWN_WORK_QUIET_ROUNDS
-                    || (self.process_wakes_due > 0
-                        && !holds_turn
-                        && !self.has_running_tool_call_since(self.own_work_from)
-                        && self.own_work_quiet_rounds >= PROCESS_WAKE_QUIET_ROUNDS);
-                let quiet_rounds = if self.own_work_woke {
-                    OWN_WORK_WAKE_QUIET_ROUNDS
-                } else {
-                    1
-                };
-                if self.own_work_quiet_rounds >= quiet_rounds
-                    && !is_reported
-                    && (!seems_going || gives_up)
-                {
+                let seems_going = self.has_running_tool_call_since(self.own_work_from);
+                let gives_up = self.own_work_quiet_rounds >= OWN_WORK_QUIET_ROUNDS;
+                if is_quiet && !is_reported && (!seems_going || gives_up) {
                     if seems_going {
                         log::warn!(
                             "{} sent nothing for {:?} while it seemed to work; counting it done",
@@ -1556,45 +1452,11 @@ impl AgentThread {
                     self.check_own_work_later();
                 }
             }
-            MessageKind::OwnWorkSettled(updates) => {
-                if self.working_on_its_own
-                    && !self.own_work_ending
-                    && updates == self.own_work_updates
-                    && self.wake_is_over()
-                {
-                    self.end_own_work();
-                }
-            }
-            MessageKind::OwnWorkStopOverdue => {
-                self.own_work_stopped = false;
-                if std::mem::take(&mut self.updates_after_stop) > 0 && !self.is_working() {
-                    log::warn!(
-                        "{} went on after its work of its own was stopped; restarting it",
-                        self.view.state.agent_name
-                    );
-                    self.restart_stopped_agent();
-                }
-            }
+            MessageKind::OwnWorkStopOverdue => self.own_work_stopped = false,
             MessageKind::OwnWorkOverdue(ended) => {
                 if ended == self.tasks_ended {
                     self.own_work_due = false;
                 }
-            }
-            MessageKind::ProcessCheck(chain) => {
-                if chain == self.process_checks {
-                    self.check_background_processes();
-                }
-            }
-            MessageKind::StopOverdue(turn) => {
-                if turn != self.prompts_sent || !self.is_working() || self.working_on_its_own {
-                    return;
-                }
-                // A handoff in progress takes the agent as it is.
-                if self.is_paused() {
-                    self.check_stop_later();
-                    return;
-                }
-                self.end_unanswered_turn();
             }
         }
     }
@@ -1635,8 +1497,6 @@ impl AgentThread {
         self.clear_after_turn();
         // They stop with the agent, or at least won't wake the new one.
         self.view.state.background_tasks.clear();
-        self.background_processes.clear();
-        self.process_wakes_due = 0;
         self.stops_in_flight = 0;
         self.view.state.auth_error = None;
         self.view.state.auth_description = None;
@@ -1661,8 +1521,8 @@ impl AgentThread {
         );
     }
 
-    /// Marks `method_id`, a login the agent reads from a variable in its environment (Droid's
-    /// "Factory API Key"), as taking an API key, so clients ask for one
+    /// Marks `method_id`, a login the agent reads from a variable in its environment, as
+    /// taking an API key, so clients ask for one
     /// ([`agentz_protocol::thread::LoginInput::ApiKey`]).
     /// Whoever starts the agent passes the key in that variable.
     pub fn set_key_method(&mut self, method_id: acp::AuthMethodId) {
@@ -3139,10 +2999,6 @@ impl AgentThread {
         self.working_on_its_own = false;
         self.own_work_ending = false;
         self.own_work_stopped = false;
-        self.updates_after_stop = 0;
-        self.detached_subagents.clear();
-        self.process_wakes_due = 0;
-        self.prompts_sent += 1;
         self.set_working(true);
         let Some(hook) = self.turn_hook.clone() else {
             let response = connection.send_request(request).block_task();
@@ -3178,77 +3034,25 @@ impl AgentThread {
             {
                 log::error!("failed to cancel the agent's turn: {error:?}");
             }
-            if !self.working_on_its_own {
-                self.check_stop_later();
-            }
         } else {
             self.queued_prompts.clear();
             self.set_working(false);
         }
         self.cancel_permission_requests();
         self.cancel_compactions();
-        // No prompt's answer will end it. An agent that works on anyway (Factory Droid ignores
-        // a cancel when it has no prompt) is restarted, once it's had time to stop. On v2 the
-        // agent reports what it does next.
+        // No prompt's answer will end it, so it ends now. What the agent sends as it stops
+        // isn't new work. On v2 the agent reports what it does next.
         if self.working_on_its_own && self.is_v2() {
             self.turn_outcome = TurnOutcome::Stopped;
             self.end_own_work();
         } else if self.working_on_its_own {
             self.turn_outcome = TurnOutcome::Stopped;
-            self.detached_subagents.clear();
-            self.process_wakes_due = 0;
             self.own_work_stopped = true;
-            self.updates_after_stop = 0;
             self.spawn(async move {
                 tokio::time::sleep(STOP_TIMEOUT).await;
                 MessageKind::OwnWorkStopOverdue
             });
             self.end_own_work();
-        }
-    }
-
-    fn check_stop_later(&mut self) {
-        let turn = self.prompts_sent;
-        self.spawn(async move {
-            tokio::time::sleep(STOP_TIMEOUT).await;
-            MessageKind::StopOverdue(turn)
-        });
-    }
-
-    /// The agent didn't answer the prompt of the turn it was asked to stop. Factory Droid
-    /// never answers it once it has put a session that waited on the user to sleep and woken
-    /// it with their answer, so the thread would work forever. The turn ends as stopped, as Zed
-    /// ends a stopped turn at once, and the agent restarts (Reload Agent): one that kept the
-    /// turn refuses the next prompt.
-    fn end_unanswered_turn(&mut self) {
-        if self.view.state.command.is_none() {
-            return;
-        }
-        log::warn!(
-            "{} didn't answer the stop of its turn in {STOP_TIMEOUT:?}; restarting it",
-            self.view.state.agent_name
-        );
-        self.last_message = None;
-        // The prompt's own end, with its hook, stops with the agent.
-        if let (Some(hook), Some(runtime)) = (self.turn_hook.clone(), &self.runtime) {
-            runtime.spawn(hook(TurnPoint::Ended));
-        }
-        self.restart_stopped_agent();
-    }
-
-    /// Restarts an agent that went on after it was stopped, keeping what waits for the end of
-    /// the turn.
-    fn restart_stopped_agent(&mut self) {
-        let Some(command) = self.view.state.command.clone() else {
-            return;
-        };
-        self.stop_running_tool_calls();
-        self.view.state.last_stop_reason = Some(acp::StopReason::Cancelled);
-        let after_turn = std::mem::take(&mut self.after_turn);
-        self.restart_with(command, None);
-        self.after_turn = after_turn;
-        if let Some(message) = self.after_turn.pop_front() {
-            self.send_after(message);
         }
     }
 
@@ -3382,8 +3186,6 @@ impl AgentThread {
         if self.working_on_its_own
             && !self.own_work_ending
             && self.stops_in_flight == 0
-            && !self.holds_turn_in_background()
-            && self.process_wakes_due == 0
             && !self.background_tasks_hold_turn()
             && !self.has_running_tool_call_since(self.own_work_from)
         {
@@ -3521,109 +3323,6 @@ impl AgentThread {
         self.wire.as_ref().is_some_and(Wire::is_v2)
     }
 
-    /// Watches the commands the agent left running every [`PROCESS_CHECK`], from now on.
-    fn check_background_processes_later(&mut self) {
-        self.process_checks += 1;
-        let chain = self.process_checks;
-        self.spawn(async move {
-            tokio::time::sleep(PROCESS_CHECK).await;
-            MessageKind::ProcessCheck(chain)
-        });
-    }
-
-    /// Notes which commands the agent left running have ended. The agent wakes with each one's
-    /// end, so an idle thread works again until it has (Factory Droid's first update came almost
-    /// two minutes after), and a message sent meanwhile waits rather than reach it mid-wake.
-    fn check_background_processes(&mut self) {
-        let running = self.background_processes.len();
-        self.background_processes
-            .retain(|process| process_is_alive(process.id));
-        let ended = (running - self.background_processes.len()) as u32;
-        if ended > 0 {
-            log::info!(
-                "{} left {ended} command(s) running in the background that ended",
-                self.view.state.agent_name
-            );
-            if self.working_on_its_own {
-                self.process_wakes_due += ended;
-            } else if self.can_work_on_its_own() && !self.is_v2() {
-                self.process_wakes_due += ended;
-                self.start_own_work();
-                self.own_work_woke = true;
-            }
-        }
-        if !self.background_processes.is_empty() {
-            self.check_background_processes_later();
-        }
-    }
-
-    /// Counts the background work the calls from the entry on left: subagents sent off, and
-    /// commands left running that still run.
-    fn count_background_work(&mut self, from: usize) {
-        let from = from.min(self.view.entries.len());
-        let mut counted_process = false;
-        for (index, entry) in self.view.entries.iter().enumerate().skip(from) {
-            let Entry::ToolCall(tool_call) = entry else {
-                continue;
-            };
-            if tool_call.is_running() || self.counted_background_calls.contains(&tool_call.id) {
-                continue;
-            }
-            if tool_call.sends_subagent_to_background() {
-                self.detached_subagents.push(tool_call.id.clone());
-            } else if let Some(id) = tool_call.background_process_id() {
-                // A turn's calls are counted as it ends, so one that ended already did so
-                // while the agent worked, which then got its result: no wake follows it.
-                if process_is_alive(id) {
-                    self.background_processes
-                        .push(BackgroundProcess { id, entry: index });
-                    counted_process = true;
-                }
-            } else {
-                continue;
-            }
-            self.counted_background_calls.insert(tool_call.id.clone());
-        }
-        if counted_process {
-            self.check_background_processes_later();
-        }
-    }
-
-    /// Whether background work the agent will wake with holds the current turn: subagents it
-    /// sent off, or commands it started in this turn that still run. Commands from earlier
-    /// turns (a dev server) don't hold later ones.
-    fn holds_turn_in_background(&self) -> bool {
-        !self.detached_subagents.is_empty() || self.processes_hold_turn()
-    }
-
-    /// Whether commands the agent started in this turn still run, which it said it wakes
-    /// with: Droid's session waits on them, however long they take (a release workflow
-    /// watched for an hour).
-    fn processes_hold_turn(&self) -> bool {
-        self.background_processes
-            .iter()
-            .any(|process| process.entry >= self.turn_started_entries)
-    }
-
-    /// Whether the agent's work of its own, woken by its background work, looks over: its
-    /// latest step is a reply, nothing it started runs, and no background work it will wake
-    /// with again is left. Factory Droid says nothing on ACP v1 when a wake ends, but ends
-    /// each model call with a usage update, so a reply followed by one and then quiet is the
-    /// wake's end, where waiting out [`OWN_WORK_WAKE_QUIET_ROUNDS`] kept it Working for
-    /// minutes after its answer.
-    fn wake_is_over(&self) -> bool {
-        self.own_work_woke
-            && !self.is_v2()
-            && self.process_wakes_due == 0
-            && !self.holds_turn_in_background()
-            && !self.background_tasks_hold_turn()
-            && !self.has_running_tool_call_since(self.own_work_from)
-            && self.view.state.permission_requests.is_empty()
-            && self.view.state.elicitations.is_empty()
-            && self.view.entries.len() > self.own_work_from
-            && matches!(self.view.entries.last(), Some(Entry::AgentMessage(_)))
-    }
-
     fn expect_own_work(&mut self) {
         self.own_work_due = true;
         self.tasks_ended += 1;
@@ -3674,7 +3373,6 @@ impl AgentThread {
         self.working_on_its_own = true;
         self.own_work_from = self.view.entries.len();
         self.own_work_quiet_rounds = 0;
-        self.waking = false;
         // Its reply is a message of its own, not more of the last one.
         self.new_message_due = true;
         self.set_working(true);
@@ -3702,8 +3400,7 @@ impl AgentThread {
 
     /// Whether the turn whose prompt was just answered goes on: the agent left work running in
     /// the background that it goes on with (Claude Agent's workflows and monitors, not its
-    /// commands) or sent subagents off to report later (Factory Droid's Task that doesn't
-    /// wait). It's still working until all of that stops.
+    /// commands). It's still working until all of that stops.
     fn turn_goes_on_in_background(&mut self) -> bool {
         if self.session.is_none() || self.view.state.status != ConnectionStatus::Ready {
             return false;
@@ -3715,8 +3412,7 @@ impl AgentThread {
         if self.turn_outcome != TurnOutcome::Completed {
             return false;
         }
-        self.count_background_work(self.turn_started_entries);
-        self.background_tasks_hold_turn() || self.holds_turn_in_background()
+        self.background_tasks_hold_turn()
     }
 
     /// Keeps the thread working past its prompt's answer, as the agent's work of its own, so
@@ -3730,7 +3426,6 @@ impl AgentThread {
         self.working_on_its_own = true;
         self.own_work_from = self.view.entries.len();
         self.own_work_quiet_rounds = 0;
-        self.waking = false;
         self.new_message_due = true;
         self.check_own_work_later();
     }
@@ -3779,7 +3474,7 @@ impl AgentThread {
     fn own_work_ended(&mut self) {
         self.own_work_ending = false;
         // As at a prompt's end: no one waits for an answer any more, and an agent that never
-        // cancels its request (Factory Droid's) would leave it shown.
+        // cancels its request would leave it shown.
         self.cancel_permission_requests();
         self.cancel_elicitations(|elicitation| {
             !elicitation.opened
@@ -4034,10 +3729,6 @@ impl AgentThread {
         if !working {
             self.working_on_its_own = false;
             self.own_work_ending = false;
-            self.detached_subagents.clear();
-            self.process_wakes_due = 0;
-            self.waking = false;
-            self.own_work_woke = false;
         }
         if working == self.is_working() {
             return;
@@ -4174,9 +3865,6 @@ impl AgentThread {
                 if self.dropping_replay && is_conversation_update(&notification.update) {
                     return;
                 }
-                if self.own_work_stopped && is_conversation_update(&notification.update) {
-                    self.updates_after_stop += 1;
-                }
                 if self.starts_own_work(&notification.update) {
                     self.start_own_work();
                 }
@@ -4191,41 +3879,15 @@ impl AgentThread {
                         &notification.update,
                         acp::SessionUpdate::UsageUpdate(update) if update.cost.is_some()
                     );
-                let is_usage_update =
-                    matches!(&notification.update, acp::SessionUpdate::UsageUpdate(_));
-                let wakes = self.working_on_its_own
-                    && is_conversation_update(&notification.update)
-                    && !std::mem::replace(&mut self.waking, true);
                 if self.working_on_its_own && is_conversation_update(&notification.update) {
                     self.own_work_updates += 1;
                 }
-                // Each wake is what one piece of background work brought: a command's end, or
-                // a subagent's report.
-                if wakes {
-                    if self.process_wakes_due > 0 {
-                        self.process_wakes_due -= 1;
-                        self.own_work_woke = true;
-                    } else if !self.detached_subagents.is_empty() {
-                        self.detached_subagents.remove(0);
-                        self.own_work_woke = true;
-                    }
-                }
                 self.apply_update(notification.update);
-                // Background work started as it goes on is waited for too.
-                if self.working_on_its_own {
-                    self.count_background_work(self.own_work_from);
-                }
                 if let Some(title) = self.pending_title.take() {
                     self.emit(AgentThreadEvent::TitleChanged(title));
                 }
                 if ends_own_work {
                     self.end_own_work();
-                } else if is_usage_update && self.working_on_its_own && self.wake_is_over() {
-                    let updates = self.own_work_updates;
-                    self.spawn(async move {
-                        tokio::time::sleep(OWN_WORK_SETTLE).await;
-                        MessageKind::OwnWorkSettled(updates)
-                    });
                 }
             }
             Incoming::Permission(request, responder) => {
@@ -4508,16 +4170,8 @@ impl AgentThread {
                     _ => None,
                 },
             ),
-            acp::SessionUpdate::ToolCall(tool_call) => {
-                let id = tool_call.tool_call_id.clone();
-                self.upsert_tool_call(tool_call);
-                self.keep_read_image(&id);
-            }
-            acp::SessionUpdate::ToolCallUpdate(update) => {
-                let id = update.tool_call_id.clone();
-                self.apply_tool_call_update(update);
-                self.keep_read_image(&id);
-            }
+            acp::SessionUpdate::ToolCall(tool_call) => self.upsert_tool_call(tool_call),
+            acp::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call_update(update),
             acp::SessionUpdate::Plan(plan) => {
                 self.view.state.plan = plan
                     .entries
@@ -4828,59 +4482,6 @@ impl AgentThread {
                     .map_or_else(|| "`@Image`".to_string(), |id| id.markdown_link()),
             ),
             _ => None,
-        }
-    }
-
-    /// A finished read of an image file that gave back only text, as Factory Droid's do
-    /// ("[Image: image/png]"): the file is kept for the thread, as the image the read gave.
-    fn keep_read_image(&mut self, id: &acp::ToolCallId) {
-        let Some(attachments) = &self.attachments else {
-            return;
-        };
-        let read_path = self
-            .view
-            .entries
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                Entry::ToolCall(tool_call)
-                    if &tool_call.id == id
-                        && tool_call.kind == acp::ToolKind::Read
-                        && tool_call.status == acp::ToolCallStatus::Completed
-                        && tool_call.images.is_empty() =>
-                {
-                    match tool_call.locations.as_slice() {
-                        [path] => Some(path.clone()),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            });
-        let Some(path) = read_path.map(|path| self.view.state.cwd.join(path)) else {
-            return;
-        };
-        let Some(mime_type) = agentz_protocol::attachments::image_type_of_path(&path) else {
-            return;
-        };
-        let kept = std::fs::metadata(&path)
-            .and_then(|metadata| {
-                if metadata.len() > agentz_protocol::attachments::MAX_ATTACHMENT_SIZE as u64 {
-                    return Err(std::io::Error::other("too large to show"));
-                }
-                std::fs::read(&path)
-            })
-            .with_context(|| format!("reading {}", path.display()))
-            .and_then(|bytes| Ok((attachments.add(mime_type, &bytes)?, image_size(&bytes))));
-        let (image, size) = match kept {
-            Ok(kept) => kept,
-            Err(error) => {
-                log::warn!("failed to keep an image the agent read: {error:#}");
-                return;
-            }
-        };
-        if let Some(tool_call) = self.tool_call_mut(id) {
-            tool_call.images.push(image);
-            tool_call.image_sizes.push(size);
         }
     }
 
@@ -5900,10 +5501,6 @@ struct SessionSetup {
 /// Opens the thread's session with the SDK's session builders: loads or resumes
 /// `previous_session` when the agent supports it (in that order, like Zed), or else forks
 /// `fork_source` when the agent can, otherwise starts a new one.
-///
-/// If the agent can't open a session with the given MCP servers, it is opened without them.
-/// Factory Droid 0.233.0's `acp-daemon` fails every session that has any: it passes them on to
-/// its worker as `--mcp-servers`, an option the worker doesn't have.
 async fn open_session(
     connection: ConnectionTo<Agent>,
     capabilities: acp::AgentCapabilities,
@@ -5913,44 +5510,15 @@ async fn open_session(
     mcp_servers: Vec<acp::McpServer>,
 ) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
     let mcp_servers = servers_the_agent_takes(&capabilities.mcp_capabilities, mcp_servers);
-    if mcp_servers.is_empty() {
-        return open_session_with(
-            connection,
-            capabilities,
-            cwd,
-            previous_session,
-            fork_source,
-            mcp_servers,
-        )
-        .await;
-    }
-    match open_session_with(
-        connection.clone(),
-        capabilities.clone(),
-        cwd.clone(),
-        previous_session.clone(),
-        fork_source.clone(),
+    open_session_with(
+        connection,
+        capabilities,
+        cwd,
+        previous_session,
+        fork_source,
         mcp_servers,
     )
     .await
-    {
-        Err(error) if !is_auth_required(&error) => {
-            log::warn!(
-                "couldn't open a session with MCP servers, opening it without them: {}",
-                error_message(&error)
-            );
-            open_session_with(
-                connection,
-                capabilities,
-                cwd,
-                previous_session,
-                fork_source,
-                Vec::new(),
-            )
-            .await
-        }
-        result => result,
-    }
 }
 
 /// Every agent takes stdio servers; HTTP and SSE ones only go to agents that announce them, as
@@ -6558,26 +6126,6 @@ mod tests {
             .await;
     }
 
-    /// An agent that fails sessions given MCP servers, as Factory Droid 0.233.0 does, still
-    /// gets a session, without them.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn opens_a_session_without_mcp_servers_the_agent_rejects() {
-        let Some(mut command) = mock_agent(&[]) else {
-            return;
-        };
-        command.env.insert("MOCK_REJECT_MCP".into(), "1".into());
-        let mut thread = start(command, None);
-        thread.update(|thread| {
-            thread.set_mcp_servers(vec![acp::McpServer::Stdio(acp::McpServerStdio::new(
-                "agentz", "/bin/cat",
-            ))])
-        });
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        assert!(thread.thread.session.is_some());
-    }
-
     /// agentZ's tools go on the ACP connection to agents that take MCP servers there, and
     /// through the stdio bridge to the others; the user's servers go to either.
     #[test]
@@ -6622,7 +6170,7 @@ mod tests {
         })
     }
 
-    /// Stopping an agent stops what it started with it, as Factory Droid's session workers.
+    /// Stopping an agent stops what it started with it.
     #[tokio::test(flavor = "multi_thread")]
     async fn stops_what_the_agent_started_with_it() {
         let Some(mut command) = mock_agent(&[]) else {
@@ -7538,7 +7086,7 @@ mod tests {
     }
 
     /// A browser login that asks the client to open a URL, as Codex's device code login does,
-    /// after the agent's own message asked for a login, as Factory Droid's does.
+    /// after the agent's own message asked for a login.
     #[tokio::test(flavor = "multi_thread")]
     async fn logs_in_through_a_url_the_agent_asks_to_open() {
         let Some(mut command) = mock_agent(&[]) else {
@@ -8148,95 +7696,6 @@ mod tests {
         );
     }
 
-    /// A stopped turn the agent never answers ends after a while all the same, and the agent
-    /// restarts with its session, which takes the next message.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ends_a_stopped_turn_the_agent_never_answers() {
-        let history_dir = tempfile::tempdir().expect("temp dir");
-        let history_file = history_dir
-            .path()
-            .join("history.json")
-            .to_string_lossy()
-            .into_owned();
-        let Some(command) = mock_agent(&[history_file]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("lost-turn".into()));
-        thread
-            .wait_until(|thread| agent_text(thread).contains("turn lost"))
-            .await;
-        let stopped = std::time::Instant::now();
-        thread.update(AgentThread::cancel);
-        // Stopping it again doesn't put the end off.
-        thread.update(AgentThread::cancel);
-        thread
-            .wait_up_to(STOP_TIMEOUT + Duration::from_secs(5), |thread| {
-                !thread.is_working()
-            })
-            .await;
-        assert!(stopped.elapsed() >= STOP_TIMEOUT);
-        assert_eq!(
-            thread.thread.last_stop_reason(),
-            Some(&acp::StopReason::Cancelled)
-        );
-        assert_eq!(thread.thread.state.finished_turns.len(), 1);
-
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("hello".into()));
-        thread.wait_until(|thread| !thread.is_working()).await;
-        assert_eq!(
-            agent_text(&thread.thread),
-            "Done, with the turn lost.Echo: hello"
-        );
-        assert_eq!(
-            thread.thread.last_stop_reason(),
-            Some(&acp::StopReason::EndTurn)
-        );
-    }
-
-    /// Factory Droid's turn ends with its prompt's answer while the subagents it sent to the
-    /// background still run, and it goes on by itself once they report. The thread keeps
-    /// working through that, as one turn, until it's stopped.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_turn_with_subagents_in_the_background_is_not_over() {
-        let Some(command) = mock_agent(&[]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("droid-task background".into()));
-        thread
-            .wait_until(|thread| thread.state.last_stop_reason.is_some())
-            .await;
-        assert_eq!(
-            last_agent_message(&thread.thread).as_deref(),
-            Some("The worker runs on its own.")
-        );
-        assert!(thread.thread.is_working(), "its subagent still runs");
-        assert!(thread.thread.state.finished_turns.is_empty());
-
-        thread.update(AgentThread::cancel);
-        assert!(!thread.thread.is_working());
-        assert_eq!(thread.thread.state.finished_turns.len(), 1);
-        assert_eq!(
-            thread.thread.state.finished_turns[0].outcome,
-            TurnOutcome::Stopped
-        );
-
-        // The next turn is its own.
-        thread.update(|thread| thread.send("hello".into()));
-        thread.wait_until(|thread| !thread.is_working()).await;
-        assert_eq!(thread.thread.state.finished_turns.len(), 2);
-    }
-
     /// OpenCode starts a command with a tool call update after its turn ended. That's work: the
     /// thread works again until the command is done and the agent's result is in.
     #[tokio::test(flavor = "multi_thread")]
@@ -8271,221 +7730,6 @@ mod tests {
         assert_eq!(
             (turns[0].entries_start, turns[0].entries_end),
             (1, thread.thread.entries().len())
-        );
-    }
-
-    /// Factory Droid sends subagents to the background, ends its turn, and wakes by itself once
-    /// per report, sending more off as it goes. The thread works, as one turn, until the last
-    /// report is in, not just the first.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn waits_for_every_report_of_subagents_in_the_background() {
-        let Some(command) = mock_agent(&[]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("droid-tasks 2 4".into()));
-        thread
-            .wait_until(|thread| thread.state.last_stop_reason.is_some())
-            .await;
-        assert!(thread.thread.is_working(), "its subagents still run");
-        // A quiet check between reports doesn't end it.
-        thread
-            .wait_up_to(Duration::from_secs(60), |thread| {
-                assert!(
-                    thread.is_working(),
-                    "the thread stopped working before the last report: {:?}",
-                    thread.entries()
-                );
-                last_agent_message(thread)
-                    .is_some_and(|message| message.ends_with("All reports are in."))
-            })
-            .await;
-        thread
-            .wait_up_to(Duration::from_secs(30), |thread| !thread.is_working())
-            .await;
-        assert_eq!(thread.thread.state.finished_turns.len(), 1);
-    }
-
-    /// A command Factory Droid left running in the background holds its turn until it exits,
-    /// and Droid wakes with its end. A message sent meanwhile waits for that.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn waits_for_a_command_left_running_in_the_background() {
-        let Some(command) = mock_agent(&[]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("droid-exec-bg 2".into()));
-        thread
-            .wait_until(|thread| thread.state.last_stop_reason.is_some())
-            .await;
-        assert!(thread.thread.is_working(), "its command still runs");
-        thread.update(|thread| thread.steer(1, "are you here?".into()));
-        thread
-            .wait_up_to(Duration::from_secs(30), |thread| {
-                last_agent_message(thread).as_deref() == Some("The command finished.")
-            })
-            .await;
-        assert!(
-            !thread
-                .thread
-                .entries()
-                .iter()
-                .any(|entry| matches!(entry, Entry::UserMessage(text) if text == "are you here?")),
-            "the message waits for the wake"
-        );
-        thread
-            .wait_up_to(Duration::from_secs(30), |thread| {
-                !thread.is_working()
-                    && last_agent_message(thread).as_deref() == Some("Echo: are you here?")
-            })
-            .await;
-        assert_eq!(thread.thread.state.finished_turns.len(), 2);
-    }
-
-    /// Factory Droid's session waits on a command it said it wakes with for as long as it
-    /// runs (a release workflow it watched for an hour), so the thread works past the quiet
-    /// checks that give up on work that only seems to go on. Once Droid's reply after the wake
-    /// ends its model call, the thread is done, rather than minutes after.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_command_it_wakes_with_holds_the_turn_for_as_long_as_it_runs() {
-        let Some(command) = mock_agent(&[]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        let quiet_checks = OWN_WORK_QUIET * (OWN_WORK_QUIET_ROUNDS + 2);
-        let command_seconds = quiet_checks.as_secs() + 2;
-        thread.update(|thread| thread.send(format!("droid-exec-bg {command_seconds}")));
-        thread
-            .wait_until(|thread| thread.state.last_stop_reason.is_some())
-            .await;
-        thread.handle_messages_for(quiet_checks).await;
-        assert!(
-            thread.thread.is_working(),
-            "the command still runs, and Droid will wake with it"
-        );
-
-        thread
-            .wait_up_to(Duration::from_secs(30), |thread| {
-                last_agent_message(thread).as_deref() == Some("The command finished.")
-            })
-            .await;
-        let answered = std::time::Instant::now();
-        thread
-            .wait_up_to(Duration::from_secs(30), |thread| !thread.is_working())
-            .await;
-        assert!(
-            answered.elapsed() < OWN_WORK_QUIET * 2,
-            "the wake ended {:?} after Droid's reply",
-            answered.elapsed()
-        );
-        assert_eq!(thread.thread.state.finished_turns.len(), 1);
-    }
-
-    /// A command Factory Droid says goes on without it (Droid without its completion wake)
-    /// never wakes Droid, so it neither holds the turn nor makes the thread work once it ends.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_command_it_wont_wake_with_doesnt_hold_the_turn() {
-        let Some(command) = mock_agent(&[]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("droid-exec-bg 1 detached".into()));
-        thread
-            .wait_until(|thread| thread.state.last_stop_reason.is_some())
-            .await;
-        assert!(!thread.thread.is_working());
-        thread.handle_messages_for(Duration::from_secs(3)).await;
-        assert!(!thread.thread.is_working(), "nothing wakes it");
-        assert_eq!(thread.thread.state.finished_turns.len(), 1);
-    }
-
-    /// A command Factory Droid left running that ended before its turn did gave Droid its
-    /// result as it worked, so nothing wakes Droid after it: the turn ends with Droid's answer.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_command_that_ends_within_its_turn_doesnt_hold_it() {
-        let Some(command) = mock_agent(&[]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("droid-exec-bg 0.2 in-turn".into()));
-        thread
-            .wait_until(|thread| thread.state.last_stop_reason.is_some())
-            .await;
-        assert_eq!(
-            last_agent_message(&thread.thread).as_deref(),
-            Some("The command finished.")
-        );
-        assert!(
-            !thread.thread.is_working(),
-            "the turn ended with its answer"
-        );
-        thread.handle_messages_for(Duration::from_secs(3)).await;
-        assert!(!thread.thread.is_working(), "nothing wakes it");
-        assert_eq!(thread.thread.state.finished_turns.len(), 1);
-    }
-
-    /// Stopping the work an agent goes on with by itself ends it at once. Factory Droid has no
-    /// prompt to cancel then and works on, so once it's had time to stop, it's restarted, and
-    /// until then what it sends doesn't make the thread work again.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn stopping_work_of_its_own_that_goes_on_restarts_the_agent() {
-        let history_dir = tempfile::tempdir().expect("temp dir");
-        let history_file = history_dir
-            .path()
-            .join("history.json")
-            .to_string_lossy()
-            .into_owned();
-        let Some(command) = mock_agent(&[history_file]) else {
-            return;
-        };
-        let mut thread = start(command, None);
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("droid-wake".into()));
-        thread.wait_until(|thread| thread.works_on_its_own()).await;
-        thread.update(AgentThread::cancel);
-        assert!(!thread.thread.is_working());
-        assert_eq!(
-            thread
-                .thread
-                .state
-                .finished_turns
-                .last()
-                .map(|turn| turn.outcome),
-            Some(TurnOutcome::Stopped)
-        );
-        thread.handle_messages_for(Duration::from_secs(2)).await;
-        assert!(!thread.thread.is_working(), "what it sends isn't new work");
-
-        thread
-            .wait_up_to(STOP_TIMEOUT + Duration::from_secs(5), |thread| {
-                thread.last_stop_reason() == Some(&acp::StopReason::Cancelled)
-            })
-            .await;
-        thread
-            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-            .await;
-        thread.update(|thread| thread.send("hello".into()));
-        thread.wait_until(|thread| !thread.is_working()).await;
-        assert_eq!(
-            thread.thread.last_stop_reason(),
-            Some(&acp::StopReason::EndTurn)
         );
     }
 

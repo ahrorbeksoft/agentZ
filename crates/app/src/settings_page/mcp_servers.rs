@@ -1064,24 +1064,24 @@ mod tests {
             }),
         };
         let agents = [
-            agent("factory-droid", "Factory Droid", Some(false)),
+            agent("mock", "Mock", Some(false)),
             agent("claude-acp", "Claude Agent", Some(true)),
             agent("grok-build", "Grok Build", None),
         ];
         assert!(not_given_notes(&github(), &agents).is_empty());
         assert_eq!(
             not_given_notes(&linear(), &agents),
-            ["Not given to Factory Droid, which takes local servers only."]
+            ["Not given to Mock, which takes local servers only."]
         );
         let agents = [
-            agent("factory-droid", "Factory Droid", Some(false)),
+            agent("mock", "Mock", Some(false)),
             agent("cursor", "Cursor", Some(false)),
             agent("cline", "Cline", Some(true)),
         ];
         assert_eq!(
             not_given_notes(&linear(), &agents),
             [
-                "Not given to Factory Droid and Cursor, which take local servers only.",
+                "Not given to Mock and Cursor, which take local servers only.",
                 "Not given to Cline, which ignores the MCP servers agentZ gives agents.",
             ]
         );
@@ -1103,7 +1103,7 @@ mod tests {
             registry.update(cx, |registry, cx| {
                 registry.set_snapshot(
                     RegistrySnapshot {
-                        agents: vec![installed("factory-droid", "Factory Droid")],
+                        agents: vec![installed("mock", "Mock")],
                         is_fetching: false,
                         fetch_error: None,
                     },
@@ -1123,7 +1123,7 @@ mod tests {
                 });
                 client.set_agent_settings_for_test(
                     [(
-                        AgentId::new("factory-droid"),
+                        AgentId::new("mock"),
                         AgentSettings {
                             mcp_capabilities: Some(acp::McpCapabilities::default()),
                             ..AgentSettings::default()
@@ -1310,7 +1310,7 @@ mod tests {
     #[gpui::test]
     fn servers_are_kept_off_accounts_from_their_menu(cx: &mut TestAppContext) {
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
-        let droid = AgentId::new("factory-droid");
+        let mock = AgentId::new("mock");
         let claude = AgentId::new("claude-acp");
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
@@ -1326,7 +1326,7 @@ mod tests {
                 registry.set_snapshot(
                     RegistrySnapshot {
                         agents: vec![
-                            installed("factory-droid", "Factory Droid"),
+                            installed("mock", "Mock"),
                             installed("claude-acp", "Claude Agent"),
                         ],
                         is_fetching: false,
@@ -1341,10 +1341,10 @@ mod tests {
                     requests.borrow_mut().push(request.clone());
                     Some(Response::Ok)
                 });
-                // Droid takes local servers only, and has an agentZ account beside its own.
+                // Mock takes local servers only, and has an agentZ account beside its own.
                 client.set_agent_settings_for_test(
                     [(
-                        droid.clone(),
+                        mock.clone(),
                         AgentSettings {
                             mcp_capabilities: Some(acp::McpCapabilities::default()),
                             ..AgentSettings::default()
@@ -1355,7 +1355,7 @@ mod tests {
                 );
                 client.set_accounts_for_test(
                     [(
-                        droid.clone(),
+                        mock.clone(),
                         agentz_protocol::accounts::AgentAccounts {
                             accounts: vec![super::super::tests::account(1, Some("Work"), None)],
                             last_id: 1,
@@ -1401,22 +1401,22 @@ mod tests {
         // Linear reaches only Claude's one account, so there's nothing to choose.
         assert!(cx.debug_bounds("mcp-server-accounts-linear").is_none());
 
-        // Github's menu has Droid's two accounts and Claude's, and stays open as they're
+        // Github's menu has Mock's two accounts and Claude's, and stays open as they're
         // unchecked and checked again.
         click("mcp-server-accounts-github", cx);
-        let work = "mcp-server-accounts-github-factory-droid-1";
+        let work = "mcp-server-accounts-github-mock-1";
         assert!(
             cx.debug_bounds("mcp-server-accounts-github-claude-acp-external")
                 .is_some()
         );
         click(work, cx);
-        assert!(sent(kept_off(&[(&droid, Some(1))])));
+        assert!(sent(kept_off(&[(&mock, Some(1))])));
         assert_eq!(
             client.read_with(cx, |client, _| client.mcp_servers()[0].kept_off.clone()),
-            kept_off(&[(&droid, Some(1))])
+            kept_off(&[(&mock, Some(1))])
         );
         click("mcp-server-accounts-github-claude-acp-external", cx);
-        assert!(sent(kept_off(&[(&claude, None), (&droid, Some(1))])));
+        assert!(sent(kept_off(&[(&claude, None), (&mock, Some(1))])));
         click(work, cx);
         assert!(sent(kept_off(&[(&claude, None)])));
     }

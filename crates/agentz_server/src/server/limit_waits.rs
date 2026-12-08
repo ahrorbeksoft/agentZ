@@ -5,8 +5,7 @@
 //! goes with the app closed and after a restart.
 //!
 //! A limit is a turn that ended with an error while the account's next read has a window used
-//! up, as the app's notice takes it: the agents' error texts aren't parsed. On Droid that's only
-//! when Droid itself stops, after its own choice at the limit.
+//! up, as the app's notice takes it: the agents' error texts aren't parsed.
 
 use std::time::{Duration, Instant, SystemTime};
 

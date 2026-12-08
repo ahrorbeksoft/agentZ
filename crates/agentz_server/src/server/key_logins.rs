@@ -1,5 +1,5 @@
 //! API-key accounts (plan.md › API-key accounts): an agentZ account that logs in with a key its
-//! agent reads from a variable (Droid's "Factory API Key"). agentZ keeps the key in the
+//! agent reads from a variable (Qoder's API key). agentZ keeps the key in the
 //! account's folder and starts the account's agent with it, so the agent restarts for a login
 //! with another key, or with another method, which the key would override.
 
@@ -28,8 +28,8 @@ impl Server {
     /// Logs the connection's agent in with one of its methods, then answers the request. On an
     /// account that can log in with a key, an agent started with another key than the login
     /// needs (the one entered, or none for the agent's other methods) restarts with it first.
-    /// An entered key is checked with its login's reader before that: Droid takes any key, and
-    /// opens sessions with it.
+    /// An entered key is checked with its login's reader before that: an agent may take any
+    /// key, and open sessions with it.
     pub(super) fn authenticate(
         &mut self,
         client: ClientId,

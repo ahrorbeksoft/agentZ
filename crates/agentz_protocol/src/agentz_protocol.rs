@@ -730,14 +730,6 @@ pub enum Request {
         /// `None` is the External account.
         account: Option<AccountId>,
     },
-    /// Droid's "Switch to Droid Core" for the account ([`accounts::Overage`]): once its limits
-    /// run out, Droid goes on with Droid Core models. Saved as Droid's own `/limits` saves it,
-    /// and answered once the account's read that follows says so.
-    SwitchToDroidCore {
-        agent_id: AgentId,
-        /// `None` is the External account.
-        account: Option<AccountId>,
-    },
     /// Uses one of the account's limit resets ([`accounts::LimitResets`]), which clears its
     /// limits now and can't be given back. Answered once the agent says it's used, with the
     /// account read again.

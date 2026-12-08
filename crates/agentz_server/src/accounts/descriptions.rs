@@ -67,12 +67,10 @@ pub struct AgentDescription {
     pub key_login: Option<KeyLogin>,
     /// The vendor's page for an account's usage or billing (Open Usage Page).
     pub usage_page: Option<String>,
-    /// Where the vendor turns extra usage on ([`AccountSupport::extra_usage_page`]).
-    pub extra_usage_page: Option<String>,
 }
 
 /// A login method that reads its key from the agent's environment rather than from
-/// `authenticate` (Droid's "Factory API Key"). agentZ keeps an account's key in its folder and
+/// `authenticate` (Qoder's and Antigravity's API keys). agentZ keeps an account's key in its folder and
 /// starts the account's agent with the key in `variable`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,8 +83,7 @@ pub struct KeyLogin {
 }
 
 /// The registry agents agentZ has a description of.
-pub const BUILT_IN: [&str; 7] = [
-    "factory-droid",
+pub const BUILT_IN: [&str; 6] = [
     "claude-acp",
     "codex-acp",
     "devin",
@@ -98,7 +95,6 @@ pub const BUILT_IN: [&str; 7] = [
 /// The description of a registry agent, by its id.
 pub fn built_in(agent_id: &str) -> Option<AgentDescription> {
     match agent_id {
-        "factory-droid" => Some(super::droid::description()),
         "claude-acp" => Some(super::claude::description()),
         "codex-acp" => Some(super::codex::description()),
         "devin" => Some(super::devin::description()),
@@ -120,7 +116,6 @@ impl AgentDescription {
                     .as_ref()
                     .is_some_and(|key_login| key_login.reader.is_some()),
             usage_page: self.usage_page.clone(),
-            extra_usage_page: self.extra_usage_page.clone(),
             copies_settings_files: !self.settings_files.is_empty(),
             loads_skills: self.skill_folders(None).ok().flatten().is_some(),
         }
@@ -135,7 +130,7 @@ impl AgentDescription {
     }
 
     /// The External account's home: the folder the server's environment moves the whole home
-    /// to, as Droid takes `FACTORY_HOME_OVERRIDE`, else the agent's normal one.
+    /// to, as Claude takes `CLAUDE_CONFIG_DIR`, else the agent's normal one.
     pub fn external_home(&self) -> PathBuf {
         self.home_variables
             .iter()
@@ -188,7 +183,7 @@ impl AgentDescription {
 
     /// Copy settings from: the settings files of the home `from` (none for Nothing) in place
     /// of `home`'s. A file the home starts with keeps its settings over a copied one, when both
-    /// are JSON objects: a new Droid account still keeps its sessions off Factory's cloud.
+    /// are JSON objects.
     pub fn copy_settings_files(&self, from: Option<&Path>, home: &Path) -> Result<()> {
         for path in &self.settings_files {
             let target = inside(home, path)?;
@@ -484,7 +479,6 @@ mod tests {
                 reader: None,
             }),
             usage_page: None,
-            extra_usage_page: None,
         };
         let registry_command = AgentCommand {
             env: [
@@ -595,16 +589,16 @@ mod tests {
             ))
         );
 
-        // Droid's External account has the user's home for its own.
+        // An External account that has the user's home for its own.
         let description = AgentDescription {
             normal_home: user_home.to_string_lossy().into_owned(),
-            skills_folders: vec![".agents/skills".into(), ".factory/skills".into()],
+            skills_folders: vec![".agents/skills".into(), ".mock/skills".into()],
             ..AgentDescription::default()
         };
         assert_eq!(
             description.skill_folders(None).expect("folders"),
             Some((
-                user_home.join(".factory/skills"),
+                user_home.join(".mock/skills"),
                 vec![user_home.join(".agents/skills")]
             ))
         );

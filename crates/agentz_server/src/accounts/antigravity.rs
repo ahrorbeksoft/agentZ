@@ -106,7 +106,6 @@ pub(super) fn description() -> AgentDescription {
             reader: None,
         }),
         usage_page: None,
-        extra_usage_page: None,
     }
 }
 

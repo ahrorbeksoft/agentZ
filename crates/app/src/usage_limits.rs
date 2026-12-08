@@ -221,28 +221,6 @@ pub(crate) fn render_limit_cell(
         .into_any_element()
 }
 
-/// An account's extra usage balance, under its tab (Droid's Extra Usage).
-pub(crate) fn render_balance(key: &str, credits: Option<&str>) -> AnyElement {
-    let selector = format!("limit-{key}-balance");
-    h_flex()
-        .debug_selector(move || selector)
-        .gap(px(14.))
-        .child(
-            div().w(LABEL_WIDTH).flex_none().child(
-                Label::new("Balance")
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            ),
-        )
-        .child(
-            // Droid's readers leave out an empty balance, which Droid shows as $0.00.
-            Label::new(format!("{} remaining", credits.unwrap_or("$0.00")))
-                .size(LabelSize::Small)
-                .weight(FontWeight::MEDIUM),
-        )
-        .into_any_element()
-}
-
 /// t3code's `ResetCredits` under an account's limits: how many limit resets it has and when
 /// the next expires, with Use Reset, which asks first.
 pub(crate) fn render_limit_resets(

@@ -379,11 +379,6 @@ impl Terminal {
         &self.spawn
     }
 
-    /// The process the terminal started.
-    pub(crate) fn child_pid(&self) -> Option<u32> {
-        self.child_pid
-    }
-
     pub(crate) fn size(&self) -> TerminalSize {
         self.size
     }
