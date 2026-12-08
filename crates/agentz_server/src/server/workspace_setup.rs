@@ -123,16 +123,16 @@ impl Server {
             })
     }
 
-    /// The thread while its workspace is gone: its conversation as kept, with no agent.
-    pub(super) fn thread_without_folder(
+    /// The thread with no agent running, while its workspace is gone or for good: its
+    /// conversation as kept.
+    pub(super) fn restored_thread(
         &mut self,
         thread_id: ThreadId,
         agent_id: &AgentId,
         account: Option<AccountId>,
-        cwd: PathBuf,
+        mut agent_thread: AgentThread,
     ) -> AgentThread {
         let agent_name = self.agent_name(agent_id);
-        let mut agent_thread = AgentThread::without_agent(agent_name.clone(), cwd);
         agent_thread.set_agent(ThreadAgent {
             agent_id: agent_id.0.to_string(),
             name: agent_name.to_string(),

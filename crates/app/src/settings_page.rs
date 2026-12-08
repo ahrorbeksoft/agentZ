@@ -3373,7 +3373,8 @@ impl SettingsPage {
         let name = listing
             .map(|agent| agent.name().clone())
             .unwrap_or_else(|| connection.agent_name().clone());
-        let (badge_label, badge_color) = match panel.agent_state(cx) {
+        let has_accounts = listing.is_some_and(|listing| listing.accounts.is_some());
+        let (badge_label, badge_color) = match panel.agent_state(has_accounts, cx) {
             AccountState::Connecting => ("Starting…", colors.text_muted),
             AccountState::Failed => ("Couldn't start", status_colors.error),
             AccountState::LoggingIn => ("Logging in…", colors.text_accent),
@@ -3759,8 +3760,8 @@ impl SettingsPage {
         self.sync_account_sessions(cx);
     }
 
-    /// Starts the agent in the account's home (`None` being the External account's), to show
-    /// whether it's logged in and to log it in or out.
+    /// Starts the agent in the account's home (`None` being its own, which the server refuses),
+    /// to show whether it's logged in and to log it in or out.
     fn open_account_session(
         &self,
         client: &Entity<ServerClient>,
@@ -4967,11 +4968,6 @@ impl SettingsPage {
         let status_colors = cx.theme().status().clone();
         let external = panel.external.connection.read(cx);
         let agent_name = external.agent_name().clone();
-        let external_state = AccountState::of(external);
-        let external_failure = match external.status() {
-            ConnectionStatus::Failed(error) => Some(error.clone()),
-            _ => None,
-        };
         let accounts = external.client().read(cx).accounts(&panel.agent_id);
         // The account being added is in Add Account's dialog until it's done.
         let adding = panel.adding().and_then(|adding| adding.account);
@@ -5017,30 +5013,16 @@ impl SettingsPage {
             }
         }
         if listed.is_empty() {
-            // The agent isn't logged in outside agentZ, and has no account of agentZ's yet.
-            let row = match external_failure.filter(|_| external_state == AccountState::Failed) {
-                Some(error) => render_status_row(
-                    status_dot(status_colors.error).into_any_element(),
-                    format!("Couldn't start {agent_name}").into(),
-                    Some((error, Color::Error)),
-                    vec![
-                        ActionButton::new("account-retry", "Try Again")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)),
-                            )
-                            .into_any_element(),
-                    ],
-                ),
-                None => render_status_row(
-                    status_dot(status_colors.warning).into_any_element(),
-                    "Not logged in".into(),
-                    Some((
-                        format!("Add an account to log {agent_name} in.").into(),
-                        Color::Muted,
-                    )),
-                    Vec::new(),
-                ),
-            };
+            // agentZ runs the agent only on its own accounts, and it has none yet.
+            let row = render_status_row(
+                status_dot(status_colors.warning).into_any_element(),
+                "Not logged in".into(),
+                Some((
+                    format!("Add an account to log {agent_name} in.").into(),
+                    Color::Muted,
+                )),
+                Vec::new(),
+            );
             cards.push(
                 div()
                     .debug_selector(|| "account-card-none".into())
@@ -5930,9 +5912,10 @@ impl SettingsPage {
             .filter(|entry| entry.account != Some(account))
             .collect();
         entries.sort_by_key(|entry| entry.account != default);
-        let source = |entry: &AccountEntry| match entry.account {
-            None => SettingsSource::External,
-            Some(id) => SettingsSource::Account(id),
+        let source = |entry: &AccountEntry| {
+            entry
+                .account
+                .map_or(SettingsSource::Nothing, SettingsSource::Account)
         };
         let label = match entries.iter().find(|entry| source(entry) == current) {
             Some(entry) => h_flex()
@@ -6586,7 +6569,6 @@ impl SettingsPage {
             .account(id)
             .and_then(|account| match account.settings_from {
                 SettingsSource::Nothing => None,
-                SettingsSource::External => Some(None),
                 SettingsSource::Account(from) => Some(Some(from)),
             })
             .map(|from| account_entry(accounts, from).name);
@@ -8606,7 +8588,9 @@ impl AccountState {
 struct AgentPanel {
     agent_id: AgentId,
     tab: AgentTab,
-    /// The External account's: the agent in its own home. The other tabs use it.
+    /// The agent on its own login, which the server refuses to run, since agentZ keeps every
+    /// login: it names the agent and its client for the tabs, and for an agent that can't have
+    /// accounts, says why it doesn't run.
     external: AccountSession,
     /// agentZ's accounts', opened as they're listed.
     accounts: BTreeMap<AccountId, AccountSession>,
@@ -8812,7 +8796,6 @@ impl AgentPanel {
     fn settings_account(&self, accounts: &AgentAccounts) -> Option<AccountId> {
         let listed = accounts.listed();
         match self.picked_account {
-            AccountChoice::External if listed.contains(&None) => None,
             AccountChoice::Account(id) if listed.contains(&Some(id)) => Some(id),
             _ => accounts.new_thread_account(),
         }
@@ -8859,11 +8842,11 @@ impl AgentPanel {
     }
 
     /// For the badge beside the agent's name: logged in while any account it lists is, else
-    /// the furthest along of them. Without agentZ accounts, the External account's.
-    fn agent_state(&self, cx: &App) -> AccountState {
-        let external = AccountState::of(self.external.connection.read(cx));
-        if self.accounts.is_empty() {
-            return external;
+    /// the furthest along of them, and logged out without any. An agent that can't have
+    /// accounts (`has_accounts` false) doesn't run, which its own session says.
+    fn agent_state(&self, has_accounts: bool, cx: &App) -> AccountState {
+        if !has_accounts {
+            return AccountState::of(self.external.connection.read(cx));
         }
         let accounts = self
             .external
@@ -9140,7 +9123,8 @@ pub(crate) fn account_entries(accounts: &AgentAccounts) -> Vec<AccountEntry> {
         .collect()
 }
 
-/// Any of the agent's accounts, listed or not, `None` being the External one.
+/// Any of the agent's accounts, listed or not, `None` being the agent's own login, which
+/// threads from before agentZ kept every login ran on.
 pub(crate) fn account_entry(accounts: &AgentAccounts, account: Option<AccountId>) -> AccountEntry {
     let name = accounts.name(account);
     let fallback = match account {
@@ -9153,10 +9137,7 @@ pub(crate) fn account_entry(accounts: &AgentAccounts, account: Option<AccountId>
             .unwrap_or_else(|| "New account".to_string()),
     };
     let status = accounts.status(account).map(|read| &read.status);
-    let logged_in = match account {
-        None => accounts.external_logged_in,
-        Some(id) => accounts.account(id).and_then(|account| account.logged_in),
-    };
+    let logged_in = accounts.logged_in(account);
     AccountEntry {
         account,
         is_named: name.is_some(),
@@ -11090,15 +11071,16 @@ mod tests {
             ..AccountSupport::default()
         });
         let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: AccountStatus {
+            accounts: vec![account(
+                1,
+                None,
+                Some(AccountStatus {
                     email: Some("alex@hey.com".into()),
                     windows: vec![limit("5-hour", 38., 2 * hour, 5 * hour)],
                     ..AccountStatus::default()
-                },
-                read_at: SystemTime::now(),
-            }),
+                }),
+            )],
+            last_id: 1,
             ..AgentAccounts::default()
         };
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -11134,7 +11116,7 @@ mod tests {
                             Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                         }
                         Request::SubscribeThread(ConnectionId::LoginSession(id)) => {
-                            Some(Response::Thread(login_session(*id == 100)))
+                            Some(Response::Thread(login_session(*id == 1)))
                         }
                         Request::AddAccount(_) => {
                             let id = next_id.get();
@@ -11192,13 +11174,13 @@ mod tests {
         };
 
         // One account is its card, with no lines.
-        assert!(cx.debug_bounds("account-card-external").is_some());
+        assert!(cx.debug_bounds("account-card-1").is_some());
         assert!(cx.debug_bounds("account-lines").is_none());
         click("account-add", cx);
         assert!(sent(&Request::AddAccount(mock.clone())));
         assert!(cx.debug_bounds("add-account-dialog").is_some());
         let mut new_account = account(3, None, None);
-        new_account.settings_from = SettingsSource::External;
+        new_account.settings_from = SettingsSource::Account(AccountId(1));
         list(&mut accounts, new_account, cx);
 
         // 1: how to log in, and Copy settings from. The account isn't on the page yet.
@@ -11257,7 +11239,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("add-account-reading").is_some());
         assert!(cx.debug_bounds("add-account-added").is_none());
-        accounts.accounts[0].read_error = Some("Anthropic didn't answer".into());
+        accounts.accounts[1].read_error = Some("Anthropic didn't answer".into());
         publish(&accounts, cx);
         assert!(cx.debug_bounds("add-account-reading").is_none());
         assert!(cx.debug_bounds("add-account-read-failed").is_some());
@@ -11268,8 +11250,8 @@ mod tests {
         }));
 
         // 4: read, the account added, with its limits, and Done.
-        accounts.accounts[0] = Account {
-            settings_from: SettingsSource::External,
+        accounts.accounts[1] = Account {
+            settings_from: SettingsSource::Account(AccountId(1)),
             ..account(
                 3,
                 None,
@@ -11288,7 +11270,7 @@ mod tests {
         assert!(cx.debug_bounds("add-account-dialog").is_none());
         assert!(!sent(&removed(3)));
         // It sits in the list, which is lines now.
-        assert!(cx.debug_bounds("account-line-external").is_some());
+        assert!(cx.debug_bounds("account-line-1").is_some());
         assert!(cx.debug_bounds("account-line-3").is_some());
 
         // A login that's an account already there adds nothing, and says so.
@@ -11411,29 +11393,29 @@ mod tests {
             }),
             ..AccountStatus::default()
         };
+        // Antigravity-like: pools of limits.
+        let pooled = AccountStatus {
+            email: Some("alex@hey.com".into()),
+            plan: Some("Max 5x".into()),
+            windows: vec![limit("5-hour", 38., 2 * hour, 5 * hour)],
+            pool: Some("Gemini Models".into()),
+            other_pools: vec![LimitPool {
+                label: "Claude Models".into(),
+                windows: vec![
+                    limit("5-hour", 3., 2 * hour, 5 * hour),
+                    limit("Weekly", 4., 72 * hour, 168 * hour),
+                ],
+            }],
+            ..AccountStatus::default()
+        };
         let mut accounts = AgentAccounts {
-            accounts: vec![account(1, Some("Work"), Some(work)), account(2, None, None)],
+            accounts: vec![
+                account(1, Some("Work"), Some(work)),
+                account(2, None, None),
+                account(3, None, Some(pooled)),
+            ],
             default_account: Some(AccountId(1)),
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                // Antigravity-like: pools of limits.
-                status: AccountStatus {
-                    email: Some("alex@hey.com".into()),
-                    plan: Some("Max 5x".into()),
-                    windows: vec![limit("5-hour", 38., 2 * hour, 5 * hour)],
-                    pool: Some("Gemini Models".into()),
-                    other_pools: vec![LimitPool {
-                        label: "Claude Models".into(),
-                        windows: vec![
-                            limit("5-hour", 3., 2 * hour, 5 * hour),
-                            limit("Weekly", 4., 72 * hour, 168 * hour),
-                        ],
-                    }],
-                    ..AccountStatus::default()
-                },
-                read_at: SystemTime::now(),
-            }),
-            last_id: 2,
+            last_id: 3,
             ..AgentAccounts::default()
         };
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -11463,14 +11445,14 @@ mod tests {
                 client.answer_for_test(move |request| {
                     requests.borrow_mut().push(request.clone());
                     match request {
-                        // The External account's session is 100, the others' their account's.
+                        // Each account's session is its id.
                         Request::OpenLoginSession { account, .. } => {
                             Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                         }
                         Request::SubscribeThread(ConnectionId::LoginSession(id)) => {
-                            Some(Response::Thread(login_session(*id == 100 || *id == 1)))
+                            Some(Response::Thread(login_session(*id == 1 || *id == 3)))
                         }
-                        Request::AddAccount(_) => Some(Response::AccountAdded(AccountId(3))),
+                        Request::AddAccount(_) => Some(Response::AccountAdded(AccountId(4))),
                         Request::RemoveAccount { .. }
                         | Request::UpdateAccount { .. }
                         | Request::RefreshUsage { .. }
@@ -11506,36 +11488,35 @@ mod tests {
         click("agent-row-mock", cx);
         let sent = |request: &Request| requests.borrow().contains(request);
 
-        // Several accounts are lines: the External account first, then agentZ's in the order
-        // they were added, each with a cell per window. Their cards open in a dialog.
-        let external = cx
-            .debug_bounds("account-line-external")
-            .expect("the External account is listed");
+        // Several accounts are lines, in the order they were added, each with a cell per
+        // window. Their cards open in a dialog.
         let work = cx
             .debug_bounds("account-line-1")
-            .expect("an agentZ account is listed");
+            .expect("an account is listed");
         let new = cx
             .debug_bounds("account-line-2")
             .expect("a new account is listed");
-        assert!(external.top() < work.top() && work.top() < new.top());
+        let personal = cx
+            .debug_bounds("account-line-3")
+            .expect("another account is listed");
+        assert!(work.top() < new.top() && new.top() < personal.top());
         assert!(cx.debug_bounds("account-card-1").is_none());
         assert!(cx.debug_bounds("limit-line-1-bar-0").is_some());
         assert!(cx.debug_bounds("limit-line-1-bar-1").is_some());
-        assert!(cx.debug_bounds("limit-line-external-bar-1").is_none());
+        assert!(cx.debug_bounds("limit-line-3-bar-1").is_none());
         assert!(cx.debug_bounds("limit-line-2-bar-0").is_none());
         assert!(cx.debug_bounds("account-dialog").is_none());
 
-        click("account-line-external", cx);
+        click("account-line-3", cx);
         assert!(cx.debug_bounds("account-dialog").is_some());
-        assert!(cx.debug_bounds("account-card-external").is_some());
-        assert!(cx.debug_bounds("account-tag-external").is_some());
-        assert!(cx.debug_bounds("account-tag-default-external").is_none());
+        assert!(cx.debug_bounds("account-card-3").is_some());
+        assert!(cx.debug_bounds("account-tag-default-3").is_none());
         // The head says when the limits were read, before the ⋯ menu and ×.
         let read = cx
-            .debug_bounds("account-read-external")
+            .debug_bounds("account-read-3")
             .expect("the read's time is shown");
         let menu = cx
-            .debug_bounds("account-menu-external")
+            .debug_bounds("account-menu-3")
             .expect("the account has a menu");
         let close = cx
             .debug_bounds("account-dialog-close")
@@ -11543,34 +11524,32 @@ mod tests {
         assert!(read.right() <= menu.left() && menu.right() <= close.left());
 
         // A row per window, with a line where even spending would be: 2 hours of 5 are left.
-        assert!(cx.debug_bounds("limit-external-window-0").is_some());
-        assert!(cx.debug_bounds("limit-external-window-1").is_none());
+        assert!(cx.debug_bounds("limit-3-window-0").is_some());
+        assert!(cx.debug_bounds("limit-3-window-1").is_none());
         let bar = cx
-            .debug_bounds("limit-external-bar-0")
+            .debug_bounds("limit-3-bar-0")
             .expect("the window has a bar");
         let hairline = cx
-            .debug_bounds("limit-external-hairline-0")
+            .debug_bounds("limit-3-hairline-0")
             .expect("the bar has its line");
         let share = f32::from(hairline.left() - bar.left()) / f32::from(bar.size.width);
         assert!((share - 0.4).abs() < 0.02, "the line is at {share}");
 
         // An account with pools has a tab for each.
-        let tabs = cx
-            .debug_bounds("limit-tabs-external")
-            .expect("the External account's pools are tabs");
+        let tabs = cx.debug_bounds("limit-tabs-3").expect("its pools are tabs");
         assert!(tabs.bottom() <= bar.top());
-        assert!(cx.debug_bounds("limit-external-1-window-1").is_none());
+        assert!(cx.debug_bounds("limit-3-1-window-1").is_none());
         cx.simulate_click(
             gpui::point(tabs.right() - px(4.), tabs.center().y),
             gpui::Modifiers::none(),
         );
         cx.run_until_parked();
-        assert!(cx.debug_bounds("limit-external-1-window-1").is_some());
-        assert!(cx.debug_bounds("limit-external-window-0").is_none());
+        assert!(cx.debug_bounds("limit-3-1-window-1").is_some());
+        assert!(cx.debug_bounds("limit-3-window-0").is_none());
 
-        assert!(cx.debug_bounds("at-limit-external").is_some());
-        assert!(cx.debug_bounds("limit-resets-external").is_none());
-        assert!(cx.debug_bounds("extra-usage-external").is_none());
+        assert!(cx.debug_bounds("at-limit-3").is_some());
+        assert!(cx.debug_bounds("limit-resets-3").is_none());
+        assert!(cx.debug_bounds("extra-usage-3").is_none());
         click("account-dialog-close", cx);
         assert!(cx.debug_bounds("account-dialog").is_none());
 
@@ -11724,6 +11703,60 @@ mod tests {
         }));
     }
 
+    /// agentZ runs an agent only on its own accounts, so an agent with none is logged out and
+    /// offers Add Account, though the server refuses to run it on its own login.
+    #[gpui::test]
+    fn an_agent_without_accounts_asks_for_one(cx: &mut TestAppContext) {
+        let mut mock_listing = listing(
+            "mock",
+            "Mock",
+            InstallState::Installed {
+                version: "2.0.0".into(),
+                update_available: false,
+            },
+        );
+        mock_listing.accounts = Some(AccountSupport {
+            folder: "/tmp/agentz-test/accounts/mock".into(),
+            ..AccountSupport::default()
+        });
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            super::init(cx);
+            let client = ServerClient::new_for_test(
+                MachineId::Local,
+                "This Mac".into(),
+                SpacesSnapshot::default(),
+                cx,
+            );
+            let registry = client.read(cx).registry().clone();
+            registry.update(cx, |registry, cx| {
+                registry.set_snapshot(
+                    RegistrySnapshot {
+                        agents: vec![mock_listing],
+                        is_fetching: false,
+                        fetch_error: None,
+                    },
+                    cx,
+                )
+            });
+            // Unanswered, the agent's own login session fails, as the server refuses it.
+            client.update(cx, |client, _| client.answer_for_test(|_| None));
+            crate::machines::init_for_test(vec![client], cx);
+        });
+        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+        page.update_in(cx, |page, window, cx| {
+            page.show_agent_accounts(MachineId::Local, &AgentId::new("mock"), window, cx)
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("account-card-none").is_some());
+        assert!(cx.debug_bounds("account-retry").is_none());
+        assert!(cx.debug_bounds("account-add").is_some());
+        let state = page.read_with(cx, |page, cx| {
+            page.agent_panel().map(|panel| panel.agent_state(true, cx))
+        });
+        assert!(state == Some(AccountState::LoggedOut));
+    }
+
     /// Scrolling lays the page out every frame, so laying out every account's line made a
     /// scroll lag.
     #[gpui::test]
@@ -11804,9 +11837,8 @@ mod tests {
     }
 
     /// Settings › Usage has a table per agent: a column per window, "All N accounts" with what's
-    /// left across them, then a row per account, the External one first, without the agents
-    /// that read no usage or the accounts found logged out. A row opens its account on the
-    /// agent's page.
+    /// left across them, then a row per account, without the agents that read no usage or the
+    /// accounts found logged out. A row opens its account on the agent's page.
     #[gpui::test]
     fn the_usage_page_has_a_table_per_agent(cx: &mut TestAppContext) {
         let hour = Duration::from_secs(3600);
@@ -11843,21 +11875,14 @@ mod tests {
                 ),
                 account(2, Some("Side"), Some(status(vec![five_hour(0.)]))),
                 logged_out,
+                account(4, Some("Personal"), Some(status(vec![five_hour(38.)]))),
             ],
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: status(vec![five_hour(38.)]),
-                read_at: SystemTime::now(),
-            }),
-            last_id: 3,
+            last_id: 4,
             ..AgentAccounts::default()
         };
         let other_accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: status(vec![five_hour(10.)]),
-                read_at: SystemTime::now(),
-            }),
+            accounts: vec![account(1, None, Some(status(vec![five_hour(10.)])))],
+            last_id: 1,
             ..AgentAccounts::default()
         };
 
@@ -11865,7 +11890,10 @@ mod tests {
         let table = UsageTable::new(account_entries(&accounts));
         assert_eq!(table.columns, vec!["5-hour", "Weekly"]);
         let rows: Vec<Option<AccountId>> = table.rows.iter().map(|entry| entry.account).collect();
-        assert_eq!(rows, vec![None, Some(AccountId(1)), Some(AccountId(2))]);
+        assert_eq!(
+            rows,
+            vec![Some(AccountId(1)), Some(AccountId(2)), Some(AccountId(4))]
+        );
         let now = SystemTime::now();
         let pooled: Vec<Option<u8>> = (0..3)
             .map(|column| {
@@ -11934,19 +11962,15 @@ mod tests {
         let all = cx
             .debug_bounds("usage-mock-all")
             .expect("the accounts together");
-        let external = cx
-            .debug_bounds("usage-mock-external")
-            .expect("the External account");
-        let work = cx.debug_bounds("usage-mock-1").expect("an agentZ account");
-        let side = cx
-            .debug_bounds("usage-mock-2")
-            .expect("another agentZ account");
-        assert!(all.top() < external.top() && external.top() < work.top());
-        assert!(work.top() < side.top());
+        let work = cx.debug_bounds("usage-mock-1").expect("an account");
+        let side = cx.debug_bounds("usage-mock-2").expect("another account");
+        let personal = cx.debug_bounds("usage-mock-4").expect("a third account");
+        assert!(all.top() < work.top() && work.top() < side.top());
+        assert!(side.top() < personal.top());
         assert!(cx.debug_bounds("usage-mock-3").is_none());
         assert!(cx.debug_bounds("limit-usage-mock-all-bar-1").is_some());
-        assert!(cx.debug_bounds("limit-usage-mock-external-bar-0").is_some());
-        assert!(cx.debug_bounds("limit-usage-mock-external-bar-1").is_none());
+        assert!(cx.debug_bounds("limit-usage-mock-4-bar-0").is_some());
+        assert!(cx.debug_bounds("limit-usage-mock-4-bar-1").is_none());
 
         let weekly = cx
             .debug_bounds("limit-usage-mock-1-bar-1")
@@ -12007,17 +12031,18 @@ mod tests {
             ..AgentAccounts::default()
         };
         let codex_accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: AccountStatus {
+            accounts: vec![account(
+                1,
+                None,
+                Some(AccountStatus {
                     limit_resets: Some(LimitResets {
                         available: 1,
                         next_expires_at: Some(SystemTime::now() + 100 * hour),
                     }),
                     ..status(vec![limit("Weekly", 19., 120 * hour, 168 * hour)])
-                },
-                read_at: SystemTime::now(),
-            }),
+                }),
+            )],
+            last_id: 1,
             ..AgentAccounts::default()
         };
         cx.update(|cx| {
@@ -12063,17 +12088,12 @@ mod tests {
         let table = cx.debug_bounds("usage-mock").expect("Mock's table");
         assert!(timeline.top() > table.bottom());
         // Codex sorts first, as its table does.
-        let codex = cx
-            .debug_bounds("timeline-codex-external")
-            .expect("Codex's lane");
+        let codex = cx.debug_bounds("timeline-codex-1").expect("Codex's lane");
         let work = cx.debug_bounds("timeline-mock-1").expect("Work's lane");
         let side = cx.debug_bounds("timeline-mock-2").expect("Side's lane");
         assert!(codex.top() < work.top() && work.top() < side.top());
         assert!(cx.debug_bounds("timeline-mock-1-current").is_some());
-        assert!(
-            cx.debug_bounds("timeline-codex-external-limit-reset")
-                .is_some()
-        );
+        assert!(cx.debug_bounds("timeline-codex-1-limit-reset").is_some());
         assert!(cx.debug_bounds("timeline-mock-2-idle").is_some());
         assert!(cx.debug_bounds("usage-timeline-legend").is_some());
 
@@ -12089,7 +12109,7 @@ mod tests {
         let work = cx
             .debug_bounds("timeline-mock-1")
             .expect("Work's 5-hour lane");
-        assert!(cx.debug_bounds("timeline-codex-external").is_none());
+        assert!(cx.debug_bounds("timeline-codex-1").is_none());
         assert!(cx.debug_bounds("timeline-mock-2").is_none());
 
         cx.simulate_click(
@@ -12137,11 +12157,12 @@ mod tests {
         };
         let mut work = account(1, Some("Work"), Some(AccountStatus::default()));
         work.settings = settings("WORK_TOKEN", Some("haiku"));
+        let mut personal = account(3, Some("Personal"), Some(AccountStatus::default()));
+        personal.settings = settings("PERSONAL_TOKEN", None);
         let mut accounts = AgentAccounts {
-            accounts: vec![work, account(2, None, None)],
+            accounts: vec![work, account(2, None, None), personal],
             default_account: Some(AccountId(1)),
-            external_logged_in: Some(true),
-            last_id: 2,
+            last_id: 3,
             ..AgentAccounts::default()
         };
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -12167,7 +12188,6 @@ mod tests {
             });
             let requests = requests.clone();
             let accounts = accounts.clone();
-            let external = settings("EXTERNAL_TOKEN", None);
             client.update(cx, |client, cx| {
                 client.answer_for_test(move |request| {
                     requests.borrow_mut().push(request.clone());
@@ -12187,7 +12207,6 @@ mod tests {
                     }
                 });
                 client.set_accounts_for_test([(mock.clone(), accounts)].into(), cx);
-                client.set_agent_settings_for_test([(mock.clone(), external)].into(), cx);
             });
             crate::machines::init_for_test(vec![client.clone()], cx);
             client
@@ -12235,24 +12254,24 @@ mod tests {
         let from_work = cx
             .debug_bounds("copy-settings-from-1")
             .expect("Work is offered");
-        let from_external = cx
-            .debug_bounds("copy-settings-from-external")
-            .expect("the External account is offered");
+        let from_personal = cx
+            .debug_bounds("copy-settings-from-3")
+            .expect("Personal is offered");
         let from_nothing = cx
             .debug_bounds("copy-settings-from-nothing")
             .expect("Nothing is offered");
-        assert!(from_work.top() < from_external.top() && from_external.top() < from_nothing.top());
+        assert!(from_work.top() < from_personal.top() && from_personal.top() < from_nothing.top());
         assert!(cx.debug_bounds("copy-settings-from-2").is_none());
         let opened = Request::OpenLoginSession {
             agent_id: mock.clone(),
             account: Some(AccountId(2)),
         };
         assert_eq!(count(&opened), 1);
-        click("copy-settings-from-external", cx);
+        click("copy-settings-from-3", cx);
         assert!(sent(&Request::CopyAccountSettings {
             agent_id: mock.clone(),
             account: AccountId(2),
-            from: SettingsSource::External,
+            from: SettingsSource::Account(AccountId(3)),
         }));
         // It starts again with the variables copied.
         assert_eq!(count(&opened), 2);
@@ -12266,10 +12285,10 @@ mod tests {
         click("MENU_ITEM-Sonnet", cx);
         assert!(sent(&set_model(Some(AccountId(1)), "sonnet")));
         click("account-picker", cx);
-        click("account-picker-external", cx);
+        click("account-picker-3", cx);
         click("agent-default-model", cx);
         click("MENU_ITEM-Haiku", cx);
-        assert!(sent(&set_model(None, "haiku")));
+        assert!(sent(&set_model(Some(AccountId(3)), "haiku")));
 
         // The Environment tab shows and saves the picked account's variables.
         click("agent-tab-environment", cx);
@@ -12287,8 +12306,8 @@ mod tests {
         assert_eq!(
             env(cx),
             (
-                AccountView::Account(None),
-                vec!["EXTERNAL_TOKEN".to_string()]
+                AccountView::Account(Some(AccountId(3))),
+                vec!["PERSONAL_TOKEN".to_string()]
             )
         );
         click("account-picker", cx);
@@ -12315,13 +12334,15 @@ mod tests {
         // The Threads tab lists the picked account's sessions, and lists again for another.
         click("agent-tab-threads", cx);
         assert!(sent(&list_sessions(Some(AccountId(1)))));
-        assert!(!sent(&list_sessions(None)));
+        assert!(!sent(&list_sessions(Some(AccountId(3)))));
         click("account-picker", cx);
-        click("account-picker-external", cx);
-        assert!(sent(&list_sessions(None)));
+        click("account-picker-3", cx);
+        assert!(sent(&list_sessions(Some(AccountId(3)))));
 
         // An account that's no longer listed gives way to the account for new threads.
-        accounts.external_logged_in = Some(false);
+        accounts
+            .accounts
+            .retain(|account| account.id != AccountId(3));
         client.update(cx, |client, cx| {
             client.set_accounts_for_test([(mock.clone(), accounts.clone())].into(), cx)
         });
@@ -12339,11 +12360,11 @@ mod tests {
         assert!(cx.debug_bounds("account-picker").is_none());
 
         // A thread's Manage Accounts… goes to the Account tab of the page already open.
-        let external_session = Request::OpenLoginSession {
+        let work_session = Request::OpenLoginSession {
             agent_id: mock.clone(),
-            account: None,
+            account: Some(AccountId(1)),
         };
-        let external_sessions = count(&external_session);
+        let work_sessions = count(&work_session);
         page.update_in(cx, |page, window, cx| {
             page.show_agent_accounts(MachineId::Local, &mock, window, cx)
         });
@@ -12352,7 +12373,7 @@ mod tests {
             page.agent_panel()
                 .is_some_and(|panel| panel.tab == AgentTab::Account)
         }));
-        assert_eq!(count(&external_session), external_sessions);
+        assert_eq!(count(&work_session), work_sessions);
     }
 
     /// Accounts use Shared's defaults and variables unless they set their own: the Account
@@ -12383,27 +12404,24 @@ mod tests {
         work.settings.known_config_options = options.clone();
         work.settings.env = env("WORK_TOKEN");
         work.choices.own_env = true;
+        let mut personal = account(2, Some("Personal"), Some(AccountStatus::default()));
+        personal.settings = AgentSettings {
+            env: env("PERSONAL_TOKEN"),
+            known_config_options: options,
+            default_config_options: BTreeMap::from([("model".to_string(), model("sonnet"))]),
+            ..AgentSettings::default()
+        };
+        personal.choices.own_defaults = true;
         let mut accounts = AgentAccounts {
-            accounts: vec![work],
+            accounts: vec![work, personal],
             default_account: Some(AccountId(1)),
-            external: AccountChoices {
-                own_defaults: true,
-                ..AccountChoices::default()
-            },
-            external_logged_in: Some(true),
-            last_id: 1,
+            last_id: 2,
             shared: Some(SharedAccountSettings {
                 env: env("PROXY"),
                 default_config_options: BTreeMap::from([("model".to_string(), model("haiku"))]),
                 ..SharedAccountSettings::default()
             }),
             ..AgentAccounts::default()
-        };
-        let external = AgentSettings {
-            env: env("EXTERNAL_TOKEN"),
-            known_config_options: options,
-            default_config_options: BTreeMap::from([("model".to_string(), model("sonnet"))]),
-            ..AgentSettings::default()
         };
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
         let client = cx.update(|cx| {
@@ -12428,7 +12446,6 @@ mod tests {
             });
             let requests = requests.clone();
             let accounts = accounts.clone();
-            let external = external.clone();
             client.update(cx, |client, cx| {
                 client.answer_for_test(move |request| {
                     requests.borrow_mut().push(request.clone());
@@ -12449,7 +12466,6 @@ mod tests {
                     }
                 });
                 client.set_accounts_for_test([(mock.clone(), accounts)].into(), cx);
-                client.set_agent_settings_for_test([(mock.clone(), external)].into(), cx);
             });
             crate::machines::init_for_test(vec![client.clone()], cx);
             client
@@ -12498,15 +12514,15 @@ mod tests {
             change: set_model("sonnet"),
         }));
 
-        // The External account sets its own, so its menus are its own.
+        // Personal sets its own, so its menus are its own.
         click("account-picker", cx);
-        click("account-picker-external", cx);
+        click("account-picker-2", cx);
         assert!(shown("use-shared-defaults", cx));
         click("agent-default-model", cx);
         click("MENU_ITEM-Haiku", cx);
         assert!(sent(&Request::UpdateAgentSettings {
             agent_id: mock.clone(),
-            account: None,
+            account: Some(AccountId(2)),
             change: set_model("haiku"),
         }));
 
@@ -12526,9 +12542,12 @@ mod tests {
         assert!(shown("use-shared-env", cx));
         assert_eq!(
             env_rows(cx),
-            (AccountView::Account(None), vec!["PROXY".to_string()])
+            (
+                AccountView::Account(Some(AccountId(2))),
+                vec!["PROXY".to_string()]
+            )
         );
-        accounts.external.own_env = true;
+        accounts.accounts[1].choices.own_env = true;
         client.update(cx, |client, cx| {
             client.set_accounts_for_test([(mock.clone(), accounts.clone())].into(), cx)
         });
@@ -12536,8 +12555,8 @@ mod tests {
         assert_eq!(
             env_rows(cx),
             (
-                AccountView::Account(None),
-                vec!["EXTERNAL_TOKEN".to_string()]
+                AccountView::Account(Some(AccountId(2))),
+                vec!["PERSONAL_TOKEN".to_string()]
             )
         );
 
@@ -12775,10 +12794,12 @@ mod tests {
         work.settings.known_config_options =
             model_options(&[("sonnet", "Sonnet"), ("haiku", "Haiku"), ("opus", "Opus")]);
         let mut accounts = AgentAccounts {
-            accounts: vec![work],
+            accounts: vec![
+                work,
+                account(2, Some("Personal"), Some(AccountStatus::default())),
+            ],
             default_account: Some(AccountId(1)),
-            external_logged_in: Some(true),
-            last_id: 1,
+            last_id: 2,
             ..AgentAccounts::default()
         };
         let shared = ModelPreferences {

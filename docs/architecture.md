@@ -211,8 +211,8 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went |
 | `attachments/<thread id>/` | server | Images in the thread's messages (named by their hash), their thumbnails, and files uploaded from another machine (`files/`) |
 | `handoffs/<thread id>.json` | server | What goes with a thread's next message, written by agentZ: what its new agent or account hasn't seen of it, the conversation it was forked with or its new session couldn't load, or what happened in a fork merged back into it; removed once the agent takes the message |
-| `agents/settings.json` | server | Per-agent env, defaults and known options: the External account's |
-| `agents/accounts.json` | server | Each agent's agentZ accounts with their own settings, last login check and last identity and limits read, its account for new threads, the same for the External account, and the Environment and defaults its accounts share |
+| `agents/settings.json` | server | Per-agent settings every account shares (MCP capabilities), and what threads from before agentZ kept every login ran with |
+| `agents/accounts.json` | server | Each agent's agentZ accounts with their own settings, last login check and last identity and limits read, its account for new threads, and the Environment and defaults its accounts share |
 | `agents/registry/` | server | Registry cache, icons, installed agents |
 | `agents/custom.json` | server | Custom agents, run from a command (Settings › Agents › Add Custom Agent; the mock agent for tests), with how each keeps accounts, if it can |
 | `accounts/<agent id>/<account id>/` | server | An agentZ account's home: the agent's login, sessions and own settings files |
@@ -383,7 +383,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   names the account too, with its avatar, after the agent. Each account is given a color as
   it's added (`AgentAccounts::add`): the first of `ACCOUNT_COLORS` its agent's accounts don't
   have, in an order that keeps the first few apart, then one of the least used, by its id.
-  Accounts kept from before then got theirs, the External one's included, once, as the server
+  Accounts kept from before then got theirs, once, as the server
   loaded them (`AgentAccounts::give_colors`, `colors_given`), so No Color from the account's
   Color menu stays. They're drawn at 60% of their saturation (`controls::account_color`,
   `account_fill_color`), as Tailwind's shades glowed beside the theme's grays.
@@ -566,12 +566,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   with Change Account and Log Out (both described under Agent threads). For an agent that can
   have more accounts (its listing's `accounts`), Account shows its one account as a card
   (usage round topic 4): the avatar in the account's color, its name (Rename's, else its
-  email), "External" on the External one, its plan, when its limits were read
+  email), its plan, when its limits were read
   ("read 2m ago") before a ⋯ menu (Rename in place, Use for New Threads, Color, Refresh Usage,
   Open Usage Page, Show in Finder, Log Out, Remove Account), its limit rows (see Limit rows
   below), and under a hairline its settings as small rows with their menus at the right
-  (`render_card_setting`). With several accounts (topic 5), they're lines instead, the
-  External one first (`SettingsPage::render_account_lines`, each line a row of the page's
+  (`render_card_setting`). With several accounts (topic 5), they're lines instead, in the
+  order they were added (`SettingsPage::render_account_lines`, each line a row of the page's
   list, drawn as one table): the avatar, name, tags ("Default" on the one new threads take),
   email and plan, a cell per window as on the Usage page, and a chevron. A line opens an
   `AccountDialog` in the shell's modal layer with the account's whole card
@@ -667,8 +667,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Settings › Usage** (`SettingsPage::render_usage`, usage round topic 2): each installed agent
   whose accounts' limits are read (its listing's `accounts.reads_usage`), as a card with a
   table (`UsageTable`): a column per window, by its name in the order they first appear, and a
-  row per account with a read, in the order they're listed (the External one first, tagged
-  "External"): its avatar, name, plan (and email, when it's named otherwise), and a cell per
+  row per account with a read, in the order they're listed: its avatar, name, plan (and email, when it's named otherwise), and a cell per
   window. Accounts found logged out are left out, their last reads being out of date. With more
   than one account, an "All N accounts" row comes first, with what's left of each window across
   them (100 less the mean used, each account counting the same, as t3code's
@@ -702,7 +701,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
-  into. The External account's is linked while it's listed, and the sync reruns as skills,
+  into. The agent's own home gets none (its links there are removed), and the sync reruns as skills,
   installs or accounts change. Where an account's agent has a skill of that name in any folder
   it reads (`outside_skills_folders` too), agentZ's is skipped, and the skills are sent with
   the accounts skipping them (`Event::Skills`). Devin reads Claude's `~/.claude/skills`, so
@@ -736,8 +735,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   topic 20): a menu on each skill's and server's row, "Every account" or "2 of 5", listing
   the accounts of the installed agents that could load it (for a server, those that get it),
   grouped by agent, each with a check; it's left out while there's only one such account.
-  What's kept is the accounts it's kept off (`AgentAccount`s, the External account's with no
-  id): `Skill::kept_off` from `skills.json`, `McpServer::kept_off` in `mcp-servers.json`, so
+  What's kept is the accounts it's kept off (`AgentAccount`s): `Skill::kept_off` from `skills.json`, `McpServer::kept_off` in `mcp-servers.json`, so
   an account added later loads it. A click shows the change at once and sends
   `Request::SetSkillKeptOff` or `SetMcpServerKeptOff`; the menu stays open. `skills::sync`
   removes a skill's link from the accounts it's kept off, and `start_thread` leaves the
@@ -1399,7 +1397,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   "Claude Agent · Personal" in its tooltip while the agent has more than one account. It works
   between turns. An agent with more than one account has a chevron on its row, and its accounts
   in a submenu that opens on hover (`ContextMenu::custom_submenu`): one line each, the avatar,
-  the name (External marked), the working dot, what's left and a check on the thread's, then
+  the name, the working dot, what's left and a check on the thread's, then
   Manage Accounts…. Clicking the agent's row picks it as before, on its account for new threads.
   The picker, here and on the new thread screen, marks what's working (`design/composer-2/`,
   topic 9 A; `working_threads`): the sidebar's working dot after the name of an agent or
@@ -1710,19 +1708,30 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   a login) or reports another account. While logged in with nothing recorded, the note under
   the Account card is a callout: "External login", found on that machine, and that
   logging out here logs out the CLI too. Otherwise it says "Logged in from agentZ with <method>".
+  It's on the card of an agent that can't have accounts, which agentZ no longer runs (see
+  Accounts).
 - **Accounts** (`agentz_protocol::accounts`, `agentz_server::accounts`,
   `server/account_requests.rs`; the accounts round in `design/accounts/`, being built as its
-  `progress.md` says): an agent's own login is its External account; agentZ adds more
-  (`Request::AddAccount`, `RemoveAccount`, `UpdateAccount`), kept in `agents/accounts.json`.
-  Each thread keeps the account it started on (`Thread::account`, `None` for External), since
-  accounts share no sessions. New threads take the account marked Use for New Threads, else the
-  External one while the agent's normal home is logged in, else the first agentZ account
-  (`AccountChoice::Default`), unless the new thread screen's agent picker names one.
+  `progress.md` says): every login is one agentZ keeps (the user's word of December 8, 2026):
+  agentZ never runs an agent on its own login, the one its CLI shares (the External account of
+  before), nor an agent it can't keep accounts for, one without a description
+  (`Server::runs_on`, checked by `agent_command`, `OpenLoginSession`, `SwitchAgent`, agent
+  control's launches and every message, `ensure_takes_messages`). Accounts are added with
+  `Request::AddAccount` (and `RemoveAccount`, `UpdateAccount`), kept in
+  `agents/accounts.json`. Each thread keeps the account it started on (`Thread::account`),
+  since accounts share no sessions. A thread with none ran on the agent's own login before
+  then: it shows its conversation, kept to read, and its agent never starts
+  (`Server::kept_to_read`, `AgentThread::read_only`, a failed connection whose reason the
+  thread's error callout shows). A draft made while the agent had no account waits, saying so,
+  and starts on the first one added (`give_drafts_the_account`). New threads take the account
+  marked Use for New Threads, else the first one (`AccountChoice::Default`), unless the new
+  thread screen's agent picker names one. The agent page without accounts says "Not logged
+  in · Add an account to log <agent> in.", and its own session there (which the server
+  refuses) only names the agent; agentZ's skills are taken out of the agent's own home.
   Whether each account is logged in is its last login check (`server/login_checks.rs`): what
   its threads and login sessions found, or, where the agent's sessions open logged out too,
   its own status command (`accounts/login_checks.rs`), run as the agent's settings open and
-  after each login or logout. As the server starts, it checks the normal home of each agent
-  with agentZ accounts, with an empty session of its own or the status command. The agent's
+  after each login or logout. The agent's
   reader (`accounts/readers.rs`) reads each account's identity and limits (`AccountStatus`,
   kept with when it was read): when an app opens and every 5 minutes while one is, for the
   accounts not read lately, a few seconds apart (`server/usage_reads.rs`); 5 seconds after the
@@ -1787,8 +1796,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   login. `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, and none of
   the ACP server's, so an account's CLI runs with `HOME` set to the account's home and
   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, a private CLI profile as each OpenUsage account has,
-  which the user's keychain login never stands in for; the External account's is the user's
-  own CLI. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
+  which the user's keychain login never stands in for. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
   nothing, `NO_BROWSER`, and no auto-update. Only Gemini's 5-hour and Weekly windows are read
   (Argon and third-party Claude/GPT pools are ignored); the CLI gives the epoch for an unused
   window's reset, read as none. An unknown or disabled quota is left out, and a known Gemini
@@ -1813,7 +1821,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `accounts/grok.rs`, `accounts/antigravity.rs` and `accounts/qoder.rs`; a custom agent's `accounts` in `agents/custom.json`) can have more
   accounts. It names the variables that move the agent's home there, the folders among those
   that hold other programs' files too (linked from the user's), the entries every account
-  shares with the External account's home (linked to them), the switches that keep
+  shares with the agent's own home (linked to them), the switches that keep
   its login in a file rather than a shared keychain entry, the files a new account's folder
   starts with (`AgentDescription::start_home`, at `AddAccount`), the variables that log it in, its
   login check and its reader, and its key login: a method that reads a key from a variable
@@ -1828,15 +1836,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `Server::agent_command` builds the account's environment from the server's without those
   login variables (`AgentCommand::env_remove`; a terminal login runs through `env -u`), then
   the account's Environment, where a login variable set on purpose stays, then the home
-  variables and switches, then its key. The External account runs as before, in the normal
-  home. A home variable that puts the agent in `accounts/`, which a server started by an
-  account's agent (one that relaunched the app) inherits, is dropped as the server starts
-  (`agentz_server::inherited_account_variables`): it would run every External thread in that
-  account's folder. Removing an account stops its agents, then deletes its folder; its threads
+  variables and switches, then its key. A home variable that puts the agent in `accounts/`,
+  which a server started by an account's agent (one that relaunched the app) inherits, is
+  dropped as the server starts (`agentz_server::inherited_account_variables`). Removing an account stops its agents, then deletes its folder; its threads
   stay but fail to start.
   Each account has its own `AgentSettings` (environment, defaults, the options it last
-  offered, its login), since accounts of one agent don't get the same models; the External
-  account's are the agent's settings from before
+  offered, its login), since accounts of one agent don't get the same models
   (`Server::{account_settings, update_account_settings}`). Once an agent has an account of
   agentZ's, its accounts share an Environment and defaults (`AgentAccounts::shared`,
   `SharedAccountSettings`), started from the account for new threads' without the login
@@ -1853,17 +1858,20 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   topic 15 C). A thread starts with its account's
   defaults, and a choice made in it becomes its account's default. Agent control lists each
   account with its models and modes when an agent has more than one
-  (`orchestrator_capabilities`' `accounts`, keyed by id or "external"), takes an `account` (key
-  or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
+  (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
+  runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
   threads otherwise, and checks a model against that account's options. The caller's model
   carries over only where the account offers it. A new account copies
   another's settings (`Request::CopyAccountSettings`, `Account::settings_from`; at
   `AddAccount`, the account for new threads'): its Environment without the login variables
   and its defaults, each Shared's where that account uses them (Nothing uses both), and the
-  description's `settings_files` from its home (`normal_home` for the
-  External account), with the keys of the files a home starts with kept
-  (`AgentDescription::copy_settings_files`), but never the login, nor the settings that
-  belong to it (`login_settings`: Devin's organization). Copied defaults wait for
+  description's `settings_files` from its home, with the keys of the files a home starts
+  with kept (`AgentDescription::copy_settings_files`), but never the login, nor the settings
+  that belong to it (`login_settings`: Devin's organization, and Claude Code's
+  `apiKeyHelper`, other clouds' credentials and the login variables in its `env`: a copy of
+  the user's `~/.claude/settings.json` logged a new subscription account in with the CLI's
+  key). Claude's login variables include `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and
+  Foundry switches, which send a subscription's requests elsewhere. Copied defaults wait for
   the account's first session, which drops those it doesn't offer
   (`AgentSettings::{copy_settings, learn_offers}`).
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a

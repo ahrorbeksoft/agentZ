@@ -697,6 +697,18 @@ impl AgentThread {
         this
     }
 
+    /// A thread whose agent agentZ won't start, for `reason`: it shows the conversation
+    /// restored into it, and takes no messages.
+    pub fn read_only(agent_name: SharedString, cwd: PathBuf, reason: String) -> Self {
+        let (this, _) = Self::new(
+            None,
+            agent_name,
+            ConnectionStatus::Failed(reason.into()),
+            cwd,
+        );
+        this
+    }
+
     /// The subthread of one of the agent's own subagents ([`Subagent`]). It has no agent of its
     /// own: the parent's runs the subagent, and the owner passes on what that sends in the
     /// subagent's session ([`Self::apply_subagent_update`]).

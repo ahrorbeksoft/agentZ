@@ -4194,16 +4194,10 @@ mod view_tests {
         let color_of = |thread: &Thread, cx: &mut VisualTestContext| {
             cx.update(|_, cx| thread_account_color(MachineId::Local, thread, cx))
         };
-        let blue = "#2563eb";
         let green = "#16a34a";
 
-        let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            ..AgentAccounts::default()
-        };
-        accounts
-            .change(None, AccountChange::SetColor(Some(blue.into())))
-            .expect("color");
+        let mut accounts = AgentAccounts::default();
+        // From when agents ran on their own login: it's on no account.
         let outside = thread(1, false, None);
         set_accounts(&accounts, cx);
         assert_eq!(color_of(&outside, cx), None);
@@ -4225,8 +4219,8 @@ mod view_tests {
         on_work.account = Some(work);
         let mut on_side = thread(3, false, None);
         on_side.account = Some(side);
-        assert!(account_fill_color(blue).is_some());
-        assert_eq!(color_of(&outside, cx), account_fill_color(blue));
+        assert!(account_fill_color(green).is_some());
+        assert_eq!(color_of(&outside, cx), None);
         assert_eq!(color_of(&on_work, cx), account_fill_color(green));
         assert_eq!(color_of(&on_side, cx), None);
         assert_eq!(

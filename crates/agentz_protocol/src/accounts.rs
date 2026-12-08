@@ -1,5 +1,7 @@
-//! An agent's accounts: its own login (the External account) and the logins made in agentZ,
-//! each in its own home folder, with its own sessions, history and settings.
+//! An agent's accounts: the logins made in agentZ, each in its own home folder, with its own
+//! sessions, history and settings. agentZ never runs an agent on its own login, the one its
+//! CLI shares (the External account of before: the user's word of December 8, 2026), so a
+//! thread with no account is one from then, kept to read.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,22 +14,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentId, AgentSettings};
 
-/// An agent's accounts, as `agents/accounts.json` keeps them. The External account's settings
-/// are the agent's settings ([`AgentSettings`] in `agents/settings.json`).
+/// An agent's accounts, as `agents/accounts.json` keeps them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentAccounts {
     /// In the order they were added.
     pub accounts: Vec<Account>,
-    /// Use for New Threads. `None` leaves it to the External account while it's listed, or
-    /// else the first one.
+    /// Use for New Threads. `None` leaves it to the first one.
     pub default_account: Option<AccountId>,
-    /// What the user chose for the External account, kept while it isn't listed.
-    pub external: AccountChoices,
-    /// Whether the agent's normal home was logged in when last checked. The External account is
-    /// listed unless it wasn't.
-    pub external_logged_in: Option<bool>,
-    pub external_status: Option<StatusRead>,
     /// The last id given out, so none is given twice.
     pub last_id: u64,
     /// The last account added whose login turned out to be one already listed, which was
@@ -80,7 +74,7 @@ pub struct Account {
     #[serde(default)]
     pub read_error: Option<String>,
     /// The account "Copy settings from" last copied, which its card shows until it logs in.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "settings_source_or_nothing")]
     pub settings_from: SettingsSource,
 }
 
@@ -90,8 +84,16 @@ pub struct Account {
 pub enum SettingsSource {
     #[default]
     Nothing,
-    External,
     Account(AccountId),
+}
+
+/// An account's [`SettingsSource`], or Nothing for one it no longer has (the External account
+/// of before), so the account still loads.
+fn settings_source_or_nothing<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SettingsSource, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// An account's last identity and quota read. A read that fails leaves it, so the account
@@ -320,7 +322,7 @@ pub struct AccountSupport {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AgentAccount {
     pub agent_id: AgentId,
-    /// `None` is the External account.
+    /// `None` is the External account of before, which nothing runs on any more.
     pub account: Option<AccountId>,
 }
 
@@ -331,7 +333,7 @@ impl AccountSupport {
     }
 }
 
-/// What the user chooses for any account, the External one included.
+/// What the user chooses for an account.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccountChoices {
@@ -409,15 +411,14 @@ pub enum AccountChoice {
     /// The agent's account for new threads ([`AgentAccounts::new_thread_account`]).
     #[default]
     Default,
-    External,
     Account(AccountId),
 }
 
 impl AccountChoice {
-    /// That very account, `None` being the External one.
+    /// That very account, or the default one for a thread with none.
     pub fn of(account: Option<AccountId>) -> Self {
         match account {
-            None => Self::External,
+            None => Self::Default,
             Some(id) => Self::Account(id),
         }
     }
@@ -446,35 +447,22 @@ impl AgentAccounts {
         self.accounts.iter_mut().find(|account| account.id == id)
     }
 
-    /// Unless the normal home was found logged out. Before it's checked, it's listed as the
-    /// agent's login was shown before it had accounts.
-    pub fn lists_external(&self) -> bool {
-        self.external_logged_in != Some(false)
-    }
-
-    /// The accounts in the order they're listed: the External one (`None`) first while it's
-    /// listed, then agentZ's in the order they were added.
+    /// The accounts in the order they were added.
     pub fn listed(&self) -> Vec<Option<AccountId>> {
-        self.lists_external()
-            .then_some(None)
-            .into_iter()
-            .chain(self.accounts.iter().map(|account| Some(account.id)))
+        self.accounts
+            .iter()
+            .map(|account| Some(account.id))
             .collect()
     }
 
-    /// What the user chose for `account`, `None` being the External one.
+    /// What the user chose for `account`.
     pub fn choices(&self, account: Option<AccountId>) -> Option<&AccountChoices> {
-        match account {
-            None => Some(&self.external),
-            Some(id) => self.account(id).map(|account| &account.choices),
-        }
+        self.account(account?).map(|account| &account.choices)
     }
 
     fn choices_mut(&mut self, account: Option<AccountId>) -> Option<&mut AccountChoices> {
-        match account {
-            None => Some(&mut self.external),
-            Some(id) => self.account_mut(id).map(|account| &mut account.choices),
-        }
+        self.account_mut(account?)
+            .map(|account| &mut account.choices)
     }
 
     /// Whether the account sets its own of `section`, which every account does until the
@@ -524,27 +512,23 @@ impl AgentAccounts {
 
     /// Starts Shared from the Environment and defaults of the account for new threads, leaving
     /// out the agent's `login_variables`, which would log every account in as one. Each
-    /// account whose own match then uses Shared's, and the others keep theirs. `external` is
-    /// the External account's settings. Returns whether it started.
-    pub fn start_sharing(&mut self, external: &AgentSettings, login_variables: &[String]) -> bool {
+    /// account whose own match then uses Shared's, and the others keep theirs. Returns whether
+    /// it started.
+    pub fn start_sharing(&mut self, login_variables: &[String]) -> bool {
         if self.shared.is_some() {
             return false;
         }
-        let own = |accounts: &Self, account: Option<AccountId>| match account {
-            None => external.clone(),
-            Some(id) => accounts
-                .account(id)
+        let own = |accounts: &Self, account: Option<AccountId>| {
+            account
+                .and_then(|id| accounts.account(id))
                 .map(|account| account.settings.clone())
-                .unwrap_or_default(),
+                .unwrap_or_default()
         };
         let mut shared = SharedAccountSettings::of(&own(self, self.new_thread_account()));
         shared
             .env
             .retain(|variable, _| !login_variables.contains(variable));
-        let every_account: Vec<Option<AccountId>> = std::iter::once(None)
-            .chain(self.accounts.iter().map(|account| Some(account.id)))
-            .collect();
-        for account in every_account {
+        for account in self.listed() {
             let settings = own(self, account);
             if let Some(choices) = self.choices_mut(account) {
                 choices.own_env = settings.env != shared.env;
@@ -558,8 +542,7 @@ impl AgentAccounts {
     /// The color behind the agent's icon on the account's threads: the account's own, while
     /// the agent lists more than one account. With one, there's nothing to tell apart.
     pub fn thread_color(&self, account: Option<AccountId>) -> Option<&str> {
-        let listed = usize::from(self.lists_external()) + self.accounts.len();
-        if listed < 2 {
+        if self.accounts.len() < 2 {
             return None;
         }
         self.choices(account)?.color.as_deref()
@@ -574,35 +557,29 @@ impl AgentAccounts {
         })
     }
 
-    /// Use for New Threads' account, else the External account while it's listed, else the
-    /// first one. `None` is the External account.
+    /// Use for New Threads' account, else the first one. `None` without any.
     pub fn new_thread_account(&self) -> Option<AccountId> {
         if let Some(id) = self.default_account
             && self.account(id).is_some()
         {
             return Some(id);
         }
-        if self.lists_external() {
-            return None;
-        }
         self.accounts.first().map(|account| account.id)
     }
 
-    /// What a new account copies its settings from at first: the account for new threads,
-    /// while it's listed.
+    /// What a new account copies its settings from at first: the account for new threads.
     pub fn default_settings_source(&self) -> SettingsSource {
         match self.new_thread_account() {
             Some(id) => SettingsSource::Account(id),
-            None if self.lists_external() => SettingsSource::External,
             None => SettingsSource::Nothing,
         }
     }
 
-    /// The account a new thread runs on, `None` being the External one.
+    /// The account a new thread runs on. `None` without any, since agentZ runs agents only on
+    /// its own accounts.
     pub fn choose(&self, choice: AccountChoice) -> Result<Option<AccountId>> {
         match choice {
             AccountChoice::Default => Ok(self.new_thread_account()),
-            AccountChoice::External => Ok(None),
             AccountChoice::Account(id) => {
                 self.account(id).context("the account was removed")?;
                 Ok(Some(id))
@@ -633,17 +610,13 @@ impl AgentAccounts {
         id
     }
 
-    /// Gives the External account and every one of agentZ's without a color one, unless they
-    /// were given colors before, so the user's accounts differ without picking colors. Returns
-    /// whether it changed anything.
+    /// Gives every account without a color one, unless they were given colors before, so the
+    /// user's accounts differ without picking colors. Returns whether it changed anything.
     pub fn give_colors(&mut self) -> bool {
         if self.colors_given {
             return false;
         }
         self.colors_given = true;
-        if self.external.color.is_none() {
-            self.external.color = Some(self.unused_color(0).to_string());
-        }
         for index in 0..self.accounts.len() {
             if self.accounts[index].choices.color.is_none() {
                 let color = self.unused_color(self.accounts[index].id.0);
@@ -658,8 +631,9 @@ impl AgentAccounts {
     /// accounts added one after another vary.
     fn unused_color(&self, seed: u64) -> &'static str {
         let uses = |color: &str| {
-            std::iter::once(&self.external)
-                .chain(self.accounts.iter().map(|account| &account.choices))
+            self.accounts
+                .iter()
+                .map(|account| &account.choices)
                 .filter(|choices| {
                     choices
                         .color
@@ -685,36 +659,28 @@ impl AgentAccounts {
         least_used.get(index).copied().unwrap_or(GIVEN_COLORS[0])
     }
 
-    /// Whether the account logs in with a key agentZ keeps. The External account never does.
+    /// Whether the account logs in with a key agentZ keeps.
     pub fn logs_in_with_key(&self, account: Option<AccountId>) -> bool {
         account
             .and_then(|id| self.account(id))
             .is_some_and(|account| account.logs_in_with_key)
     }
 
-    /// The account's last read, `None` being the External account.
+    /// The account's last read.
     pub fn status(&self, account: Option<AccountId>) -> Option<&StatusRead> {
-        match account {
-            None => self.external_status.as_ref(),
-            Some(id) => self.account(id).and_then(|account| account.status.as_ref()),
-        }
+        self.account(account?)
+            .and_then(|account| account.status.as_ref())
     }
 
-    /// Keeps a read of `account`, `None` being the External one. A removed account is left
-    /// removed.
+    /// Keeps a read of `account`. A removed account is left removed.
     pub fn set_status(&mut self, account: Option<AccountId>, read: StatusRead) {
-        match account {
-            None => self.external_status = Some(read),
-            Some(id) => {
-                if let Some(account) = self.account_mut(id) {
-                    account.status = Some(read);
-                }
-            }
+        if let Some(account) = account.and_then(|id| self.account_mut(id)) {
+            account.status = Some(read);
         }
     }
 
-    /// Keeps why a read of `account` failed, or `None` once one is under way or worked. The
-    /// External account keeps none, and a removed account is left removed.
+    /// Keeps why a read of `account` failed, or `None` once one is under way or worked. A
+    /// removed account is left removed.
     pub fn set_read_error(&mut self, account: Option<AccountId>, error: Option<String>) {
         if let Some(account) = account.and_then(|id| self.account_mut(id)) {
             account.read_error = error;
@@ -722,7 +688,7 @@ impl AgentAccounts {
     }
 
     /// The listed account other than `except` whose last read found the same login as
-    /// `status`, `Some(None)` being the External one: the same email, which vendors don't tell
+    /// `status`: the same email, which vendors don't tell
     /// apart by case, and the same plan when both name one, since one email can have a
     /// personal plan and a team's.
     pub fn listed_with_login(
@@ -746,24 +712,15 @@ impl AgentAccounts {
         })
     }
 
-    /// What the last login check found for `account`, `None` being the External one.
+    /// What the last login check found for `account`.
     pub fn logged_in(&self, account: Option<AccountId>) -> Option<bool> {
-        match account {
-            None => self.external_logged_in,
-            Some(id) => self.account(id).and_then(|account| account.logged_in),
-        }
+        self.account(account?).and_then(|account| account.logged_in)
     }
 
-    /// What a login check found for `account`, `None` being the External one. A removed
-    /// account is left removed.
+    /// What a login check found for `account`. A removed account is left removed.
     pub fn set_logged_in(&mut self, account: Option<AccountId>, logged_in: bool) {
-        match account {
-            None => self.external_logged_in = Some(logged_in),
-            Some(id) => {
-                if let Some(account) = self.account_mut(id) {
-                    account.logged_in = Some(logged_in);
-                }
-            }
+        if let Some(account) = account.and_then(|id| self.account_mut(id)) {
+            account.logged_in = Some(logged_in);
         }
     }
 
@@ -780,25 +737,15 @@ impl AgentAccounts {
         Ok(())
     }
 
-    /// Changes `account`, `None` being the External one.
+    /// Changes `account`.
     pub fn change(&mut self, account: Option<AccountId>, change: AccountChange) -> Result<()> {
+        let choices = self
+            .choices_mut(account)
+            .context("there's no such account")?;
         if let AccountChange::MakeDefault = change {
-            if let Some(id) = account {
-                self.account(id).context("there's no such account")?;
-            }
-            // Without a default, new threads take the External account while it's listed.
             self.default_account = account;
             return Ok(());
         }
-        let choices = match account {
-            None => &mut self.external,
-            Some(id) => {
-                &mut self
-                    .account_mut(id)
-                    .context("there's no such account")?
-                    .choices
-            }
-        };
         match change {
             AccountChange::Rename(label) => {
                 choices.label = label
@@ -854,11 +801,11 @@ mod tests {
         let mut accounts = AgentAccounts::default();
         let work = accounts.add();
         let home = accounts.add();
-        let external = AgentSettings {
-            env: env(&[("PROXY", "1"), ("KEY", "external")]),
-            ..AgentSettings::default()
-        };
+        let plain = accounts.add();
         if let Some(account) = accounts.account_mut(work) {
+            account.settings.env = env(&[("PROXY", "1"), ("KEY", "work")]);
+        }
+        if let Some(account) = accounts.account_mut(plain) {
             account.settings.env = env(&[("PROXY", "1")]);
         }
         if let Some(account) = accounts.account_mut(home) {
@@ -868,14 +815,14 @@ mod tests {
         // Until it starts, each account's are its own.
         assert!(accounts.sets_own(Some(work), SharedAccountSection::Environment));
 
-        assert!(accounts.start_sharing(&external, &["KEY".to_string()]));
-        assert!(!accounts.start_sharing(&AgentSettings::default(), &[]));
+        assert!(accounts.start_sharing(&["KEY".to_string()]));
+        assert!(!accounts.start_sharing(&[]));
         let shared = accounts.shared.clone().expect("sharing started");
         assert_eq!(shared.env, env(&[("PROXY", "1")]));
-        // The External account keeps its key as its own.
-        assert!(accounts.sets_own(None, SharedAccountSection::Environment));
-        assert!(!accounts.sets_own(None, SharedAccountSection::Defaults));
-        assert!(!accounts.sets_own(Some(work), SharedAccountSection::Environment));
+        // The account keeps its key as its own.
+        assert!(accounts.sets_own(Some(work), SharedAccountSection::Environment));
+        assert!(!accounts.sets_own(Some(work), SharedAccountSection::Defaults));
+        assert!(!accounts.sets_own(Some(plain), SharedAccountSection::Environment));
         assert!(accounts.sets_own(Some(home), SharedAccountSection::Environment));
         assert!(accounts.sets_own(Some(home), SharedAccountSection::Defaults));
 
@@ -890,7 +837,7 @@ mod tests {
                 .unwrap_or_default()
         };
         assert_eq!(
-            accounts.with_shared(Some(work), own(&accounts, work)).env,
+            accounts.with_shared(Some(plain), own(&accounts, plain)).env,
             env(&[("PROXY", "3")])
         );
         assert_eq!(
@@ -912,31 +859,31 @@ mod tests {
     }
 
     #[test]
-    fn new_threads_take_the_default_then_external_then_the_first() {
+    fn new_threads_take_the_default_then_the_first() {
         let mut accounts = AgentAccounts::default();
         assert_eq!(accounts.new_thread_account(), None);
+        assert_eq!(
+            accounts.choose(AccountChoice::Default).expect("choose"),
+            None
+        );
 
         let first = accounts.add();
         let second = accounts.add();
         assert_eq!((first, second), (AccountId(1), AccountId(2)));
-        assert_eq!(accounts.new_thread_account(), None);
-
-        accounts.set_logged_in(None, false);
         assert_eq!(accounts.new_thread_account(), Some(first));
+
+        accounts.set_logged_in(None, true);
         accounts.set_logged_in(Some(first), true);
         accounts.set_logged_in(Some(AccountId(9)), true);
         assert_eq!(accounts.logged_in(Some(first)), Some(true));
         assert_eq!(accounts.logged_in(Some(second)), None);
-        assert_eq!(accounts.logged_in(None), Some(false));
+        assert_eq!(accounts.logged_in(None), None);
 
         accounts
             .change(Some(second), AccountChange::MakeDefault)
             .expect("change");
         assert_eq!(accounts.new_thread_account(), Some(second));
-        assert_eq!(
-            accounts.choose(AccountChoice::External).expect("choose"),
-            None
-        );
+        assert!(accounts.change(None, AccountChange::MakeDefault).is_err());
 
         accounts.remove(second).expect("remove");
         assert_eq!(accounts.default_account, None);
@@ -959,15 +906,18 @@ mod tests {
             read_at: SystemTime::UNIX_EPOCH,
         };
         let mut accounts = AgentAccounts::default();
-        accounts.set_logged_in(None, true);
-        accounts.set_status(None, read(status("alex@hey.com", Some("Pro"))));
+        let personal = accounts.add();
+        accounts.set_status(Some(personal), read(status("alex@hey.com", Some("Pro"))));
         let work = accounts.add();
         accounts.set_status(Some(work), read(status("work@acme.dev", None)));
         let new = accounts.add();
 
         let found = |status: AccountStatus| accounts.listed_with_login(&status, Some(new));
-        assert_eq!(found(status("Alex@Hey.com", Some("Pro"))), Some(None));
-        assert_eq!(found(status("alex@hey.com", None)), Some(None));
+        assert_eq!(
+            found(status("Alex@Hey.com", Some("Pro"))),
+            Some(Some(personal))
+        );
+        assert_eq!(found(status("alex@hey.com", None)), Some(Some(personal)));
         // One email can be on a personal plan and on a team's.
         assert_eq!(found(status("alex@hey.com", Some("Team"))), None);
         assert_eq!(
@@ -981,15 +931,12 @@ mod tests {
     #[test]
     fn new_accounts_copy_the_default_one() {
         let mut accounts = AgentAccounts::default();
-        assert_eq!(accounts.default_settings_source(), SettingsSource::External);
-        accounts.set_logged_in(None, false);
         assert_eq!(accounts.default_settings_source(), SettingsSource::Nothing);
         let first = accounts.add();
         assert_eq!(
             accounts.default_settings_source(),
             SettingsSource::Account(first)
         );
-        accounts.set_logged_in(None, true);
         let second = accounts.add();
         accounts
             .change(Some(second), AccountChange::MakeDefault)
@@ -1001,23 +948,33 @@ mod tests {
     }
 
     #[test]
-    fn changes_the_external_account_too() {
+    fn changes_accounts() {
         let mut accounts = AgentAccounts::default();
         let id = accounts.add();
+        let work = accounts.add();
         accounts
-            .change(None, AccountChange::Rename(Some("  Work ".into())))
+            .change(Some(work), AccountChange::Rename(Some("  Work ".into())))
             .expect("rename");
         accounts
-            .change(None, AccountChange::SetAtLimit(AtLimit::ContinueAtReset))
+            .change(
+                Some(work),
+                AccountChange::SetAtLimit(AtLimit::ContinueAtReset),
+            )
             .expect("at limit");
+        assert!(
+            accounts
+                .change(None, AccountChange::Rename(Some("Old".into())))
+                .is_err()
+        );
         accounts
             .change(Some(id), AccountChange::SetColor(Some("#3b82f6".into())))
             .expect("color");
         accounts
             .change(Some(id), AccountChange::Rename(Some(" ".into())))
             .expect("rename");
-        assert_eq!(accounts.external.label.as_deref(), Some("Work"));
-        assert_eq!(accounts.external.at_limit, AtLimit::ContinueAtReset);
+        let work = accounts.account(work).expect("work");
+        assert_eq!(work.choices.label.as_deref(), Some("Work"));
+        assert_eq!(work.choices.at_limit, AtLimit::ContinueAtReset);
         let account = accounts.account(id).expect("account");
         assert_eq!(account.choices.color.as_deref(), Some("#3b82f6"));
         assert_eq!(account.choices.label, None);
@@ -1029,10 +986,10 @@ mod tests {
     }
 
     #[test]
-    fn names_accounts_and_lists_the_external_one_first() {
+    fn names_accounts_and_lists_them_as_added() {
         let mut accounts = AgentAccounts::default();
         let id = accounts.add();
-        assert_eq!(accounts.listed(), [None, Some(id)]);
+        assert_eq!(accounts.listed(), [Some(id)]);
         assert_eq!(accounts.name(Some(id)), None);
         let read = |email: &str| StatusRead {
             status: AccountStatus {
@@ -1048,23 +1005,18 @@ mod tests {
             .expect("rename");
         assert_eq!(accounts.name(Some(id)).as_deref(), Some("Work"));
         assert_eq!(accounts.name(Some(AccountId(9))), None);
-
-        accounts.set_logged_in(None, false);
-        assert_eq!(accounts.listed(), [Some(id)]);
+        assert_eq!(accounts.name(None), None);
     }
 
     #[test]
     fn colors_threads_only_while_there_are_accounts_to_tell_apart() {
         let mut accounts = AgentAccounts::default();
-        let blue = Some("#2563eb".to_string());
-        accounts
-            .change(None, AccountChange::SetColor(blue.clone()))
-            .expect("color");
-        assert_eq!(accounts.thread_color(None), None);
-
         let first = accounts.add();
-        assert_eq!(accounts.thread_color(None), blue.as_deref());
-        assert_eq!(accounts.thread_color(Some(first)), Some("#16a34a"));
+        assert_eq!(accounts.thread_color(Some(first)), None);
+
+        let second = accounts.add();
+        assert_eq!(accounts.thread_color(None), None);
+        assert_eq!(accounts.thread_color(Some(first)), Some("#2563eb"));
         // Without a color of its own, its icon stays as it was.
         accounts
             .change(Some(first), AccountChange::SetColor(None))
@@ -1072,9 +1024,6 @@ mod tests {
         assert_eq!(accounts.thread_color(Some(first)), None);
         assert_eq!(accounts.thread_color(Some(AccountId(9))), None);
 
-        accounts.set_logged_in(None, false);
-        assert_eq!(accounts.thread_color(None), None);
-        let second = accounts.add();
         accounts
             .change(
                 Some(second),
@@ -1082,8 +1031,6 @@ mod tests {
             )
             .expect("color");
         assert_eq!(accounts.thread_color(Some(second)), Some("#9333ea"));
-        // An External thread keeps its color while the normal home is logged out.
-        assert_eq!(accounts.thread_color(None), blue.as_deref());
     }
 
     #[test]
@@ -1095,20 +1042,23 @@ mod tests {
         };
         let mut accounts = AgentAccounts::default();
         let first = accounts.add();
-        assert_eq!(color(&accounts, None).as_deref(), Some("#2563eb"));
-        assert_eq!(color(&accounts, Some(first)).as_deref(), Some("#16a34a"));
+        let second = accounts.add();
+        assert_eq!(color(&accounts, Some(first)).as_deref(), Some("#2563eb"));
+        assert_eq!(color(&accounts, Some(second)).as_deref(), Some("#16a34a"));
         // A color the user picked is skipped, and No Color stays.
         accounts
-            .change(None, AccountChange::SetColor(None))
+            .change(Some(first), AccountChange::SetColor(None))
             .expect("no color");
         accounts
-            .change(Some(first), AccountChange::SetColor(Some("#EA580C".into())))
+            .change(
+                Some(second),
+                AccountChange::SetColor(Some("#EA580C".into())),
+            )
             .expect("color");
-        let second = accounts.add();
-        assert_eq!(color(&accounts, None), None);
-        assert_eq!(color(&accounts, Some(second)).as_deref(), Some("#2563eb"));
+        let third = accounts.add();
+        assert_eq!(color(&accounts, Some(third)).as_deref(), Some("#2563eb"));
         assert!(!accounts.give_colors());
-        assert_eq!(color(&accounts, None), None);
+        assert_eq!(color(&accounts, Some(first)), None);
 
         // With every color taken, one of the least used.
         for _ in 0..7 {
@@ -1117,7 +1067,7 @@ mod tests {
         let mut uses = std::collections::BTreeMap::new();
         for account in accounts.listed() {
             if let Some(color) = color(&accounts, account) {
-                *uses.entry(color).or_insert(0) += 1;
+                *uses.entry(color.to_lowercase()).or_insert(0) += 1;
             }
         }
         assert_eq!(uses.len(), ACCOUNT_COLORS.len());
@@ -1128,10 +1078,27 @@ mod tests {
             serde_json::from_str(r##"{"accounts": [{"id": 1}, {"id": 2, "color": "#2563eb"}]}"##)
                 .expect("deserialize");
         assert!(old.give_colors());
-        assert_eq!(color(&old, None).as_deref(), Some("#16a34a"));
-        assert_eq!(color(&old, Some(AccountId(1))).as_deref(), Some("#ea580c"));
+        assert_eq!(color(&old, Some(AccountId(1))).as_deref(), Some("#16a34a"));
         assert_eq!(color(&old, Some(AccountId(2))).as_deref(), Some("#2563eb"));
         assert!(!old.give_colors());
+    }
+
+    /// A file from when agents ran on their own login too still loads its accounts.
+    #[test]
+    fn accounts_load_without_the_external_account() {
+        let old: AgentAccounts = serde_json::from_str(
+            r##"{"accounts": [{"id": 1, "settings_from": "External"},
+                {"id": 2, "settings_from": {"Account": 1}}],
+                "external": {"label": "Mine"}, "external_logged_in": true, "last_id": 2}"##,
+        )
+        .expect("deserialize");
+        assert_eq!(old.listed(), [Some(AccountId(1)), Some(AccountId(2))]);
+        let settings_from = |id| old.account(id).map(|account| account.settings_from);
+        assert_eq!(settings_from(AccountId(1)), Some(SettingsSource::Nothing));
+        assert_eq!(
+            settings_from(AccountId(2)),
+            Some(SettingsSource::Account(AccountId(1)))
+        );
     }
 
     #[test]

@@ -301,10 +301,17 @@ async fn hands_agents_to_a_new_server() {
     std::fs::write(
         data_dir.path().join("agents/custom.json"),
         serde_json::json!({"mock": {"name": "Mock", "command": {
-            "path": python, "args": [script], "env": {}}}})
+            "path": python, "args": [script], "env": {}},
+            "accounts": {"home_variables": {"MOCK_HOME": ""}}}})
         .to_string(),
     )
     .expect("custom agents");
+    // agentZ runs agents only on accounts it keeps.
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
+    )
+    .expect("the mock's account");
     let socket = data_dir.path().join("server.sock");
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
         .arg("start")

@@ -972,12 +972,7 @@ mod tests {
             skip_reason("Claude Agent", "review", &accounts, skipping)
         };
         assert_eq!(
-            reason(&[
-                None,
-                Some(AccountId(1)),
-                Some(AccountId(2)),
-                Some(AccountId(3))
-            ]),
+            reason(&[Some(AccountId(1)), Some(AccountId(2)), Some(AccountId(3))]),
             "Claude Agent has its own skill named review, so it keeps that one."
         );
         assert_eq!(
@@ -985,9 +980,8 @@ mod tests {
             "Claude Agent on Side has its own skill named review, so it keeps that one."
         );
         assert_eq!(
-            reason(&[None, Some(AccountId(1)), Some(AccountId(3))]),
-            "Claude Agent on External, Work and Team has its own skill named review, so \
-             it keeps that one."
+            reason(&[Some(AccountId(1)), Some(AccountId(3))]),
+            "Claude Agent on Work and Team has its own skill named review, so it keeps that one."
         );
     }
 

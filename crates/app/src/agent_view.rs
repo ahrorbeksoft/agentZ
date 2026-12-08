@@ -17952,9 +17952,22 @@ mod tests {
             "project_id": 1,
             "title": "New thread",
             "agent_id": "mock",
+            "account": 1,
             "session_id": session_id,
         }))
         .expect("a thread")
+    }
+
+    /// The agent's accounts, with the one the test threads run on (`AccountId(1)`) logged in
+    /// and its last read.
+    fn first_account(status: Option<agentz_protocol::accounts::StatusRead>) -> AgentAccounts {
+        let mut accounts = AgentAccounts::default();
+        let first = accounts.add();
+        if let Some(account) = accounts.account_mut(first) {
+            account.logged_in = Some(true);
+            account.status = status;
+        }
+        accounts
     }
 
     fn snapshot(unsent_text: Option<&str>) -> ProjectsSnapshot {
@@ -18504,13 +18517,15 @@ mod tests {
         cx.run_until_parked();
         // With one account, its row has no submenu.
         open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
-        assert!(cx.debug_bounds("new-thread-account-external").is_none());
+        assert!(cx.debug_bounds("new-thread-account-1").is_none());
         dismiss_menu(cx);
 
         let mock = AgentId::new("mock");
-        let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
+        let mut accounts = AgentAccounts::default();
+        let personal = accounts.add();
+        if let Some(account) = accounts.account_mut(personal) {
+            account.logged_in = Some(true);
+            account.status = Some(StatusRead {
                 status: AccountStatus {
                     email: Some("alex@hey.com".into()),
                     plan: Some("Max 5x".into()),
@@ -18523,9 +18538,8 @@ mod tests {
                     ..AccountStatus::default()
                 },
                 read_at: SystemTime::now(),
-            }),
-            ..AgentAccounts::default()
-        };
+            });
+        }
         let work = accounts.add();
         if let Some(account) = accounts.account_mut(work) {
             account.choices.label = Some("Work".into());
@@ -18569,16 +18583,16 @@ mod tests {
             account,
         };
 
-        // The External account first, then agentZ's.
+        // In the order they were added.
         open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
-        let external = cx
-            .debug_bounds("new-thread-account-external")
-            .expect("the External account is offered");
-        let on_work = cx
+        let on_personal = cx
             .debug_bounds("new-thread-account-1")
+            .expect("the first account is offered");
+        let on_work = cx
+            .debug_bounds("new-thread-account-2")
             .expect("Work is offered");
-        assert!(external.top() < on_work.top());
-        click("new-thread-account-1", cx);
+        assert!(on_personal.top() < on_work.top());
+        click("new-thread-account-2", cx);
         assert!(requests.borrow().contains(&created(
             AccountChoice::Account(work),
             WorkspaceChoice::Checkout
@@ -18615,11 +18629,11 @@ mod tests {
         // Another account makes the draft again with its plan.
         requests.borrow_mut().clear();
         open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
-        click("new-thread-account-external", cx);
+        click("new-thread-account-1", cx);
         assert!(
             requests
                 .borrow()
-                .contains(&created(AccountChoice::External, worktree.clone()))
+                .contains(&created(AccountChoice::Account(personal), worktree.clone()))
         );
         // The draft it was made again from is deleted; this view stands for it again.
         store.update(cx, |store, cx| store.set_snapshot(on_work.clone(), cx));
@@ -18668,11 +18682,7 @@ mod tests {
             },
             read_at: now,
         };
-        let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(read(60.)),
-            ..AgentAccounts::default()
-        };
+        let mut accounts = first_account(Some(read(60.)));
         let work = accounts.add();
         let side = accounts.add();
         for (id, label, used_percent) in [(work, "Work", 100.), (side, "Side", 3.)] {
@@ -18854,22 +18864,18 @@ mod tests {
         let mock = AgentId::new("mock");
         let now = SystemTime::now();
         let resets_at = now + Duration::from_secs(2 * 60 * 60);
-        let accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: AccountStatus {
-                    windows: vec![LimitWindow {
-                        label: "5-hour".into(),
-                        used_percent: 100.,
-                        resets_at: Some(resets_at),
-                        length: None,
-                    }],
-                    ..AccountStatus::default()
-                },
-                read_at: now,
-            }),
-            ..AgentAccounts::default()
-        };
+        let accounts = first_account(Some(StatusRead {
+            status: AccountStatus {
+                windows: vec![LimitWindow {
+                    label: "5-hour".into(),
+                    used_percent: 100.,
+                    resets_at: Some(resets_at),
+                    length: None,
+                }],
+                ..AccountStatus::default()
+            },
+            read_at: now,
+        }));
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
         let client = view.read_with(cx, |view, _| view.client.clone());
         client.update(cx, |client, cx| {
@@ -18944,22 +18950,18 @@ mod tests {
         let (view, cx) = open(2, false, cx);
         let now = SystemTime::now();
         let resets_at = now + Duration::from_secs(2 * 60 * 60);
-        let accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
-                status: AccountStatus {
-                    windows: vec![LimitWindow {
-                        label: "5-hour".into(),
-                        used_percent: 100.,
-                        resets_at: Some(resets_at),
-                        length: None,
-                    }],
-                    ..AccountStatus::default()
-                },
-                read_at: now,
-            }),
-            ..AgentAccounts::default()
-        };
+        let accounts = first_account(Some(StatusRead {
+            status: AccountStatus {
+                windows: vec![LimitWindow {
+                    label: "5-hour".into(),
+                    used_percent: 100.,
+                    resets_at: Some(resets_at),
+                    length: None,
+                }],
+                ..AccountStatus::default()
+            },
+            read_at: now,
+        }));
         let client = view.read_with(cx, |view, _| view.client.clone());
         client.update(cx, |client, cx| {
             client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx);
@@ -18998,9 +19000,8 @@ mod tests {
         let mock = AgentId::new("mock");
         let now = SystemTime::now();
         let hour = Duration::from_secs(60 * 60);
-        let accounts = |used_percent| AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(StatusRead {
+        let accounts = |used_percent| {
+            first_account(Some(StatusRead {
                 status: AccountStatus {
                     email: Some("alex@hey.com".into()),
                     windows: vec![
@@ -19024,8 +19025,7 @@ mod tests {
                     ..AccountStatus::default()
                 },
                 read_at: now,
-            }),
-            ..AgentAccounts::default()
+            }))
         };
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
         let confirms: Rc<RefCell<Vec<ConfirmRequest>>> = Rc::default();
@@ -19090,7 +19090,7 @@ mod tests {
         cx.run_until_parked();
         let reset = Request::UseLimitReset {
             agent_id: mock.clone(),
-            account: None,
+            account: Some(AccountId(1)),
         };
         assert!(
             matches!(&sent()[..], [
@@ -19161,11 +19161,7 @@ mod tests {
             },
             read_at: now,
         };
-        let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(read(vec![window("5-hour", 10., 5 * hour)])),
-            ..AgentAccounts::default()
-        };
+        let mut accounts = first_account(Some(read(vec![window("5-hour", 10., 5 * hour)])));
         let work = accounts.add();
         if let Some(account) = accounts.account_mut(work) {
             account.choices.label = Some("Work".into());
@@ -19274,20 +19270,14 @@ mod tests {
 
         let (view, cx) = open(2, false, cx);
         let mock = AgentId::new("mock");
-        let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            ..AgentAccounts::default()
-        };
+        let mut accounts = first_account(None);
         let work = accounts.add();
         if let Some(account) = accounts.account_mut(work) {
             account.choices.label = Some("Work".into());
             account.logged_in = Some(true);
         }
         let codex = AgentId::new("codex");
-        let mut codex_accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            ..AgentAccounts::default()
-        };
+        let mut codex_accounts = first_account(None);
         let side = codex_accounts.add();
         let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
         let client = view.read_with(cx, |view, _| view.client.clone());
@@ -19324,7 +19314,7 @@ mod tests {
                         entry: 2,
                         source: HandoffSource::Agent {
                             from: agent(Some(work)),
-                            to: agent(None),
+                            to: agent(Some(AccountId(1))),
                             since: 0,
                         },
                         made_at: SystemTime::now(),
@@ -19362,10 +19352,10 @@ mod tests {
         };
         // The thread's own account changes nothing.
         open_accounts("thread-agent", "thread-agent-mock", cx);
-        click("thread-account-external", cx);
+        click("thread-account-1", cx);
         assert!(switched(&requests).is_empty());
         open_accounts("thread-agent", "thread-agent-mock", cx);
-        click("thread-account-1", cx);
+        click("thread-account-2", cx);
         assert_eq!(
             switched(&requests),
             vec![(ThreadId(2), mock.clone(), AccountChoice::Account(work))]
@@ -19384,13 +19374,13 @@ mod tests {
         store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
         cx.run_until_parked();
         open_accounts("thread-agent", "thread-agent-mock", cx);
-        assert!(top("thread-account-external", cx) < top("thread-account-1", cx));
+        assert!(top("thread-account-1", cx) < top("thread-account-2", cx));
         dismiss_menu(cx);
-        assert!(cx.debug_bounds("thread-account-external").is_none());
+        assert!(cx.debug_bounds("thread-account-1").is_none());
 
         // Another agent's account goes on with that agent on it; its row, on its default.
         open_accounts("thread-agent", "thread-agent-codex", cx);
-        click("thread-account-1", cx);
+        click("thread-account-2", cx);
         open_accounts("thread-agent", "thread-agent-codex", cx);
         click("thread-agent-codex", cx);
         assert_eq!(
@@ -19776,10 +19766,7 @@ mod tests {
     #[gpui::test]
     fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
-        let mut accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            ..AgentAccounts::default()
-        };
+        let mut accounts = first_account(None);
         let work = accounts.add();
         if let Some(account) = accounts.account_mut(work) {
             account.choices.label = Some("Work".into());
@@ -22745,21 +22732,13 @@ mod tests {
             },
             read_at: now,
         };
-        let mut mock_accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(read(31.)),
-            ..AgentAccounts::default()
-        };
+        let mut mock_accounts = first_account(Some(read(31.)));
         let work = mock_accounts.add();
         if let Some(account) = mock_accounts.account_mut(work) {
             account.choices.label = Some("Work".into());
             account.logged_in = Some(true);
         }
-        let codex_accounts = AgentAccounts {
-            external_logged_in: Some(true),
-            external_status: Some(read(90.)),
-            ..AgentAccounts::default()
-        };
+        let codex_accounts = first_account(Some(read(90.)));
 
         let mut snapshot = snapshot(Some("Fix the login"));
         let mut on_work = thread(5, Some("session-5"));
@@ -22797,7 +22776,7 @@ mod tests {
         store.read_with(cx, |store, _| {
             let mock = AgentId::new("mock");
             assert_eq!(working_threads(store, &mock, None), 1);
-            assert_eq!(working_threads(store, &mock, Some(None)), 0);
+            assert_eq!(working_threads(store, &mock, Some(Some(AccountId(1)))), 0);
             assert_eq!(working_threads(store, &mock, Some(Some(work))), 1);
         });
         assert_eq!(working_tooltip(1), "Working in 1 thread");
@@ -22822,8 +22801,8 @@ mod tests {
         dismiss_menu(cx);
 
         open_accounts("thread-agent", "thread-agent-mock", cx);
-        assert!(cx.debug_bounds("thread-account-working-1").is_some());
-        assert!(cx.debug_bounds("thread-account-working-external").is_none());
+        assert!(cx.debug_bounds("thread-account-working-2").is_some());
+        assert!(cx.debug_bounds("thread-account-working-1").is_none());
         let right = |selector: &'static str, cx: &mut VisualTestContext| {
             cx.debug_bounds(selector)
                 .unwrap_or_else(|| panic!("{selector} is shown"))

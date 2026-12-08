@@ -10,7 +10,7 @@ use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{Entry, ThreadView};
 use agentz_protocol::{ClientKind, ConnectionId, Event, Request, Response};
-use agentz_server::{AgentControl, CustomAgent, ServerConfig};
+use agentz_server::{AgentControl, AgentDescription, CustomAgent, ServerConfig};
 use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _};
 use registry::AgentCommand;
@@ -88,6 +88,13 @@ async fn agents_call_tools_through_the_mcp_bridge_and_the_cli() {
     let data_dir = tempfile::tempdir().expect("temp dir");
     let project_dir = tempfile::tempdir().expect("temp dir");
     let socket = data_dir.path().join("server.sock");
+    // agentZ runs agents only on accounts it keeps.
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents dir");
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
+    )
+    .expect("the mock's account");
     let runtime = tokio::runtime::Handle::current();
     let server = agentz_server::start(
         runtime.clone(),
@@ -102,7 +109,10 @@ async fn agents_call_tools_through_the_mcp_bridge_and_the_cli() {
                     name: "Mock".into(),
                     command,
                     info: None,
-                    accounts: None,
+                    accounts: Some(AgentDescription {
+                        home_variables: BTreeMap::from([("MOCK_HOME".into(), String::new())]),
+                        ..AgentDescription::default()
+                    }),
                 },
             )]),
             agent_control: Some(AgentControl {

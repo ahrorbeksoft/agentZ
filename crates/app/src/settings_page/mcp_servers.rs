@@ -1341,7 +1341,7 @@ mod tests {
                     requests.borrow_mut().push(request.clone());
                     Some(Response::Ok)
                 });
-                // Mock takes local servers only, and has an agentZ account beside its own.
+                // Mock takes local servers only, and has two accounts; Claude has one.
                 client.set_agent_settings_for_test(
                     [(
                         mock.clone(),
@@ -1353,15 +1353,29 @@ mod tests {
                     .into(),
                     cx,
                 );
+                let account = super::super::tests::account;
                 client.set_accounts_for_test(
-                    [(
-                        mock.clone(),
-                        agentz_protocol::accounts::AgentAccounts {
-                            accounts: vec![super::super::tests::account(1, Some("Work"), None)],
-                            last_id: 1,
-                            ..Default::default()
-                        },
-                    )]
+                    [
+                        (
+                            mock.clone(),
+                            agentz_protocol::accounts::AgentAccounts {
+                                accounts: vec![
+                                    account(1, Some("Work"), None),
+                                    account(2, Some("Personal"), None),
+                                ],
+                                last_id: 2,
+                                ..Default::default()
+                            },
+                        ),
+                        (
+                            AgentId::new("claude-acp"),
+                            agentz_protocol::accounts::AgentAccounts {
+                                accounts: vec![account(1, None, None)],
+                                last_id: 1,
+                                ..Default::default()
+                            },
+                        ),
+                    ]
                     .into(),
                     cx,
                 );
@@ -1401,12 +1415,16 @@ mod tests {
         // Linear reaches only Claude's one account, so there's nothing to choose.
         assert!(cx.debug_bounds("mcp-server-accounts-linear").is_none());
 
-        // Github's menu has Mock's two accounts and Claude's, and stays open as they're
+        // Github's menu has Mock's two accounts and Claude's one, and stays open as they're
         // unchecked and checked again.
         click("mcp-server-accounts-github", cx);
         let work = "mcp-server-accounts-github-mock-1";
         assert!(
-            cx.debug_bounds("mcp-server-accounts-github-claude-acp-external")
+            cx.debug_bounds("mcp-server-accounts-github-mock-2")
+                .is_some()
+        );
+        assert!(
+            cx.debug_bounds("mcp-server-accounts-github-claude-acp-1")
                 .is_some()
         );
         click(work, cx);
@@ -1415,10 +1433,10 @@ mod tests {
             client.read_with(cx, |client, _| client.mcp_servers()[0].kept_off.clone()),
             kept_off(&[(&mock, Some(1))])
         );
-        click("mcp-server-accounts-github-claude-acp-external", cx);
-        assert!(sent(kept_off(&[(&claude, None), (&mock, Some(1))])));
+        click("mcp-server-accounts-github-claude-acp-1", cx);
+        assert!(sent(kept_off(&[(&claude, Some(1)), (&mock, Some(1))])));
         click(work, cx);
-        assert!(sent(kept_off(&[(&claude, None)])));
+        assert!(sent(kept_off(&[(&claude, Some(1))])));
     }
 
     /// Shared's servers are kept by the app: added, switched and deleted there. A machine

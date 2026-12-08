@@ -54,8 +54,7 @@ impl Server {
     }
 
     /// Reads every account not read lately, while an app is open: those of each installed agent
-    /// with a reader that may be polled. An External account found logged out is checked
-    /// instead, so it's listed again once it's logged in.
+    /// with a reader that may be polled.
     pub(super) fn refresh_usage(&mut self) {
         if !self
             .clients
@@ -78,15 +77,7 @@ impl Server {
         let mut due = Vec::new();
         for agent_id in self.agents_with_readers() {
             let accounts = self.accounts.get(&agent_id);
-            let polled = self.polls_usage(&agent_id);
-            if self.usage_reader(&agent_id, None).is_some() {
-                if !accounts.lists_external() {
-                    self.check_login(&agent_id, None);
-                } else if polled && is_stale(accounts.status(None)) {
-                    due.push((agent_id.clone(), None));
-                }
-            }
-            if !polled {
+            if !self.polls_usage(&agent_id) {
                 continue;
             }
             for account in &accounts.accounts {
@@ -353,13 +344,14 @@ impl Server {
             .clone()
     }
 
-    /// The account's reader, `None` being the External account: an account that logs in with a
-    /// key has its key login's, if that has one.
+    /// The account's reader: an account that logs in with a key has its key login's, if that
+    /// has one. A thread with no account (on the agent's own login, from before) has none.
     pub(super) fn usage_reader(
         &self,
         agent_id: &AgentId,
         account: Option<AccountId>,
     ) -> Option<Reader> {
+        account?;
         let description = self.account_description(agent_id)?;
         let key_reader = description
             .key_login

@@ -106,6 +106,7 @@ impl TestServer {
         agent_control: Option<crate::AgentControl>,
         configure: impl FnOnce(&mut ServerConfig),
     ) -> Option<Self> {
+        give_the_mock_an_account(data_dir.path());
         let custom_agents = BTreeMap::from_iter([(
             AgentId::new("mock"),
             CustomAgent {
@@ -131,6 +132,7 @@ impl TestServer {
             handed_over: None,
         };
         configure(&mut config);
+        give_the_mock_an_account(data_dir.path());
         let handle =
             crate::start(tokio::runtime::Handle::current(), config).expect("server starts");
         Some(Self {
@@ -331,6 +333,21 @@ fn agent_text(view: &ThreadView) -> String {
         .collect()
 }
 
+/// agentZ runs agents only on accounts it keeps, so the mock has one to run on, unless the
+/// test wrote its own accounts.
+fn give_the_mock_an_account(data_dir: &Path) {
+    let path = data_dir.join("agents").join("accounts.json");
+    if path.exists() {
+        return;
+    }
+    std::fs::create_dir_all(data_dir.join("agents")).expect("agents folder");
+    std::fs::write(
+        &path,
+        r#"{"mock": {"accounts": [{"id": 1}], "last_id": 1, "colors_given": true}}"#,
+    )
+    .expect("the mock's account");
+}
+
 /// The mock agent keeps an account's login in `MOCK_HOME`, and takes `MOCK_API_KEY` as one, as
 /// its "mock-env-key" login does.
 fn mock_accounts() -> crate::AgentDescription {
@@ -513,15 +530,13 @@ async fn prompts_a_thread_and_names_it() {
             })
         })
         .await;
-    // The agent's settings remember the options it offered.
+    // The account's settings remember the options it offered.
     client
         .wait_until(|client| {
-            client.events.iter().any(|event| match event {
-                Event::AgentSettings(settings) => settings
-                    .get(&AgentId::new("mock"))
-                    .is_some_and(|settings| !settings.known_config_options.is_empty()),
-                _ => false,
-            })
+            client
+                .accounts("mock")
+                .account(AccountId(1))
+                .is_some_and(|account| !account.settings.known_config_options.is_empty())
         })
         .await;
 
@@ -541,6 +556,125 @@ async fn prompts_a_thread_and_names_it() {
         })
         .await;
     assert!(error.is_err());
+}
+
+/// A thread from when agents ran on their own login (no account) keeps its conversation to
+/// read, and its agent never starts there.
+#[tokio::test(flavor = "multi_thread")]
+async fn threads_on_the_agents_own_login_are_kept_to_read() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread) == "Echo: hello"
+        })
+        .await;
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    drop(client);
+
+    // As a thread from before was kept: on no account.
+    let state_path = server.data_dir.path().join("state.json");
+    let mut state: Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state")).expect("json");
+    for thread in state["threads"].as_array_mut().expect("threads") {
+        thread["account"] = Value::Null;
+    }
+    std::fs::write(&state_path, state.to_string()).expect("state");
+    let Some(server) = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+    else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            matches!(
+                client.thread(connection).status(),
+                ConnectionStatus::Failed(reason) if reason.contains("Mock's own login")
+            )
+        })
+        .await;
+    assert_eq!(agent_text(client.thread(connection)), "Echo: hello");
+    assert!(
+        client
+            .request(Request::Prompt {
+                connection,
+                prompt: PromptPart::text("again"),
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(agent_text(client.thread(connection)), "Echo: hello");
+}
+
+/// An agent agentZ can't keep accounts for doesn't run: its threads say why, and take no
+/// messages.
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_without_accounts_of_agentzs_dont_run() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let Some(server) = TestServer::start_with_config(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        None,
+        |config| {
+            for agent in config.custom_agents.values_mut() {
+                agent.accounts = None;
+            }
+        },
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            matches!(
+                client.thread(connection).status(),
+                ConnectionStatus::Failed(error)
+                    if error.starts_with("agentZ can't keep Mock's logins itself")
+            )
+        })
+        .await;
+    assert!(
+        client
+            .request(Request::Prompt {
+                connection,
+                prompt: PromptPart::text("hello"),
+            })
+            .await
+            .is_err()
+    );
 }
 
 /// Retry sends a message whose turn failed again, with the conversation a fork brings, which
@@ -732,16 +866,16 @@ async fn switches_a_threads_account_between_turns() {
         .wait_until(|client| record(client).session_id.is_some())
         .await;
 
-    // Back on the External account, its session is the thread's again.
+    // Back on the first account, its session is the thread's again.
     client
         .ok(Request::SwitchAgent {
             thread_id,
             agent_id: AgentId::new("mock"),
-            account: AccountChoice::External,
+            account: AccountChoice::Account(AccountId(1)),
         })
         .await;
     client
-        .wait_until(|client| record(client).account.is_none())
+        .wait_until(|client| record(client).account == Some(AccountId(1)))
         .await;
     assert_eq!(record(&client).session_id, first_session);
     client
@@ -1746,10 +1880,22 @@ async fn login_sessions_log_in_and_close_with_their_client() {
     };
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
+    // Never on the agent's own login.
+    let error = client
+        .request(Request::OpenLoginSession {
+            agent_id: AgentId::new("mock"),
+            account: None,
+        })
+        .await
+        .expect_err("not on the agent's own login");
+    assert!(
+        error.message.contains("only on accounts it keeps"),
+        "{error:?}"
+    );
     let Response::LoginSessionOpened(login_session_id) = client
         .ok(Request::OpenLoginSession {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
         })
         .await
     else {
@@ -1769,12 +1915,10 @@ async fn login_sessions_log_in_and_close_with_their_client() {
         .await;
     client
         .wait_until(|client| {
-            client.events.iter().any(|event| match event {
-                Event::AgentSettings(settings) => settings
-                    .get(&AgentId::new("mock"))
-                    .is_some_and(|settings| settings.login_method.as_deref() == Some("Log In")),
-                _ => false,
-            })
+            client
+                .accounts("mock")
+                .account(AccountId(1))
+                .is_some_and(|account| account.settings.login_method.as_deref() == Some("Log In"))
         })
         .await;
     drop(client);
@@ -1847,7 +1991,7 @@ async fn lists_and_imports_an_agents_sessions() {
     let list = async |client: &mut TestClient| match client
         .ok(Request::ListAgentSessions {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
         })
         .await
     {
@@ -1886,7 +2030,7 @@ async fn lists_and_imports_an_agents_sessions() {
     let Response::ThreadsImported(imported) = client
         .ok(Request::ImportAgentSessions {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
             sessions: sessions.clone(),
             archived: false,
         })
@@ -1915,7 +2059,7 @@ async fn lists_and_imports_an_agents_sessions() {
     let Response::ThreadsImported(again) = client
         .ok(Request::ImportAgentSessions {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
             sessions,
             archived: false,
         })
@@ -1969,7 +2113,7 @@ async fn threads_left_alone_are_archived_when_asked() {
     let Response::AgentSessions(AgentSessions::Listed(sessions)) = client
         .ok(Request::ListAgentSessions {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
         })
         .await
     else {
@@ -1978,7 +2122,7 @@ async fn threads_left_alone_are_archived_when_asked() {
     let Response::ThreadsImported(imported) = client
         .ok(Request::ImportAgentSessions {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
             sessions,
             archived: false,
         })
@@ -2120,20 +2264,17 @@ async fn custom_agents_are_saved_after_they_start() {
     assert!(!stored.contains_key(&agent_id));
 }
 
-/// New threads start on Use for New Threads' account, else the External one while the normal
-/// home is logged in, else the first agentZ account, and keep it.
+/// New threads start on Use for New Threads' account, else the first one, and keep it. With
+/// none, agentZ never runs the agent on its own login: a new thread waits for an account, and
+/// starts on the first one added.
 #[tokio::test(flavor = "multi_thread")]
 async fn accounts_decide_where_new_threads_run() {
-    let Some(mut command) = mock_agent() else {
+    let Some(command) = mock_agent() else {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    // Never written, so the normal home stays logged out.
-    let login_file = data_dir.path().join("logged-in");
-    command.env.insert(
-        "MOCK_LOGIN_FILE".into(),
-        login_file.to_string_lossy().into_owned(),
-    );
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents folder");
+    std::fs::write(data_dir.path().join("agents/accounts.json"), "{}").expect("no accounts");
     let Some(server) =
         TestServer::start_with_agent(data_dir, tempfile::tempdir().expect("temp dir"), command)
     else {
@@ -2166,6 +2307,21 @@ async fn accounts_decide_where_new_threads_run() {
             .account
     };
 
+    let Response::ThreadCreated(waiting) = client.ok(create(AccountChoice::Default)).await else {
+        panic!("expected a thread");
+    };
+    assert_eq!(account_of(&client, waiting), None);
+    let connection = ConnectionId::Thread(waiting);
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            matches!(
+                client.thread(connection).status(),
+                ConnectionStatus::Failed(error) if error.contains("only on accounts it keeps")
+            )
+        })
+        .await;
+
     let mut added = Vec::new();
     for _ in 0..2 {
         match client.ok(Request::AddAccount(mock.clone())).await {
@@ -2176,31 +2332,18 @@ async fn accounts_decide_where_new_threads_run() {
     let [work, side] = added[..] else {
         panic!("expected two accounts");
     };
+    // The draft starts on the first.
+    client
+        .wait_until(|client| {
+            account_of(client, waiting) == Some(work)
+                && client.thread(connection).status() == &ConnectionStatus::Ready
+        })
+        .await;
     client
         .ok(Request::UpdateAccount {
             agent_id: mock.clone(),
             account: Some(work),
             change: AccountChange::Rename(Some("Work".into())),
-        })
-        .await;
-
-    // Before the normal home is checked, the External account is listed, as the agent's login
-    // was before it had accounts.
-    let Response::ThreadCreated(external) = client.ok(create(AccountChoice::Default)).await else {
-        panic!("expected a thread");
-    };
-    assert_eq!(account_of(&client, external), None);
-    client
-        .subscribe_thread(ConnectionId::Thread(external))
-        .await;
-    client
-        .wait_until(|client| {
-            client.events.iter().any(|event| match event {
-                Event::Accounts(accounts) => accounts
-                    .get(&AgentId::new("mock"))
-                    .is_some_and(|accounts| accounts.external_logged_in == Some(false)),
-                _ => false,
-            })
         })
         .await;
 
@@ -2219,10 +2362,6 @@ async fn accounts_decide_where_new_threads_run() {
         panic!("expected a thread");
     };
     assert_eq!(account_of(&client, on_side), Some(side));
-    let Response::ThreadCreated(chosen) = client.ok(create(AccountChoice::External)).await else {
-        panic!("expected a thread");
-    };
-    assert_eq!(account_of(&client, chosen), None);
     assert!(
         client
             .request(create(AccountChoice::Account(AccountId(99))))
@@ -2312,17 +2451,17 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
         response => panic!("unexpected response: {response:?}"),
     };
     let on_work = create(&mut client, AccountChoice::Account(work)).await;
-    let external = create(&mut client, AccountChoice::External).await;
+    let first = create(&mut client, AccountChoice::Account(AccountId(1))).await;
     client.wait_until_ready(on_work).await;
-    client.wait_until_ready(external).await;
+    client.wait_until_ready(first).await;
     let model = |client: &TestClient, thread_id| {
         config_value(client.thread(ConnectionId::Thread(thread_id)), "model")
     };
     assert_eq!(model(&client, on_work).as_deref(), Some("opus"));
-    assert_eq!(model(&client, external).as_deref(), Some("opus"));
+    assert_eq!(model(&client, first).as_deref(), Some("opus"));
 
     // Work's own start as a copy of Shared's, and the choices in its threads stay its own,
-    // while the External account's thread changes Shared's.
+    // while the first account's thread changes Shared's.
     client
         .ok(Request::UseSharedAccountSettings {
             agent_id: mock.clone(),
@@ -2331,7 +2470,7 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
             on: false,
         })
         .await;
-    for (thread_id, effort) in [(on_work, "high"), (external, "low")] {
+    for (thread_id, effort) in [(on_work, "high"), (first, "low")] {
         client
             .ok(Request::SetConfigOption {
                 connection: ConnectionId::Thread(thread_id),
@@ -2363,17 +2502,7 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
     assert_eq!(shared.get("model"), Some(&value("opus")));
     let accounts = client.accounts("mock");
     assert!(accounts.sets_own(Some(work), SharedAccountSection::Defaults));
-    assert!(!accounts.sets_own(None, SharedAccountSection::Defaults));
-    // The External account's own defaults stay as they were.
-    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
-        panic!("expected a session snapshot");
-    };
-    let external_settings = session
-        .agent_settings
-        .get(&mock)
-        .cloned()
-        .unwrap_or_default();
-    assert!(external_settings.default_config_options.is_empty());
+    assert!(!accounts.sets_own(Some(AccountId(1)), SharedAccountSection::Defaults));
 
     // Back on, its copy goes.
     client
@@ -2403,54 +2532,46 @@ async fn new_accounts_copy_another_accounts_settings() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let normal_home = tempfile::tempdir().expect("temp dir");
-    std::fs::create_dir_all(normal_home.path().join(".mock")).expect("create");
+    // The first account, kept from before its accounts shared settings, with a key of its
+    // own.
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let first_home = data_dir.path().join("accounts/mock/1");
+    std::fs::create_dir_all(first_home.join(".mock")).expect("create");
     // The mock reads it only in an account's home, where it then offers two models.
     std::fs::write(
-        normal_home.path().join(".mock/settings.json"),
+        first_home.join(".mock/settings.json"),
         r#"{"models": ["sonnet", "haiku"], "sync": true}"#,
     )
     .expect("write");
-    std::fs::write(normal_home.path().join("login"), "").expect("write");
+    std::fs::write(first_home.join("login"), "").expect("write");
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents folder");
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        json!({"mock": {"last_id": 1, "colors_given": true, "accounts": [{"id": 1, "settings": {
+            "env": {"HTTPS_PROXY": "http://proxy:3128", "MOCK_API_KEY": "first-key"},
+            "default_config_options": {"model": {"value": "opus"}, "effort": {"value": "high"}},
+        }}]}})
+        .to_string(),
+    )
+    .expect("accounts");
     let description = crate::AgentDescription {
         settings_files: vec![".mock/settings.json".into()],
-        normal_home: normal_home.path().to_string_lossy().into_owned(),
         ..mock_accounts()
     };
     let Some(server) = TestServer::start_with_description(
-        tempfile::tempdir().expect("temp dir"),
+        data_dir,
         tempfile::tempdir().expect("temp dir"),
         command,
         description,
     ) else {
         return;
     };
+    let first = AccountId(1);
     let mock = AgentId::new("mock");
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let proxy = BTreeMap::from([("HTTPS_PROXY".to_string(), "http://proxy:3128".to_string())]);
-    let mut external_env = proxy.clone();
-    external_env.insert("MOCK_API_KEY".into(), "external-key".into());
-    for change in [
-        AgentSettingsChange::SetEnv(external_env),
-        AgentSettingsChange::SetDefaultConfigOption {
-            config_id: "model".into(),
-            value: Some(acp::SessionConfigOptionValue::value_id("opus")),
-        },
-        AgentSettingsChange::SetDefaultConfigOption {
-            config_id: "effort".into(),
-            value: Some(acp::SessionConfigOptionValue::value_id("high")),
-        },
-    ] {
-        client
-            .ok(Request::UpdateAgentSettings {
-                agent_id: mock.clone(),
-                account: None,
-                change,
-            })
-            .await;
-    }
     let add = async |client: &mut TestClient| match client
         .ok(Request::AddAccount(AgentId::new("mock")))
         .await
@@ -2479,7 +2600,7 @@ async fn new_accounts_copy_another_accounts_settings() {
     let sets_own =
         |client: &TestClient, account, section| client.accounts("mock").sets_own(account, section);
 
-    // The External account's login variable stays its own, so Shared starts from its
+    // The first account's login variable stays its own, so Shared starts from its
     // Environment without it, and from its defaults, which it then uses. The new account
     // copies its own Environment and uses Shared's defaults.
     let work = add(&mut client).await;
@@ -2487,7 +2608,7 @@ async fn new_accounts_copy_another_accounts_settings() {
         .wait_until(|client| settings_of(client, work).is_some())
         .await;
     let (from, settings) = settings_of(&client, work).expect("account");
-    assert_eq!(from, SettingsSource::External);
+    assert_eq!(from, SettingsSource::Account(first));
     assert_eq!(settings.env, proxy);
     assert!(settings.default_config_options.is_empty());
     let shared = client
@@ -2496,8 +2617,16 @@ async fn new_accounts_copy_another_accounts_settings() {
         .expect("the accounts share settings");
     assert_eq!(shared.env, proxy);
     assert_eq!(shared.default_config_options.len(), 2);
-    assert!(sets_own(&client, None, SharedAccountSection::Environment));
-    assert!(!sets_own(&client, None, SharedAccountSection::Defaults));
+    assert!(sets_own(
+        &client,
+        Some(first),
+        SharedAccountSection::Environment
+    ));
+    assert!(!sets_own(
+        &client,
+        Some(first),
+        SharedAccountSection::Defaults
+    ));
     assert!(sets_own(
         &client,
         Some(work),
@@ -2702,8 +2831,6 @@ async fn accounts_run_in_homes_of_their_own() {
             .join(account.to_string())
     };
 
-    let external = open(&mut client, AccountChoice::External).await;
-    assert!(logged_in(&client, external));
     let on_work = open(&mut client, AccountChoice::Account(work)).await;
     assert!(!logged_in(&client, on_work));
     client
@@ -2723,10 +2850,7 @@ async fn accounts_run_in_homes_of_their_own() {
     assert!(!external_login.exists());
     // Each account's threads tell whether it's logged in.
     client
-        .wait_until(|client| {
-            client.account_logged_in(Some(work)) == Some(true)
-                && client.account_logged_in(None) == Some(true)
-        })
+        .wait_until(|client| client.account_logged_in(Some(work)) == Some(true))
         .await;
 
     // The other account shares nothing. The agent's settings log it in, here with a terminal
@@ -3095,7 +3219,7 @@ async fn mcp_servers_go_to_every_session() {
                 name: "github".into(),
                 kept_off: vec![agentz_protocol::accounts::AgentAccount {
                     agent_id: AgentId::new("mock"),
-                    account: None,
+                    account: Some(AccountId(1)),
                 }],
             })
             .await;
@@ -3287,16 +3411,20 @@ async fn skills_are_linked_into_every_account() {
     let Some(command) = mock_agent() else {
         return;
     };
+    // The agent's own home, which agentZ no longer runs it in, gets none of agentZ's.
     let normal_home = tempfile::tempdir().expect("temp dir");
-    let external_skills = normal_home.path().join(".mock/skills");
-    std::fs::create_dir_all(external_skills.join("review")).expect("create");
+    let normal_skills = normal_home.path().join(".mock/skills");
+    std::fs::create_dir_all(&normal_skills).expect("create");
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let first_skills = data_dir.path().join("accounts/mock/1/.mock/skills");
+    std::fs::create_dir_all(first_skills.join("review")).expect("create");
     let description = crate::AgentDescription {
         normal_home: normal_home.path().to_string_lossy().into_owned(),
         skills_folders: vec![".mock/skills".into()],
         ..mock_accounts()
     };
     let Some(server) = TestServer::start_with_description(
-        tempfile::tempdir().expect("temp dir"),
+        data_dir,
         tempfile::tempdir().expect("temp dir"),
         command,
         description,
@@ -3351,19 +3479,25 @@ async fn skills_are_linked_into_every_account() {
     let listed = skills(&client);
     assert_eq!(listed[0].name, "release-notes");
     assert!(listed[0].skipped.is_empty());
-    // The External account has its own review.
+    // The first account has its own review.
     assert_eq!(listed[1].name, "review");
     assert_eq!(listed[1].description, "Review a diff.");
     assert_eq!(
         listed[1].skipped,
         [agentz_protocol::skills::SkippedSkill {
             agent_id: mock.clone(),
-            account: None,
-            own: external_skills.join("review"),
+            account: Some(AccountId(1)),
+            own: first_skills.join("review"),
         }]
     );
-    assert!(linked(&external_skills, "release-notes"));
-    assert!(external_skills.join("review").is_dir());
+    assert!(linked(&first_skills, "release-notes"));
+    assert!(first_skills.join("review").is_dir());
+    assert!(
+        std::fs::read_dir(&normal_skills)
+            .expect("read")
+            .next()
+            .is_none()
+    );
     let error = client
         .request(Request::CreateSkill {
             name: "review".into(),
@@ -3426,13 +3560,12 @@ async fn skills_are_linked_into_every_account() {
         .await;
     client.wait_until(|client| skills(client).len() == 1).await;
     assert!(!skills_folder.join("release-notes").exists());
-    assert!(std::fs::symlink_metadata(external_skills.join("release-notes")).is_err());
+    assert!(std::fs::symlink_metadata(first_skills.join("release-notes")).is_err());
     assert!(std::fs::symlink_metadata(work_skills.join("release-notes")).is_err());
     assert!(linked(&side_skills, "review"));
 }
 
-/// Gives the mock agent an agentZ account before the server starts, so it checks the External
-/// one as it starts.
+/// Gives the mock agent an agentZ account before the server starts.
 fn add_an_account_before_start(data_dir: &Path) -> AccountId {
     let agents = data_dir.join("agents");
     std::fs::create_dir_all(&agents).expect("create agents");
@@ -3444,8 +3577,7 @@ fn add_an_account_before_start(data_dir: &Path) -> AccountId {
     AccountId(1)
 }
 
-/// The mock agent's home for an agentZ account, with a login of its own rather than the
-/// External account's.
+/// The mock agent's home for an agentZ account, with a login of its own.
 fn account_home(data_dir: &Path, account: AccountId) -> PathBuf {
     let home = data_dir.join("accounts/mock").join(account.to_string());
     std::fs::create_dir_all(&home).expect("create the account's home");
@@ -3453,62 +3585,8 @@ fn account_home(data_dir: &Path, account: AccountId) -> PathBuf {
     home
 }
 
-/// Waits until the server has found the account logged in or out, `None` being the External
-/// one. It may have before the client subscribed.
-async fn wait_for_login_check(
-    client: &mut TestClient,
-    account: Option<AccountId>,
-    logged_in: bool,
-) {
-    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
-        panic!("expected a session snapshot");
-    };
-    let found = session
-        .accounts
-        .get(&AgentId::new("mock"))
-        .and_then(|accounts| accounts.logged_in(account));
-    if found != Some(logged_in) {
-        client
-            .wait_until(|client| client.account_logged_in(account) == Some(logged_in))
-            .await;
-    }
-}
-
-/// As the server starts, it opens an empty session in the normal home of each agent with agentZ
-/// accounts, since whether it's logged in decides whether the External account is listed.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_server_checks_the_external_login_as_it_starts() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    // Never written, so the normal home is logged out.
-    let external_login = data_dir.path().join("external-login");
-    command.env.insert(
-        "MOCK_LOGIN_FILE".into(),
-        external_login.to_string_lossy().into_owned(),
-    );
-    let work = add_an_account_before_start(data_dir.path());
-    let Some(server) =
-        TestServer::start_with_agent(data_dir, tempfile::tempdir().expect("temp dir"), command)
-    else {
-        return;
-    };
-    let mut client = server.connect().await;
-    wait_for_login_check(&mut client, None, false).await;
-    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
-        panic!("expected a session snapshot");
-    };
-    let accounts = &session.accounts[&AgentId::new("mock")];
-    assert!(!accounts.lists_external());
-    assert_eq!(accounts.new_thread_account(), Some(work));
-    // Only the normal home is checked as the server starts.
-    assert_eq!(accounts.account(work).expect("account").logged_in, None);
-}
-
 /// Where the agent's sessions open while it's logged out, as Claude's do, its status command
-/// checks the login instead: as the server starts, as the agent's settings open, and after a
-/// login or logout.
+/// checks the login instead: as the agent's settings open, and after a login or logout.
 #[tokio::test(flavor = "multi_thread")]
 async fn status_commands_check_logins_where_sessions_open_logged_out() {
     let Some(mut command) = mock_agent() else {
@@ -3544,9 +3622,7 @@ async fn status_commands_check_logins_where_sessions_open_logged_out() {
         return;
     };
     let mut client = server.connect().await;
-    // No session was opened for it, so the status command said so.
-    wait_for_login_check(&mut client, None, true).await;
-
+    client.ok(Request::SubscribeSession).await;
     let Response::LoginSessionOpened(login_session_id) = client
         .ok(Request::OpenLoginSession {
             agent_id: AgentId::new("mock"),
@@ -3580,7 +3656,6 @@ async fn status_commands_check_logins_where_sessions_open_logged_out() {
     client
         .wait_until(|client| client.account_logged_in(Some(work)) == Some(false))
         .await;
-    assert_eq!(client.account_logged_in(None), Some(true));
 }
 
 /// Each account's identity and limits are read with its agent's reader: as an app opens, after
@@ -3626,7 +3701,7 @@ async fn accounts_read_their_identity_and_limits() {
     // An app opened, so every account is read.
     client.ok(Request::SubscribeSession).await;
     client
-        .wait_until(|client| used(client, Some(work)) == Some(0.0) && used(client, None).is_some())
+        .wait_until(|client| used(client, Some(work)) == Some(0.0))
         .await;
     let read = client
         .accounts("mock")
@@ -3713,6 +3788,13 @@ async fn an_account_logged_in_twice_is_not_added() {
         reader: Some(mock_usage_reader(&command)),
         ..mock_accounts()
     };
+    let first = add_an_account_before_start(data_dir.path());
+    let first_home = data_dir
+        .path()
+        .join("accounts/mock")
+        .join(first.to_string());
+    std::fs::create_dir_all(&first_home).expect("create the account's home");
+    std::fs::write(first_home.join("login"), "").expect("log in the account");
     let Some(server) = TestServer::start_with_description(
         data_dir,
         tempfile::tempdir().expect("temp dir"),
@@ -3731,7 +3813,7 @@ async fn an_account_logged_in_twice_is_not_added() {
             .and_then(|read| read.status.email.clone())
     };
     client
-        .wait_until(|client| email(client, None).is_some())
+        .wait_until(|client| email(client, Some(first)).is_some())
         .await;
 
     let log_in = async |client: &mut TestClient, account: AccountId| {
@@ -3758,7 +3840,7 @@ async fn an_account_logged_in_twice_is_not_added() {
             .await;
     };
 
-    // The same login as the External account's.
+    // The same login as the first account's.
     let Response::AccountAdded(again) = client.ok(Request::AddAccount(mock.clone())).await else {
         panic!("expected an account");
     };
@@ -3871,7 +3953,7 @@ async fn a_failed_read_says_why_until_one_works() {
 }
 
 /// Only an account Add Account made is taken for a duplicate: one listed before, whose read
-/// finds the External account's login, stays with its folder.
+/// finds another listed account's login, stays with its folder.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_listed_before_is_never_removed_as_a_duplicate() {
     let Some(mut command) = mock_agent() else {
@@ -3888,11 +3970,23 @@ async fn an_account_listed_before_is_never_removed_as_a_duplicate() {
         reader: Some(mock_usage_reader(&command)),
         ..mock_accounts()
     };
-    let work = add_an_account_before_start(data_dir.path());
-    // Without an `email` file, it's mock@example.com, as the External account is.
+    std::fs::create_dir_all(data_dir.path().join("agents")).expect("create agents");
+    std::fs::write(
+        data_dir.path().join("agents/accounts.json"),
+        json!({"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}).to_string(),
+    )
+    .expect("write accounts.json");
+    let (first, work) = (AccountId(1), AccountId(2));
+    // Without an `email` file, each is mock@example.com.
     let home = data_dir.path().join("accounts/mock").join(work.to_string());
-    std::fs::create_dir_all(&home).expect("create the account's home");
-    std::fs::write(home.join("login"), "").expect("log in the account");
+    for account in [first, work] {
+        let home = data_dir
+            .path()
+            .join("accounts/mock")
+            .join(account.to_string());
+        std::fs::create_dir_all(&home).expect("create the account's home");
+        std::fs::write(home.join("login"), "").expect("log in the account");
+    }
     let Some(server) = TestServer::start_with_description(
         data_dir,
         tempfile::tempdir().expect("temp dir"),
@@ -3910,9 +4004,11 @@ async fn an_account_listed_before_is_never_removed_as_a_duplicate() {
             .and_then(|read| read.status.email.clone())
     };
     client
-        .wait_until(|client| email(client, None).is_some() && email(client, Some(work)).is_some())
+        .wait_until(|client| {
+            email(client, Some(first)).is_some() && email(client, Some(work)).is_some()
+        })
         .await;
-    assert_eq!(email(&client, Some(work)), email(&client, None));
+    assert_eq!(email(&client, Some(work)), email(&client, Some(first)));
     assert!(client.accounts("mock").account(work).is_some());
     assert_eq!(client.accounts("mock").duplicate, None);
     assert!(home.exists());
@@ -3951,8 +4047,8 @@ async fn accounts_are_read_again_at_their_reset() {
                 .map(|window| window.used_percent)
         })
     };
-    // After the first read, which comes a few seconds on, behind the External account's.
-    let resets_at = SystemTime::now() + Duration::from_secs(6);
+    // After the first read, which comes as the app opens. It's read again 5 seconds after.
+    let resets_at = SystemTime::now() + Duration::from_secs(3);
     let seconds = resets_at
         .duration_since(SystemTime::UNIX_EPOCH)
         .expect("after the epoch")
@@ -4358,11 +4454,9 @@ async fn url_logins_relay_the_agents_elicitation() {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let login_file = data_dir.path().join("logged-in");
-    command.env.insert(
-        "MOCK_LOGIN_FILE".into(),
-        login_file.to_string_lossy().into_owned(),
-    );
+    // In the account's home, it's `login` there.
+    command.env.insert("MOCK_LOGIN_FILE".into(), "login".into());
+    let login_file = data_dir.path().join("accounts/mock/1/login");
     let Some(server) =
         TestServer::start_with_agent(data_dir, tempfile::tempdir().expect("temp dir"), command)
     else {
@@ -4373,7 +4467,7 @@ async fn url_logins_relay_the_agents_elicitation() {
     let Response::LoginSessionOpened(login_session_id) = client
         .ok(Request::OpenLoginSession {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
         })
         .await
     else {
@@ -4445,11 +4539,9 @@ async fn terminal_logins_run_on_the_server_and_restart_the_agent() {
         return;
     };
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let login_file = data_dir.path().join("logged-in");
-    command.env.insert(
-        "MOCK_LOGIN_FILE".into(),
-        login_file.to_string_lossy().into_owned(),
-    );
+    // In the account's home, it's `login` there.
+    command.env.insert("MOCK_LOGIN_FILE".into(), "login".into());
+    let login_file = data_dir.path().join("accounts/mock/1/login");
     let Some(server) =
         TestServer::start_with_agent(data_dir, tempfile::tempdir().expect("temp dir"), command)
     else {
@@ -4460,7 +4552,7 @@ async fn terminal_logins_run_on_the_server_and_restart_the_agent() {
     let Response::LoginSessionOpened(login_session_id) = client
         .ok(Request::OpenLoginSession {
             agent_id: AgentId::new("mock"),
-            account: None,
+            account: Some(AccountId(1)),
         })
         .await
     else {
@@ -4509,14 +4601,12 @@ async fn terminal_logins_run_on_the_server_and_restart_the_agent() {
     );
     client
         .wait_until(|client| {
-            client.events.iter().any(|event| match event {
-                Event::AgentSettings(settings) => {
-                    settings.get(&AgentId::new("mock")).is_some_and(|settings| {
-                        settings.login_method.as_deref() == Some("Log in in a terminal")
-                    })
-                }
-                _ => false,
-            })
+            client
+                .accounts("mock")
+                .account(AccountId(1))
+                .is_some_and(|account| {
+                    account.settings.login_method.as_deref() == Some("Log in in a terminal")
+                })
         })
         .await;
 
@@ -5107,16 +5197,14 @@ async fn agents_launch_threads_on_an_account() {
     client.wait_until_ready(orchestrator).await;
     client
         .wait_until(|client| {
-            client.events.iter().any(|event| match event {
-                Event::AgentSettings(settings) => settings
-                    .get(&mock)
-                    .is_some_and(|settings| !settings.known_config_options.is_empty()),
-                _ => false,
-            })
+            client
+                .accounts("mock")
+                .account(AccountId(1))
+                .is_some_and(|account| !account.settings.known_config_options.is_empty())
         })
         .await;
 
-    // With only the agent's own login, there's no account to choose.
+    // With one account, there's none to choose.
     let capabilities = client
         .tool(orchestrator, "orchestrator_capabilities", json!({}))
         .await;
@@ -5189,7 +5277,7 @@ async fn agents_launch_threads_on_an_account() {
         listed,
         vec![
             (
-                json!("external"),
+                json!("1"),
                 Value::Null,
                 json!(true),
                 vec![json!("opus"), json!("sonnet"), json!("haiku")]
@@ -5301,7 +5389,7 @@ async fn agents_launch_threads_on_an_account() {
                 client
                     .project_thread(thread_id)
                     .map(|thread| thread.account)
-            }) == [Some(Some(side)), Some(None), Some(Some(side))]
+            }) == [Some(Some(side)), Some(Some(AccountId(1))), Some(Some(side))]
         })
         .await;
 }
@@ -6220,14 +6308,14 @@ async fn a_roles_task_runs_on_the_users_picks() {
         .tool(
             parent,
             "delegate_task",
-            json!({"task": "hello", "role": "reviewer", "agentId": "mock", "account": "external"}),
+            json!({"task": "hello", "role": "reviewer", "agentId": "mock", "account": "1"}),
         )
         .await;
     assert_eq!(
         client
             .project_thread(task_id(&named))
             .and_then(|thread| thread.account),
-        None
+        Some(AccountId(1))
     );
 }
 
@@ -10393,19 +10481,17 @@ async fn threads_that_lost_their_conversation_wait_for_the_user() {
     let history_dir = tempfile::tempdir().expect("temp dir");
     let history = history_dir.path().join("history.json");
     command.args.push(history.to_string_lossy().into_owned());
-    let home = tempfile::tempdir().expect("temp dir");
-    command.env.insert(
-        "MOCK_HOME".into(),
-        home.path().to_string_lossy().into_owned(),
-    );
-    let email = home.path().join("email");
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let home = data_dir.path().join("accounts/mock/1");
+    std::fs::create_dir_all(&home).expect("the account's home");
+    let email = home.join("email");
     std::fs::write(&email, "a@example.com").expect("written");
     let login = |email: &str| projects::LoginIdentity {
         kind: "account".into(),
         key: Some(email.into()),
     };
     let Some(server) = TestServer::start_with_agent(
-        tempfile::tempdir().expect("temp dir"),
+        data_dir,
         tempfile::tempdir().expect("temp dir"),
         command.clone(),
     ) else {

@@ -133,9 +133,11 @@ impl AgentDescription {
         Ok(())
     }
 
-    /// The External account's home: the folder the server's environment moves the whole home
-    /// to, as Claude takes `CLAUDE_CONFIG_DIR`, else the agent's normal one.
-    pub fn external_home(&self) -> PathBuf {
+    /// The agent's own home, where its CLI keeps its login (the External account's, before
+    /// agentZ kept every login): the folder the server's environment moves the whole home to,
+    /// as Claude takes `CLAUDE_CONFIG_DIR`, else the agent's normal one. No agent runs there,
+    /// but every account links what `external_links` names from it.
+    fn external_home(&self) -> PathBuf {
         self.home_variables
             .iter()
             .filter(|(_, folder)| folder.is_empty())
@@ -263,25 +265,6 @@ impl AgentDescription {
         Ok(())
     }
 
-    /// Makes `command` run on the External account: the description's `variables` (with its
-    /// `acp_v2_variables` when `acp_v2` is on), then the account's Environment
-    /// (`account_env`).
-    pub fn apply_external(
-        &self,
-        command: &mut AgentCommand,
-        account_env: BTreeMap<String, String>,
-        acp_v2: bool,
-    ) {
-        let acp_v2_variables = self.acp_v2_variables.iter().filter(|_| acp_v2);
-        command.env.extend(
-            self.variables
-                .iter()
-                .chain(acp_v2_variables)
-                .map(|(variable, value)| (variable.clone(), value.clone())),
-        );
-        command.env.extend(account_env);
-    }
-
     /// Makes `command` run on an agentZ account whose folder is `home`: the server's
     /// environment without the agent's login variables, then the description's `variables`
     /// (with its `acp_v2_variables` when `acp_v2` is on), then the account's Environment
@@ -299,7 +282,14 @@ impl AgentDescription {
         for variable in &self.login_variables {
             command.env.remove(variable);
         }
-        self.apply_external(command, account_env, acp_v2);
+        let acp_v2_variables = self.acp_v2_variables.iter().filter(|_| acp_v2);
+        command.env.extend(
+            self.variables
+                .iter()
+                .chain(acp_v2_variables)
+                .map(|(variable, value)| (variable.clone(), value.clone())),
+        );
+        command.env.extend(account_env);
         for (variable, folder) in &self.home_variables {
             let path = if folder.is_empty() {
                 home.to_path_buf()
@@ -520,16 +510,19 @@ mod tests {
         assert_eq!(env("AGENT_ACP_V2"), None);
         assert_eq!(command.env_remove, ["AGENT_API_KEY"]);
 
-        // The External account keeps the server's login and gets the variables too, and those
-        // of ACP v2 while it's on.
+        // ACP v2's variables while it's on.
         let mut command = registry_command.clone();
-        description.apply_external(&mut command, account_env.clone(), true);
-        let env = |variable: &str| command.env.get(variable).map(String::as_str);
-        assert_eq!(env("AGENT_API_KEY"), Some("from-the-registry"));
-        assert_eq!(env("AGENT_SESSION_TIMEOUT"), Some("forever"));
-        assert_eq!(env("AGENT_LOG"), Some("debug"));
-        assert_eq!(env("AGENT_ACP_V2"), Some("1"));
-        assert!(command.env_remove.is_empty());
+        description.apply(
+            &mut command,
+            account_env.clone(),
+            Path::new("/data/accounts/agent/1"),
+            None,
+            true,
+        );
+        assert_eq!(
+            command.env.get("AGENT_ACP_V2").map(String::as_str),
+            Some("1")
+        );
 
         // An API-key account's own key goes in its place.
         let mut command = registry_command;

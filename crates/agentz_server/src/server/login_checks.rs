@@ -1,8 +1,6 @@
 //! Whether each account is logged in: from its threads and login sessions, or from the check
 //! its agent's description names (an empty session, or the agent's own status command).
 
-use std::time::Duration;
-
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use anyhow::Context as _;
@@ -11,39 +9,7 @@ use util::ResultExt as _;
 use super::Server;
 use crate::accounts::{LoginCheck, StatusCommand};
 
-/// How long the server's own login check may take to open its session before it's given up.
-const LOGIN_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
-
 impl Server {
-    /// Checks the normal home's login of each agent that has agentZ accounts, which decides
-    /// whether the External account is listed beside them.
-    pub(super) fn check_external_logins(&mut self) {
-        let agents: Vec<AgentId> = self
-            .accounts
-            .all()
-            .iter()
-            .filter(|(_, accounts)| !accounts.accounts.is_empty())
-            .map(|(agent_id, _)| agent_id.clone())
-            .collect();
-        for agent_id in agents {
-            self.check_login(&agent_id, None);
-        }
-    }
-
-    /// Runs the account's login check, `None` being the External account.
-    pub(super) fn check_login(&mut self, agent_id: &AgentId, account: Option<AccountId>) {
-        match self.login_check(agent_id) {
-            LoginCheck::Session => {
-                let login_session_id = self.open_login_session(agent_id.clone(), account, None);
-                self.spawn_then(
-                    tokio::time::sleep(LOGIN_CHECK_TIMEOUT),
-                    move |server, ()| server.finish_login_check(login_session_id),
-                );
-            }
-            LoginCheck::Command(status) => self.run_status_command(agent_id, account, status),
-        }
-    }
-
     /// Agents without a description have their sessions tell.
     fn login_check(&self, agent_id: &AgentId) -> LoginCheck {
         self.account_description(agent_id)
@@ -99,17 +65,6 @@ impl Server {
             self.accounts.update(agent_id, |accounts| {
                 accounts.set_logged_in(account, logged_in)
             });
-        }
-    }
-
-    /// Closes the server's own login check, which has its answer or is given up.
-    pub(super) fn finish_login_check(&mut self, login_session_id: u64) {
-        if self
-            .login_sessions
-            .get(&login_session_id)
-            .is_some_and(|login_session| login_session.owner.is_none())
-        {
-            self.login_sessions.remove(&login_session_id);
         }
     }
 

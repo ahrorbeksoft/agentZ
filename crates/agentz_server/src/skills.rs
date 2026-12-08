@@ -222,14 +222,14 @@ fn write_file(path: &Path, contents: &[u8], executable: bool) -> Result<()> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillTarget {
     pub agent_id: AgentId,
-    /// `None` is the External account.
+    /// `None` is the agent's own home, which agentZ no longer runs agents in.
     pub account: Option<AccountId>,
     /// The folder agentZ links its skills into.
     pub folder: PathBuf,
     /// The agent's other skills folders, in its home and outside it.
     pub other_folders: Vec<PathBuf>,
-    /// Whether the account loads agentZ's skills. Its agent may not be installed, or the
-    /// External account not listed; then agentZ's links are only removed.
+    /// Whether the account loads agentZ's skills. Its agent may not be installed, or it's the
+    /// agent's own home; then agentZ's links are only removed.
     pub loads: bool,
 }
 

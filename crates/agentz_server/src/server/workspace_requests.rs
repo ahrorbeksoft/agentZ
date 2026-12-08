@@ -27,7 +27,7 @@ use util::ResultExt as _;
 
 /// What a new thread runs.
 pub(super) enum NewThread {
-    /// On the agent's account, `None` being the External one.
+    /// On one of the agent's accounts.
     Agent(AgentId, Option<AccountId>),
     Terminal(TerminalCommand),
 }
@@ -828,7 +828,9 @@ impl Server {
             "{} isn't installed",
             self.agent_name(&agent_id)
         );
+        // Its conversation goes on only on an account agentZ keeps.
         let account = self.choose_account(&agent_id, account)?;
+        self.runs_on(&agent_id, account)?;
         let to = ThreadAgent {
             agent_id: agent_id.0.to_string(),
             name: self.agent_name(&agent_id).to_string(),

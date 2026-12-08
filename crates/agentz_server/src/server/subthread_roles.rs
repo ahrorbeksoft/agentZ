@@ -26,7 +26,6 @@ pub(crate) fn load(data_dir: &Path) -> Result<SubthreadRoles> {
 /// The pick a role's task runs on, with the account chosen for it.
 pub(super) struct RoleChoice {
     pub pick: RolePick,
-    /// `None` is the External account.
     pub account: Option<AccountId>,
 }
 
@@ -35,7 +34,6 @@ pub(super) struct RoleUnavailable(pub Vec<String>);
 
 /// One of a pick's accounts that can run a task now.
 struct UsableAccount {
-    /// `None` is the External account.
     account: Option<AccountId>,
     spare: Option<f64>,
     /// The agent's account for new threads.

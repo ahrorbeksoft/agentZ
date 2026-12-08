@@ -1152,6 +1152,12 @@ impl Server {
             .agents
             .iter()
             .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+            // Only those agentZ runs: on an account it keeps.
+            .filter_map(|agent| {
+                let default_account = self.accounts.get(agent.id()).new_thread_account();
+                self.runs_on(agent.id(), default_account).ok()?;
+                Some(agent)
+            })
             .map(|agent| {
                 let accounts = self.accounts.get(agent.id());
                 let default_account = accounts.new_thread_account();
@@ -1574,6 +1580,9 @@ impl Server {
             Some(choice) => choice.account,
             None => self.launch_account(&agent_id, arguments)?,
         };
+        if let Err(error) = self.runs_on(&agent_id, account) {
+            return Err(failure("account_unavailable", format!("{error:#}")));
+        }
         // Named in errors only when the agent has accounts to tell apart.
         let offered_by = match self.accounts.get(&agent_id).listed().len() {
             0 | 1 => agent_id.0.to_string(),
@@ -1699,7 +1708,7 @@ impl Server {
     }
 
     /// The account a launched thread runs on: the `account` argument (a listed account's id
-    /// or name, or "external"), else the agent's account for new threads.
+    /// or name), else the agent's account for new threads.
     fn launch_account(
         &self,
         agent_id: &AgentId,
@@ -3129,7 +3138,6 @@ struct LaunchSpec {
     prompt: Option<String>,
     title: Option<String>,
     agent_id: AgentId,
-    /// `None` is the External account.
     account: Option<AccountId>,
     model: Option<(acp::SessionConfigId, String)>,
     /// The effort a role's pick runs with: the setting and value.
@@ -3329,9 +3337,9 @@ fn tool_result(result: Result<Value, Failure>) -> ToolResult {
     }
 }
 
-/// How agent control names an account: its id, or "external" for the agent's own login.
+/// How agent control names an account: its id.
 fn account_key(account: Option<AccountId>) -> String {
-    account.map_or_else(|| "external".to_string(), |id| id.to_string())
+    account.map(|id| id.to_string()).unwrap_or_default()
 }
 
 /// The models a thread with these settings can pick, as `orchestrator_capabilities` lists them:

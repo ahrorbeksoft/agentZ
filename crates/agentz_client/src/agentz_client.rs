@@ -394,6 +394,14 @@ mod tests {
         data_dir: &Path,
         custom_agents: BTreeMap<AgentId, agentz_server::CustomAgent>,
     ) -> agentz_server::ServerHandle {
+        // agentZ runs agents only on accounts it keeps.
+        let agents = data_dir.join("agents");
+        std::fs::create_dir_all(&agents).expect("agents folder");
+        std::fs::write(
+            agents.join("accounts.json"),
+            r#"{"mock": {"accounts": [{"id": 1}], "last_id": 1}}"#,
+        )
+        .expect("the mock's account");
         agentz_server::start(
             tokio::runtime::Handle::current(),
             agentz_server::ServerConfig {
@@ -513,7 +521,10 @@ mod tests {
                 env_remove: Vec::new(),
             },
             info: None,
-            accounts: None,
+            accounts: Some(agentz_server::AgentDescription {
+                home_variables: BTreeMap::from([("MOCK_HOME".into(), String::new())]),
+                ..agentz_server::AgentDescription::default()
+            }),
         })
     }
 

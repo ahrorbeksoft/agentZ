@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, ThreadView};
 use agentz_protocol::{ClientKind, ConnectionId, Event, Request, Response};
@@ -21,7 +22,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 const TIMEOUT: Duration = Duration::from_secs(20);
 const SERVER: &str = env!("CARGO_BIN_EXE_agentz-server");
 
-fn mock_agent(login_file: &Path) -> Option<AgentCommand> {
+/// The mock agent, which needs a login: `login` in its account's home.
+fn mock_agent() -> Option<AgentCommand> {
     let path = std::env::var_os("PATH")?;
     let Some(python) = std::env::split_paths(&path)
         .map(|dir| dir.join("python3"))
@@ -36,10 +38,7 @@ fn mock_agent(login_file: &Path) -> Option<AgentCommand> {
         path: python,
         args: vec![script.to_string_lossy().into_owned()],
         env: [
-            (
-                "MOCK_LOGIN_FILE".to_string(),
-                login_file.to_string_lossy().into_owned(),
-            ),
+            ("MOCK_LOGIN_FILE".to_string(), "login".to_string()),
             ("MOCK_BROWSER_OPEN".to_string(), "1".to_string()),
         ]
         .into_iter()
@@ -48,7 +47,10 @@ fn mock_agent(login_file: &Path) -> Option<AgentCommand> {
     })
 }
 
-/// A server with the mock agent, and an app connected to it.
+/// The account agentZ runs the mock agent on.
+const ACCOUNT: AccountId = AccountId(1);
+
+/// A server with the mock agent on an account, and an app connected to it.
 struct TestServer {
     server: ServerHandle,
     socket: PathBuf,
@@ -58,12 +60,19 @@ struct TestServer {
 
 impl TestServer {
     /// `hands_pages_to_clients` as on a machine reached over SSH.
-    async fn start(
-        data_dir: &Path,
-        command: AgentCommand,
-        accounts: Option<AgentDescription>,
-        hands_pages_to_clients: bool,
-    ) -> Self {
+    async fn start(data_dir: &Path, command: AgentCommand, hands_pages_to_clients: bool) -> Self {
+        let agents = data_dir.join("agents");
+        std::fs::create_dir_all(&agents).expect("create agents");
+        std::fs::write(
+            agents.join("accounts.json"),
+            serde_json::json!({"mock": {"accounts": [{"id": ACCOUNT.0}], "last_id": ACCOUNT.0}})
+                .to_string(),
+        )
+        .expect("write accounts.json");
+        let accounts = AgentDescription {
+            home_variables: BTreeMap::from([("MOCK_HOME".into(), String::new())]),
+            ..AgentDescription::default()
+        };
         let socket = data_dir.join("server.sock");
         let runtime = tokio::runtime::Handle::current();
         let server = agentz_server::start(
@@ -79,7 +88,7 @@ impl TestServer {
                         name: "Mock".into(),
                         command,
                         info: None,
-                        accounts,
+                        accounts: Some(accounts),
                     },
                 )]),
                 agent_control: Some(AgentControl {
@@ -151,13 +160,13 @@ impl TestServer {
         (connection, self.subscribe(connection).await)
     }
 
-    /// Opens the agent as its settings do, `None` being the External account.
+    /// Opens the agent on its account as its settings do.
     async fn open_login_session(&self) -> (ConnectionId, ThreadView) {
         let Response::LoginSessionOpened(login_session_id) = self
             .client
             .request(Request::OpenLoginSession {
                 agent_id: AgentId::new("mock"),
-                account: None,
+                account: Some(ACCOUNT),
             })
             .await
             .expect("open the agent")
@@ -202,8 +211,8 @@ impl TestServer {
         .expect("timed out waiting for the agent");
     }
 
-    /// Waits until the server has found the External account logged in or out.
-    async fn wait_for_external_login(&mut self, logged_in: bool) {
+    /// Waits until the server has found the account logged in or out.
+    async fn wait_for_login(&mut self, logged_in: bool) {
         let Response::Session(session) = self
             .client
             .request(Request::SubscribeSession)
@@ -215,14 +224,14 @@ impl TestServer {
         let mut found = session
             .accounts
             .get(&AgentId::new("mock"))
-            .and_then(|accounts| accounts.logged_in(None));
+            .and_then(|accounts| accounts.logged_in(Some(ACCOUNT)));
         tokio::time::timeout(TIMEOUT, async {
             while found != Some(logged_in) {
                 match self.events.next().await {
                     Some(Event::Accounts(accounts)) => {
                         found = accounts
                             .get(&AgentId::new("mock"))
-                            .and_then(|accounts| accounts.logged_in(None));
+                            .and_then(|accounts| accounts.logged_in(Some(ACCOUNT)));
                     }
                     Some(_) => {}
                     None => panic!("the server closed the connection"),
@@ -289,10 +298,10 @@ async fn follow_redirect(page: &str) -> String {
 async fn remote_agents_hand_their_login_pages_to_the_clients() {
     let data_dir = tempfile::tempdir().expect("temp dir");
     let project_dir = tempfile::tempdir().expect("temp dir");
-    let Some(command) = mock_agent(&data_dir.path().join("logged-in")) else {
+    let Some(command) = mock_agent() else {
         return;
     };
-    let mut server = TestServer::start(data_dir.path(), command, None, true).await;
+    let mut server = TestServer::start(data_dir.path(), command, true).await;
     let (connection, mut view) = server.open_login_session().await;
     server
         .wait_until(connection, &mut view, |view| {
@@ -356,11 +365,11 @@ async fn remote_agents_hand_their_login_pages_to_the_clients() {
 
     // agentZ made this login, until it's logged out.
     let login_method = || {
-        let settings: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(data_dir.path().join("agents/settings.json")).expect("settings"),
+        let accounts: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(data_dir.path().join("agents/accounts.json")).expect("accounts"),
         )
         .expect("JSON");
-        settings["mock"]["login_method"].clone()
+        accounts["mock"]["accounts"][0]["settings"]["login_method"].clone()
     };
     assert_eq!(
         login_method(),
@@ -400,13 +409,13 @@ async fn remote_agents_hand_their_login_pages_to_the_clients() {
 }
 
 /// Where pages open on the agent's own machine, as on a Mac, a session that logs in on its own
-/// (Antigravity's, with a login method in its settings and none stored) opens no page from the
-/// server's own login check, a new thread or the agent's settings. The account is found logged
-/// out instead, and its page opens once the user logs in.
+/// (Antigravity's, with a login method in its settings and none stored) opens no page from a new
+/// thread or the agent's settings. The account is found logged out instead, and its page opens
+/// once the user logs in.
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_open_no_page_nobody_asked_for() {
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let Some(mut command) = mock_agent(&data_dir.path().join("logged-in")) else {
+    let Some(mut command) = mock_agent() else {
         return;
     };
     let (real, opened) = real_xdg_open();
@@ -418,21 +427,7 @@ async fn sessions_open_no_page_nobody_asked_for() {
         ("MOCK_SESSION_LOGS_IN".to_string(), "1".to_string()),
         ("PATH".to_string(), path.to_string_lossy().into_owned()),
     ]);
-    // With an agentZ account, the server checks the External one's login as it starts.
-    let agents = data_dir.path().join("agents");
-    std::fs::create_dir_all(&agents).expect("create agents");
-    std::fs::write(
-        agents.join("accounts.json"),
-        serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
-    )
-    .expect("write accounts.json");
-    let accounts = AgentDescription {
-        home_variables: BTreeMap::from([("MOCK_HOME".into(), String::new())]),
-        ..AgentDescription::default()
-    };
-    let mut server = TestServer::start(data_dir.path(), command, Some(accounts), false).await;
-    server.wait_for_external_login(false).await;
-    assert!(!opened.exists());
+    let mut server = TestServer::start(data_dir.path(), command, false).await;
 
     // A new thread waits, logged out, for the user to log in.
     let project_dir = tempfile::tempdir().expect("temp dir");
@@ -480,7 +475,7 @@ async fn sessions_open_no_page_nobody_asked_for() {
             !view.is_authenticating() && view.logged_in() == Some(true)
         })
         .await;
-    server.wait_for_external_login(true).await;
+    server.wait_for_login(true).await;
 
     server.stop().await;
 }

@@ -164,14 +164,11 @@ struct Client {
     terminals: HashMap<TerminalKey, TerminalFrame>,
 }
 
-/// An agent started only to log in or out, from its settings, or by the server to check its
-/// login.
+/// An agent started only to log in or out, from its settings.
 struct LoginSession {
     agent_id: AgentId,
-    /// `None` is the External account.
     account: Option<AccountId>,
-    /// `None` for the server's own login check, which closes once it has its answer.
-    owner: Option<ClientId>,
+    owner: ClientId,
     thread: AgentThread,
 }
 
@@ -670,7 +667,6 @@ impl Server {
         });
         server.refresh_git_heads();
         server.refresh_favicons();
-        server.check_external_logins();
         server.start_usage_refreshes();
         server.resume_limit_waits();
         Ok(server)
@@ -1004,7 +1000,7 @@ impl Server {
                 self.cloud_client_gone(client);
                 // Nobody is left to see these login sessions.
                 self.login_sessions
-                    .retain(|_, login_session| login_session.owner != Some(client));
+                    .retain(|_, login_session| login_session.owner != client);
                 self.sweep_drafts();
             }
             Input::Registry(message) => {
@@ -1397,13 +1393,12 @@ impl Server {
 
             Request::OpenLoginSession { agent_id, account } => {
                 self.client(client)?;
-                if let Some(id) = account {
-                    self.accounts
-                        .get(&agent_id)
-                        .account(id)
-                        .context("there's no such account")?;
-                }
-                let login_session_id = self.open_login_session(agent_id, account, Some(client));
+                let id = self.runs_on(&agent_id, account)?;
+                self.accounts
+                    .get(&agent_id)
+                    .account(id)
+                    .context("there's no such account")?;
+                let login_session_id = self.open_login_session(agent_id, account, client);
                 // Opening the agent's settings checks its login.
                 self.check_login_session_with_command(login_session_id);
                 Ok(Response::LoginSessionOpened(login_session_id))
@@ -1915,9 +1910,21 @@ impl Server {
                 "This thread has no agent.",
             ));
         };
-        let account = thread.account;
+        let mut account = thread.account;
+        let is_draft = thread.is_draft;
+        // A draft has nothing of a login's yet, so one made while the agent had no account
+        // takes the account for new threads once there is one.
+        if account.is_none() && is_draft {
+            account = self.accounts.get(&agent_id).new_thread_account();
+            self.projects.set_thread_account(thread_id, account);
+        }
+        if let Some(reason) = self.kept_to_read(&agent_id, account, is_draft) {
+            let agent_thread = AgentThread::read_only(self.agent_name(&agent_id), cwd, reason);
+            return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
+        }
         if self.workspace_is_gone(thread_id) {
-            return Ok(self.thread_without_folder(thread_id, &agent_id, account, cwd));
+            let agent_thread = AgentThread::without_agent(self.agent_name(&agent_id), cwd);
+            return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
         }
         let mut command = self.agent_command(&agent_id, account, true);
         let session_account = AgentAccount {
@@ -2346,19 +2353,20 @@ impl Server {
         threads_work || self.terminal_agents_work()
     }
 
-    /// The command that starts the agent, with its description's variables and the environment
-    /// from the account's settings (`None` being the External account). An agentZ account's
-    /// agent runs in the account's home, so each account is an agent process of its own.
-    /// Threads opened right after launch wait for the registry to load.
+    /// The command that starts the agent on an agentZ account, with its description's
+    /// variables and the environment from the account's settings. The agent runs in the
+    /// account's home, so each account is an agent process of its own. Never on the agent's
+    /// own login ([`Self::runs_on`]). Threads opened right after launch wait for the registry
+    /// to load.
     fn agent_command(
         &mut self,
         agent_id: &AgentId,
         account: Option<AccountId>,
         when_loaded: bool,
     ) -> CommandFuture {
-        let home = match account
-            .map(|account| self.account_home(agent_id, account))
-            .transpose()
+        let home = match self
+            .runs_on(agent_id, account)
+            .and_then(|account| self.account_home(agent_id, account))
         {
             Ok(home) => home,
             Err(error) => return futures::future::ready(Err(error)).boxed(),
@@ -2369,48 +2377,78 @@ impl Server {
             None => self.registry.command(agent_id),
         };
         let env = self.account_settings(agent_id, account).env;
-        let external_description = match account {
-            None => self.account_description(agent_id),
-            Some(_) => None,
-        };
         let acp_v2 = self.acp_v2;
         async move {
             let mut command = command.await?;
-            match home {
-                None => match external_description {
-                    Some(description) => description.apply_external(&mut command, env, acp_v2),
-                    None => command.env.extend(env),
-                },
-                Some((description, home)) => {
-                    std::fs::create_dir_all(&home)
-                        .with_context(|| format!("creating {}", home.display()))?;
-                    // Without them the agent still runs, but the tools it runs miss their
-                    // config.
-                    description
-                        .link_shared_folders(&home)
-                        .context("linking the user's folders into the account's home")
-                        .log_err();
-                    let key = accounts::stored_key(&home)?;
-                    description.apply(&mut command, env, &home, key, acp_v2);
-                }
-            }
+            let (description, home) = home;
+            std::fs::create_dir_all(&home)
+                .with_context(|| format!("creating {}", home.display()))?;
+            // Without them the agent still runs, but the tools it runs miss their config.
+            description
+                .link_shared_folders(&home)
+                .context("linking the user's folders into the account's home")
+                .log_err();
+            let key = accounts::stored_key(&home)?;
+            description.apply(&mut command, env, &home, key, acp_v2);
             Ok(command)
         }
         .boxed()
     }
 
-    /// Starts the agent on the account to log in or out (or, without an `owner`, for the
-    /// server's own login check), and opens an empty session to learn whether it's logged in.
+    /// Why a thread of the agent on `account` is only kept to read, if it is: agentZ won't
+    /// start its agent there ([`Self::runs_on`]), so it shows its conversation and takes no
+    /// messages.
+    pub(super) fn kept_to_read(
+        &self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        is_draft: bool,
+    ) -> Option<String> {
+        let error = self.runs_on(agent_id, account).err()?;
+        Some(match account {
+            None if !is_draft && self.account_description(agent_id).is_some() => format!(
+                "This thread ran on {name}'s own login, which agentZ no longer uses, so it's \
+                kept to read. Start a new thread to go on with {name}.",
+                name = self.agent_name(agent_id)
+            ),
+            None if !is_draft => format!("{error:#} This thread is kept to read."),
+            _ => format!("{error:#}"),
+        })
+    }
+
+    /// The agentZ account the agent may run on. agentZ keeps every login itself (the user's
+    /// word of December 8, 2026): it never runs an agent on its own login, which its CLI
+    /// shares and agentZ can't tell apart from the user's, nor an agent it can't keep
+    /// accounts for.
+    pub(super) fn runs_on(
+        &self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) -> Result<AccountId> {
+        let name = self.agent_name(agent_id);
+        anyhow::ensure!(
+            self.account_description(agent_id).is_some(),
+            "agentZ can't keep {name}'s logins itself, so it doesn't run {name}."
+        );
+        account.with_context(|| {
+            format!(
+                "agentZ runs {name} only on accounts it keeps, not on {name}'s own login. \
+                Add one in Settings › Agents › {name}."
+            )
+        })
+    }
+
+    /// Starts the agent on the account to log in or out, and opens an empty session to learn
+    /// whether it's logged in.
     fn open_login_session(
         &mut self,
         agent_id: AgentId,
         account: Option<AccountId>,
-        owner: Option<ClientId>,
+        owner: ClientId,
     ) -> u64 {
         let login_session_id = self.next_login_session_id;
         self.next_login_session_id += 1;
-        // The server checks logins as it starts, before the registry may have loaded.
-        let command = self.agent_command(&agent_id, account, owner.is_none());
+        let command = self.agent_command(&agent_id, account, false);
         let command =
             self.with_browser_programs(command, ConnectionId::LoginSession(login_session_id));
         let (mut thread, inbox) = AgentThread::start_for_login_session(
@@ -2534,10 +2572,6 @@ impl Server {
             .is_some()
             .then(|| thread.state.capabilities.mcp_capabilities.clone());
         let logged_in = thread.state.logged_in;
-        let failed = matches!(
-            thread.status(),
-            agentz_protocol::thread::ConnectionStatus::Failed(_)
-        );
         let turn_failed = thread.turn_error().is_some();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
@@ -2707,11 +2741,6 @@ impl Server {
                 }
                 self.read_account_if_it_can(agent_id, account);
             }
-        }
-        if let ConnectionId::LoginSession(login_session_id) = connection
-            && (logged_in.is_some() || failed)
-        {
-            self.finish_login_check(login_session_id);
         }
     }
 

@@ -247,7 +247,7 @@ mod tests {
                 .iter()
                 .collect::<std::collections::BTreeSet<_>>()
                 .len(),
-            3
+            2
         );
         // Saved, so they keep them.
         assert_eq!(colors(&AccountStore::load(Some(path))), given);

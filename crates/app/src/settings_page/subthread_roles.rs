@@ -815,13 +815,11 @@ mod tests {
                     BTreeMap::from([(
                         AgentId::new("claude"),
                         AgentAccounts {
-                            accounts: vec![account(
-                                1,
-                                Some("Work"),
-                                Some(AccountStatus::default()),
-                            )],
-                            external_logged_in: Some(true),
-                            last_id: 1,
+                            accounts: vec![
+                                account(1, Some("Work"), Some(AccountStatus::default())),
+                                account(2, Some("Personal"), Some(AccountStatus::default())),
+                            ],
+                            last_id: 2,
                             ..AgentAccounts::default()
                         },
                     )]),
@@ -858,7 +856,7 @@ mod tests {
         assert!(roles(&page, cx).research.is_empty());
 
         click("role-pick-implementation-0", cx);
-        click("role-pick-account-external", cx);
+        click("role-pick-account-2", cx);
         assert_eq!(
             roles(&page, cx).implementation[0].accounts,
             Some(vec![Some(AccountId(1))])

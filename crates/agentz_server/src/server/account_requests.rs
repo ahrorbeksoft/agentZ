@@ -42,7 +42,8 @@ impl Server {
                 }
                 // A copy that fails leaves the account with nothing copied, to pick again.
                 self.copy_account_settings(&agent_id, id, source).log_err();
-                self.added_accounts.insert((agent_id, id));
+                self.added_accounts.insert((agent_id.clone(), id));
+                self.give_drafts_the_account(&agent_id);
                 Ok(Response::AccountAdded(id))
             }
             Request::CopyAccountSettings {
@@ -121,7 +122,7 @@ impl Server {
     }
 
     /// How the agent keeps an account in a folder of agentZ's: a custom agent's from
-    /// `custom.json`, else agentZ's own. Without one, the agent has only the External account.
+    /// `custom.json`, else agentZ's own. Without one, agentZ doesn't run the agent.
     pub(super) fn account_description(&self, agent_id: &AgentId) -> Option<AgentDescription> {
         match self.custom_agents.get(agent_id) {
             Some(agent) => agent.accounts.clone(),
@@ -171,11 +172,6 @@ impl Server {
         let accounts = self.accounts.get(agent_id);
         let (source_home, mut settings, source) = match from {
             SettingsSource::Nothing => (None, AgentSettings::default(), None),
-            SettingsSource::External => (
-                Some(description.external_home()),
-                self.account_settings(agent_id, None),
-                Some(None),
-            ),
             SettingsSource::Account(id) => {
                 anyhow::ensure!(id != account, "An account can't copy its own settings.");
                 let (_, source_home) = self.account_home(agent_id, id)?;
@@ -237,7 +233,8 @@ impl Server {
         stopped
     }
 
-    /// The account a new thread with `agent_id` runs on, `None` being the External one.
+    /// The account a new thread with `agent_id` runs on. `None` while the agent has none: the
+    /// thread waits for one ([`Self::give_drafts_the_account`]).
     pub(super) fn choose_account(
         &self,
         agent_id: &AgentId,
@@ -246,9 +243,34 @@ impl Server {
         self.accounts.get(agent_id).choose(choice)
     }
 
-    /// What the account runs with: its settings, the agent's for the External account
-    /// (`None`), which keeps what was set before accounts, with Shared's Environment and
-    /// defaults where it uses them. A removed account has none.
+    /// Drafts made while the agent had no account start again on the one just added: they
+    /// have nothing of a login's yet ([`Server::start_thread`]).
+    fn give_drafts_the_account(&mut self, agent_id: &AgentId) {
+        let drafts: Vec<ThreadId> = self
+            .projects
+            .threads()
+            .iter()
+            .filter(|thread| {
+                thread.is_draft
+                    && thread.account.is_none()
+                    && thread.agent_id.as_deref() == Some(&*agent_id.0)
+            })
+            .map(|thread| thread.id)
+            .filter(|thread_id| self.threads.contains_key(thread_id))
+            .collect();
+        let watched = self.watched_threads();
+        for thread_id in drafts {
+            self.stop_agent(thread_id);
+            if watched.contains(&thread_id) {
+                self.update_thread(ConnectionId::Thread(thread_id), |_| {})
+                    .log_err();
+            }
+        }
+    }
+
+    /// What the account runs with: its settings (the agent's for a thread with none, from when
+    /// agents ran on their own login), with Shared's Environment and defaults where it uses
+    /// them. A removed account has none.
     pub(super) fn account_settings(
         &self,
         agent_id: &AgentId,
@@ -327,13 +349,12 @@ impl Server {
         if self.accounts.get(agent_id).shared.is_some() {
             return;
         }
-        let external = self.agent_settings.get(agent_id);
         let login_variables = self
             .account_description(agent_id)
             .map(|description| description.login_variables)
             .unwrap_or_default();
         self.accounts.update(agent_id, |accounts| {
-            accounts.start_sharing(&external, &login_variables)
+            accounts.start_sharing(&login_variables)
         });
     }
 

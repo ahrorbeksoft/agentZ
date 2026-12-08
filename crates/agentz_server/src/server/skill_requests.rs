@@ -92,9 +92,9 @@ impl Server {
         self.skills_synced = true;
     }
 
-    /// Every account of the agents agentZ can run on accounts, External ones included. Those of
-    /// agents that aren't installed, and External accounts that aren't listed, don't load the
-    /// skills.
+    /// Every account of the agents agentZ can run on accounts, and their own logins' homes
+    /// (the External accounts of before), which agentZ no longer runs, so its skills are taken
+    /// out of them. Those of agents that aren't installed don't load the skills.
     fn skill_targets(&self) -> Vec<SkillTarget> {
         let agent_ids: BTreeSet<AgentId> = self
             .custom_agents
@@ -113,7 +113,7 @@ impl Server {
                     InstallState::Installed { .. } | InstallState::Installing
                 );
             let agent_accounts = self.accounts.get(&agent_id);
-            let accounts = std::iter::once((None, agent_accounts.lists_external())).chain(
+            let accounts = std::iter::once((None, false)).chain(
                 agent_accounts
                     .accounts
                     .iter()

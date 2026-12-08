@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, QueuedMessage};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
@@ -199,6 +200,17 @@ impl Server {
     /// agent runs, a task waiting for its turn, and one running on another machine don't.
     pub(super) fn ensure_takes_messages(&self, thread_id: ThreadId) -> Result<()> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
+        if let Some(agent_id) = &thread.agent_id
+            && thread.terminal.is_none()
+            && thread.runs_on().is_none()
+            && let Some(reason) = self.kept_to_read(
+                &AgentId::new(agent_id.clone()),
+                thread.account,
+                thread.is_draft,
+            )
+        {
+            anyhow::bail!(reason);
+        }
         let Some(task) = &thread.task else {
             return Ok(());
         };

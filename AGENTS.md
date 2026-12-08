@@ -39,9 +39,11 @@ before changing it, and keep the document current when you add or change a featu
 
 Agents run from a fixed command go in `agents/custom.json` in the data directory and show as
 installed: `{"mock": {"name": "Mock", "command": {"path": "/usr/bin/python3", "args":
-["…/mock_agent.py"], "env": {}}}}`. To give it accounts, add `"accounts": {"home_variables":
-{"MOCK_HOME": ""}, "login_variables": ["MOCK_API_KEY"]}`, and `"skills_folders":
-[".mock/skills"]` there for agentZ's skills to be linked into them.
+["…/mock_agent.py"], "env": {}}}}`. agentZ runs an agent only on accounts it keeps, so give
+it accounts, `"accounts": {"home_variables": {"MOCK_HOME": ""}, "login_variables":
+["MOCK_API_KEY"]}` (and `"skills_folders": [".mock/skills"]` there for agentZ's skills to be
+linked into them), then add one in Settings › Agents › Mock, or write it to
+`agents/accounts.json` (`{"mock": {"accounts": [{"id": 1}], "last_id": 1}}`).
 
 ## Build, run, test
 
@@ -108,6 +110,10 @@ installed: `{"mock": {"name": "Mock", "command": {"path": "/usr/bin/python3", "a
   Change the protocol, requests, state files and settings freely: no fallbacks for older servers
   or apps, no old fields kept, no migrations. Only keep the user's data loading: a new field in a
   state file gets `#[serde(default)]`, so an old file doesn't lose their threads.
+- **Every login is agentZ's.** agentZ never runs an agent on its own login, the one its CLI
+  shares, nor an agent it can't keep accounts for (the user's word of December 8, 2026):
+  threads from before on an agent's own login are kept to read (Accounts in
+  `docs/architecture.md`). Don't bring back an External account or a way around it.
 - **ACP v2 is experimental.** Most agents' v2 isn't stable yet, so it's a switch in
   Settings › General › Experimental, off by default, for every agent and machine (the user's
   decision of October 23, 2026, in place of asking every agent for v2 since October 22). On,
@@ -194,8 +200,11 @@ From Zed's guidelines, which this code follows:
   uses, answering with Codex's outcome. A `models` list in
   `.mock/settings.json` in its home limits the models it offers, as a plan can.
 - **Server:** `agentz_server` tests run the server in-process over in-memory streams with the
-  mock agent as a custom agent; `tests/binary.rs` runs the real binary against a temporary data
-  directory. `agentz_client` tests reattach to a turn in progress.
+  mock agent as a custom agent, with an account (`AccountId(1)`, in `accounts/mock/1/` of the
+  test's data directory, where `MOCK_HOME` points) unless the test wrote its own
+  `agents/accounts.json` (`give_the_mock_an_account`); `tests/binary.rs` runs the real
+  binary against a temporary data directory. `agentz_client` tests reattach to a turn in
+  progress.
 - **Agent control:** `agentz_server` tests call the tools as a thread (`Request::CallTool`) for
   their behavior and policy; `tests/agent_control.rs` has the mock agent call them through the
   real `mcp-bridge`, and runs `call` as a thread's shell would, and
@@ -315,3 +324,9 @@ From Zed's guidelines, which this code follows:
   then ran in that account's folder: their sessions didn't load ("Conversation not loaded"),
   and new ones were written there, lost once a clean server took over. The server drops such
   variables as it starts (`agentz_server::inherited_account_variables`).
+- **A copied settings file can carry a login.** Claude Code's `settings.json` can log it in by
+  itself (`apiKeyHelper`, `env.ANTHROPIC_BASE_URL` for a gateway, other clouds' switches), and
+  the server's environment had the same gateway from a Claude session that relaunched the
+  app. A new subscription account that copied the user's `~/.claude/settings.json` came up
+  logged in with the CLI's key. Name such settings in `login_settings` and such variables in
+  `login_variables` (`accounts/claude.rs`).
