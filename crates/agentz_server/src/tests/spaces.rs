@@ -1,0 +1,431 @@
+//! Spaces: saving, restoring and streaming them, layouts, and the agents found in their
+//! panes.
+
+use super::*;
+
+impl TestClient {
+    async fn space_pane(&mut self, request: SpaceRequest) -> PaneLocation {
+        match self.ok(Request::Spaces(request)).await {
+            Response::SpacePane(location) => location,
+            response => panic!("unexpected response: {response:?}"),
+        }
+    }
+
+    fn space_snapshot(&self) -> SpacesSnapshot {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Spaces(spaces) => Some(spaces.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn shell_in(folder: &std::path::Path) -> PaneContent {
+    PaneContent::Terminal(PaneTerminal {
+        folder: folder.to_path_buf(),
+        command: None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spaces_are_saved_restored_and_streamed() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let mut client = server.connect().await;
+    assert!(
+        client
+            .welcome
+            .capabilities
+            .iter()
+            .any(|capability| capability == agentz_protocol::CAPABILITY_SPACES)
+    );
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(&folder).await;
+    let thread_id = client.create_thread_in(project_id).await;
+
+    // A space opens with one terminal pane in its folder.
+    let first = client
+        .space_pane(SpaceRequest::CreateSpace {
+            folder: folder.clone(),
+            project_id: Some(project_id),
+            content: shell_in(std::path::Path::new("")),
+        })
+        .await;
+    let key = TerminalKey::Pane(first.pane);
+    client.subscribe_terminal(key.clone()).await;
+    client.type_into(&key, "echo in-$PWD\n").await;
+    client
+        .wait_for_screen(&key, &format!("in-{}", folder.display()))
+        .await;
+
+    // Split right with a shell, and down with the thread.
+    let second = client
+        .space_pane(SpaceRequest::SplitPane {
+            pane: first.pane,
+            direction: Direction::Horizontal,
+            content: shell_in(&folder),
+        })
+        .await;
+    let third = client
+        .space_pane(SpaceRequest::SplitPane {
+            pane: second.pane,
+            direction: Direction::Vertical,
+            content: PaneContent::Thread(thread_id),
+        })
+        .await;
+    assert_eq!((second.tab, third.tab), (first.tab, first.tab));
+    client
+        .ok(Request::Spaces(SpaceRequest::SetSplitRatio {
+            tab: first.tab,
+            path: vec![],
+            ratio: 0.25,
+        }))
+        .await;
+    client
+        .ok(Request::Spaces(SpaceRequest::RenameSpace {
+            space: first.space,
+            name: Some("Work".into()),
+        }))
+        .await;
+    let tab = client
+        .space_pane(SpaceRequest::CreateTab {
+            space: first.space,
+            content: shell_in(&folder),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client
+                .space_snapshot()
+                .space(first.space)
+                .is_some_and(|space| space.tabs.len() == 2 && space.name.is_some())
+        })
+        .await;
+    let spaces = client.space_snapshot();
+    let (space, tab_one) = spaces.tab(first.tab).expect("the tab");
+    assert_eq!(space.label(), "Work");
+    assert_eq!(tab_one.panes.len(), 3);
+    assert!(matches!(
+        tab_one.root,
+        Node::Split { direction: Direction::Horizontal, ratio, .. } if (ratio - 0.25).abs() < 1e-6
+    ));
+
+    // A pane whose shell exits closes, as in herdr.
+    let second_key = TerminalKey::Pane(second.pane);
+    client.subscribe_terminal(second_key.clone()).await;
+    client.type_into(&second_key, "exit\n").await;
+    client
+        .wait_until(|client| {
+            client
+                .space_snapshot()
+                .tab(first.tab)
+                .is_some_and(|(_, tab)| tab.pane(second.pane).is_none())
+        })
+        .await;
+    assert!(!client.terminals.contains_key(&second_key));
+
+    // Closing the tab's last pane closes the tab.
+    client
+        .ok(Request::Spaces(SpaceRequest::ClosePane(tab.pane)))
+        .await;
+    client
+        .wait_until(|client| client.space_snapshot().tab(tab.tab).is_none())
+        .await;
+
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    drop(client);
+
+    // After a restart, the layout is back, terminal panes as new shells in their folders,
+    // and thread panes on their threads.
+    let Some(server) = TestServer::start_with(server.data_dir, server.project_dir) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let (space, tab) = session.spaces.tab(first.tab).expect("the tab is back");
+    assert_eq!(space.name.as_deref(), Some("Work"));
+    assert_eq!(space.tabs.len(), 1);
+    assert_eq!(tab.panes.len(), 2);
+    assert_eq!(
+        tab.pane(third.pane).map(|pane| &pane.content),
+        Some(&PaneContent::Thread(thread_id))
+    );
+    client.subscribe_terminal(key.clone()).await;
+    client.type_into(&key, "echo back-in-$PWD\n").await;
+    client
+        .wait_for_screen(&key, &format!("back-in-{}", folder.display()))
+        .await;
+
+    // Deleting the thread closes its pane; closing the space ends its terminals.
+    client.ok(Request::DeleteThread(thread_id)).await;
+    client
+        .wait_until(|client| {
+            client
+                .space_snapshot()
+                .tab(first.tab)
+                .is_some_and(|(_, tab)| tab.panes.len() == 1)
+        })
+        .await;
+    client
+        .ok(Request::Spaces(SpaceRequest::CloseSpace(first.space)))
+        .await;
+    client
+        .wait_until(|client| !client.terminals.contains_key(&key))
+        .await;
+    assert!(client.space_snapshot().spaces.is_empty());
+}
+
+/// A saved layout opens as a tab of its splits in the workspace's folder, running its
+/// commands; what runs in a pane is read back as a command line to save.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_layout_opens_as_a_tab_running_its_commands() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let first = client
+        .space_pane(SpaceRequest::CreateSpace {
+            folder: folder.clone(),
+            project_id: None,
+            content: shell_in(&folder),
+        })
+        .await;
+    let pane = |command: Option<&str>| {
+        Box::new(LayoutNode::Pane {
+            command: command.map(str::to_string),
+        })
+    };
+    let layout = LayoutNode::Split {
+        direction: Direction::Horizontal,
+        ratio: 0.7,
+        first: pane(Some("echo from-$PWD; sleep 30")),
+        second: Box::new(LayoutNode::Split {
+            direction: Direction::Vertical,
+            ratio: 0.5,
+            first: pane(None),
+            second: pane(Some(" ")),
+        }),
+    };
+    let location = client
+        .space_pane(SpaceRequest::CreateTabFromLayout {
+            space: first.space,
+            layout,
+        })
+        .await;
+    assert_eq!(location.space, first.space);
+    client
+        .wait_until(|client| client.space_snapshot().tab(location.tab).is_some())
+        .await;
+    let spaces = client.space_snapshot();
+    let (_, tab) = spaces.tab(location.tab).expect("the tab");
+    assert_eq!(tab.root.first_pane(), location.pane);
+    assert!(matches!(
+        tab.root,
+        Node::Split { direction: Direction::Horizontal, ratio, .. } if (ratio - 0.7).abs() < 1e-6
+    ));
+    let commands: Vec<Option<String>> = tab
+        .panes
+        .iter()
+        .map(|pane| match &pane.content {
+            PaneContent::Terminal(terminal) => {
+                assert_eq!(terminal.folder, folder);
+                terminal.command.clone()
+            }
+            content => panic!("unexpected content: {content:?}"),
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [Some("echo from-$PWD; sleep 30".to_string()), None, None]
+    );
+    let key = TerminalKey::Pane(location.pane);
+    client.subscribe_terminal(key.clone()).await;
+    client
+        .wait_for_screen(&key, &format!("from-{}", folder.display()))
+        .await;
+
+    let shell = tab.panes[1].id;
+    let shell_key = TerminalKey::Pane(shell);
+    client.subscribe_terminal(shell_key.clone()).await;
+    client.type_into(&shell_key, "cat - 'a b'\n").await;
+    client
+        .wait_until(|client| {
+            client
+                .space_snapshot()
+                .pane(shell)
+                .is_some_and(|(_, _, pane)| pane.command_line.as_deref() == Some("cat - 'a b'"))
+        })
+        .await;
+}
+
+/// A workspace is named after the folder most of its tabs are in, and describes that folder.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_follows_the_folder_most_tabs_are_in() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let inner = folder.join("inner");
+    std::fs::create_dir(&inner).expect("an inner folder");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let first = client
+        .space_pane(SpaceRequest::CreateSpace {
+            folder: folder.clone(),
+            project_id: None,
+            content: shell_in(&folder),
+        })
+        .await;
+    let current = move |client: &TestClient| {
+        client
+            .space_snapshot()
+            .space(first.space)
+            .and_then(|space| space.current.clone())
+    };
+    client
+        .wait_until(|client| current(client).is_some_and(|current| current.path == folder))
+        .await;
+
+    // The only tab moved, so the workspace did.
+    let key = TerminalKey::Pane(first.pane);
+    client.subscribe_terminal(key.clone()).await;
+    client.type_into(&key, "cd inner\n").await;
+    client
+        .wait_until(|client| current(client).is_some_and(|current| current.path == inner))
+        .await;
+    assert_eq!(
+        client
+            .space_snapshot()
+            .space(first.space)
+            .expect("the space")
+            .label(),
+        "inner"
+    );
+
+    // Two more tabs in the original folder outvote it.
+    for _ in 0..2 {
+        client
+            .space_pane(SpaceRequest::CreateTab {
+                space: first.space,
+                content: shell_in(&folder),
+            })
+            .await;
+    }
+    client
+        .wait_until(|client| current(client).is_some_and(|current| current.path == folder))
+        .await;
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_started_from_a_panes_shell_are_found() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let bin = tempfile::tempdir().expect("temp dir");
+    let codex = bin.path().join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\necho codex ready\nwhile read line; do :; done\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("permissions");
+
+    // A shell pane, as the user opens one, with the agent typed at its prompt. On macOS the
+    // pane's own process is `login`, which can't be inspected.
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let location = client
+        .space_pane(SpaceRequest::CreateSpace {
+            folder: server.project_dir.path().to_path_buf(),
+            project_id: None,
+            content: PaneContent::Terminal(PaneTerminal {
+                folder: server.project_dir.path().to_path_buf(),
+                command: None,
+            }),
+        })
+        .await;
+    let key = TerminalKey::Pane(location.pane);
+    client.subscribe_terminal(key.clone()).await;
+    let agent = move |client: &TestClient| {
+        client
+            .space_snapshot()
+            .pane(location.pane)
+            .and_then(|(_, _, pane)| pane.agent.clone())
+    };
+    client
+        .type_into(&key, &format!("{}\n", codex.display()))
+        .await;
+    client.wait_for_screen(&key, "codex ready").await;
+    client.wait_until(|client| agent(client).is_some()).await;
+    assert_eq!(agent(&client).expect("an agent").name, "Codex");
+
+    // Back at the shell, the agent is gone.
+    client.type_into(&key, "\x04").await;
+    client.wait_until(|client| agent(client).is_none()).await;
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn terminal_panes_show_their_agents() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let bin = tempfile::tempdir().expect("temp dir");
+    let codex = bin.path().join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\necho codex ready\nwhile read line; do printf '\\033]0;%s\\007' \"$line\"; done\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("permissions");
+
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let location = client
+        .space_pane(SpaceRequest::CreateSpace {
+            folder: server.project_dir.path().to_path_buf(),
+            project_id: None,
+            content: PaneContent::Terminal(PaneTerminal {
+                folder: server.project_dir.path().to_path_buf(),
+                command: Some(codex.display().to_string()),
+            }),
+        })
+        .await;
+    let key = TerminalKey::Pane(location.pane);
+    client.subscribe_terminal(key.clone()).await;
+    client.wait_for_screen(&key, "codex ready").await;
+    let agent = move |client: &TestClient| {
+        client
+            .space_snapshot()
+            .pane(location.pane)
+            .and_then(|(_, _, pane)| pane.agent.clone())
+    };
+    client.type_into(&key, "⠋ project\n").await;
+    client
+        .wait_until(|client| {
+            agent(client).is_some_and(|agent| agent.state == PaneAgentState::Working)
+        })
+        .await;
+    assert_eq!(agent(&client).expect("an agent").name, "Codex");
+    client.type_into(&key, "project\n").await;
+    client
+        .wait_until(|client| agent(client).is_some_and(|agent| agent.state == PaneAgentState::Idle))
+        .await;
+}
