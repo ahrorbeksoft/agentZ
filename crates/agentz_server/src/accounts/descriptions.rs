@@ -63,6 +63,10 @@ pub struct AgentDescription {
     pub login_check: LoginCheck,
     /// How agentZ reads the account's identity and limits, if it can.
     pub reader: Option<Reader>,
+    /// Whether its usage is read only when something may have changed it: at login, on
+    /// Refresh and after a turn, never every 5 minutes or at a reset (Antigravity's, which
+    /// Google asks not to poll).
+    pub no_usage_polling: bool,
     /// The agent's login method that takes a key from a variable, if it has one.
     pub key_login: Option<KeyLogin>,
     /// The vendor's page for an account's usage or billing (Open Usage Page).
@@ -479,6 +483,7 @@ mod tests {
                 reader: None,
             }),
             usage_page: None,
+            no_usage_polling: false,
         };
         let registry_command = AgentCommand {
             env: [

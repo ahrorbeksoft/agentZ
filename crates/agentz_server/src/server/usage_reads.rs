@@ -1,6 +1,7 @@
 //! Reading each account's identity and limits with its agent's reader: every 5 minutes while an
 //! app is open (t3code's interval), at the earliest reset its last read names, after each turn
-//! on the account, and on demand (Refresh Usage).
+//! on the account, and on demand (Refresh Usage). An agent whose vendor asks not to be polled
+//! (Antigravity's) is read only after a login or a turn and on demand.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -53,8 +54,8 @@ impl Server {
     }
 
     /// Reads every account not read lately, while an app is open: those of each installed agent
-    /// with a reader. An External account found logged out is checked instead, so it's listed
-    /// again once it's logged in.
+    /// with a reader that may be polled. An External account found logged out is checked
+    /// instead, so it's listed again once it's logged in.
     pub(super) fn refresh_usage(&mut self) {
         if !self
             .clients
@@ -77,12 +78,16 @@ impl Server {
         let mut due = Vec::new();
         for agent_id in self.agents_with_readers() {
             let accounts = self.accounts.get(&agent_id);
+            let polled = self.polls_usage(&agent_id);
             if self.usage_reader(&agent_id, None).is_some() {
                 if !accounts.lists_external() {
                     self.check_login(&agent_id, None);
-                } else if is_stale(accounts.status(None)) {
+                } else if polled && is_stale(accounts.status(None)) {
                     due.push((agent_id.clone(), None));
                 }
+            }
+            if !polled {
+                continue;
             }
             for account in &accounts.accounts {
                 if is_stale(account.status.as_ref())
@@ -281,6 +286,7 @@ impl Server {
             .accounts
             .get(agent_id)
             .status(account)
+            .filter(|_| self.polls_usage(agent_id))
             .and_then(|read| resets(&read.status).filter(|at| *at > now).min());
         let key = (agent_id.clone(), account);
         if self.reset_reads.get(&key).map(|(at, _)| *at) == next {
@@ -360,6 +366,12 @@ impl Server {
             .and_then(|key_login| key_login.reader)
             .filter(|_| self.accounts.get(agent_id).logs_in_with_key(account));
         key_reader.or(description.reader)
+    }
+
+    /// Whether the agent's usage may be read on a timer: every 5 minutes and at its resets.
+    fn polls_usage(&self, agent_id: &AgentId) -> bool {
+        self.account_description(agent_id)
+            .is_none_or(|description| !description.no_usage_polling)
     }
 
     /// The custom agents and installed registry agents whose usage agentZ can read, on any of

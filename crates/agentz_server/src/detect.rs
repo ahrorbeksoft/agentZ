@@ -224,11 +224,90 @@ fn wrapped_agent_name_from_runtime_argv(runtime: &str, argv: Option<&[String]>) 
     let argv = argv?;
     match normalized_agent_lookup_name(path_basename(runtime)).as_str() {
         "node" | "bun" => script_arg_agent_name(argv, &["-e", "--eval", "-p", "--print"], &[]),
-        name if is_python_runtime(name) => script_arg_agent_name(argv, &["-c"], &["-m"]),
+        name if is_python_runtime(name) => hermes_installer_agent_name(argv)
+            .or_else(|| script_arg_agent_name(argv, &["-c"], &["-m"])),
         "sh" | "bash" | "zsh" | "fish" => script_arg_agent_name(argv, &["-c"], &[]),
         _ => None,
     }
 }
+
+/// Hermes as its installer's launcher starts it: `python3 -I -c <bootstrap>`, with the
+/// bootstrap's source in the arguments and nothing naming Hermes but that source.
+fn hermes_installer_agent_name(argv: &[String]) -> Option<String> {
+    let [_, isolation, command, code, args @ ..] = argv else {
+        return None;
+    };
+    // Its helper modes run something else than Hermes's own screen.
+    if isolation != "-I"
+        || command != "-c"
+        || args
+            .first()
+            .is_some_and(|arg| matches!(arg.as_str(), "--run-module" | "--print-runtime-command"))
+    {
+        return None;
+    }
+
+    // The installer's own bootstrap, not any Python source: both root literals must agree, and
+    // a root with escapes or quotes is refused rather than parsing Python.
+    let code = code.strip_prefix("import os, re, sys\n")?;
+    let (expanded, code) = if code.starts_with("import ") {
+        (true, code.split_once('\n')?.1)
+    } else {
+        (false, code)
+    };
+    let rest = code.strip_prefix(HERMES_INSTALLER_PREFIX)?;
+    let (root, rest) = rest.split_once("')\n")?;
+    if root.is_empty() || root.contains(['\'', '\\', '\n', '\r']) {
+        return None;
+    }
+    if expanded {
+        // The newer launcher's recovery helpers change apart from its entry point.
+        return (rest.ends_with(HERMES_INSTALLER_ENTRY)
+            && rest.lines().any(|line| {
+                matches!(
+                    line,
+                    "import hermes_bootstrap" | "    import hermes_bootstrap"
+                )
+            }))
+        .then(|| Agent::Hermes.label().to_string());
+    }
+    let rest = rest
+        .strip_prefix(HERMES_INSTALLER_MIDDLE)?
+        .strip_prefix(root)?;
+    (rest == HERMES_INSTALLER_SUFFIX).then(|| Agent::Hermes.label().to_string())
+}
+
+const HERMES_INSTALLER_ENTRY: &str = r"from hermes_cli.main import main
+sys.argv[0] = re.sub(r'(-script\.pyw|\.exe)?$', '', sys.argv[0])
+sys.exit(main())
+";
+
+// herdr's capture of the short bootstrap (its #4910), where only the installation root varies.
+const HERMES_INSTALLER_PREFIX: &str = "os.environ.pop('PYTHONHOME', None)
+os.environ.pop('PYTHONPATH', None)
+sys.path.insert(0, '";
+const HERMES_INSTALLER_MIDDLE: &str =
+    "if sys.argv[1:2] == ['--print-runtime-command']: sys.dont_write_bytecode = True
+from hermes_constants import get_default_hermes_root
+os.environ['HERMES_HOME'] = os.environ.get('HERMES_HOME') or str(get_default_hermes_root())
+if sys.argv[1:2] == ['--print-runtime-command']:
+    from pathlib import Path
+    from hermes_cli._launchers import print_runtime_command
+    print_runtime_command(Path('";
+const HERMES_INSTALLER_SUFFIX: &str = r"'), sys.argv[2:])
+    sys.exit(0)
+import hermes_bootstrap
+if sys.argv[1:2] == ['--run-module']:
+    import runpy
+    if len(sys.argv) < 3: sys.exit('hermes: --run-module needs a module')
+    module = sys.argv.pop(2)
+    del sys.argv[1]
+    runpy.run_module(module, run_name='__main__', alter_sys=True)
+    sys.exit(0)
+from hermes_cli.main import main
+sys.argv[0] = re.sub(r'(-script\.pyw|\.exe)?$', '', sys.argv[0])
+sys.exit(main())
+";
 
 fn script_arg_agent_name(
     argv: &[String],
@@ -715,6 +794,138 @@ mod tests {
         );
         assert_eq!(Agent::from_label("muse-binary"), None);
         assert_eq!(Agent::from_label("Claude-Code"), Some(Agent::Claude));
+    }
+
+    /// herdr's capture of Hermes started by its installer's short launcher (its #4910, the
+    /// user's name redacted).
+    const HERMES_INSTALLER_CAPTURE: &str =
+        include_str!("detect/hermes_installer/process-info-4910.json");
+    /// And by the newer launcher with recovery helpers (its #5068).
+    const NEWER_HERMES_INSTALLER_CAPTURE: &str =
+        include_str!("detect/hermes_installer/process-info-5068.json");
+
+    /// The foreground group's leader in a herdr capture, which is all agentZ reads.
+    fn captured_leader(capture: &str) -> ForegroundProcess {
+        let capture: serde_json::Value = serde_json::from_str(capture).expect("json");
+        let info = &capture["result"]["process_info"];
+        let leader = info["foreground_processes"]
+            .as_array()
+            .expect("processes")
+            .iter()
+            .find(|process| process["pid"] == info["foreground_process_group_id"])
+            .expect("the group's leader");
+        ForegroundProcess::new(
+            leader["name"].as_str().expect("name").to_string(),
+            serde_json::from_value(leader["argv"].clone()).expect("argv"),
+        )
+    }
+
+    fn with_code(process: &ForegroundProcess, code: String) -> ForegroundProcess {
+        let mut argv = process.argv.clone().expect("argv");
+        argv[3] = code;
+        ForegroundProcess::new(process.name.clone(), argv)
+    }
+
+    #[test]
+    fn identifies_hermes_started_by_its_installer() {
+        for capture in [HERMES_INSTALLER_CAPTURE, NEWER_HERMES_INSTALLER_CAPTURE] {
+            let leader = captured_leader(capture);
+            assert_eq!(Agent::of_process(&leader), Some(Agent::Hermes));
+
+            // Its helper modes aren't Hermes's screen, nor is the source run another way.
+            let argv = leader.argv.clone().expect("argv");
+            for mode in ["--run-module", "--print-runtime-command"] {
+                let mut helper = argv[..4].to_vec();
+                helper.extend([mode.to_string(), "tui_gateway.entry".to_string()]);
+                let helper = ForegroundProcess::new(leader.name.clone(), helper);
+                assert_eq!(Agent::of_process(&helper), None, "{mode}");
+            }
+            for prefix in [
+                ["python3", "-m", "module"],
+                ["python3", "--", "script.py"],
+                ["bash", "-I", "-x"],
+            ] {
+                let mut argv: Vec<String> = prefix.iter().map(|arg| arg.to_string()).collect();
+                argv.extend([
+                    "-c".to_string(),
+                    leader.argv.as_ref().expect("argv")[3].clone(),
+                ]);
+                let other = ForegroundProcess::new(prefix[0].to_string(), argv);
+                assert_eq!(Agent::of_process(&other), None, "{prefix:?}");
+            }
+        }
+
+        // Another installation root, and arguments after the source.
+        let leader = captured_leader(HERMES_INSTALLER_CAPTURE);
+        let code = &leader.argv.as_ref().expect("argv")[3];
+        let elsewhere = with_code(
+            &leader,
+            code.replace(
+                "/Users/REDACTED/.hermes/hermes-agent",
+                "/opt/another install/hermes-agent",
+            ),
+        );
+        assert_eq!(Agent::of_process(&elsewhere), Some(Agent::Hermes));
+        let newer = captured_leader(NEWER_HERMES_INSTALLER_CAPTURE);
+        let newer_code = &newer.argv.as_ref().expect("argv")[3];
+        let mut resumed = with_code(
+            &newer,
+            newer_code
+                .replace(
+                    "/Users/username/.hermes/hermes-agent",
+                    "/opt/another install/hermes-agent",
+                )
+                .replace(
+                    "import contextlib, hashlib, io, pathlib, shutil, subprocess",
+                    "import contextlib, hashlib, io, pathlib, shutil, subprocess, warnings",
+                ),
+        );
+        let argv = resumed.argv.as_mut().expect("argv");
+        argv.extend(["--resume".to_string(), "session-id".to_string()]);
+        assert_eq!(Agent::of_process(&resumed), Some(Agent::Hermes));
+    }
+
+    #[test]
+    fn hermes_installer_source_must_be_the_launchers_own() {
+        let leader = captured_leader(HERMES_INSTALLER_CAPTURE);
+        let code = leader.argv.as_ref().expect("argv")[3].clone();
+        let newer = captured_leader(NEWER_HERMES_INSTALLER_CAPTURE);
+        let newer_code = newer.argv.as_ref().expect("argv")[3].clone();
+        let incidental = |code: &str| {
+            [
+                "print('hermes_cli.main')".to_string(),
+                format!("'''{code}'''"),
+                code.lines().map(|line| format!("# {line}\n")).collect(),
+            ]
+        };
+        let short = incidental(&code).into_iter().chain([
+            code.replace("/Users/REDACTED", "/Users/has'quote"),
+            code.replace("/Users/REDACTED", r"/Users/has\escape"),
+            // Both of its root literals must agree.
+            code.replacen("/Users/REDACTED", "/different/root", 1),
+        ]);
+        for code in short {
+            assert_eq!(Agent::of_process(&with_code(&leader, code)), None);
+        }
+        let expanded = incidental(&newer_code).into_iter().chain([
+            newer_code.replace(
+                "from hermes_cli.main import main",
+                "from unrelated.main import main",
+            ),
+            newer_code.replace("sys.exit(main())", "sys.exit(0)"),
+            newer_code.replace("import hermes_bootstrap", "import unrelated_bootstrap"),
+            newer_code.replace("/Users/username", r"/Users/has\escape"),
+            newer_code.replace("/Users/username", "/Users/has'quote"),
+        ]);
+        for code in expanded {
+            assert_eq!(Agent::of_process(&with_code(&newer, code)), None);
+        }
+        let mut module = newer.argv.clone().expect("argv");
+        module[1] = "-m".into();
+        assert_eq!(
+            Agent::of_process(&ForegroundProcess::new(newer.name, module)),
+            None
+        );
     }
 
     fn observation(agent: Option<Agent>, shell_in_foreground: bool) -> ProcessObservation {

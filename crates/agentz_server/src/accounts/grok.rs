@@ -82,6 +82,7 @@ pub(super) fn description() -> AgentDescription {
         key_login: None,
         // OpenUsage's.
         usage_page: Some("https://grok.com/?_s=usage".into()),
+        no_usage_polling: false,
     }
 }
 

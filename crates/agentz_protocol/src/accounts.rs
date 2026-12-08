@@ -112,7 +112,7 @@ pub struct AccountStatus {
     /// Empty for a login with no usage to read (an API key, say).
     pub windows: Vec<LimitWindow>,
     /// The name of the pool `windows` belong to, when the account has others: Antigravity's
-    /// "Gemini Models".
+    /// "Gemini".
     pub pool: Option<String>,
     /// The account's other pools of limits, each for some of its models, as Antigravity shows
     /// each model group's.
