@@ -1,0 +1,365 @@
+//! Tests of the settings every machine gets: sounds and their volume, thread titles, auto
+//! archive, the subthread limit and ACP v2.
+
+use super::*;
+
+#[gpui::test]
+fn picking_when_a_sound_plays_plays_it(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Notifications, window, cx)
+    });
+    cx.run_until_parked();
+    let pick = |dropdown: &'static str, item: &'static str, cx: &mut gpui::VisualTestContext| {
+        let dropdown = cx.debug_bounds(dropdown).expect("the sound has a dropdown");
+        cx.simulate_click(dropdown.center(), gpui::Modifiers::none());
+        let item = cx.debug_bounds(item).expect("the menu lists the value");
+        cx.simulate_click(item.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let settings = page.read_with(cx, |page, cx| page.app_settings.read(cx).settings().clone());
+        let played = cx.update(|_, cx| sound::take_played_for_test(cx));
+        (
+            settings.play_sound_when_finished,
+            settings.play_sound_when_input_needed,
+            played,
+        )
+    };
+
+    assert_eq!(
+        pick("sound-when-finished", "MENU_ITEM-Always", cx),
+        (PlaySound::Always, PlaySound::Always, vec![Sound::Finished])
+    );
+    assert_eq!(
+        pick(
+            "sound-when-input-needed",
+            "MENU_ITEM-When in another thread",
+            cx
+        ),
+        (
+            PlaySound::Always,
+            PlaySound::WhenInAnotherThread,
+            vec![Sound::NeedsInput]
+        )
+    );
+    assert_eq!(
+        pick("sound-when-finished", "MENU_ITEM-When in another app", cx),
+        (
+            PlaySound::WhenInAnotherApp,
+            PlaySound::WhenInAnotherThread,
+            vec![Sound::Finished]
+        )
+    );
+    assert_eq!(
+        pick("sound-when-finished", "MENU_ITEM-Never", cx),
+        (PlaySound::Never, PlaySound::WhenInAnotherThread, Vec::new())
+    );
+}
+
+/// Thread titles are off until they're turned on; then the CLI, its model and the model's
+/// reasoning effort can be picked, and each pick goes to the machine's server.
+#[gpui::test]
+fn thread_titles_pick_a_cli_its_model_and_effort(cx: &mut TestAppContext) {
+    use agentz_protocol::title_generation::{TitleGenerationState, TitleModel, TitleProviderInfo};
+
+    let model = |id: &str, name: &str, efforts: &[&str]| TitleModel {
+        id: id.into(),
+        name: name.into(),
+        efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+    };
+    let state = TitleGenerationState {
+        settings: TitleGeneration::default(),
+        providers: vec![
+            TitleProviderInfo {
+                provider: TitleProvider::Codex,
+                installed: true,
+                models: vec![
+                    model("gpt-6-luna", "GPT-6-Luna", &["low", "high"]),
+                    model("gpt-mini", "GPT-Mini", &[]),
+                ],
+            },
+            TitleProviderInfo {
+                provider: TitleProvider::Claude,
+                installed: false,
+                models: vec![model("claude-haiku-4-5", "Claude Haiku 4.5", &[])],
+            },
+            TitleProviderInfo {
+                provider: TitleProvider::Antigravity,
+                installed: false,
+                models: Vec::new(),
+            },
+        ],
+    };
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_title_generation_for_test(state, cx)
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::ThreadTitles, window, cx)
+    });
+    cx.run_until_parked();
+    let click = |name: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let last_sent = |cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| client.sent_for_test().last().cloned())
+    };
+    let sent = |settings: TitleGeneration| Some(Request::SetTitleGeneration(settings));
+
+    assert!(cx.debug_bounds("title-provider").is_none());
+    click("generate-titles", cx);
+    let enabled = TitleGeneration {
+        enabled: true,
+        ..TitleGeneration::default()
+    };
+    assert_eq!(last_sent(cx), sent(enabled.clone()));
+
+    // Codex's default model offers its efforts.
+    click("title-effort", cx);
+    click("MENU_ITEM-High", cx);
+    assert_eq!(
+        last_sent(cx),
+        sent(TitleGeneration {
+            effort: Some("high".into()),
+            ..enabled.clone()
+        })
+    );
+
+    // A model without efforts drops the effort, and its row.
+    click("title-model", cx);
+    click("MENU_ITEM-GPT-Mini", cx);
+    assert_eq!(
+        last_sent(cx),
+        sent(TitleGeneration {
+            model: Some("gpt-mini".into()),
+            ..enabled.clone()
+        })
+    );
+    assert!(cx.debug_bounds("title-effort").is_none());
+
+    // Another CLI starts at its own default model, and one that isn't installed says so.
+    click("title-provider", cx);
+    click("MENU_ITEM-Claude (not installed)", cx);
+    assert_eq!(
+        last_sent(cx),
+        sent(TitleGeneration {
+            provider: TitleProvider::Claude,
+            ..enabled
+        })
+    );
+}
+
+#[gpui::test]
+fn letting_go_of_the_volume_saves_it_and_plays_the_finished_sound(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Notifications, window, cx)
+    });
+    cx.run_until_parked();
+    let volume = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            page.app_settings.read(cx).settings().sound_volume
+        })
+    };
+    let played =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| sound::take_played_for_test(cx));
+    assert_eq!(volume(cx), 1.);
+    let slider = cx
+        .debug_bounds("sound-volume")
+        .expect("the volume has a slider");
+    let at = |fraction: f32| {
+        gpui::point(
+            slider.left() + gpui::px(7.) + (slider.size.width - gpui::px(14.)) * fraction,
+            slider.center().y,
+        )
+    };
+    let none = gpui::Modifiers::none();
+
+    // Dragging moves the knob without saving or playing anything.
+    cx.simulate_mouse_down(at(1.), gpui::MouseButton::Left, none);
+    cx.simulate_mouse_move(at(0.5), gpui::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(volume(cx), 1.);
+    assert_eq!(played(cx), []);
+
+    // Past the slider's end, it stops at silent, and letting go anywhere saves it.
+    let below = gpui::point(
+        slider.left() - gpui::px(40.),
+        slider.bottom() + gpui::px(30.),
+    );
+    cx.simulate_mouse_move(below, gpui::MouseButton::Left, none);
+    cx.simulate_mouse_up(below, gpui::MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(volume(cx), 0.);
+    assert_eq!(played(cx), [Sound::Finished]);
+
+    // A press on the track sets the level there.
+    cx.simulate_click(at(0.25), none);
+    cx.run_until_parked();
+    assert!((volume(cx) - 0.25).abs() < 0.01, "{}", volume(cx));
+    assert_eq!(played(cx), [Sound::Finished]);
+
+    // Moving the mouse afterwards changes nothing.
+    cx.simulate_mouse_move(at(0.9), None, none);
+    cx.run_until_parked();
+    assert!((volume(cx) - 0.25).abs() < 0.01);
+    assert_eq!(played(cx), []);
+}
+
+/// Auto-archive is the app's setting, which every machine's server is given as it's
+/// chosen, and again after a reconnect: the server keeps it for when the app is closed.
+#[gpui::test]
+fn the_auto_archive_choice_goes_to_every_machine(cx: &mut TestAppContext) {
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+        }
+    });
+    let last_sent = |client: &Entity<ServerClient>, cx: &mut TestAppContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .rev()
+                .find_map(|request| match request {
+                    Request::SetAutoArchive(days) => Some(days),
+                    _ => None,
+                })
+        })
+    };
+    assert_eq!(last_sent(&local, cx), Some(None));
+
+    cx.update(|cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| settings.auto_archive = AutoArchive::AfterThreeDays,
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    for client in [&local, &devbox] {
+        assert_eq!(last_sent(client, cx), Some(Some(3)));
+    }
+}
+
+/// The number of subthreads a thread runs at once goes to every machine's server as it's
+/// stepped, and again after a reconnect: the server keeps it for tasks delegated while the
+/// app is closed.
+#[gpui::test]
+fn the_subthread_limit_goes_to_every_machine(cx: &mut TestAppContext) {
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+        }
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Subthreads, window, cx)
+    });
+    cx.run_until_parked();
+    let last_sent = |client: &Entity<ServerClient>, cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .rev()
+                .find_map(|request| match request {
+                    Request::SetSubthreadLimit(limit) => Some(limit),
+                    _ => None,
+                })
+        })
+    };
+    assert_eq!(
+        last_sent(&local, cx),
+        Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT)
+    );
+
+    let bounds = cx
+        .debug_bounds("more-subthreads")
+        .expect("the stepper is shown");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    for client in [&local, &devbox] {
+        assert_eq!(
+            last_sent(client, cx),
+            Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT + 1)
+        );
+    }
+}
+
+/// ACP v2 is off until it's switched on in General's Experimental section, and goes to
+/// every machine's server then, as the server keeps it for agents started while the app is
+/// closed.
+#[gpui::test]
+fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+        }
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::General, window, cx)
+    });
+    cx.run_until_parked();
+    let last_sent = |client: &Entity<ServerClient>, cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .rev()
+                .find_map(|request| match request {
+                    Request::SetAcpV2(acp_v2) => Some(acp_v2),
+                    _ => None,
+                })
+        })
+    };
+    assert_eq!(last_sent(&local, cx), Some(false));
+
+    let bounds = cx.debug_bounds("acp-v2").expect("the switch is shown");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    for client in [&local, &devbox] {
+        assert_eq!(last_sent(client, cx), Some(true));
+    }
+}

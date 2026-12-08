@@ -1,0 +1,400 @@
+//! Settings › Storage's tests: the groups biggest first, deleting after asking, the cleanup
+//! rules, and how sizes and ages read.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::spaces::SpacesSnapshot;
+use agentz_protocol::storage::{
+    AgentStorage, CheckoutStorage, CleanupEntry, CleanupOutcome, CleanupReport, CleanupRules,
+    NodeStorage, ThreadStorage, WorkspaceCleanup,
+};
+use agentz_protocol::workspace::WorkspaceRemoval;
+use agentz_protocol::{Request, Response};
+use gpui::{TestAppContext, VisualTestContext};
+use projects::{ProjectsSnapshot, Thread, ThreadId, WorkspaceKind};
+
+use super::super::{Section, SettingsPageEvent};
+use super::groups::{thread_state, version_major};
+use super::*;
+use crate::confirm_dialog::ConfirmRequest;
+use crate::server_client::ServerClient;
+
+fn thread(id: u64, project_id: ProjectId, title: &str, workspace: Option<&str>) -> Thread {
+    let time = serde_json::json!({ "secs_since_epoch": 1_000, "nanos_since_epoch": 0 });
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "project_id": project_id,
+        "title": title,
+        "agent_id": "mock",
+        "created_at": time,
+        "last_activity_at": time,
+        "workspace": workspace,
+    }))
+    .expect("a thread")
+}
+
+fn checkout(path: &str, kind: WorkspaceKind, branch: &str, changed_files: u32) -> CheckoutStorage {
+    CheckoutStorage {
+        path: path.into(),
+        kind,
+        project_id: Some(ProjectId(1)),
+        repository: "agentz".into(),
+        branch: Some(branch.into()),
+        bytes: 300 * 1024 * 1024,
+        changed_files,
+        has_own_commits: false,
+        thread_deleted: false,
+    }
+}
+
+/// agentz with three threads, one of them working in its worktree, and a chat; a clean
+/// pasture and one with changes; Node.js and the registry's cache, and an empty log.
+fn storage() -> Storage {
+    let thread = |id, bytes| ThreadStorage {
+        thread_id: ThreadId(id),
+        bytes,
+    };
+    Storage {
+        data_folder: "~/.agentz".into(),
+        measured: true,
+        threads: vec![
+            thread(1, 2 * 1024 * 1024),
+            thread(2, 90 * 1024 * 1024),
+            thread(3, 5 * 1024 * 1024),
+            thread(4, 1024 * 1024),
+        ],
+        checkouts: vec![
+            checkout(
+                "/data/worktrees/agentz/fix",
+                WorkspaceKind::Worktree,
+                "fix",
+                0,
+            ),
+            checkout(
+                "/data/pastures/agentz/old",
+                WorkspaceKind::Pasture,
+                "old",
+                0,
+            ),
+            checkout(
+                "/data/pastures/agentz/wip",
+                WorkspaceKind::Pasture,
+                "wip",
+                3,
+            ),
+        ],
+        agents: vec![AgentStorage {
+            agent_id: AgentId::new("mock"),
+            bytes: 200 * 1024 * 1024,
+        }],
+        registry_cache: 600 * 1024,
+        node: Some(NodeStorage {
+            version: "v24.11.0".into(),
+            bytes: 120 * 1024 * 1024,
+            in_use: false,
+        }),
+        server_log: 0,
+        cleanup: WorkspaceCleanup::default(),
+    }
+}
+
+#[gpui::test]
+fn storage_lists_the_biggest_first_and_deletes_after_asking(cx: &mut TestAppContext) {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let project = serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "path": "/work/agentz",
+        }))
+        .expect("a project");
+        client.read(cx).projects().clone().update(cx, |store, cx| {
+            store.set_snapshot(
+                ProjectsSnapshot {
+                    projects: vec![project],
+                    threads: vec![
+                        thread(1, ProjectId(1), "Small thread", None),
+                        thread(2, ProjectId(1), "Big thread", None),
+                        thread(3, ProjectId::CHATS, "A chat", None),
+                        thread(
+                            4,
+                            ProjectId(1),
+                            "Working thread",
+                            Some("/data/worktrees/agentz/fix"),
+                        ),
+                    ],
+                    working_threads: vec![ThreadId(4)],
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        let requests = requests.clone();
+        client.update(cx, |client, _| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::ClearStorage(_) => Some(Response::Ok),
+                    Request::RemoveWorkspace { .. } => {
+                        Some(Response::WorkspaceRemoval(WorkspaceRemoval::Removed))
+                    }
+                    _ => None,
+                }
+            })
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
+    let confirms: Rc<RefCell<Vec<ConfirmRequest>>> = Rc::default();
+    cx.update(|_, cx| {
+        let confirms = confirms.clone();
+        cx.subscribe(&page, move |_, event: &SettingsPageEvent, _| {
+            if let SettingsPageEvent::Confirm(request) = event {
+                confirms.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Storage, window, cx)
+    });
+    cx.run_until_parked();
+    // Until the server has measured, the page says so.
+    assert!(cx.debug_bounds("storage-measuring").is_some());
+    assert!(cx.debug_bounds("storage-summary").is_none());
+
+    client.update(cx, |client, cx| client.set_storage_for_test(storage(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("storage-measuring").is_none());
+    let top = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+            .top()
+    };
+    let groups = [
+        "storage-summary",
+        "storage-cleanup",
+        "storage-group-Chats",
+        "storage-group-Threads",
+        "storage-group-Worktrees and pastures",
+        "storage-group-Agents",
+        "storage-group-Node.js and logs",
+    ];
+    for pair in groups.windows(2) {
+        assert!(top(pair[0], cx) < top(pair[1], cx), "{pair:?}");
+    }
+    assert!(cx.debug_bounds("storage-thread-3").is_some());
+
+    // A project opens to its threads, biggest first; a working one can't be deleted.
+    assert!(cx.debug_bounds("storage-thread-2").is_none());
+    let project = cx
+        .debug_bounds("storage-project-1")
+        .expect("the project is listed");
+    cx.simulate_click(project.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(top("storage-thread-2", cx) < top("storage-thread-1", cx));
+    assert!(cx.debug_bounds("storage-delete-thread-2").is_some());
+    assert!(cx.debug_bounds("storage-delete-thread-4").is_none());
+
+    // So can't a checkout whose thread works or that has changes.
+    assert!(cx.debug_bounds("storage-delete-checkout-old").is_some());
+    assert!(cx.debug_bounds("storage-delete-checkout-fix").is_none());
+    assert!(cx.debug_bounds("storage-delete-checkout-wip").is_none());
+
+    // Deleting asks first.
+    let click_on_hover = |row: &'static str, button: &'static str, cx: &mut VisualTestContext| {
+        let row = cx.debug_bounds(row).expect("the row is shown");
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        let button = cx.debug_bounds(button).expect("the button is shown");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let confirm = |confirms: &Rc<RefCell<Vec<ConfirmRequest>>>, cx: &mut VisualTestContext| {
+        let request = confirms.borrow_mut().pop().expect("it asks first");
+        cx.update(|window, cx| (request.on_confirm)(window, cx));
+        cx.run_until_parked();
+        request.title
+    };
+    click_on_hover("storage-thread-2", "storage-delete-thread-2", cx);
+    assert_eq!(confirm(&confirms, cx), "Delete “Big thread”?");
+    let sent = client.read_with(cx, |client, _| client.sent_for_test());
+    assert!(sent.contains(&Request::DeleteThread(ThreadId(2))));
+    assert!(cx.debug_bounds("storage-thread-2").is_none());
+
+    click_on_hover("storage-checkout-old", "storage-delete-checkout-old", cx);
+    assert_eq!(confirm(&confirms, cx), "Delete the old pasture?");
+    assert!(requests.borrow().contains(&Request::RemoveWorkspace {
+        path: "/data/pastures/agentz/old".into(),
+        force: false,
+    }));
+
+    // Node.js and the registry's cache go too; an empty log has nothing to clear.
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(selector).expect("the button is shown");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click("storage-delete-node", cx);
+    assert_eq!(confirm(&confirms, cx), "Delete Node.js 24?");
+    click("storage-registry-cache-clear", cx);
+    assert_eq!(confirm(&confirms, cx), "Clear the registry cache?");
+    click("storage-server-log-clear", cx);
+    assert!(confirms.borrow().is_empty());
+    let cleared: Vec<StorageCache> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::ClearStorage(cache) => Some(*cache),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cleared, [StorageCache::Node, StorageCache::RegistryCache]);
+    assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
+}
+
+/// The cleanup rules change at once and go to the server; Clean Up Now runs them once one
+/// is on, and the last run's results fold open under it.
+#[gpui::test]
+fn cleanup_rules_change_at_once_and_run_when_asked(cx: &mut TestAppContext) {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let requests = requests.clone();
+        client.update(cx, |client, _| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                matches!(request, Request::CleanUpNow).then_some(Response::Ok)
+            })
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Storage, window, cx)
+    });
+    let entry = |name: &str, outcome, reason: &str| CleanupEntry {
+        path: format!("/data/worktrees/agentz/{name}").into(),
+        kind: WorkspaceKind::Worktree,
+        thread_title: Some(format!("The {name} thread")),
+        outcome,
+        reason: reason.into(),
+        bytes: 300 * 1024 * 1024,
+    };
+    let mut storage = storage();
+    storage.cleanup.last_run = Some(CleanupReport {
+        finished_at: SystemTime::now(),
+        entries: vec![
+            entry("done", CleanupOutcome::Removed, "Archived for 9 days"),
+            entry(
+                "wip",
+                CleanupOutcome::Kept,
+                "Has uncommitted changes (3 files)",
+            ),
+        ],
+    });
+    client.update(cx, |client, cx| client.set_storage_for_test(storage, cx));
+    cx.run_until_parked();
+
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let rules = |cx: &mut VisualTestContext| {
+        client.read_with(cx, |client, _| client.storage().cleanup.rules.clone())
+    };
+
+    // Every rule starts off, so there's nothing to run.
+    click("cleanup-now", cx);
+    assert!(!requests.borrow().contains(&Request::CleanUpNow));
+    assert!(cx.debug_bounds("cleanup-inactive-days").is_none());
+
+    click("cleanup-deleted", cx);
+    assert!(rules(cx).deleted);
+    click("cleanup-inactive", cx);
+    assert_eq!(
+        rules(cx).inactive_days,
+        Some(CleanupRules::DEFAULT_INACTIVE_DAYS)
+    );
+    click("cleanup-more-days", cx);
+    let chosen = CleanupRules {
+        deleted: true,
+        inactive_days: Some(CleanupRules::DEFAULT_INACTIVE_DAYS + 1),
+        ..CleanupRules::default()
+    };
+    assert_eq!(rules(cx), chosen);
+    let sent = client.read_with(cx, |client, _| client.sent_for_test());
+    assert_eq!(sent.last(), Some(&Request::SetCleanupRules(chosen)));
+
+    click("cleanup-now", cx);
+    assert!(requests.borrow().contains(&Request::CleanUpNow));
+
+    assert!(cx.debug_bounds("cleanup-entry-done").is_none());
+    click("cleanup-report", cx);
+    let done = cx
+        .debug_bounds("cleanup-entry-done")
+        .expect("the removed one is listed");
+    let kept = cx
+        .debug_bounds("cleanup-entry-wip")
+        .expect("the kept one is listed");
+    assert!(done.top() < kept.top());
+    assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
+}
+
+#[test]
+fn checkouts_without_threads_say_why() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
+    let mut pasture = checkout(
+        "/data/pastures/agentz/old",
+        WorkspaceKind::Pasture,
+        "old",
+        0,
+    );
+    assert_eq!(
+        thread_state(&[], &pasture, now),
+        "No thread uses this pasture"
+    );
+    pasture.thread_deleted = true;
+    assert_eq!(thread_state(&[], &pasture, now), "Its thread was deleted");
+}
+
+#[test]
+fn sizes_and_ages_read_as_people_say_them() {
+    assert_eq!(format_size(0), "0 B");
+    assert_eq!(format_size(900), "900 B");
+    assert_eq!(format_size(12 * 1024), "12 KB");
+    assert_eq!(format_size(600 * 1024), "600 KB");
+    assert_eq!(format_size(8_600_000), "8.2 MB");
+    assert_eq!(format_size(402 * 1024 * 1024), "402 MB");
+    assert_eq!(format_size(4_939_212_390), "4.6 GB");
+    assert_eq!(format_size(12 * 1024 * 1024 * 1024), "12 GB");
+
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
+    let ago = |seconds| now - Duration::from_secs(seconds);
+    assert_eq!(long_ago(ago(5), now), "just now");
+    assert_eq!(long_ago(ago(60), now), "1 minute ago");
+    assert_eq!(long_ago(ago(3 * 3_600), now), "3 hours ago");
+    assert_eq!(long_ago(ago(9 * 86_400), now), "1 week ago");
+    assert_eq!(long_ago(ago(2 * 86_400), now), "2 days ago");
+    assert_eq!(version_major("v24.11.0"), "24");
+}

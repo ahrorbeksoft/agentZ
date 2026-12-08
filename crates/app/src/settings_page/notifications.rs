@@ -1,0 +1,158 @@
+//! Settings › Notifications: the sound each kind of event plays, and their volume.
+
+use gpui::{AnyElement, Context, Window};
+use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
+
+use super::SettingsPage;
+use super::rows::{render_row, render_section};
+use crate::app_settings::PlaySound;
+use crate::slider::Slider;
+use crate::sound::{self, Sound};
+
+impl SettingsPage {
+    pub(super) fn render_notifications(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let settings = self.app_settings.read(cx).settings();
+        let (when_finished, when_input_needed, volume, notify) = (
+            settings.play_sound_when_finished,
+            settings.play_sound_when_input_needed,
+            settings.sound_volume,
+            settings.notify_when_unfocused,
+        );
+        let app_settings = self.app_settings.clone();
+        vec![
+            render_section(
+                "Sounds",
+                vec![
+                    self.render_volume_row(volume, cx),
+                    self.render_sound_row(
+                        "Sound when finished",
+                        "When to play a sound as an agent finishes its turn.",
+                        Sound::Finished,
+                        when_finished,
+                        window,
+                        cx,
+                    ),
+                    self.render_sound_row(
+                        "Sound when input is needed",
+                        "When to play a sound as an agent asks for a permission or an answer.",
+                        Sound::NeedsInput,
+                        when_input_needed,
+                        window,
+                        cx,
+                    ),
+                ],
+                cx,
+            ),
+            render_section(
+                "System notifications",
+                vec![render_row(
+                    "Notify when agentZ isn't focused",
+                    "Shows a system notification when an agent finishes or needs input while \
+                     another app is in front.",
+                    Switch::new("notify-when-unfocused", notify.into())
+                        .on_click(move |state, _, cx| {
+                            let enabled = *state == ToggleState::Selected;
+                            app_settings.update(cx, |store, cx| {
+                                store
+                                    .update(|settings| settings.notify_when_unfocused = enabled, cx)
+                            })
+                        })
+                        .into_any_element(),
+                    cx,
+                )],
+                cx,
+            ),
+        ]
+    }
+
+    /// Both sounds' volume, as macOS's Alert volume: letting go of the slider plays the
+    /// finished sound at the new level.
+    fn render_volume_row(&self, volume: f32, cx: &mut Context<Self>) -> AnyElement {
+        let app_settings = self.app_settings.clone();
+        render_row(
+            "Volume",
+            "How loud agentZ's sounds play. Letting go plays the finished sound.",
+            h_flex()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::AudioOff)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(div().debug_selector(|| "sound-volume".to_string()).child(
+                    Slider::new("sound-volume", volume).on_release(move |volume, _, cx| {
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.sound_volume = volume, cx)
+                        });
+                        sound::play(Sound::Finished, cx);
+                    }),
+                ))
+                .child(
+                    Icon::new(IconName::AudioOn)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element(),
+            cx,
+        )
+    }
+
+    /// Zed's "Play sound when agent done" dropdown, for one sound. Picking a value that plays
+    /// it plays it once, as picking an alert sound in macOS's Sound settings does.
+    fn render_sound_row(
+        &self,
+        title: &'static str,
+        description: &'static str,
+        sound: Sound,
+        current: PlaySound,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let app_settings = self.app_settings.clone();
+        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+            for value in PlaySound::ALL {
+                let app_settings = app_settings.clone();
+                menu = menu.toggleable_entry(
+                    value.label(),
+                    current == value,
+                    IconPosition::End,
+                    None,
+                    move |_, cx| {
+                        app_settings.update(cx, |store, cx| {
+                            store.update(
+                                |settings| match sound {
+                                    Sound::Finished => settings.play_sound_when_finished = value,
+                                    Sound::NeedsInput => {
+                                        settings.play_sound_when_input_needed = value
+                                    }
+                                },
+                                cx,
+                            )
+                        });
+                        if value != PlaySound::Never {
+                            sound::play(sound, cx);
+                        }
+                    },
+                );
+            }
+            menu
+        });
+        let id = match sound {
+            Sound::Finished => "sound-when-finished",
+            Sound::NeedsInput => "sound-when-input-needed",
+        };
+        render_row(
+            title,
+            description,
+            div()
+                .debug_selector(|| id.to_string())
+                .child(DropdownMenu::new(id, current.label(), menu))
+                .into_any_element(),
+            cx,
+        )
+    }
+}
