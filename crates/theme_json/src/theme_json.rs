@@ -122,7 +122,7 @@ pub fn load_bundled_themes(registry: &ThemeRegistry) {
             continue;
         };
 
-        let Some(theme_family) = serde_json::from_slice(&theme)
+        let Some(theme_family) = deserialize_user_theme(&theme)
             .with_context(|| format!("failed to parse theme at path \"{path}\""))
             .log_err()
         else {
@@ -366,7 +366,17 @@ mod tests {
         }
         assert!(theme_names.iter().any(|name| name == "One Dark"));
         assert!(theme_names.iter().any(|name| name == "JetBrains Light"));
-        assert!(theme_names.iter().any(|name| name == "Vesper"));
+        assert!(
+            theme_names
+                .iter()
+                .any(|name| name == "JetBrains Islands Dark")
+        );
+        assert!(theme_names.iter().any(|name| name == "Claude Vellum Light"));
+        assert!(
+            theme_names
+                .iter()
+                .any(|name| name == "One Dark Classic Atom")
+        );
         assert_eq!(theme_names.len(), 13, "{theme_names:?}");
     }
 }

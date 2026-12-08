@@ -48,14 +48,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## [JetBrains Dark and JetBrains Light](https://github.com/artemevsevev/zed-theme-jetbrains)
+## [JetBrains Themes](https://github.com/artemevsevev/zed-theme-jetbrains)
 
+JetBrains Dark, JetBrains Light, JetBrains Islands Dark, and JetBrains Islands Light.
 Copyright 2025 Artem Evsevev. Licensed under the Apache License, Version 2.0; see `jetbrains/LICENSE`.
 
-## [T3 Soft, Vesper, Whirl, Claude Soft and Claude](https://t3themes.com)
+## Zed User and Extension Themes (`zed/`)
 
-T3 Code palettes from [SunkenInTime/t3-themes](https://github.com/SunkenInTime/t3-themes),
-converted to Zed theme files in `t3/`: T3 Soft by octanethegenio, Vesper by PunGrumpy, Whirl by
-saltjsx, Claude Soft by stormluke and Claude by timvdhoorn. The repository has no license file.
-Their syntax, terminal ANSI and collaborator colors, which T3 Code's palettes don't have, are
-One Dark's and One Light's.
+Bundled from local Zed themes and installed Zed theme extensions:
+- One Dark Classic Atom (Eden Caldas)
+- One Dark Pro Night Flat (OpenAI)
+- Claude Code Inspired Dark (Eric Buess)
+- Claude Vellum Light and Claude Onyx Dark (leisure462)
+- Claude Warm and Claude Warm Light (Custom)

@@ -2814,7 +2814,11 @@ mod tests {
             crate::init_for_test(cx);
             let registry = theme::ThemeRegistry::global(cx);
             let names = registry.list_names();
-            assert!(names.iter().any(|name| name.starts_with("T3 Soft")));
+            assert!(
+                names
+                    .iter()
+                    .any(|name| name.starts_with("JetBrains Islands"))
+            );
             for name in names {
                 let theme = registry.get(&name).expect("listed theme");
                 let colors = theme.colors();
