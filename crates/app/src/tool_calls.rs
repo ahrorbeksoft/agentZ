@@ -33,13 +33,25 @@ impl ToolCallKind {
         if let Some(subagent) = SubagentCall::of(tool_call) {
             return Self::Subagent(subagent);
         }
+        let output = || tool_call.text.iter().find_map(|text| json_in(text));
+        // A proxied call's title names the proxy, so its input alone says which tool it is.
+        if let Some(proxied) = ProxiedMcpCall::of(tool_call) {
+            return match proxied.own_tool() {
+                Some(tool) => Self::Own {
+                    tool,
+                    arguments: proxied.arguments,
+                    output: output(),
+                },
+                None => Self::Plain,
+            };
+        }
         let Some(tool) = own_tool_in_title(&tool_call.title) else {
             return Self::Plain;
         };
         Self::Own {
             tool,
             arguments: tool_arguments(raw_input(tool_call)),
-            output: tool_call.text.iter().find_map(|text| json_in(text)),
+            output: output(),
         }
     }
 
@@ -83,6 +95,7 @@ pub fn is_delegation(tool_call: &ToolCall) -> bool {
     ]
     .iter()
     .any(|name| title.contains(name))
+        && !is_mcp_proxy_title(title)
     {
         return false;
     }
@@ -133,6 +146,7 @@ pub fn published_artifact(tool_call: &ToolCall) -> Option<(ArtifactId, u32)> {
     ]
     .iter()
     .any(|name| title.contains(name))
+        && !is_mcp_proxy_title(title)
     {
         return None;
     }
@@ -1185,12 +1199,67 @@ impl OwnTool {
     }
 }
 
+/// An MCP call Antigravity made through `call_mcp_tool`, the proxy `agy acp` reaches the MCP
+/// tools its context budget left out with: the server and tool its input names, and what it
+/// passed them (t3code's `extractMcpToolCallIdentity`).
+struct ProxiedMcpCall {
+    server: String,
+    tool: String,
+    arguments: Value,
+}
+
+impl ProxiedMcpCall {
+    fn of(tool_call: &ToolCall) -> Option<Self> {
+        // Told apart by title before the input is parsed, as most calls aren't one.
+        if !is_mcp_proxy_title(&tool_call.title) {
+            return None;
+        }
+        let Value::Object(mut input) = raw_input(tool_call)? else {
+            return None;
+        };
+        Some(Self {
+            server: text_in(input.get("ServerName"))?,
+            tool: text_in(input.get("ToolName"))?,
+            arguments: arguments_in(input.remove("Arguments")),
+        })
+    }
+
+    /// agentZ's tool it called, when it called the `agentz` server.
+    fn own_tool(&self) -> Option<OwnTool> {
+        if !self.server.eq_ignore_ascii_case(AGENTZ_SERVER_NAME) {
+            return None;
+        }
+        own_tool_in(&self.tool)
+    }
+}
+
+/// Whether the title is one Antigravity gives a `call_mcp_tool` call: the proxy's name, as
+/// "Running call_mcp_tool" or bare, or "MCP Tool <tool>".
+fn is_mcp_proxy_title(title: &str) -> bool {
+    let title = title.trim();
+    title.contains("call_mcp_tool") || title.starts_with("MCP Tool ")
+}
+
+/// The tool an Antigravity title names: agy titles a call "Running <tool>", or "Run <tool>"
+/// ("Run <tool>?" while it asks for permission), and a proxied MCP call "MCP Tool <tool>".
+/// Only one word counts, so "Run tests" names no tool any agent wrote out.
+fn antigravity_tool_name(title: &str) -> Option<&str> {
+    let title = title.trim();
+    let name = ["Running ", "Run ", "MCP Tool "]
+        .iter()
+        .find_map(|prefix| title.strip_prefix(prefix))?;
+    let name = name.strip_suffix('?').unwrap_or(name).trim();
+    (!name.is_empty() && !name.contains(char::is_whitespace)).then_some(name)
+}
+
 /// agentZ's tool a call's title names: its bare name, or a title that names the `agentz` server
 /// with one of agentZ's tools, however the agent joins them ("mcp__agentz__delegate_task",
-/// "agentz/delegate_task", "delegate_task (agentz MCP Server)"). ACP gives no tool name, and
-/// only agentZ's own tool names count, so the match can be loose.
+/// "agentz/delegate_task", "delegate_task (agentz MCP Server)", Antigravity's "Run
+/// mcp_agentz_delegate_task?"). ACP gives no tool name, and only agentZ's own tool names count,
+/// so the match can be loose.
 fn own_tool_in_title(title: &str) -> Option<OwnTool> {
     let title = title.trim();
+    let title = antigravity_tool_name(title).unwrap_or(title);
     if let Some(tool) = OwnTool::named(title) {
         return Some(tool);
     }
@@ -1618,6 +1687,168 @@ pub fn display_path(path: &str, folder: Option<&Path>) -> String {
     }
 }
 
+/// A plain call's line when its title is only its tool's name, as Antigravity titles its own
+/// tools ("Running view_file", "Run run_command?") and the MCP tools it reaches through
+/// `call_mcp_tool`: what it did, from its input, as other agents' titles say it ("Read
+/// sidebar.rs", "Ran cargo test"). `None` for any other call, whose title already says it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "agent_view's plain rows don't ask for it yet")
+)]
+pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<ActionLabel> {
+    if let Some(proxied) = ProxiedMcpCall::of(tool_call) {
+        // agentZ's own tools are rows of their own ([`ToolCallKind::Own`]).
+        if proxied.own_tool().is_some() {
+            return None;
+        }
+        return Some(ActionLabel {
+            parts: vec![LabelPart::Name(proxied.tool)],
+            detail: Some(proxied.server),
+        });
+    }
+    let name = antigravity_tool_name(&tool_call.title)?;
+    let input = raw_input(tool_call).unwrap_or(Value::Null);
+    let field = |keys: &[&str]| keys.iter().find_map(|key| text_in(input.get(*key)));
+    // A path the call's locations or diff give, when its input hasn't come yet.
+    let path = |keys: &[&str]| {
+        field(keys)
+            .or_else(|| {
+                tool_call
+                    .locations
+                    .first()
+                    .or_else(|| tool_call.diffs.first().map(|diff| &diff.path))
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .map(|path| LabelPart::Code(display_path(&path, folder)))
+    };
+    // Searching the thread's whole folder is searching, so only another folder is named.
+    let place = |keys: &[&str]| {
+        field(keys)
+            .filter(|path| folder.is_none_or(|folder| Path::new(path) != folder))
+            .map(|path| LabelPart::Code(display_path(&path, folder)))
+    };
+    const PATH: [&str; 6] = [
+        "AbsolutePath",
+        "absolute_path",
+        "TargetFile",
+        "File",
+        "path",
+        "file_path",
+    ];
+    const SEARCH_PATH: [&str; 4] = ["SearchPath", "SearchDirectory", "DirectoryPath", "path"];
+    let phrase = match name {
+        "view_file" | "view_file_outline" | "view_code_item" | "client_view_file" => Phrase {
+            verbs: ["Read", "Reading", "Read"],
+            joint: None,
+            subject: path(&PATH),
+            stand_in: Some("a file"),
+            place: None,
+        },
+        "replace_file_content" | "multi_replace_file_content" => Phrase {
+            verbs: ["Edit", "Editing", "Edited"],
+            joint: None,
+            subject: path(&PATH),
+            stand_in: Some("a file"),
+            place: None,
+        },
+        "write_to_file" => Phrase {
+            verbs: ["Write", "Writing", "Wrote"],
+            joint: None,
+            subject: path(&PATH),
+            stand_in: Some("a file"),
+            place: None,
+        },
+        "run_command" => Phrase {
+            verbs: ["Run", "Running", "Ran"],
+            joint: None,
+            subject: field(&["CommandLine", "command_line", "commandLine", "command"])
+                .map(LabelPart::Code),
+            stand_in: Some("a command"),
+            place: None,
+        },
+        "grep_search" => Phrase {
+            verbs: ["Search", "Searching", "Searched"],
+            joint: Some("for"),
+            subject: field(&["Query", "query", "Pattern", "pattern"]).map(LabelPart::Code),
+            stand_in: Some("the code"),
+            place: place(&SEARCH_PATH),
+        },
+        "find_by_name" => Phrase {
+            verbs: ["Search", "Searching", "Searched"],
+            joint: Some("for"),
+            subject: field(&["Pattern", "pattern", "Query", "query"]).map(LabelPart::Code),
+            stand_in: Some("for files"),
+            place: place(&SEARCH_PATH),
+        },
+        "list_dir" => Phrase {
+            verbs: ["List", "Listing", "Listed"],
+            joint: None,
+            subject: path(&["DirectoryPath", "SearchPath", "path"]),
+            stand_in: Some("a folder"),
+            place: None,
+        },
+        "search_web" => Phrase {
+            verbs: ["Search the web", "Searching the web", "Searched the web"],
+            joint: Some("for"),
+            subject: field(&["Query", "query"]).map(LabelPart::Title),
+            stand_in: None,
+            place: None,
+        },
+        "read_url_content" => Phrase {
+            verbs: ["Read", "Reading", "Read"],
+            joint: None,
+            subject: field(&["Url", "url", "URL"]).map(LabelPart::Code),
+            stand_in: Some("a page"),
+            place: None,
+        },
+        _ => return None,
+    };
+    Some(phrase.label(CallState::of_call(tool_call)))
+}
+
+/// What one of Antigravity's own tools did, for [`plain_label`].
+struct Phrase {
+    /// Its verb as an order, while it runs, and once it's done, as [`OwnTool::sentence`]'s.
+    verbs: [&'static str; 3],
+    /// Words between the verb and what it acted on ("for").
+    joint: Option<&'static str>,
+    subject: Option<LabelPart>,
+    /// Words in place of the subject (and its joint) when the input doesn't name it.
+    stand_in: Option<&'static str>,
+    /// The folder it searched in.
+    place: Option<LabelPart>,
+}
+
+impl Phrase {
+    fn label(self, state: CallState) -> ActionLabel {
+        let [base, present, past] = self.verbs;
+        let verb = match state {
+            CallState::Running => present,
+            CallState::Done => past,
+            CallState::Failed => base,
+        };
+        let mut parts = vec![LabelPart::Words(verb.to_string())];
+        match self.subject {
+            Some(subject) => {
+                parts.extend(self.joint.map(|joint| LabelPart::Words(joint.to_string())));
+                parts.push(subject);
+            }
+            None => parts.extend(
+                self.stand_in
+                    .map(|stand_in| LabelPart::Name(stand_in.to_string())),
+            ),
+        }
+        if let Some(place) = self.place {
+            parts.push(LabelPart::Words("in".to_string()));
+            parts.push(place);
+        }
+        ActionLabel {
+            parts,
+            detail: None,
+        }
+    }
+}
+
 /// How a command ended, when its output says: Claude Agent's "Exit code 1", or "Process exited
 /// with code 1" as agentZ's commands print it.
 pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
@@ -1759,13 +1990,18 @@ fn tool_arguments(input: Option<Value>) -> Value {
         Some(Value::Object(mut input))
             if input.contains_key("server") && input.contains_key("tool") =>
         {
-            match input.remove("arguments") {
-                Some(Value::String(text)) => json_in(&text).unwrap_or(Value::Null),
-                Some(arguments) => arguments,
-                None => Value::Null,
-            }
+            arguments_in(input.remove("arguments"))
         }
         Some(input) => input,
+        None => Value::Null,
+    }
+}
+
+/// A proxied call's arguments, which some agents pass as JSON in a string.
+fn arguments_in(arguments: Option<Value>) -> Value {
+    match arguments {
+        Some(Value::String(text)) => json_in(&text).unwrap_or(Value::Null),
+        Some(arguments) => arguments,
         None => Value::Null,
     }
 }
@@ -1873,6 +2109,319 @@ mod tests {
             ToolCallKind::of(&tool_call("Read README.md", None, None)),
             ToolCallKind::Plain
         ));
+    }
+
+    fn own_tool_of(tool_call: &ToolCall) -> Option<(OwnTool, Value)> {
+        match ToolCallKind::of(tool_call) {
+            ToolCallKind::Own {
+                tool, arguments, ..
+            } => Some((tool, arguments)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn antigravitys_titles_name_agentzs_tools() {
+        for title in [
+            "Run mcp_agentz_delegate_task",
+            "Running mcp_agentz_delegate_task",
+            "Run mcp_agentz_delegate_task?",
+            "Running delegate_task",
+            "MCP Tool delegate_task",
+            "MCP Tool agentz_delegate_task",
+        ] {
+            assert_eq!(
+                own_tool_of(&tool_call(title, None, None)).map(|(tool, _)| tool),
+                Some(OwnTool::DelegateTask),
+                "{title}"
+            );
+        }
+        assert_eq!(
+            own_tool_of(&tool_call(
+                "Run mcp_agentz_agentz_document_publish?",
+                None,
+                None
+            ))
+            .map(|(tool, _)| tool),
+            Some(OwnTool::DocumentPublish)
+        );
+        // Words that only start like agy's titles name no tool.
+        for title in [
+            "Run tests",
+            "Running cargo test",
+            "Run mcp_github_create_issue",
+        ] {
+            assert!(
+                own_tool_of(&tool_call(title, None, None)).is_none(),
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravitys_proxied_calls_to_agentzs_tools_are_unwrapped() {
+        for title in [
+            "call_mcp_tool",
+            "Running call_mcp_tool",
+            "Run call_mcp_tool",
+            "Run call_mcp_tool?",
+            "MCP Tool delegate_tasks",
+        ] {
+            let call = tool_call(
+                title,
+                Some(json!({"ServerName": "agentz", "ToolName": "delegate_tasks",
+                            "Arguments": {"tasks": [{"task": "hello"}, {"task": "slow"}]}})),
+                Some(r#"{"tasks": [{"taskId": 7}, {"taskId": 8}]}"#),
+            );
+            let Some((tool, arguments)) = own_tool_of(&call) else {
+                panic!("{title}");
+            };
+            assert_eq!(tool, OwnTool::DelegateTasks, "{title}");
+            assert_eq!(
+                arguments,
+                json!({"tasks": [{"task": "hello"}, {"task": "slow"}]}),
+                "{title}"
+            );
+            assert!(is_delegation(&call), "{title}");
+            assert_eq!(
+                ToolCallKind::of(&call).delegated_subthreads(),
+                vec![ThreadId(7), ThreadId(8)]
+            );
+            assert_eq!(plain_label(&call, None), None, "{title}");
+        }
+        // Arguments in a string, and the tool by its prefixed name.
+        let single = tool_call(
+            "Running call_mcp_tool",
+            Some(
+                json!({"ServerName": "agentz", "ToolName": "mcp_agentz_delegate_task",
+                        "Arguments": "{\"task\": \"hello\"}"}),
+            ),
+            None,
+        );
+        assert_eq!(
+            own_tool_of(&single),
+            Some((OwnTool::DelegateTask, json!({"task": "hello"})))
+        );
+        assert!(is_delegation(&single));
+        for (tool, own) in [
+            ("agentz_document_publish", OwnTool::DocumentPublish),
+            ("agentz_design_publish", OwnTool::DesignPublish),
+        ] {
+            let call = tool_call(
+                "Running call_mcp_tool",
+                Some(json!({"ServerName": "agentz", "ToolName": tool,
+                            "Arguments": {"title": "Plan"}})),
+                Some(r#"{"artifactId": "a1", "version": 2}"#),
+            );
+            assert_eq!(own_tool_of(&call).map(|(tool, _)| tool), Some(own));
+            assert_eq!(
+                published_artifact(&call),
+                Some((ArtifactId("a1".to_string()), 2)),
+                "{tool}"
+            );
+            assert!(!is_delegation(&call));
+        }
+    }
+
+    #[test]
+    fn antigravitys_proxied_calls_to_other_servers_are_named_by_their_tool() {
+        let call = tool_call(
+            "Running call_mcp_tool",
+            Some(json!({"ServerName": "github", "ToolName": "create_issue",
+                        "Arguments": {"title": "Bug"}})),
+            None,
+        );
+        assert!(matches!(ToolCallKind::of(&call), ToolCallKind::Plain));
+        assert!(!is_delegation(&call));
+        assert_eq!(
+            plain_label(&call, None),
+            Some(ActionLabel {
+                parts: vec![LabelPart::Name("create_issue".to_string())],
+                detail: Some("github".to_string()),
+            })
+        );
+        // Another server's tool of the same name as agentZ's isn't agentZ's.
+        let lookalike = tool_call(
+            "MCP Tool delegate_task",
+            Some(json!({"ServerName": "other", "ToolName": "delegate_task",
+                        "Arguments": {"task": "hello"}})),
+            Some(r#"{"taskId": 7}"#),
+        );
+        assert!(matches!(ToolCallKind::of(&lookalike), ToolCallKind::Plain));
+        assert!(!is_delegation(&lookalike));
+        // Without the proxy's input, the title says nothing more.
+        assert_eq!(
+            plain_label(&tool_call("call_mcp_tool", None, None), None),
+            None
+        );
+    }
+
+    #[test]
+    fn antigravitys_own_tools_say_what_they_did() {
+        let folder = Path::new("/project");
+        let say = |title: &str, input: Value, status: acp::ToolCallStatus| {
+            let call = ToolCall {
+                status,
+                ..tool_call(title, Some(input), None)
+            };
+            plain_label(&call, Some(folder)).map(|label| label.plain_text())
+        };
+        let done = acp::ToolCallStatus::Completed;
+        assert_eq!(
+            say(
+                "Running view_file",
+                json!({"AbsolutePath": "/project/crates/app/src/sidebar.rs", "StartLine": 1}),
+                done
+            )
+            .as_deref(),
+            Some("Read crates/app/src/sidebar.rs")
+        );
+        assert_eq!(
+            say(
+                "Running view_file",
+                json!({"AbsolutePath": "/project/sidebar.rs"}),
+                acp::ToolCallStatus::InProgress
+            )
+            .as_deref(),
+            Some("Reading sidebar.rs")
+        );
+        assert_eq!(
+            say(
+                "Running replace_file_content",
+                json!({"TargetFile": "/project/agent_view.rs"}),
+                done
+            )
+            .as_deref(),
+            Some("Edited agent_view.rs")
+        );
+        assert_eq!(
+            say(
+                "Run multi_replace_file_content?",
+                json!({"TargetFile": "/project/agent_view.rs"}),
+                acp::ToolCallStatus::Pending
+            )
+            .as_deref(),
+            Some("Editing agent_view.rs")
+        );
+        assert_eq!(
+            say(
+                "Running write_to_file",
+                json!({"TargetFile": "/elsewhere/notes.md"}),
+                done
+            )
+            .as_deref(),
+            Some("Wrote /elsewhere/notes.md")
+        );
+        assert_eq!(
+            say(
+                "Run run_command",
+                json!({"CommandLine": "cargo test", "Cwd": "/project"}),
+                done
+            )
+            .as_deref(),
+            Some("Ran cargo test")
+        );
+        assert_eq!(
+            say(
+                "Running run_command",
+                json!({"CommandLine": "cargo test"}),
+                acp::ToolCallStatus::Failed
+            )
+            .as_deref(),
+            Some("Run cargo test")
+        );
+        assert_eq!(
+            say(
+                "Running grep_search",
+                json!({"Query": "fn plain_label", "SearchPath": "/project/crates"}),
+                done
+            )
+            .as_deref(),
+            Some("Searched for fn plain_label in crates")
+        );
+        // The thread's own folder goes without saying.
+        assert_eq!(
+            say(
+                "Running grep_search",
+                json!({"Query": "TODO", "SearchPath": "/project"}),
+                done
+            )
+            .as_deref(),
+            Some("Searched for TODO")
+        );
+        assert_eq!(
+            say(
+                "Running find_by_name",
+                json!({"Pattern": "*.rs", "SearchDirectory": "/project/src"}),
+                done
+            )
+            .as_deref(),
+            Some("Searched for *.rs in src")
+        );
+        assert_eq!(
+            say(
+                "Running list_dir",
+                json!({"DirectoryPath": "/project/crates"}),
+                done
+            )
+            .as_deref(),
+            Some("Listed crates")
+        );
+        assert_eq!(
+            say(
+                "Running search_web",
+                json!({"query": "GPUI list remeasure"}),
+                done
+            )
+            .as_deref(),
+            Some("Searched the web for GPUI list remeasure")
+        );
+        assert_eq!(
+            say("Running search_web", json!({}), done).as_deref(),
+            Some("Searched the web")
+        );
+        assert_eq!(
+            say(
+                "Running read_url_content",
+                json!({"Url": "https://agentclientprotocol.com"}),
+                done
+            )
+            .as_deref(),
+            Some("Read https://agentclientprotocol.com")
+        );
+        // Before its input comes, what it acts on stands in.
+        assert_eq!(
+            say(
+                "Running run_command",
+                json!({}),
+                acp::ToolCallStatus::Pending
+            )
+            .as_deref(),
+            Some("Running a command")
+        );
+        // Tools it doesn't know, and other agents' titles, are left as they are.
+        assert_eq!(say("Running some_tool", json!({}), done), None);
+        assert_eq!(say("Read README.md", json!({}), done), None);
+        assert_eq!(say("Run tests", json!({}), done), None);
+    }
+
+    #[test]
+    fn antigravitys_reads_take_their_path_from_locations_until_the_input_comes() {
+        let call = ToolCall {
+            locations: vec![PathBuf::from("/project/README.md")],
+            ..tool_call("Running view_file", None, None)
+        };
+        let label = plain_label(&call, Some(Path::new("/project")));
+        assert_eq!(
+            label,
+            Some(ActionLabel {
+                parts: vec![
+                    LabelPart::Words("Read".to_string()),
+                    LabelPart::Code("README.md".to_string()),
+                ],
+                detail: None,
+            })
+        );
     }
 
     fn sentence_text(sentence: &Sentence) -> String {
