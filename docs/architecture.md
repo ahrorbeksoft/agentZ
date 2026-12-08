@@ -1653,7 +1653,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   rather than server paths, so any client (a browser too) can draw them
   (`Icon::from_svg_markup`).
 - **Login state** comes from ACP only, through an empty session (see Pitfalls in `AGENTS.md`).
-- **Logging in** (`agent_thread`, `server/terminal_requests.rs`, `agent_view.rs`,
+- **Logging in** (`agent_thread`, `server/terminal_requests/agent_terminals.rs`, `agent_view.rs`,
   `settings_page.rs`; Zed's `terminal_auth_task`, t3code's `AcpRegistryAuth`): `agent` methods
   are ACP's `authenticate`, and the agent opens the browser itself on its machine. `terminal`
   methods, and older ones naming a command in `_meta["terminal-auth"]`
@@ -2492,7 +2492,7 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
   changes, and with them the task's result.
-- **Terminal agents' turns** (`terminal_requests.rs`): an agent CLI in a terminal thread is
+- **Terminal agents' turns** (`terminal_requests/agent_detection.rs`, `folders.rs` there): an agent CLI in a terminal thread is
   checkpointed in the folder its shell is in, with turns read by agent detection: the baseline
   once the agent is seen or starts working, then a turn each time working ends. The thread
   counts as done only once that checkpoint is taken, so the diff panel reloads with it. One
@@ -2570,7 +2570,10 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
 
 - **Server** (`terminals.rs`, `server/terminal_requests.rs`): a PTY with `alacritty_terminal`, as
-  Zed's `alacritty.rs` without GPUI. 5,000 lines of scrollback, kept while nobody watches.
+  Zed's `alacritty.rs` without GPUI. `terminals/` holds the PTY (`pty.rs`), clients' input
+  (`input.rs`), reading the screen as frames and text (`screen.rs`) and its replay for a handoff
+  (`replay.rs`); `server/terminal_requests/` holds agent detection, a terminal thread's folder and
+  checkpoints, and agents' terminals (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches.
   Screens stream as lines of styled runs, only changed lines, at most every 16 ms, only to
   subscribed clients. Closing a terminal ends its whole session (herdr's pane shutdown), off
   the server's request loop, and keeps reading the PTY until its process is gone: a program
@@ -2656,7 +2659,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   Mac), Edit… and Remove…, and another machine's switch (connect or not). The icon opens a grid
   of the machine kinds' icons, named in tooltips (t3code's `EnvironmentIconMenu`). A switched-off row dims. The
   section header has Update All and Add Machine, which opens the Add/Edit dialog. Servers aren't stopped from the app.
-- **Server handoff** (`handoff.rs`, `server/hand_off.rs`, `terminals.rs`, herdr's live
+- **Server handoff** (`handoff.rs`, `server/hand_off.rs`, `terminals.rs`, `terminals/pty.rs`,
+  `terminals/replay.rs`, herdr's live
   handoff): `Request::HandOff` starts the installed binary as `run --handoff` with a socket pair
   as its stdin, flushes `state.json` and `spaces.json`, pauses every terminal's event loop and
   sends a JSON manifest (each terminal's key, spawn, size, title and its screen and scrollback
