@@ -649,14 +649,17 @@ mod tests {
             for name in [
                 "One Dark",
                 "One Light",
-                "Ayu Dark",
-                "Gruvbox Dark",
                 "JetBrains Dark",
                 "JetBrains Light",
-                "Catppuccin Latte",
-                "Catppuccin Frappé",
-                "Catppuccin Macchiato",
-                "Catppuccin Mocha",
+                "T3 Soft Dark",
+                "T3 Soft Light",
+                "Vesper",
+                "Whirl Dark",
+                "Whirl Light",
+                "Claude Soft Dark",
+                "Claude Soft Light",
+                "Claude Dark",
+                "Claude Light",
             ] {
                 assert!(registry.get(name).is_ok(), "{name} isn't loaded");
             }

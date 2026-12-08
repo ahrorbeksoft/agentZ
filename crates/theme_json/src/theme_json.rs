@@ -337,15 +337,21 @@ mod tests {
         let themes_dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes");
         let mut theme_names = Vec::new();
-        for entry in std::fs::read_dir(&themes_dir).expect("themes directory exists") {
-            let family_dir = entry.expect("readable entry").path();
-            let Some(family_name) = family_dir.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            let json_path = family_dir.join(format!("{family_name}.json"));
-            if !json_path.exists() {
-                continue;
-            }
+        // Every theme file, as `load_bundled_themes` loads every JSON file under the folder.
+        let json_paths = std::fs::read_dir(&themes_dir)
+            .expect("themes directory exists")
+            .map(|entry| entry.expect("readable entry").path())
+            .filter(|path| path.is_dir())
+            .flat_map(|family_dir| {
+                std::fs::read_dir(family_dir)
+                    .expect("readable theme folder")
+                    .map(|entry| entry.expect("readable entry").path())
+            })
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            });
+        for json_path in json_paths {
             let bytes = std::fs::read(&json_path).expect("readable theme file");
             let family = refine_theme_family(
                 deserialize_user_theme(&bytes)
@@ -359,7 +365,8 @@ mod tests {
             );
         }
         assert!(theme_names.iter().any(|name| name == "One Dark"));
-        assert!(theme_names.iter().any(|name| name == "Gruvbox Dark"));
-        assert!(theme_names.len() >= 10, "{theme_names:?}");
+        assert!(theme_names.iter().any(|name| name == "JetBrains Light"));
+        assert!(theme_names.iter().any(|name| name == "Vesper"));
+        assert_eq!(theme_names.len(), 13, "{theme_names:?}");
     }
 }
