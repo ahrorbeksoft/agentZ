@@ -279,9 +279,13 @@ async fn deleting_a_terminal_thread_ends_everything_it_started() {
     };
     let key = TerminalKey::Thread(thread_id);
     client.subscribe_terminal(key.clone()).await;
-    // Ignores the hangup the closing terminal sends.
+    // Ignores the hangup the closing terminal sends. The quotes keep the typed command from
+    // showing `started=` before the shell prints it with the pid.
     client
-        .type_into(&key, "nohup sleep 300 >/dev/null 2>&1 & echo started=$!\n")
+        .type_into(
+            &key,
+            "nohup sleep 300 >/dev/null 2>&1 & echo start\"\"ed=$!\n",
+        )
         .await;
     client.wait_for_screen(&key, "started=").await;
     let screen = client.screen(&key);
