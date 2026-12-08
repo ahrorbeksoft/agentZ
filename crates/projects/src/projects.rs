@@ -155,6 +155,14 @@ pub struct ForkPoint {
     pub entries: usize,
 }
 
+/// What a subchat opened beside ([`Thread::subchat`]): its parent, and how many of the
+/// parent's entries there were, those of its finished turns, when it opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subchat {
+    pub parent: ThreadId,
+    pub entries: usize,
+}
+
 /// A new worktree or pasture for a draft, made as its first message is sent (t3code's thread
 /// setup).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +405,11 @@ pub struct Thread {
     /// to there.
     #[serde(default)]
     pub forked_from: Option<ForkPoint>,
+    /// Set on a subchat (t3code's side chat): a conversation the user opened beside another
+    /// thread, which goes on there undisturbed, in the same folder. Its first message brings
+    /// that thread's conversation. It opens full screen under its parent, as a subthread does.
+    #[serde(default)]
+    pub subchat: Option<Subchat>,
     /// A thread the user started and hasn't sent anything in yet: t3code's draft thread. It's
     /// left out of the thread list, and removed once the user leaves it with nothing typed.
     #[serde(default)]
@@ -484,12 +497,19 @@ pub struct ImportedSession {
 }
 
 impl Thread {
-    /// The thread that delegated this one, for a subthread of a thread on this machine.
+    /// The thread that delegated this one, for a subthread of a thread on this machine, or
+    /// that a subchat opened beside ([`Thread::subchat`]): the lineage both open under.
     pub fn parent(&self) -> Option<ThreadId> {
         self.task
             .as_ref()
             .filter(|task| task.parent_machine.is_none())
             .map(|task| task.parent)
+            .or_else(|| self.subchat.map(|subchat| subchat.parent))
+    }
+
+    /// A subchat, opened beside another thread ([`Thread::subchat`]).
+    pub fn is_subchat(&self) -> bool {
+        self.subchat.is_some()
     }
 
     /// The thread on another machine that delegated this one ([`Task::parent_machine`]).
@@ -1298,6 +1318,7 @@ impl ProjectStore {
             planned_workspace: None,
             terminal: None,
             forked_from: None,
+            subchat: None,
             is_draft: false,
             unsent_text: None,
             unsent_mentions: Vec::new(),
@@ -1942,6 +1963,20 @@ impl ProjectStore {
             thread.continues_at = at;
             self.changed();
         }
+    }
+
+    pub fn set_subchat(&mut self, id: ThreadId, subchat: Subchat) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
+            thread.subchat = Some(subchat);
+            self.changed();
+        }
+    }
+
+    /// The subchats opened beside this thread, oldest first.
+    pub fn subchats(&self, id: ThreadId) -> impl Iterator<Item = &Thread> {
+        self.threads
+            .iter()
+            .filter(move |thread| thread.subchat.is_some_and(|subchat| subchat.parent == id))
     }
 
     pub fn set_forked_from(&mut self, id: ThreadId, from: ForkPoint) {

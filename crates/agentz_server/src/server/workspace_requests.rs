@@ -9,11 +9,12 @@ use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use agentz_protocol::thread::{
-    ConnectionStatus, Entry, FailedMessage, HandoffSource, PendingHandoff, ThreadAgent,
-    ThreadState, ThreadView, fork_handoff, merge_handoff, session_handoff, switch_handoff,
+    ConnectionStatus, ContextUsage, Entry, FailedMessage, HandoffSource, PendingHandoff,
+    ThreadAgent, ThreadState, ThreadView, fork_handoff, handoff_budget, merge_handoff,
+    session_handoff, subchat_handoff, switch_handoff,
 };
 use agentz_protocol::workspace::{RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval};
-use agentz_protocol::{ConnectionId, Request, Response};
+use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
@@ -425,7 +426,15 @@ impl Server {
                 .clone()
                 .map(|agent_id| self.agent_name(&AgentId::new(agent_id)).to_string())
                 .unwrap_or_else(|| running.agent_name().to_string());
-            if let Some(handoff) = session_handoff(&view, thread_id, &thread.title, &agent_name) {
+            // The session it goes to has the message, and may have more already.
+            let message = match running.entries.get(before) {
+                Some(Entry::UserMessage(text)) => text.len(),
+                _ => 0,
+            };
+            let budget = handoff_budget(running.state.usage, message);
+            if let Some(handoff) =
+                session_handoff(&view, thread_id, &thread.title, &agent_name, budget)
+            {
                 let handoffs = self.update_thread(connection, |thread| {
                     thread.add_handoff(handoff);
                     thread.state.pending_handoffs.clone()
@@ -498,6 +507,8 @@ impl Server {
                     && running.state.lost_history.is_none()
             })
             .map(acp::SessionId::new);
+        // The fork's agent is the source's, in a session of its own.
+        let budget = handoff_budget(new_session_window(running.state.usage), 0);
         let state = &running.state;
         let fork_view = ThreadView {
             entries: running.entries[..end].to_vec(),
@@ -568,10 +579,16 @@ impl Server {
                 entries: end,
             },
         );
-        let handoffs: Vec<PendingHandoff> =
-            fork_handoff(&fork_view, fork, thread_id, &thread.title, &agent_name)
-                .into_iter()
-                .collect();
+        let handoffs: Vec<PendingHandoff> = fork_handoff(
+            &fork_view,
+            fork,
+            thread_id,
+            &thread.title,
+            &agent_name,
+            budget,
+        )
+        .into_iter()
+        .collect();
         let transcript = agent_thread::TranscriptRef {
             entries: &fork_view.entries,
             plan: &fork_view.state.plan,
@@ -602,6 +619,125 @@ impl Server {
             }
         })?;
         Ok(fork)
+    }
+
+    /// A subchat beside the thread ([`Request::ForkSubchat`], t3code's side chat): a thread on
+    /// the same agent and account, in the same folder, linked to it, that starts with none of
+    /// its entries. Its first message brings the thread's conversation up to the end of its
+    /// last finished turn, unless its agent forks the thread's session, which it can only when
+    /// that's all of it, and what the thread's agent has done since in a turn still running
+    /// ([`subchat_handoff`]). The thread's turn goes on undisturbed.
+    pub(super) fn fork_subchat(
+        &mut self,
+        thread_id: ThreadId,
+        prompt: Option<String>,
+        draft: Option<String>,
+    ) -> Result<ThreadId> {
+        let thread = self
+            .projects
+            .thread(thread_id)
+            .context("no such thread")?
+            .clone();
+        anyhow::ensure!(
+            thread.terminal.is_none(),
+            "a terminal thread has no conversation to chat beside"
+        );
+        let agent_id = thread
+            .agent_id
+            .clone()
+            .map(AgentId::new)
+            .context("the thread has no agent")?;
+        anyhow::ensure!(
+            thread.planned_workspace.is_none(),
+            "the thread has no worktree yet; start the subchat once it's set up"
+        );
+        let connection = ConnectionId::Thread(thread_id);
+        if !self.threads.contains_key(&thread_id) {
+            self.update_thread(connection, |_| {})?;
+        }
+        let running = self.threads.get(&thread_id).context("no such thread")?;
+        anyhow::ensure!(
+            running.workspace_setup().is_none(),
+            "the thread is still preparing its worktree; start the subchat once it's set up"
+        );
+        anyhow::ensure!(
+            running.conversation_revision().is_some(),
+            "the thread is still loading its conversation"
+        );
+        // Up to the end of its last finished turn: a turn still running goes as what it has
+        // done so far.
+        let end = if running.is_working() {
+            running
+                .state
+                .finished_turns
+                .iter()
+                .map(|turn| turn.entries_end)
+                .max()
+                .unwrap_or(0)
+                .min(running.entries.len())
+        } else {
+            running.entries.len()
+        };
+        let source_session = thread
+            .session_id
+            .clone()
+            .filter(|_| {
+                end == running.entries.len()
+                    && !running.is_working()
+                    && running.state.pending_handoffs.is_empty()
+                    && running.state.lost_history.is_none()
+            })
+            .map(acp::SessionId::new);
+        let agent_name = self.agent_name(&agent_id).to_string();
+        let budget = handoff_budget(
+            new_session_window(running.state.usage),
+            prompt.as_ref().map_or(0, String::len),
+        );
+        let handoffs = subchat_handoff(running, thread_id, &thread.title, &agent_name, end, budget);
+        let choice = thread
+            .workspace
+            .clone()
+            .map_or(WorkspaceChoice::Checkout, WorkspaceChoice::Existing);
+        let PreparedWorkspace::Ready(folder) = self.prepare_workspace(thread.project_id, choice)?
+        else {
+            return Err(anyhow!("the thread's workspace isn't ready"));
+        };
+        let subchat = self.create_thread_in(
+            thread.project_id,
+            NewThread::Agent(agent_id, thread.account),
+            folder,
+        )?;
+        // It stays with its parent until the user deletes it, sent to or not.
+        self.projects.set_draft(subchat, false);
+        self.draft_due.remove(&subchat);
+        self.projects.rename_thread(subchat, "Subchat".to_string());
+        self.projects.set_started_in(subchat, thread.started_in);
+        self.projects.set_subchat(
+            subchat,
+            projects::Subchat {
+                parent: thread_id,
+                entries: end,
+            },
+        );
+        continuations::save(&self.data_dir, subchat, &handoffs).log_err();
+        self.update_thread(ConnectionId::Thread(subchat), |thread| {
+            thread.set_handoffs(handoffs);
+            if let Some(source_session) = source_session {
+                thread.fork_session(source_session);
+            }
+        })?;
+        if let Some(draft) = draft {
+            self.projects
+                .set_unsent_text(subchat, Some(draft), Vec::new());
+        }
+        if let Some(prompt) = prompt.filter(|prompt| !prompt.trim().is_empty()) {
+            self.prompt(
+                ConnectionId::Thread(subchat),
+                vec![PromptPart::Text(prompt)],
+                None,
+            )?;
+        }
+        Ok(subchat)
     }
 
     /// Merge Back ([`Request::MergeBack`]): what happened in the fork since it was forked waits
@@ -636,12 +772,20 @@ impl Server {
             .clone()
             .map(|agent_id| self.agent_name(&AgentId::new(agent_id)).to_string())
             .unwrap_or_else(|| running.agent_name().to_string());
+        // It goes into the source's session, with what that holds already.
+        let budget = handoff_budget(
+            self.threads
+                .get(&fork_point.thread)
+                .and_then(|source| source.state.usage),
+            0,
+        );
         let handoff = merge_handoff(
             running,
             fork_id,
             &fork.title,
             fork_point.entries,
             &agent_name,
+            budget,
         )
         .context("nothing has happened in the fork to merge back yet")?;
         let source = fork_point.thread;
@@ -753,9 +897,15 @@ impl Server {
                     ..ThreadAgent::default()
                 });
             let since = returning.as_ref().map_or(0, |session| session.seen);
+            // Another account of the same agent likely runs the same model, whose window is
+            // known; another agent's isn't until its session says.
+            let window = (from.agent_id == to.agent_id)
+                .then(|| new_session_window(running.state.usage))
+                .flatten();
+            let budget = handoff_budget(window, 0);
             handoffs.splice(
                 0..0,
-                switch_handoff(running, thread_id, &thread.title, from, to, since),
+                switch_handoff(running, thread_id, &thread.title, from, to, since, budget),
             );
         }
         self.stop_agent(thread_id);
@@ -942,4 +1092,13 @@ async fn is_inside(path: &Path, folder: &Path) -> bool {
         (Ok(path), Ok(folder)) => path != folder && path.starts_with(&folder),
         _ => false,
     }
+}
+
+/// The window of a new session of the agent whose session reported `usage`: the same model's,
+/// with nothing in it yet.
+fn new_session_window(usage: Option<ContextUsage>) -> Option<ContextUsage> {
+    usage.map(|usage| ContextUsage {
+        used: 0,
+        size: usage.size,
+    })
 }

@@ -37,9 +37,12 @@ use std::path::PathBuf;
 
 use agent_client_protocol::schema::v1 as acp;
 use anyhow::{Context as _, Result};
+/// Threads are named by it throughout the protocol, so clients that don't otherwise use
+/// `projects` can too.
+pub use projects::ThreadId;
 use projects::{
     PlannedWorkspace, ProjectIcon, ProjectId, ProjectScope, ProjectsSnapshot, ProjectsUpdate,
-    ThreadId, ThreadOrder, ThreadSection, UnsentMention, WorkspaceKind,
+    ThreadOrder, ThreadSection, UnsentMention, WorkspaceKind,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -600,6 +603,20 @@ pub enum Request {
     ForkThread {
         thread_id: ThreadId,
         entry: usize,
+    },
+    /// Opens a subchat beside the thread, as t3code's side chat starts: a thread on the same
+    /// agent and account, in the same folder, linked to it ([`projects::Thread::subchat`]), so
+    /// it opens full screen under it as a subthread does. The thread's turn and folder go on
+    /// undisturbed. Its first message brings the thread's conversation and what its agent has
+    /// done since its last finished turn ([`thread::subchat_handoff`]), unless its agent forks
+    /// the thread's session. With `prompt`, that message is sent at once; with `draft`, it's
+    /// left unsent in its composer. [`Response::ThreadCreated`].
+    ForkSubchat {
+        thread_id: ThreadId,
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        draft: Option<String>,
     },
     /// Which of [`editors::EDITORS`] are installed on the server's machine, by id:
     /// [`Response::Editors`].

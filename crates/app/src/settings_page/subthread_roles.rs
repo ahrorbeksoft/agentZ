@@ -28,10 +28,12 @@ const ROLE_EMPTY: &str = "None: the agent that delegates chooses.";
 
 fn role_name(role: TaskRole) -> &'static str {
     match role {
-        TaskRole::Researcher => "Researcher",
-        TaskRole::Reviewer => "Reviewer",
-        TaskRole::Worker => "Worker",
-        TaskRole::Other => "Other",
+        TaskRole::Implementation => "Implementation",
+        TaskRole::Research => "Research",
+        TaskRole::Review => "Review",
+        TaskRole::Design => "Design",
+        TaskRole::Test => "Test",
+        TaskRole::General => "General",
     }
 }
 
@@ -846,16 +848,19 @@ mod tests {
         }
 
         for agent in ["role-agent-claude", "role-agent-codex"] {
-            click("role-add-worker", cx);
+            click("role-add-implementation", cx);
             click(agent, cx);
         }
-        assert_eq!(agents_of(&roles(&page, cx).worker), ["claude", "codex"]);
-        assert!(roles(&page, cx).researcher.is_empty());
+        assert_eq!(
+            agents_of(&roles(&page, cx).implementation),
+            ["claude", "codex"]
+        );
+        assert!(roles(&page, cx).research.is_empty());
 
-        click("role-pick-worker-0", cx);
+        click("role-pick-implementation-0", cx);
         click("role-pick-account-external", cx);
         assert_eq!(
-            roles(&page, cx).worker[0].accounts,
+            roles(&page, cx).implementation[0].accounts,
             Some(vec![Some(AccountId(1))])
         );
         // The menu stays open on its checks.
@@ -863,20 +868,20 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(
-            last_sent(&local, cx).map(|roles| roles.worker[0].accounts.clone()),
+            last_sent(&local, cx).map(|roles| roles.implementation[0].accounts.clone()),
             Some(Some(vec![Some(AccountId(1))]))
         );
         assert_eq!(
-            last_sent(&devbox, cx).map(|roles| roles.worker[0].accounts.clone()),
+            last_sent(&devbox, cx).map(|roles| roles.implementation[0].accounts.clone()),
             Some(None),
             "accounts are This Mac's"
         );
 
         let first = cx
-            .debug_bounds("role-pick-worker-0")
+            .debug_bounds("role-pick-implementation-0")
             .expect("the first chip");
         let second = cx
-            .debug_bounds("role-pick-worker-1")
+            .debug_bounds("role-pick-implementation-1")
             .expect("the second chip");
         cx.simulate_mouse_down(
             second.center(),
@@ -894,7 +899,10 @@ mod tests {
             gpui::Modifiers::none(),
         );
         cx.run_until_parked();
-        assert_eq!(agents_of(&roles(&page, cx).worker), ["codex", "claude"]);
+        assert_eq!(
+            agents_of(&roles(&page, cx).implementation),
+            ["codex", "claude"]
+        );
 
         assert!(roles(&page, cx).by_usage);
         click("roles-by-usage", cx);

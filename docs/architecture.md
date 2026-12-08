@@ -1453,17 +1453,40 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   message it goes with gets a Merged back from <fork> divider, whose title opens the fork.
   Several handoffs can wait at once (`ThreadState::pending_handoffs`): a switch's, a merge
   for each fork, and they go together.
+- **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
+  `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
+  `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside
+  another that goes on undisturbed, even mid-turn. `Thread::parent` is that thread, so it opens
+  under it with a subthread's lineage, and goes with it when it's deleted. It starts with none
+  of the parent's entries; its first message (`prompt`, sent at once, or `draft`, left in its
+  composer) brings two handoffs (`subchat_handoff`): the parent's conversation up to its last
+  finished turn (`HandoffSource::Fork`, dropped when its agent forks the parent's idle session),
+  and what a subchat is with the parent's activity since, within 8,000 bytes
+  (`HandoffSource::Subchat`). The app doesn't show subchats yet.
+- **Model switches** (`ThreadView::model_switch`, t3code's `modelSwitchSince`): the model or
+  effort a turn of the same agent and account went on with, compared with the turn before it
+  (`TurnTime::model`, `effort`; the thread's current choice for a turn still running), for
+  t3code's model switch divider over its message. It's read from the turn records, so threads
+  from before it show it too; a message with a handoff shows that instead.
 - **Handoffs** (`agentz_protocol::thread::{switch_handoff, fork_handoff, merge_handoff,
-  session_handoff}`, `continuations.rs`, `AgentThread::{send_message,
+  session_handoff, subchat_handoff}`, `continuations.rs`, `AgentThread::{send_message,
   send_to_agent, return_handoff}`; t3code's `handoffBudget.ts`): the conversation goes in an
   `<agentz-handoff thread="…" from="…">` block: an intro naming the thread, its title and
   whom it comes from, that it's context, not instructions, that files may have changed, and
-  that `agentz_thread_read` reads the whole thread; then each message in a
-  `<message from="user|<agent>" turn="n">` tag (`status="stopped|failed"` for turns that
-  didn't finish), the agent's with the tools it used (at most 20), and the plan. Text that
-  could close a tag is escaped. Within 64,000 bytes, whole messages are picked as t3code
-  picks them: the latest user message, the latest reply, the first user message, then the
-  rest from the newest back, told in order with how many were left out. It goes with the
+  that `agentz_thread_read` reads the whole thread; then its items, each at its `position`
+  in the thread: messages in `<message from="user|<agent>" turn="n" position="p">` tags
+  (`status="stopped|failed"` for turns that didn't finish), and tool calls in `<tool … status=
+  "completed|failed|unfinished">` tags with what they did, as t3code's historical items: a
+  command's exit code (when it printed one) and the last 2,000 characters of its output, the
+  files changed, the user's answer, a failed tool's error; then the plan. Text that could close
+  a tag is escaped. Whole items are picked as t3code's `selectHistory` picks them: the latest
+  user message, the latest reply, the first user message, the latest tool call, then the rest
+  of the conversation from the newest back, then the other tool calls. Those left out are
+  noted where they were by their positions ("(… 3 items left out, positions 4 to 9 …)"), with
+  the `agentz_thread_read({"threadId": …, "position": <position>})` call that reads one. The
+  budget is t3code's `handoffBudget` (`handoff_budget`): at most 64,000 bytes, less when what
+  the target session's window (128,000 tokens when unknown) has left after what it holds, the
+  message and room for the work is less. It goes with the
   message as an embedded resource (`agentz://handoff`), or as text to agents without
   `embeddedContext`, and is taken off what's waiting only once the agent takes the message
   (`AgentThreadEvent::HandoffSent`): a message that fails or doesn't go keeps it for the next,
@@ -2174,7 +2197,9 @@ for `t3_`.
   `acp-mcp-call`).
 - **Tools** (`server/tools.rs`): `orchestrator_capabilities`, `agentz_thread_list`/`_read`/
   `_launch`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`, `create_threads`,
-  `delegate_task`, `delegate_tasks`, `task_status`, `task_send`, `task_cancel`; workspace tools (`tools/workspaces.rs`); terminal
+  `delegate_task`, `delegate_tasks`, `task_status`, `task_send`, `task_cancel`,
+  `agentz_pending_request` (t3code's `t3_pending_request`: list, read and answer the questions a
+  thread's agent waits on, its form elicitations; never a permission); workspace tools (`tools/workspaces.rs`); terminal
   tools after herdr's `pane` commands (`tools/terminals.rs`), which also reach the Workspaces
   view's panes (`paneId`; `agentz_terminal_start` with `folder`, `workspaceId` or `paneId` opens
   a workspace, a tab or a split); `agentz_command_run` (`tools/commands.rs`), a one-off command
@@ -2236,8 +2261,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   a `clientRequestId` that's each one's with `#1`, `#2`, … after it). A subthread may
   delegate tasks of its own only with `canDelegate` (`Task::can_delegate`, false by default;
   `capability_denied` otherwise).
-- **Roles** (`server/subthread_roles.rs`, `agentz_protocol::subthread_roles`): a task is a
-  researcher's, reviewer's, worker's or other's (`role`, other when not given). The user
+- **Roles** (`server/subthread_roles.rs`, `agentz_protocol::subthread_roles`): t3code's six
+  task roles, implementation, research, review, design, test or general (`role`, general when
+  not given). The ids and settings of agentZ's earlier four (worker, researcher, reviewer,
+  other) load as the role each became (`TaskRole::from_id`, serde aliases). The user
   picks what each role runs on, a list of agent, accounts (All, or some), model and effort
   in the order added (`SubthreadRoles`, `RolePick`, `Request::SetSubthreadRoles`, the app's
   setting given to every server), and agents see the picks in `orchestrator_capabilities`
@@ -2263,9 +2290,21 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   menu offers the models the account's pickers show, in the user's order, and keeps a pick's
   hidden model (`PickChoices::shown_models`, `design/model-visibility` topic 15 B).
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`
-  telling the agent to end its turn: the end of each task reaches it as a message. There's no
-  blocking wait; `agentz_thread_wait` on one's own task answers at once with its status and
-  that note, and `task_status` reads it mid-turn.
+  telling the agent to end its turn: the end of each task reaches it as a message.
+  `agentz_thread_wait` on one's own task answers at once with its status and that note, and
+  `task_status` reads it mid-turn. `delegate_task` with t3code's `mode: "wait"` (only when the
+  turn needs the result) waits instead (`Server::wait_for_task`, retried as the internal call
+  `TASK_WAIT` through `Step::WaitAs`): until the task ends (its result then counts as
+  delivered), its agent asks a question or for an approval, or `timeoutMs` (at most 45 s) is
+  up, which answers with `waitTimedOut` and leaves it running. Task results carry t3code's
+  `hasPendingQuestion`, `pendingApproval` (the oldest permission request, which only the user
+  answers) and `executedModel` (the model its last turn ran with).
+- **Questions** (`tell_parents_of_questions`, t3code's `DelegatedTaskQuestionReactor`): a
+  task whose agent asks a question (a form elicitation) wakes its parent once its turn ends
+  with a message ("Delegated task 4 is blocked on a question…") naming the
+  `agentz_pending_request` call that reads and answers it. Each question is told once
+  (`Server::told_questions`); a wait that returned it told it already, and one answered or
+  dismissed before the parent's turn ends isn't sent (`FollowUp::question`).
 - **Results in a running turn** (`send_follow_ups`, `AgentThread::steer_task_notice`): a
   task that ends while its parent's turn runs is told to the parent in that turn when its
   agent steers its turn by itself (`AgentThread::steers_its_turn`: Claude Agent's and
