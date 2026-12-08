@@ -88,18 +88,29 @@ impl RenderOnce for ActionButton {
         let colors = cx.theme().colors();
         let status = cx.theme().status();
         let transparent = gpui::transparent_black();
+        // Zed's button styles (`design/theme-colors`, topic 3): the main action and a
+        // destructive one tinted, as `ButtonStyle::Tinted`, an outlined one filled with the
+        // element color, as `ButtonStyle::Filled`, and a ghost one plain.
         let (background, border, text) = match self.style {
-            ActionStyle::Primary => (colors.text_accent, transparent, on_fill_color(cx)),
-            ActionStyle::Danger => (status.error, transparent, on_fill_color(cx)),
-            ActionStyle::Outline => (transparent, colors.border, colors.text),
+            ActionStyle::Primary => (
+                status.info_background,
+                status.info_border,
+                colors.text_accent,
+            ),
+            ActionStyle::Danger => (status.error_background, status.error_border, status.error),
+            ActionStyle::Outline => (colors.element_background, transparent, colors.text),
             ActionStyle::Ghost => (transparent, transparent, colors.text),
         };
-        let is_filled = matches!(self.style, ActionStyle::Primary | ActionStyle::Danger);
-        let (hover, pressed) = if is_filled {
-            (shade(background, 0.12, cx), shade(background, 0.2, cx))
-        } else {
-            (colors.ghost_element_hover, colors.ghost_element_active)
+        let theme = cx.theme();
+        let (hover, pressed) = match self.style {
+            ActionStyle::Primary | ActionStyle::Danger => (
+                theme.darken(background, 0.05, 0.2),
+                theme.darken(background, 0.08, 0.25),
+            ),
+            ActionStyle::Outline => (colors.element_hover, colors.element_active),
+            ActionStyle::Ghost => (colors.ghost_element_hover, colors.ghost_element_active),
         };
+        let is_filled = matches!(self.style, ActionStyle::Primary | ActionStyle::Danger);
         let icon_color = if is_filled {
             Color::Custom(text)
         } else {
@@ -146,16 +157,6 @@ pub(crate) fn on_fill_color(cx: &App) -> Hsla {
     } else {
         gpui::hsla(220. / 360., 0.15, 0.1, 1.)
     }
-}
-
-/// A fill a little lighter (dark themes) or darker (light ones), for hover and press.
-fn shade(color: Hsla, amount: f32, cx: &App) -> Hsla {
-    let toward = if cx.theme().appearance().is_light() {
-        gpui::black()
-    } else {
-        gpui::white()
-    };
-    color.blend(toward.opacity(amount))
 }
 
 /// The frame a text field sits in. A focused field has an accent ring, an invalid one a red

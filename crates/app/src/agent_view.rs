@@ -2422,7 +2422,7 @@ impl AgentView {
                 .flex_none()
                 .w_full()
                 .p_1p5()
-                .bg(colors.panel_background)
+                .bg(colors.editor_background)
                 .border_b_1()
                 .border_color(colors.border.opacity(0.6))
                 .child(
@@ -4162,11 +4162,11 @@ impl AgentView {
         let row = self.waiting_row(cx);
         let is_above = Self::waiting_out_of_view(&self.list_state, row)?;
         let warning = cx.theme().status().warning;
-        // Opaque, as the panel's background is see-through over a blurred window and the text
+        // Opaque, as the thread's background is see-through over a picture and the text
         // behind the pill would show through.
-        let mut panel = cx.theme().colors().panel_background;
-        panel.a = 1.;
-        let background = panel.blend(warning.opacity(0.16));
+        let mut thread_background = cx.theme().colors().editor_background;
+        thread_background.a = 1.;
+        let background = thread_background.blend(warning.opacity(0.16));
         Some(
             h_flex()
                 .absolute()
@@ -4895,15 +4895,13 @@ impl AgentView {
             .unwrap_or_else(|| self.thread.read(cx).agent_name().clone())
     }
 
+    /// Unfilled, as Zed's tool call cards are: the card's own editor color.
     fn tool_card_header_bg(cx: &App) -> Hsla {
-        let colors = cx.theme().colors();
-        colors
-            .element_background
-            .blend(colors.editor_foreground.opacity(0.025))
+        cx.theme().colors().editor_background
     }
 
     fn tool_card_border_color(cx: &App) -> Hsla {
-        cx.theme().colors().border.opacity(0.8)
+        cx.theme().colors().border
     }
 
     fn activity_bar_bg(cx: &App) -> Hsla {
@@ -13211,45 +13209,31 @@ impl AgentView {
                 )
         });
 
+        // Zed's message editor buttons (`design/theme-colors`, topic 3): Stop tinted red, Send
+        // filled with the theme's element color and its icon in the accent.
         let send_button = if is_generating && is_editor_empty {
-            round_button(
-                "stop-generation",
-                IconName::Stop,
-                cx.theme().status().error,
-                gpui::white(),
-            )
-            .cursor_pointer()
-            .hover(|style| style.opacity(0.85))
-            .tooltip(Tooltip::text("Stop Generation"))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Cancel), cx))
-            .into_any_element()
+            IconButton::new("stop-generation", IconName::Stop)
+                .icon_color(Color::Error)
+                .style(ButtonStyle::Tinted(ui::TintColor::Error))
+                .tooltip(Tooltip::text("Stop Generation"))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Cancel), cx))
+                .into_any_element()
         } else {
             let icon = if is_generating {
                 IconName::QueueMessage
             } else {
-                IconName::ArrowUp
+                IconName::Send
             };
             let can_send = !(is_editor_empty || has_failed || needs_login);
-            // Gray until there's something to send, then filled with the accent color.
-            let button = if can_send {
-                round_button(
-                    "send-message",
-                    icon,
-                    colors.text_accent,
-                    window_background::solid_editor_background(cx),
-                )
-                .cursor_pointer()
-                .hover(|style| style.opacity(0.85))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Confirm), cx))
-            } else {
-                round_button(
-                    "send-message",
-                    icon,
-                    colors.element_selected,
-                    colors.text_placeholder,
-                )
-            };
-            button
+            IconButton::new("send-message", icon)
+                .style(ButtonStyle::Filled)
+                .map(|button| {
+                    if can_send {
+                        button.icon_color(Color::Accent)
+                    } else {
+                        button.disabled(true).icon_color(Color::Muted)
+                    }
+                })
                 .tooltip(Tooltip::text(if needs_login {
                     "Log In to Send"
                 } else if is_editor_empty {
@@ -13259,6 +13243,7 @@ impl AgentView {
                 } else {
                     "Send Message"
                 }))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Confirm), cx))
                 .into_any_element()
         };
 
@@ -13296,7 +13281,9 @@ impl AgentView {
                     .rounded_lg()
                     .border_1()
                     .border_color(colors.border)
-                    .bg(colors.editor_background)
+                    // Raised over the editor-colored thread, as Zed's popovers are
+                    // (`design/theme-colors`, topic 2).
+                    .bg(colors.elevated_surface_background)
                     .shadow_md()
                     // A draft can still be typed, but the composer reads as waiting on the login.
                     .when(needs_login, |this| this.opacity(0.55))
@@ -15615,32 +15602,6 @@ fn agent_on_machine(
     }
 }
 
-/// The composer's Send, Queue and Stop (`design/composer-2`, topic 3 A, from t3code's
-/// `ComposerPrimaryActions`): a round button filled with `background`. One without a click
-/// handler does nothing, as a disabled one.
-fn round_button(
-    id: &'static str,
-    icon: IconName,
-    background: Hsla,
-    icon_color: Hsla,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_none()
-        .size(px(24.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(background)
-        .child(
-            Icon::new(icon)
-                .size(IconSize::Small)
-                .color(Color::Custom(icon_color)),
-        )
-}
-
 /// A borderless button that opens one of the new thread's pickers.
 fn picker_chip(id: &'static str, icon: impl Into<AgentIcon>, label: SharedString) -> ButtonLike {
     ButtonLike::new(id)
@@ -15893,7 +15854,8 @@ impl Render for AgentView {
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer
             .update(cx, |composer, cx| composer.set_menu_open(menu_open, cx));
-        let panel_background = cx.theme().colors().panel_background;
+        // The thread is Zed's center pane: the editor's color, between the docks' panel color.
+        let thread_background = cx.theme().colors().editor_background;
         let entry_count = self.thread.read(cx).entries().len();
         let has_rows = entry_count > 0 || !self.render_tail_rows(cx).is_empty();
         let is_connecting = self.thread.read(cx).status() == &ConnectionStatus::Connecting;
@@ -15987,7 +15949,7 @@ impl Render for AgentView {
                     }))
             })
             .size_full()
-            .bg(panel_background)
+            .bg(thread_background)
             .when(!self.is_in_pane, |this| {
                 this.on_action(cx.listener(Self::toggle_terminal_drawer))
                     .on_action(cx.listener(Self::open_in_editor))
@@ -16882,15 +16844,13 @@ fn work_row_color(cx: &App) -> Hsla {
     let colors = cx.theme().colors();
     // Opaque, since a text highlight keeps its text's alpha and the shimmer's band would only
     // reach three quarters of the text color.
-    mix(colors.text_muted, colors.panel_background, 0.25)
+    mix(colors.text_muted, colors.editor_background, 0.25)
 }
 
-/// The soft background of the user's bubble: the thread's background a tenth of the way toward
-/// its text, so it shows in light and dark themes alike. Many themes (One among them) give
-/// elements the panel's background or one shade off it, so `element_background` would vanish.
+/// The user's bubble: the theme's color for things on the editor, which the thread is
+/// (`design/theme-colors`, topic 5).
 fn user_message_background(cx: &App) -> Hsla {
-    let colors = cx.theme().colors();
-    colors.panel_background.blend(colors.text.opacity(0.1))
+    cx.theme().colors().element_background
 }
 
 /// The name of the choice with the value, found without listing them all.

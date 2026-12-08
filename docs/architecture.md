@@ -301,9 +301,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Window** (`shell.rs`): title bar (past the traffic lights, or at the left edge in full
   screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
   Project…),
-  connection status, and Agents | Workspaces tabs (the selected side in the theme's text at
-  12% over the title bar, which shows in any Zed theme, where some give elements the title
-  bar's color), the view not shown counting its agents
+  connection status, and Agents | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
+  side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
   sidebar; the open thread or settings; the
   diff panel; modals, which close on a press outside them. The connection status
@@ -979,10 +978,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the card alone; in a workspace pane, which has no panel, the context ring sits before the
   settings and the strip under the card (`render_composer_strip`) says where the thread works,
   and on its new thread screen has the checkout and machine pickers at the left and the branch
-  at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send is
-  t3code's round button (topic 3 A): gray with nothing to send, filled with the accent color
-  once there is; Stop is red with a white square, and Queue keeps the round shape with the list
-  icon. The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
+  at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send, Queue and
+  Stop are Zed's message editor buttons (`design/theme-colors` topic 3): Send and Queue
+  `ButtonStyle::Filled` with the icon in the accent (muted and disabled with nothing to send),
+  Stop `Tinted(Error)`. The card is `elevated_surface_background` with the border and a
+  shadow, raised over the editor-colored thread (topic 2). The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
   from Codex's /model, with the user's search): its menu searches the models (fuzzy, under
   their groups' headers; Up, Down and Enter pick), eight at a time (16rem). It lists only the
   models the thread's account shows (`model_picker::{followed_preferences, picker_models}`,
@@ -1005,7 +1005,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   menu. Claude Agent's Agent setting (a persona for the main thread) is hidden, in the
   composer and in Settings' defaults (`model_picker::is_hidden_option`), on the user's word:
   its adapter offers Claude Code's own web-fetch agent there, which Claude Code refuses.
-  Send's arrow and the view switch's waiting count are drawn in the solid editor color
+  The view switch's waiting count is drawn in the solid editor color
   (`window_background::solid_editor_background`), as a background picture's see-through
   theme makes it clear.
   The text is one line, growing with the text to eight, then scrolling. Shift-Enter
@@ -1093,11 +1093,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   5.5 → Opus 5.5", "High → Low"; `ThreadView::model_switch`, `model_switch_label`). The
   conversation and composer are t3code's 46 rem column (`MAX_CONTENT_WIDTH`, 736 px); scrolled
   up from the end, t3code's Scroll to end pill over the composer goes back down and follows the
-  end again (`render_scroll_to_end_pill`). The
+  end again (`render_scroll_to_end_pill`). The thread is drawn as Zed's center pane,
+  `editor_background`, between the sidebar and the thread panel in `panel_background`, as
+  Zed's docks (`design/theme-colors` topic 1), and its tool cards as Zed's: the border, the
+  editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
-  23:30") and Copy on hover. The bubble is the thread's background a tenth of the way toward its
-  text (`user_message_background`), so it shows in every theme: most themes give
-  `element_background` the panel's own color. While a turn runs the footer says "Working for
+  23:30") and Copy on hover. The bubble is `element_background` (`user_message_background`,
+  `design/theme-colors` topic 5), which shows on the editor-colored thread. While a turn runs the footer says "Working for
   12s", with t3code's shine (`shimmering_label`) sweeping across those words, also while a
   permission request waits (`design/chats-2/`, topics 7 A and 8 B). Under each finished reply (the last agent message of its turn) is a clock with how
   long the turn took (t3code's durations), then a generic agent icon whose tooltip lists the

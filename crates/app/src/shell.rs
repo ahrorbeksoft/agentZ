@@ -19,8 +19,10 @@ use gpui::{
     Task, Window, WindowControlArea,
 };
 use projects::{ProjectId, Thread, ThreadId};
-use theme::ThemeColors;
-use ui::{ButtonLike, PopoverMenu, PopoverMenuHandle, Tooltip, prelude::*};
+use ui::{
+    ButtonLike, PopoverMenu, PopoverMenuHandle, ToggleButtonGroup, ToggleButtonGroupStyle,
+    ToggleButtonSimple, Tooltip, prelude::*,
+};
 use util::ResultExt as _;
 
 use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
@@ -1998,36 +2000,30 @@ impl Shell {
             ),
         };
         let shell = cx.entity().downgrade();
-        // Zed's toggle buttons, with the selected side a lighter gray rather than tinted with
-        // the accent (the user's pick in `design/jetbrains/`).
-        let selected_background = view_switch_selected_background(colors);
-        let view_tab = |index: usize, label: &'static str, view: MainView| {
+        // Zed's ToggleButtonGroup, filled, its selected side tinted with the accent
+        // (`design/theme-colors`, topic 3).
+        let view_tab = |label: &'static str, view: MainView| {
             let shell = shell.clone();
-            let is_selected = self.view == view;
-            div()
-                .when(is_selected, |tab| tab.bg(selected_background))
-                .child(
-                    ButtonLike::new(("main-view", index))
-                        .toggle_state(is_selected)
-                        .style(if is_selected {
-                            ButtonStyle::Transparent
-                        } else {
-                            ButtonStyle::Subtle
-                        })
-                        .child(div().px_2().child(Label::new(label).size(LabelSize::Small)))
-                        .on_click(move |_, window, cx| {
-                            shell
-                                .update(cx, |shell, cx| shell.set_view(view, window, cx))
-                                .ok();
-                        }),
-                )
+            ToggleButtonSimple::new(label, move |_, window, cx| {
+                shell
+                    .update(cx, |shell, cx| shell.set_view(view, window, cx))
+                    .ok();
+            })
         };
-        let view_tabs = h_flex()
-            .rounded_md()
-            .overflow_hidden()
-            .gap_px()
-            .child(view_tab(0, "Agents", MainView::Agents))
-            .child(view_tab(1, "Workspaces", MainView::Workspaces));
+        let view_tabs = ToggleButtonGroup::single_row(
+            "main-view",
+            [
+                view_tab("Agents", MainView::Agents),
+                view_tab("Workspaces", MainView::Workspaces),
+            ],
+        )
+        .style(ToggleButtonGroupStyle::Filled)
+        .auto_width()
+        .label_size(LabelSize::Small)
+        .selected_index(match self.view {
+            MainView::Agents => 0,
+            MainView::Workspaces => 1,
+        });
         let shows_switcher = self.view == MainView::Agents;
         // The other view's agents waiting on the user, counted beside its side of the switch.
         let badge = match self.view {
@@ -2366,13 +2362,6 @@ impl Focusable for Shell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
-}
-
-/// The view switch's selected side: the theme's text, faint, over the title bar. Themes may
-/// give elements the title bar's own color, but their text always stands
-/// out from it.
-fn view_switch_selected_background(colors: &ThemeColors) -> Hsla {
-    colors.text.opacity(0.12)
 }
 
 /// A count in the most urgent waiting state's color, for the view switch.
@@ -2804,33 +2793,6 @@ mod tests {
             assert_eq!(thread_from_notification_tag(&pane.notification_tag()), None);
         }
         assert_eq!(thread_from_notification_tag("thread-7"), None);
-    }
-
-    /// The view switch's selected side stands out from the title bar in every bundled theme,
-    /// also one whose element background is near its title bar's color (as Catppuccin's was).
-    #[gpui::test]
-    fn the_selected_view_shows_in_every_theme(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let registry = theme::ThemeRegistry::global(cx);
-            let names = registry.list_names();
-            assert!(
-                names
-                    .iter()
-                    .any(|name| name.starts_with("JetBrains Islands"))
-            );
-            for name in names {
-                let theme = registry.get(&name).expect("listed theme");
-                let colors = theme.colors();
-                let title_bar = colors.title_bar_background;
-                let selected = title_bar.blend(super::view_switch_selected_background(colors));
-                let difference = (selected.l - title_bar.l).abs();
-                assert!(
-                    difference >= 0.05,
-                    "{name}: the selected side is only {difference} lighter or darker"
-                );
-            }
-        });
     }
 }
 

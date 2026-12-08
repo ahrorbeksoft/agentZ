@@ -83,12 +83,11 @@ installed: `{"mock": {"name": "Mock", "command": {"path": "/usr/bin/python3", "a
   (`WLR_BACKENDS=headless WLR_RENDERER=pixman sway`, capture with `grim`). Cap a release build's
   memory (`systemd-run --user --scope -p MemoryMax=5500M`): that machine has 7 GB and the user's
   agents. Code behind `cfg(not(target_os = "macos"))` only compiles there.
-- **Disk is tight** (a few GB free). `target/debug/incremental` once grew to 14 GB and froze the
-  machine, and stale builds piled up to 42 GB in `target/debug`. Clean periodically, not only
-  when space runs out: check `df -h ~` and `du -sh target` at the start of each session and
-  before long build sessions, and run `cargo clean --profile dev` whenever `target` is over
-  10 GB or less than 20 GB is free. It's safe (a running app or server keeps working), and a
-  full `cargo build` takes about 2 minutes (4 GB).
+- **Disk:** keep `target` for fast incremental builds (the user's word of December 8, 2026:
+  "we have plenty space … i want faster builds"). Check `df -h ~` before long build sessions,
+  and run `cargo clean --profile dev` only when about 20 GB or less is free, never just
+  because `target` is big. It's safe (a running app or server keeps working), and a full
+  `cargo build` then takes about 2 minutes.
 - **proton-cloud's disk is 48 GB.** The user's agentZ machine `proton-cloud` (SSH host `proton`,
   Ubuntu x86_64) works in its clone at `~/projects/agentZ`. Its `target/debug` grew to 37 GB
   there and filled the disk, and every agent on that machine then failed ("ENOSPC: no space left
