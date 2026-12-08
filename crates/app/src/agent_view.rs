@@ -7151,10 +7151,29 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// The running turn's latest thought since its last message, as its live line (t3code's
+    /// `liveAnswerPreview`): what the agent says it's doing, read even while Show thinking hides
+    /// thoughts' rows, and so draws none for them in the run. None before the turn has a
+    /// thought with words in it.
+    fn live_thought(&self, cx: &App) -> Option<String> {
+        self.thread
+            .read(cx)
+            .entries()
+            .iter()
+            .rev()
+            .take_while(|entry| !matches!(entry, Entry::UserMessage(_) | Entry::AgentMessage(_)))
+            .find_map(|entry| match entry {
+                Entry::AgentThought(text) => {
+                    Some(live_thought_line(text)).filter(|line| !line.is_empty())
+                }
+                _ => None,
+            })
+    }
+
     /// The running turn's last run, folded to a single live line (t3code's `work-live` row): the
-    /// tool call running now, or else "Thinking" while the agent thinks between steps. Keeping it
-    /// to one row avoids height jumps as thoughts and tool calls alternate. A click opens the run
-    /// to all its steps.
+    /// tool call running now, or else the agent's latest thought while it thinks between
+    /// steps. Keeping it to one row avoids height jumps as thoughts and tool calls alternate. A
+    /// click opens the run to all its steps.
     fn render_live_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
         let start = group.entries.start;
         let thread = self.thread.read(cx);
@@ -7196,7 +7215,8 @@ impl AgentView {
             } else if subthreads > 1 {
                 format!("Waiting on {subthreads} subthreads").into()
             } else {
-                "Thinking".into()
+                self.live_thought(cx)
+                    .map_or_else(|| "Thinking".into(), SharedString::from)
             };
             h_flex()
                 .min_h(px(24.))
@@ -7208,12 +7228,14 @@ impl AgentView {
                             .color(Color::Custom(color)),
                     ),
                 )
-                .child(div().flex_none().child(shimmering_label(
-                    ("live-thinking", start),
-                    text,
-                    muted,
-                    cx,
-                )))
+                .child(
+                    div()
+                        .debug_selector(move || format!("work-live-label-{start}"))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(shimmering_label(("live-thinking", start), text, muted, cx)),
+                )
                 .into_any_element()
         };
         v_flex()
@@ -7232,7 +7254,8 @@ impl AgentView {
     }
 
     /// "Thinking" at the end of a running turn with nothing else to show (t3code's thinking
-    /// row): what the agent is starting, or the subthreads it waits on, in its place.
+    /// row), or the agent's latest thought: what the agent is starting, or the subthreads it
+    /// waits on, in its place.
     fn render_thinking_row(&self, cx: &App) -> AnyElement {
         let thread = self.thread.read(cx);
         let running = self
@@ -7245,7 +7268,8 @@ impl AgentView {
         } else if running > 1 {
             format!("Waiting on {running} subthreads").into()
         } else {
-            "Thinking".into()
+            self.live_thought(cx)
+                .map_or_else(|| "Thinking".into(), SharedString::from)
         };
         let color = work_row_color(cx);
         h_flex()
@@ -7262,7 +7286,14 @@ impl AgentView {
                         .color(Color::Custom(color)),
                 ),
             )
-            .child(shimmering_label("thinking-live", label, color, cx))
+            .child(
+                div()
+                    .debug_selector(|| "thinking-live-label".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(shimmering_label("thinking-live", label, color, cx)),
+            )
             .into_any_element()
     }
 
@@ -7673,8 +7704,9 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A thought, as a row among the tool calls: the brain and "Thinking" while the agent
-    /// thinks, then "Thought", in the tool calls' gray, opening to the text on click. It holds
+    /// A thought, as a row among the tool calls: the brain and its heading or first sentence
+    /// (t3code's thinking row), or "Thinking" while the agent thinks and "Thought" after when
+    /// it has no words yet, in the tool calls' gray, opening to the text on click. It holds
     /// still, as Zed's does: the Working line under it shimmers while the turn runs.
     fn render_thinking_block(
         &self,
@@ -7687,7 +7719,17 @@ impl AgentView {
         let is_open = self.toggled_thoughts.contains(&index);
         let colors = cx.theme().colors();
         let color = work_row_color(cx);
-        let label = if is_thinking { "Thinking" } else { "Thought" };
+        let line = match self.thread.read(cx).entries().get(index) {
+            Some(Entry::AgentThought(text)) => live_thought_line(text),
+            _ => String::new(),
+        };
+        let label: SharedString = if !line.is_empty() {
+            line.into()
+        } else if is_thinking {
+            "Thinking".into()
+        } else {
+            "Thought".into()
+        };
         let row = h_flex()
             .id(("thinking-block", index))
             .debug_selector(|| format!("thinking-row-{index}"))
@@ -17327,6 +17369,67 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The patterns t3code's `liveThoughtLine` reads a thought with.
+struct ThoughtPatterns {
+    heading: regex::Regex,
+    link: regex::Regex,
+    block_marker: regex::Regex,
+    bold: regex::Regex,
+    unclosed_bold: regex::Regex,
+    code_or_strikethrough: regex::Regex,
+    star_italic: regex::Regex,
+    underscore_italic: regex::Regex,
+    sentence_end: regex::Regex,
+}
+
+static THOUGHT_PATTERNS: std::sync::LazyLock<Option<ThoughtPatterns>> =
+    std::sync::LazyLock::new(|| thought_patterns().log_err());
+
+fn thought_patterns() -> anyhow::Result<ThoughtPatterns> {
+    Ok(ThoughtPatterns {
+        heading: regex::Regex::new(r"^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)")?,
+        link: regex::Regex::new(r"!?\[([^\]]*)\]\([^)]*\)")?,
+        block_marker: regex::Regex::new(r"(?m)^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+")?,
+        bold: regex::Regex::new(r"\*\*\*?([^*\s](?:[^*\n]*[^*\s])?)\*\*\*?")?,
+        unclosed_bold: regex::Regex::new(r"(^|\s)\*\*\*?([\p{L}\p{N}`])")?,
+        code_or_strikethrough: regex::Regex::new(r"`+|~~")?,
+        star_italic: regex::Regex::new(r"(^|[^\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*([^\w*]|$)")?,
+        underscore_italic: regex::Regex::new(r"(^|\W)_([^\s_](?:[^_\n]*[^\s_])?)_(\W|$)")?,
+        sentence_end: regex::Regex::new(r#"[.?!]["'”’)]?\s|[。！？]["'”’）」』]?"#)?,
+    })
+}
+
+/// A thought as one plain line, as t3code's `liveThoughtLine` reads it for the live row: its
+/// bold heading when it opens with one (as Claude and Codex title their thoughts), or else its
+/// first sentence, without markdown's markers. A thought still streaming may have bold that
+/// hasn't closed yet, and that is read as bold too.
+fn live_thought_line(markdown: &str) -> String {
+    let Some(patterns) = THOUGHT_PATTERNS.as_ref() else {
+        return one_line(markdown);
+    };
+    let heading = patterns
+        .heading
+        .captures(markdown)
+        .and_then(|captures| captures.get(1))
+        .map(|heading| heading.as_str());
+    let text = patterns.link.replace_all(heading.unwrap_or(markdown), "$1");
+    let text = patterns.block_marker.replace_all(&text, "");
+    let text = patterns.bold.replace_all(&text, "$1");
+    let text = patterns.unclosed_bold.replace_all(&text, "$1$2");
+    let text = patterns.code_or_strikethrough.replace_all(&text, "");
+    let text = patterns.star_italic.replace_all(&text, "$1$2$3");
+    let text = patterns.underscore_italic.replace_all(&text, "$1$2$3");
+    let text = one_line(&text);
+    if heading.is_some() {
+        return text;
+    }
+    // CJK sentences end in full-width marks with no space after them.
+    match patterns.sentence_end.find(&text) {
+        Some(end) => text[..end.end()].trim_end().to_string(),
+        None => text,
+    }
+}
+
 /// Whether an entry is the agent's work between messages, which t3code groups: tool calls and
 /// thoughts. The plan's marker draws nothing, so it doesn't split a run. A subagent's row stands
 /// on its own, so several at once show side by side, and so does a tool call that changed the
@@ -21689,6 +21792,223 @@ mod tests {
         assert_eq!(between_tools_height, thought_height);
         assert!(cx.debug_bounds("thinking-live").is_none());
         assert!(cx.debug_bounds("work-group-1").is_none());
+    }
+
+    /// t3code's `liveThoughtLine`: a thought's bold heading, or its first sentence, as plain
+    /// words on one line.
+    #[test]
+    fn a_thought_reads_as_its_heading_or_first_sentence() {
+        // Otherwise every thought would read as its whole text.
+        assert!(thought_patterns().is_ok());
+        assert_eq!(
+            live_thought_line("**Reading the config**\n\nI'll open `main.rs` first."),
+            "Reading the config"
+        );
+        assert_eq!(live_thought_line("  **Done**"), "Done");
+        // Bold that isn't a line of its own is part of the sentence.
+        assert_eq!(
+            live_thought_line("**Note** this first. Then that."),
+            "Note this first."
+        );
+        assert_eq!(
+            live_thought_line("I'll check [the docs](https://example.com) first. Then more."),
+            "I'll check the docs first."
+        );
+        assert_eq!(
+            live_thought_line("![A dot](dot.png) is red!\nNext"),
+            "A dot is red!"
+        );
+        assert_eq!(
+            live_thought_line("## Plan\n- Read `main.rs` and **fix** it?\n- Then test"),
+            "Plan Read main.rs and fix it?"
+        );
+        assert_eq!(
+            live_thought_line("1. Use *care* and _focus_, ~~now~~ later."),
+            "Use care and focus, now later."
+        );
+        assert_eq!(
+            live_thought_line("Version 1.2 is out"),
+            "Version 1.2 is out"
+        );
+        assert_eq!(
+            live_thought_line("Rename snake_case_name and 2*3*4"),
+            "Rename snake_case_name and 2*3*4"
+        );
+        // A thought still streaming, its bold not closed yet.
+        assert_eq!(live_thought_line("**Reading the"), "Reading the");
+        assert_eq!(
+            live_thought_line("He said \"go.\" Then left."),
+            "He said \"go.\""
+        );
+        assert_eq!(live_thought_line("设置文件。然后测试"), "设置文件。");
+        assert_eq!(live_thought_line("  \n "), "");
+        assert_eq!(live_thought_line("**  **"), "");
+    }
+
+    /// While the agent thinks, the live row says what about, its thought's heading in place of
+    /// "Thinking", even with Show thinking off; the live line stays one line, showing only the
+    /// call running while one runs.
+    #[gpui::test]
+    fn the_live_row_says_what_the_agent_thinks(cx: &mut TestAppContext) {
+        let (view, cx) = open(2, false, cx);
+        assert!(view.read_with(cx, |view, _| !view.shows_thoughts));
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        let long_thought = format!("**Reading the config**\n\n{}", "Words. ".repeat(200));
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Check the config".into()),
+                    Entry::AgentThought(long_thought.clone()),
+                ],
+                cx,
+            );
+            thread.set_working_for_test(true, cx);
+        });
+        cx.run_until_parked();
+        let row = cx.debug_bounds("thinking-live").expect("the thinking row");
+        assert!(row.size.height <= px(24.), "{row:?}");
+        assert!(cx.debug_bounds("thinking-live-label").is_some());
+        assert!(cx.debug_bounds("thinking-row-1").is_none());
+        let live_thought =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.live_thought(cx));
+        assert_eq!(live_thought(cx).as_deref(), Some("Reading the config"));
+
+        // A thought with no words yet still says "Thinking".
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Check the config".into()),
+                    Entry::AgentThought(String::new()),
+                ],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("thinking-live").is_some());
+        assert_eq!(live_thought(cx), None);
+
+        // Between steps, the live line reads the thought after its last step, which Show
+        // thinking hides, and stays one line.
+        let finished = work("read-1", acp::ToolKind::Read, None);
+        let entries = |last: Entry| {
+            vec![
+                Entry::UserMessage("Check the config".into()),
+                Entry::AgentThought(long_thought.clone()),
+                finished.clone(),
+                last,
+            ]
+        };
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                entries(Entry::AgentThought(
+                    "Now the tests. They may be slow, so run them alone.".into(),
+                )),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("thinking-live").is_none());
+        let thinking_height = cx
+            .debug_bounds("work-live-2")
+            .expect("the live line")
+            .size
+            .height;
+        assert!(thinking_height <= px(24.), "{thinking_height:?}");
+        assert!(cx.debug_bounds("work-live-label-2").is_some());
+        assert_eq!(live_thought(cx).as_deref(), Some("Now the tests."));
+
+        // A call running shows alone, never under a thought.
+        let mut running = work("run-1", acp::ToolKind::Execute, None);
+        if let Entry::ToolCall(tool_call) = &mut running {
+            tool_call.status = acp::ToolCallStatus::InProgress;
+        }
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(entries(running), cx);
+        });
+        cx.run_until_parked();
+        let running_height = cx
+            .debug_bounds("work-live-2")
+            .expect("the live line")
+            .size
+            .height;
+        assert_eq!(running_height, thinking_height);
+        assert!(cx.debug_bounds("work-live-label-2").is_none());
+        assert!(cx.debug_bounds("thinking-live").is_none());
+
+        // Once it ends, the line goes back to the latest thought, with no Thinking row between.
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(entries(work("run-1", acp::ToolKind::Execute, None)), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("work-live-2")
+                .expect("the live line")
+                .size
+                .height,
+            thinking_height
+        );
+        assert!(cx.debug_bounds("work-live-label-2").is_some());
+        assert!(cx.debug_bounds("thinking-live").is_none());
+        assert_eq!(live_thought(cx).as_deref(), Some("Reading the config"));
+    }
+
+    /// The foot's Context and usage bars line up: their labels, both ends of their tracks and
+    /// their values.
+    #[gpui::test]
+    fn the_panels_meters_line_up(cx: &mut TestAppContext) {
+        use agentz_protocol::accounts::{AccountStatus, StatusRead};
+
+        let (view, cx) = open(2, false, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        let now = SystemTime::now();
+        let hour = Duration::from_secs(60 * 60);
+        let accounts = first_account(Some(StatusRead {
+            status: AccountStatus {
+                windows: vec![LimitWindow {
+                    label: "5-hour".into(),
+                    used_percent: 37.,
+                    resets_at: Some(now + 2 * hour),
+                    length: Some(5 * hour),
+                }],
+                ..AccountStatus::default()
+            },
+            read_at: now,
+        }));
+        let client = view.read_with(cx, |view, _| view.client.clone());
+        client.update(cx, |client, cx| {
+            client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx)
+        });
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
+            thread.update_state_for_test(
+                |state| {
+                    state.usage = Some(agentz_protocol::thread::ContextUsage {
+                        used: 229_000,
+                        size: 1_000_000,
+                    })
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let context = cx
+            .debug_bounds("inspector-context-track")
+            .expect("the context's track");
+        let usage = cx
+            .debug_bounds("panel-usage-track")
+            .expect("the usage's track");
+        assert_eq!(context.left(), usage.left(), "{context:?} and {usage:?}");
+        assert_eq!(context.size.width, usage.size.width);
+        assert!(context.top() < usage.top());
+        let context_fill = cx
+            .debug_bounds("inspector-context-fill")
+            .expect("the context's fill");
+        let usage_fill = cx
+            .debug_bounds("panel-usage-fill")
+            .expect("the usage's fill");
+        assert_eq!(context_fill.left(), usage_fill.left());
     }
 
     /// A run opens to its steps, closed until clicked; folded and opened again, they're as the

@@ -42,6 +42,8 @@ const BRANCH_LIST_HEIGHT: Pixels = px(176.);
 /// The lineage's rows scroll past this height, as t3code's lineage panel does.
 /// The foot's labels' width, so its bars line up.
 const METER_LABEL_WIDTH: Pixels = px(56.);
+/// The foot's values' width ("229k / 1M", "63% left"), so its bars end together too.
+const METER_VALUE_WIDTH: Pixels = px(72.);
 /// t3code's lineage lists: six rows at first, twelve more a click, scrolling past 13.5rem.
 const LINEAGE_INITIAL_ROWS: usize = 6;
 const LINEAGE_PAGE_ROWS: usize = 12;
@@ -1286,6 +1288,7 @@ impl ThreadInspector {
             )
             .child(
                 div()
+                    .debug_selector(move || format!("{id}-track"))
                     .flex_1()
                     .h(px(4.))
                     .rounded_full()
@@ -1299,7 +1302,13 @@ impl ThreadInspector {
                             .w(gpui::relative(ratio.clamp(0., 1.))),
                     ),
             )
-            .child(Label::new(value).size(LabelSize::Small))
+            .child(
+                h_flex()
+                    .w(METER_VALUE_WIDTH)
+                    .flex_none()
+                    .justify_end()
+                    .child(Label::new(value).size(LabelSize::Small).truncate()),
+            )
     }
 
     /// t3code's context bar: how much of the agent's context the thread fills. With the
@@ -1332,7 +1341,9 @@ impl ThreadInspector {
                 .debug_selector(|| "inspector-context".into())
                 .mx_1()
                 .h(px(28.))
-                .px_2()
+                // The usage bar under it is a button, padded as buttons are: the same inset
+                // lines the two bars up.
+                .px(DynamicSpacing::Base04.rems(cx))
                 .flex()
                 .items_center()
                 .rounded_md()
