@@ -1783,20 +1783,25 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Monthly window of its usage pool, and "Pay as you go", its on-demand cap in cents, or Off).
   A team's own login has no usage of its own, and a key login, with nothing to read, is left
   to the session check. The outputs it's tested on are in `accounts/grok_reads/`.
-  Antigravity's description (`accounts/antigravity.rs`) moves its home with `GEMINI_HOME`,
-  and `AGY_ACP_FORCE_FILE_STORAGE` keeps its login in that home
-  (`antigravity-acp/acp_token.json`) instead of the keychain entry every home would share.
+  Antigravity's description (`accounts/antigravity.rs`) moves its home with `GEMINI_HOME`
+  pointing to `.gemini` in the account's folder, and sets both `AGY_ACP_FORCE_FILE_STORAGE`
+  and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` so logins stay in files there rather than in a
+  keychain entry every home would share. When `agy` is installed (on the account's `PATH`, or
+  in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`), `Server::agent_command` runs
+  `antigravity-acp` through `agy acp --disable-telemetry --gemini-dir <home>/.gemini`
+  (`antigravity::use_cli_acp`) so ACP logins and `agy usage --json` share
+  `.gemini/antigravity-cli` without overriding `HOME` for tools the agent runs; without `agy`,
+  it falls back to the registry's `agy_acp_server` (which writes `.gemini/antigravity-acp/acp_token.json`).
   A new account's folder starts empty: with a login method named in its `settings.json` and
   no login stored, a session waits minutes on a browser login, which agentZ doesn't open
   (see "No login pages nobody asked for"). Its login check is a session.
   Nothing over ACP gives the quota, so its reader (`Reader::AntigravityCli`, OpenUsage's
-  Antigravity provider) runs the Antigravity CLI's `agy usage --json` (`agy` 1.5.22 or later,
-  on the account's `PATH` or in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`),
+  Antigravity provider) runs the Antigravity CLI's `agy usage --json` (`agy` 1.5.22 or later),
   which asks Google with the CLI's own login and renews it itself: agentZ reads and sends no
-  login. `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, and none of
-  the ACP server's, so an account's CLI runs with `HOME` set to the account's home and
-  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, a private CLI profile as each OpenUsage account has,
-  which the user's keychain login never stands in for. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
+  login. `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, so an account's
+  CLI runs with `HOME` set to the account's home (derived from `GEMINI_HOME`) and
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, reading the same `.gemini/antigravity-cli` profile that
+  `agy acp` logs into, which the user's keychain login never stands in for. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
   nothing, `NO_BROWSER`, and no auto-update. Only Gemini's 5-hour and Weekly windows are read
   (Argon and third-party Claude/GPT pools are ignored); the CLI gives the epoch for an unused
   window's reset, read as none. An unknown or disabled quota is left out, and a known Gemini

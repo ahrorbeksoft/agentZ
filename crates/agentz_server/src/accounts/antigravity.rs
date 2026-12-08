@@ -16,8 +16,10 @@ use super::readers::{Read, account_variable};
 use super::{AgentDescription, KeyLogin, LoginCheck, Reader};
 
 const HOME_VARIABLE: &str = "GEMINI_HOME";
+const GEMINI_FOLDER: &str = ".gemini";
 const FILE_STORAGE_VARIABLE: &str = "AGY_ACP_FORCE_FILE_STORAGE";
-/// Google's Antigravity CLI, whose `usage` reads the quota (1.5.22 and later).
+/// Google's Antigravity CLI, whose `acp` and `usage` share `$HOME/.gemini/antigravity-cli`
+/// (1.5.22 and later).
 const CLI: &str = "agy";
 const CLI_USAGE: [&str; 2] = ["usage", "--json"];
 /// Where its installer and Homebrew put it, which OpenUsage looks in, after the account's
@@ -27,6 +29,8 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 /// Keeps the CLI's login in a file in its home, where it would otherwise read the keychain
 /// entry the user's own login is in.
 const CLI_FILE_STORAGE_VARIABLE: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+/// Keeps the CLI from replacing the user's binary under them.
+const CLI_DISABLE_AUTO_UPDATE_VARIABLE: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
 /// What the CLI says on stderr without a login.
 const SIGNED_OUT: &str = "Please sign in to view account usage";
 /// What a CLI older than `usage` says on stderr.
@@ -38,24 +42,33 @@ const NO_BROWSER: &str = "#!/bin/sh\n\
 const FIVE_HOURS: Duration = Duration::from_secs(5 * 60 * 60);
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The ACP server keeps its login, sessions, MCP servers, hooks and skills in `GEMINI_HOME`, or
-/// else `~/.gemini`.
+/// Antigravity keeps its login, sessions, MCP servers, hooks and skills in `.gemini` inside the
+/// account's home: `agy acp --gemini-dir <home>/.gemini` and `agy usage --json` (with
+/// `HOME=<home>`) share `.gemini/antigravity-cli`, while the registry's `agy_acp_server` reads
+/// `GEMINI_HOME` when `agy` isn't installed.
 pub(super) fn description() -> AgentDescription {
     AgentDescription {
-        home_variables: BTreeMap::from([(HOME_VARIABLE.into(), String::new())]),
+        home_variables: BTreeMap::from([(HOME_VARIABLE.into(), GEMINI_FOLDER.into())]),
         shared_folders: BTreeMap::new(),
         external_links: Vec::new(),
-        // Without it, the login goes to one keychain entry every home shares, where the
-        // user's own is. With it, the login is `antigravity-acp/acp_token.json` in the home.
-        file_storage: BTreeMap::from([(FILE_STORAGE_VARIABLE.into(), "1".into())]),
+        // Without these, logins go to a keychain entry every home shares, where the user's own
+        // is. With them, `agy acp` and `agy usage` share `.gemini/antigravity-cli` in the home,
+        // and the fallback ACP server writes `.gemini/antigravity-acp/acp_token.json`.
+        file_storage: BTreeMap::from([
+            (FILE_STORAGE_VARIABLE.into(), "1".into()),
+            (CLI_FILE_STORAGE_VARIABLE.into(), "1".into()),
+        ]),
         // Never its `antigravity-acp/settings.json`: with a login method named there and none
         // stored, `session/new` waits up to 5 minutes on a browser login.
         home_files: BTreeMap::new(),
         // Its MCP servers and hooks. Its own `settings.json` holds only the login's method and
         // project.
-        settings_files: vec!["config/mcp_config.json".into(), "config/hooks.json".into()],
+        settings_files: vec![
+            ".gemini/config/mcp_config.json".into(),
+            ".gemini/config/hooks.json".into(),
+        ],
         login_settings: BTreeMap::new(),
-        normal_home: ".gemini".into(),
+        normal_home: String::new(),
         // Each logs it in by another method than Google's.
         login_variables: [
             "GEMINI_API_KEY",
@@ -73,9 +86,12 @@ pub(super) fn description() -> AgentDescription {
         ]
         .map(String::from)
         .to_vec(),
-        variables: BTreeMap::new(),
+        variables: BTreeMap::from([(CLI_DISABLE_AUTO_UPDATE_VARIABLE.into(), "true".into())]),
         acp_v2_variables: BTreeMap::new(),
-        skills_folders: vec!["config/skills".into(), "antigravity-cli/skills".into()],
+        skills_folders: vec![
+            ".gemini/config/skills".into(),
+            ".gemini/antigravity-cli/skills".into(),
+        ],
         // It reads no skills outside its home but the project's.
         outside_skills_folders: Vec::new(),
         // Logged out, `session/new` fails with "Authentication required".
@@ -95,6 +111,28 @@ pub(super) fn description() -> AgentDescription {
     }
 }
 
+/// Switches a registry Antigravity command to `agy acp --disable-telemetry --gemini-dir
+/// <home>/.gemini` when `agy` is installed, so ACP logins and `agy usage --json` share the
+/// account's `.gemini/antigravity-cli` profile without overriding `HOME` for tools the agent
+/// runs.
+pub fn use_cli_acp(command: &mut AgentCommand, home: &Path) {
+    let cli = Cli::find(command);
+    use_cli_acp_with(command, home, &cli);
+}
+
+fn use_cli_acp_with(command: &mut AgentCommand, home: &Path, cli: &Cli) {
+    let Some(program) = &cli.program else {
+        return;
+    };
+    command.path = program.clone();
+    command.args = vec![
+        "acp".into(),
+        "--disable-telemetry".into(),
+        "--gemini-dir".into(),
+        home.join(GEMINI_FOLDER).to_string_lossy().into_owned(),
+    ];
+}
+
 /// Reads the account's quota with `agy usage --json`, as OpenUsage reads Antigravity's: the
 /// Antigravity CLI asks Google with its own login, which it renews itself, and agentZ never
 /// reads or sends a login of its own.
@@ -112,15 +150,12 @@ async fn read_with(mut agent: AgentCommand, folder: &Path, cli: &Cli) -> Result<
         // `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, so an account's
         // CLI has a private profile in the account's home, as each OpenUsage account has, with
         // its login in a file there: the user's own login never stands in for the account's.
-        let home = account_variable(&agent, HOME_VARIABLE)
-            .filter(|home| !home.is_empty())
-            .context("the account's Antigravity has no home")?;
+        let home = account_home(&agent).context("the account's Antigravity has no home")?;
         agent.env.insert("HOME".into(), home);
         agent
             .env
             .insert(CLI_FILE_STORAGE_VARIABLE.into(), "1".into());
     }
-    // The External account's CLI is the user's own, in their home.
     let bin = folder.join("bin");
     std::fs::create_dir_all(&bin).with_context(|| format!("creating {}", bin.display()))?;
     let open = bin.join("open");
@@ -140,7 +175,7 @@ async fn read_with(mut agent: AgentCommand, folder: &Path, cli: &Cli) -> Result<
     // A read mustn't replace the user's CLI under them.
     agent
         .env
-        .insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into());
+        .insert(CLI_DISABLE_AUTO_UPDATE_VARIABLE.into(), "true".into());
 
     let mut command = account_command(program, &CLI_USAGE.map(String::from), &agent);
     command.current_dir(folder);
@@ -180,8 +215,25 @@ async fn read_with(mut agent: AgentCommand, folder: &Path, cli: &Cli) -> Result<
 }
 
 fn uses_file_storage(agent: &AgentCommand) -> bool {
-    account_variable(agent, FILE_STORAGE_VARIABLE)
-        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+    [FILE_STORAGE_VARIABLE, CLI_FILE_STORAGE_VARIABLE]
+        .into_iter()
+        .any(|variable| {
+            account_variable(agent, variable)
+                .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        })
+}
+
+fn account_home(agent: &AgentCommand) -> Option<String> {
+    let value = account_variable(agent, HOME_VARIABLE).filter(|home| !home.is_empty())?;
+    let path = Path::new(&value);
+    if path.file_name() == Some(std::ffi::OsStr::new(GEMINI_FOLDER))
+        && let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        return Some(parent.to_string_lossy().into_owned());
+    }
+    Some(value)
 }
 
 /// The Antigravity CLI.
@@ -617,10 +669,18 @@ exit "${FAKE_STATUS:-0}"
             .map(|(variable, path)| (variable.to_string(), path.to_string_lossy().into_owned()))
             .chain([("PATH".to_string(), "/usr/bin:/bin".to_string())])
             .collect();
-            let mut env_remove = vec![HOME_VARIABLE.to_string(), FILE_STORAGE_VARIABLE.to_string()];
+            let mut env_remove = vec![
+                HOME_VARIABLE.to_string(),
+                FILE_STORAGE_VARIABLE.to_string(),
+                CLI_FILE_STORAGE_VARIABLE.to_string(),
+            ];
             if let Some(home) = home {
-                env.insert(HOME_VARIABLE.into(), home.to_string_lossy().into_owned());
+                env.insert(
+                    HOME_VARIABLE.into(),
+                    home.join(GEMINI_FOLDER).to_string_lossy().into_owned(),
+                );
                 env.insert(FILE_STORAGE_VARIABLE.into(), "1".into());
+                env.insert(CLI_FILE_STORAGE_VARIABLE.into(), "1".into());
                 env_remove.clear();
             }
             AgentCommand {
@@ -776,7 +836,7 @@ exit "${FAKE_STATUS:-0}"
         );
         assert_eq!(
             command.env.get("GEMINI_HOME").map(String::as_str),
-            Some("/data/accounts/antigravity-acp/2")
+            Some("/data/accounts/antigravity-acp/2/.gemini")
         );
         assert_eq!(
             command
@@ -784,6 +844,20 @@ exit "${FAKE_STATUS:-0}"
                 .get("AGY_ACP_FORCE_FILE_STORAGE")
                 .map(String::as_str),
             Some("1")
+        );
+        assert_eq!(
+            command
+                .env
+                .get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            command
+                .env
+                .get("AGY_CLI_DISABLE_AUTO_UPDATE")
+                .map(String::as_str),
+            Some("true")
         );
         assert_eq!(
             command.env.get("GEMINI_API_KEY").map(String::as_str),
@@ -802,7 +876,41 @@ exit "${FAKE_STATUS:-0}"
             !description
                 .settings_files
                 .iter()
-                .any(|path| path.starts_with("antigravity-acp"))
+                .any(|path| path.contains("antigravity-acp"))
+        );
+    }
+
+    #[test]
+    fn uses_cli_acp_sharing_the_usage_profile() {
+        let home = Path::new("/data/accounts/antigravity-acp/2");
+        let original = AgentCommand {
+            path: PathBuf::from("/registry/agy_acp_server.par"),
+            args: vec!["--uid=".into()],
+            ..AgentCommand::default()
+        };
+
+        let mut without_cli = original.clone();
+        use_cli_acp_with(&mut without_cli, home, &Cli { program: None });
+        assert_eq!(without_cli, original);
+
+        let mut with_cli = original;
+        let agy = PathBuf::from("/Users/me/.local/bin/agy");
+        use_cli_acp_with(
+            &mut with_cli,
+            home,
+            &Cli {
+                program: Some(agy.clone()),
+            },
+        );
+        assert_eq!(with_cli.path, agy);
+        assert_eq!(
+            with_cli.args,
+            [
+                "acp",
+                "--disable-telemetry",
+                "--gemini-dir",
+                "/data/accounts/antigravity-acp/2/.gemini",
+            ]
         );
     }
 }

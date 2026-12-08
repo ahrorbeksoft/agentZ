@@ -22,6 +22,7 @@ use util::ResultExt as _;
 
 use crate::agent_settings::{read_json, write_json};
 
+pub use antigravity::use_cli_acp as use_antigravity_cli_acp;
 pub use descriptions::{
     AgentDescription, BUILT_IN as BUILT_IN_DESCRIPTIONS, KeyLogin, SHARED_SKILLS_FOLDER,
     built_in as built_in_description,

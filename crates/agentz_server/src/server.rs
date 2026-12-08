@@ -2383,6 +2383,8 @@ impl Server {
             None if when_loaded => self.registry.command_when_loaded(agent_id),
             None => self.registry.command(agent_id),
         };
+        let is_antigravity =
+            agent_id.0 == "antigravity-acp" && !self.custom_agents.contains_key(agent_id);
         let env = self.account_settings(agent_id, account).env;
         let acp_v2 = self.acp_v2;
         async move {
@@ -2397,6 +2399,9 @@ impl Server {
                 .log_err();
             let key = accounts::stored_key(&home)?;
             description.apply(&mut command, env, &home, key, acp_v2);
+            if is_antigravity {
+                accounts::use_antigravity_cli_acp(&mut command, &home);
+            }
             Ok(command)
         }
         .boxed()
