@@ -44,11 +44,6 @@ use crate::{NewThread, OpenSettings};
 /// How often relative activity times ("5m") are re-rendered.
 const ACTIVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 const CARD_HEIGHT: Pixels = px(78.);
-/// How far a subthread's row sits in from its parent's card, as a worktree's does from its
-/// workspace in the Workspaces view.
-const SUBTHREAD_ROW_INDENT: Pixels = px(24.);
-/// Where the tree line from a parent's card to its subthreads runs: under the card's icon.
-const SUBTHREAD_CONNECTOR_LEFT: Pixels = px(18.);
 /// t3code's Lineage shows a parent's first 6 related threads, then pages 12 at a time.
 pub(crate) const SUBTHREADS_INITIAL_COUNT: usize = 6;
 pub(crate) const SUBTHREADS_PAGE_COUNT: usize = 12;
@@ -361,15 +356,9 @@ impl ThreadDrag {
 /// in a collapsible shelf at the bottom (t3code's "Settled" shelf).
 pub struct Sidebar {
     machines: Entity<Machines>,
-    /// The open thread's card: its own, or for a subthread its top-level thread's.
+    /// The open thread's card: its own, or for a subthread or a subchat, which the sidebar
+    /// doesn't list, its top-level thread's.
     active_thread: Option<ThreadKey>,
-    /// The open subthread, whose row is marked in place of its parent's card while it's shown.
-    active_subthread: Option<ThreadKey>,
-    /// How the user left each parent's subthread rows, while it still applies.
-    subthread_folds: HashMap<ThreadKey, SubthreadFold>,
-    /// How many of each parent's subthread rows show, once the user asked for more than
-    /// [`SUBTHREADS_INITIAL_COUNT`].
-    subthreads_shown: HashMap<ThreadKey, usize>,
     /// The open draft's row as it was when the draft was opened. Like t3code, the row doesn't
     /// repaint while you type in it, and a draft never left has none.
     frozen_draft: Option<(ThreadKey, Thread)>,
@@ -441,9 +430,6 @@ impl Sidebar {
         Self {
             machines,
             active_thread: None,
-            active_subthread: None,
-            subthread_folds: HashMap::default(),
-            subthreads_shown: HashMap::default(),
             frozen_draft: None,
             search,
             search_index: 0,
@@ -469,9 +455,9 @@ impl Sidebar {
     }
 
     pub fn set_active_thread(&mut self, thread: Option<ThreadKey>, cx: &mut Context<Self>) {
-        let root = thread.map(|key| self.machines.read(cx).root_thread(key, cx));
-        self.active_subthread = thread.filter(|key| Some(*key) != root);
-        let thread = root;
+        // Subthreads and subchats live in the inspector's Lineage, so their root's card is the
+        // one marked.
+        let thread = thread.map(|key| self.machines.read(cx).root_thread(key, cx));
         if self.active_thread != thread {
             self.frozen_draft = thread.and_then(|key| {
                 let store = self.store(key.machine, cx)?;
@@ -1348,6 +1334,9 @@ impl Sidebar {
     fn shown_drafts(&self, cx: &App) -> Vec<(Entity<ProjectStore>, Thread)> {
         let mut drafts = Vec::new();
         for (machine, thread) in self.machines.read(cx).typed_drafts(cx) {
+            if !is_listed_in_sidebar(&thread) {
+                continue;
+            }
             let key = ThreadKey {
                 machine,
                 thread: thread.id,
@@ -1374,6 +1363,7 @@ impl Sidebar {
             .read(cx)
             .active_threads(cx)
             .into_iter()
+            .filter(|(_, thread)| is_listed_in_sidebar(thread))
             .filter_map(|(machine, thread)| Some((self.store(machine, cx)?, thread)))
             .filter(|(store, thread)| !store.read(cx).is_thread_snoozed(thread.id, now))
             .collect()
@@ -1714,7 +1704,8 @@ impl Sidebar {
             account,
             subthreads: store.and_then(|store| {
                 let (count, running) = subthread_counts(store, thread.id);
-                subthreads_label(count, running).map(SharedString::from)
+                lineage_label(count, running, subchat_count(store, thread.id))
+                    .map(SharedString::from)
             }),
             contents: None,
         }
@@ -1739,15 +1730,7 @@ impl Sidebar {
             machine,
             thread: thread.id,
         };
-        let listed = listed_subthreads(store.read(cx), thread.id);
-        let shows_subthreads = !listed.is_empty() && self.shows_subthreads(thread_id, &listed);
-        // While the open subthread's row shows, it's marked in place of its parent's card.
-        let shows_active_subthread = shows_subthreads
-            && self.active_subthread.is_some_and(|open| {
-                open.machine == machine
-                    && listed.iter().any(|subthread| subthread.id == open.thread)
-            });
-        let is_active = self.active_thread == Some(thread_id) && !shows_active_subthread;
+        let is_active = self.active_thread == Some(thread_id);
         let is_renaming = raised.is_none() && self.renaming_thread == Some(thread_id);
         // Cards pass under the pointer while one is dragged.
         let is_dragging = self.thread_drag.is_some();
@@ -1788,12 +1771,14 @@ impl Sidebar {
         // goes and the status moves next to the title.
         let shows_all_projects = machines.scope(cx) == Scope::All;
         let is_offline = !machines.is_online(machine, cx);
-        // Which machine it runs on, just before the agent: the only place a card names it.
+        // Which machine it runs on, leading the line under the title as t3code's environment
+        // does: the only place a card names it.
         let machine_icon = Icon::new(if is_offline {
             IconName::Disconnected
         } else {
             machines.machine_icon(machine, cx)
         });
+        let machine_label = machines.label(machine, cx);
         let faint_text = cx.theme().colors().text_muted.opacity(0.4);
         let time = thread
             .last_activity_at
@@ -1819,7 +1804,7 @@ impl Sidebar {
             ),
             None => (checkout.as_ref().and_then(ThreadCheckout::branch), checkout),
         };
-        let subthreads = subthread_counts(store.read(cx), thread.id);
+        let (subthread_count, running_subthreads) = subthread_counts(store.read(cx), thread.id);
         let started_by = thread
             .created_by
             .map(|creator| format!("Started by {}", store.read(cx).describe_creator(creator)));
@@ -2175,6 +2160,35 @@ impl Sidebar {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .opacity(0.7)
+                                    .child(machine_icon.size(IconSize::XSmall).color(Color::Muted)),
+                            )
+                            // The branch says more about the thread than the machine, so the
+                            // machine's name gives way to it first.
+                            .child(
+                                div()
+                                    .debug_selector(|| {
+                                        format!("thread-card-machine-{}", thread_id.thread.0)
+                                    })
+                                    .min_w_0()
+                                    .when(branch.is_some(), |this| this.max_w(relative(0.5)))
+                                    .child(
+                                        Label::new(machine_label)
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted)
+                                            .truncate(),
+                                    ),
+                            )
+                            .when(branch.is_some(), |this| {
+                                this.child(
+                                    Label::new("·")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Custom(faint_text)),
+                                )
+                            })
                             .children(checkout.as_ref().and_then(|checkout| {
                                 render_checkout_marker(thread_id, checkout, faint_text)
                             }))
@@ -2185,56 +2199,45 @@ impl Sidebar {
                                     .truncate_middle()
                             })),
                     )
-                    .when(subthreads.0 > 0, |this| {
-                        let (count, running) = subthreads;
-                        let color = if running > 0 {
-                            Color::Accent
-                        } else {
-                            Color::Custom(faint_text)
-                        };
-                        // The count folds the subthreads' rows, and the details popover says
-                        // what it counts.
-                        this.child(
-                            h_flex()
-                                .id(thread_element_id("subthreads-toggle", thread_id))
-                                .debug_selector(|| {
-                                    format!("subthreads-toggle-{}", thread_id.thread.0)
-                                })
-                                .flex_none()
-                                .gap_0p5()
-                                .when(raised.is_none(), |this| {
-                                    this.cursor_pointer()
-                                        .tooltip(Tooltip::text(if shows_subthreads {
-                                            "Hide Subthreads"
-                                        } else {
-                                            "Show Subthreads"
-                                        }))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.toggle_subthreads(thread_id, cx);
-                                        }))
-                                })
-                                .child(
-                                    Icon::new(if shows_subthreads {
-                                        IconName::ChevronDown
-                                    } else {
-                                        IconName::ChevronRight
+                    // t3code's subagents badge: a bot and how many run, in the line's muted
+                    // text. The open thread's card keeps its count once they're done, as the
+                    // way into its lineage in the inspector.
+                    .when(
+                        running_subthreads > 0 || (is_active && subthread_count > 0),
+                        |this| {
+                            let (count, tooltip) = if running_subthreads > 0 {
+                                (
+                                    running_subthreads,
+                                    running_subagents_label(running_subthreads),
+                                )
+                            } else {
+                                (
+                                    subthread_count,
+                                    subthreads_label(subthread_count, 0).unwrap_or_default(),
+                                )
+                            };
+                            this.child(
+                                h_flex()
+                                    .id(thread_element_id("subagents-badge", thread_id))
+                                    .debug_selector(|| {
+                                        format!("subagents-badge-{}", thread_id.thread.0)
                                     })
-                                    .size(IconSize::XSmall)
-                                    .color(color),
-                                )
-                                .child(
-                                    Icon::new(IconName::UserGroup)
-                                        .size(IconSize::XSmall)
-                                        .color(color),
-                                )
-                                .child(
-                                    Label::new(count.to_string())
-                                        .size(LabelSize::XSmall)
-                                        .color(color),
-                                ),
-                        )
-                    })
+                                    .flex_none()
+                                    .gap_0p5()
+                                    .tooltip(Tooltip::text(tooltip))
+                                    .child(
+                                        Icon::new(IconName::Bot)
+                                            .size(IconSize::XSmall)
+                                            .color(Color::Custom(faint_text)),
+                                    )
+                                    .child(
+                                        Label::new(count.to_string())
+                                            .size(LabelSize::XSmall)
+                                            .color(Color::Muted),
+                                    ),
+                            )
+                        },
+                    )
                     .when_some(started_by, |this, started_by| {
                         this.child(
                             div()
@@ -2248,65 +2251,17 @@ impl Sidebar {
                                 ),
                         )
                     })
-                    .child(
-                        div()
-                            .flex_none()
-                            .opacity(0.6)
-                            .child(machine_icon.size(IconSize::Small).color(Color::Muted)),
-                    )
                     .child(div().flex_none().child(icon.size(IconSize::Small))),
             );
-        let rows: Vec<AnyElement> = if shows_subthreads {
-            let shown = self
-                .subthreads_shown
-                .get(&thread_id)
-                .copied()
-                .unwrap_or(SUBTHREADS_INITIAL_COUNT);
-            // As t3code's Show more does, the open one shows even past the cap.
-            let visible: Vec<&Thread> = listed
-                .iter()
-                .enumerate()
-                .filter(|(index, subthread)| {
-                    *index < shown
-                        || self.active_subthread
-                            == Some(ThreadKey {
-                                machine,
-                                thread: subthread.id,
-                            })
-                })
-                .map(|(_, subthread)| subthread)
-                .collect();
-            let hidden_count = listed.len() - visible.len();
-            let last = visible.len().saturating_sub(1);
-            let mut rows: Vec<AnyElement> = visible
-                .into_iter()
-                .enumerate()
-                .map(|(index, subthread)| {
-                    self.render_subthread_row(
-                        machine,
-                        subthread,
-                        index == last && hidden_count == 0,
-                        raised.is_some(),
-                        cx,
-                    )
-                })
-                .collect();
-            if hidden_count > 0 {
-                rows.push(self.render_show_more_subthreads(thread_id, hidden_count, cx));
-            }
-            rows
-        } else {
-            Vec::new()
-        };
         if raised.is_some() {
-            return v_flex().child(card).children(rows).into_any_element();
+            return card.into_any_element();
         }
 
         // The details popover stays hidden while the thread's menu is open.
         let details_popover = (self.details_thread == Some(thread_id) && !is_dragging)
             .then(|| render_details_popover(details, cx));
         let menu = self.thread_menu(machine, &thread, false, thread.terminal.is_some(), cx);
-        let card = right_click_menu(thread_element_id("thread-menu", thread_id))
+        right_click_menu(thread_element_id("thread-menu", thread_id))
             .trigger(move |is_menu_open, _, _| {
                 div()
                     .relative()
@@ -2314,281 +2269,9 @@ impl Sidebar {
                     .when(!is_menu_open, |this| this.children(details_popover))
             })
             .menu(menu)
-            .into_any_element();
-        if rows.is_empty() {
-            card
-        } else {
-            v_flex().child(card).children(rows).into_any_element()
-        }
-    }
-
-    /// Whether a parent's subthread rows show: while any of them runs, unless the user folded
-    /// them, and once all are done only if the user opened them again. One starting, or the
-    /// last one ending, drops what the user chose.
-    fn shows_subthreads(&self, parent: ThreadKey, subthreads: &[Thread]) -> bool {
-        let fold = SubthreadFold::of(subthreads);
-        match self.subthread_folds.get(&parent) {
-            Some(left) if left.is_running == fold.is_running && left.newest == fold.newest => {
-                left.is_open
-            }
-            _ => fold.is_open,
-        }
-    }
-
-    fn toggle_subthreads(&mut self, parent: ThreadKey, cx: &mut Context<Self>) {
-        let Some(store) = self.store(parent.machine, cx) else {
-            return;
-        };
-        let subthreads = listed_subthreads(store.read(cx), parent.thread);
-        let is_open = self.shows_subthreads(parent, &subthreads);
-        self.subthread_folds.insert(
-            parent,
-            SubthreadFold {
-                is_open: !is_open,
-                ..SubthreadFold::of(&subthreads)
-            },
-        );
-        cx.notify();
-    }
-
-    /// A subthread's row under its parent's card, as a worktree's sits under its workspace in
-    /// the Workspaces view (`design/subthreads-machines/decisions.md`, topic 1): the agent's
-    /// icon, the title and its state, then the agent and model, the worktree it works in and
-    /// the lines it changed. A click opens it.
-    fn render_subthread_row(
-        &self,
-        machine: MachineId,
-        thread: &Thread,
-        is_last: bool,
-        is_raised: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let border = colors.border;
-        let selected_background = colors.ghost_element_selected;
-        let hover_background = colors.ghost_element_hover;
-        let faint_icon = Color::Custom(colors.text_muted.opacity(0.6));
-        let faint_text = colors.text_muted.opacity(0.4);
-        let key = ThreadKey {
-            machine,
-            thread: thread.id,
-        };
-        let is_active = self.active_subthread == Some(key);
-        let task = thread.task.as_ref();
-        let is_running = task.is_some_and(|task| task.outcome.is_none());
-        let machines = self.machines.read(cx);
-        let status = machines
-            .projects(machine, cx)
-            .and_then(|store| store.read(cx).thread_status(thread.id))
-            // A task delegated to another machine works there.
-            .or(is_running.then_some(ThreadStatus::Working));
-        let state = if task.is_some_and(projects::Task::is_queued) {
-            Label::new("Queued")
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .into_any_element()
-        } else {
-            match status {
-                Some(ThreadStatus::Working) => h_flex()
-                    .gap_1()
-                    .child(
-                        Icon::new(IconName::LoadCircle)
-                            .size(IconSize::XSmall)
-                            .color(Color::Accent)
-                            .with_rotate_animation(2),
-                    )
-                    .child(
-                        Label::new("Working")
-                            .size(LabelSize::Small)
-                            .color(Color::Accent),
-                    )
-                    .into_any_element(),
-                Some(status) => render_status_pill(status, cx).into_any_element(),
-                None => {
-                    let ended = task
-                        .and_then(|task| task.outcome.as_ref())
-                        .map(|outcome| outcome.ended_at)
-                        .or(thread.last_activity_at);
-                    Label::new(
-                        ended
-                            .map(|time| format_relative_time(time, SystemTime::now()))
-                            .unwrap_or_default(),
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .into_any_element()
-                }
-            }
-        };
-        let agent_name = thread.agent_id.as_ref().map(|agent_id| {
-            let agent_id = AgentId::new(agent_id.clone());
-            machines
-                .client(machine, cx)
-                .and_then(|client| {
-                    let registry = client.read(cx).registry().read(cx);
-                    registry.agent(&agent_id).map(|agent| agent.name().clone())
-                })
-                .unwrap_or(agent_id.0)
-        });
-        // The agent runs its own subagents, so they have no model of their own.
-        let is_agents_own = task.is_some_and(projects::Task::is_agents_own);
-        let about: Vec<String> = agent_name
-            .map(|name| name.to_string())
-            .into_iter()
-            .chain(thread.model.clone().filter(|_| !is_agents_own))
-            .chain(thread.runs_on().map(|runs_on| runs_on.machine.clone()))
-            .collect();
-        let checkout = self.thread_checkout(machine, thread, cx);
-        let marker = checkout
-            .as_ref()
-            .and_then(|checkout| render_checkout_marker(key, checkout, faint_text));
-        let branch = marker
-            .is_some()
-            .then(|| checkout.as_ref().and_then(ThreadCheckout::branch))
-            .flatten();
-        let changes = task
-            .and_then(|task| task.changes)
-            .filter(|changes| changes.files > 0);
-
-        let first_line =
-            h_flex()
-                .h_5()
-                .gap_2()
-                .child(div().flex_none().child(
-                    thread_agent_icon(machine, thread, faint_icon, cx).size(IconSize::Small),
-                ))
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Label::new(thread.title.clone())
-                            .color(if is_active {
-                                Color::Default
-                            } else {
-                                Color::Muted
-                            })
-                            .truncate(),
-                    ),
-                )
-                .child(div().flex_none().child(state));
-        let second_line = h_flex()
-            .pl_6()
-            .min_w_0()
-            .gap_1()
-            .child(
-                div().flex_1().min_w_0().child(
-                    Label::new(about.join(" · "))
-                        .size(LabelSize::XSmall)
-                        .color(Color::Custom(faint_text))
-                        .truncate(),
-                ),
-            )
-            .when_some(marker, |this, marker| {
-                this.child(
-                    h_flex()
-                        .min_w_0()
-                        .max_w(px(110.))
-                        .gap_0p5()
-                        .child(marker)
-                        .children(branch.map(|branch| {
-                            Label::new(branch)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Custom(faint_text))
-                                .truncate()
-                        })),
-                )
-            })
-            .when_some(changes, |this, changes| {
-                this.child(
-                    h_flex()
-                        .debug_selector(move || format!("subthread-row-changes-{}", key.thread.0))
-                        .flex_none()
-                        .gap_1()
-                        .child(
-                            Label::new(format!("+{}", changes.additions))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Created),
-                        )
-                        .child(
-                            Label::new(format!("−{}", changes.deletions))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Deleted),
-                        ),
-                )
-            });
-        let is_dragging = self.thread_drag.is_some();
-        div()
-            .relative()
-            .pl(SUBTHREAD_ROW_INDENT)
-            .child(render_subthread_connector(is_last, border))
-            .child(
-                v_flex()
-                    .id(thread_element_id("subthread-row", key))
-                    .debug_selector(move || format!("subthread-row-{}", key.thread.0))
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .when(is_active, |row| row.bg(selected_background))
-                    .when(!is_raised, |row| {
-                        row.cursor_pointer()
-                            .when(!is_dragging, |row| {
-                                row.hover(|row| row.bg(hover_background))
-                            })
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(SidebarEvent::OpenThread(key))
-                            }))
-                    })
-                    .child(first_line)
-                    .child(second_line),
-            )
             .into_any_element()
     }
 
-    /// "+ Show 12 more" as the last row in a parent's subthread tree, t3code's Lineage paging:
-    /// 6 rows, then 12 more each time.
-    fn render_show_more_subthreads(
-        &self,
-        parent: ThreadKey,
-        hidden_count: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let hover_background = colors.ghost_element_hover;
-        div()
-            .relative()
-            .pl(SUBTHREAD_ROW_INDENT)
-            .child(render_subthread_connector(true, colors.border))
-            .child(
-                h_flex()
-                    .id(thread_element_id("subthread-show-more", parent))
-                    .debug_selector(move || format!("subthread-show-more-{}", parent.thread.0))
-                    .h(px(28.))
-                    .px_2()
-                    .gap_1p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|row| row.bg(hover_background))
-                    .child(
-                        Icon::new(IconName::Plus)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "Show {} more",
-                            hidden_count.min(SUBTHREADS_PAGE_COUNT)
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        *this
-                            .subthreads_shown
-                            .entry(parent)
-                            .or_insert(SUBTHREADS_INITIAL_COUNT) += SUBTHREADS_PAGE_COUNT;
-                        cx.notify();
-                    })),
-            )
-            .into_any_element()
-    }
     /// t3code's draft row: a new thread with something typed and nothing sent, as its project
     /// and the first line of the text, marked Draft as a card with unsent text is.
     fn render_draft_row(
@@ -3031,7 +2714,8 @@ impl Sidebar {
     /// t3code's Snoozed shelf, first at the bottom: the snoozed threads, the soonest to wake
     /// first, folded at first. The open thread's row stays while it's folded.
     fn render_snoozed_shelf(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let snoozed = self.machines.read(cx).snoozed_threads(cx);
+        let mut snoozed = self.machines.read(cx).snoozed_threads(cx);
+        snoozed.retain(|(_, thread)| is_listed_in_sidebar(thread));
         if snoozed.is_empty() {
             return Vec::new();
         }
@@ -4113,7 +3797,21 @@ pub(crate) fn format_relative_time(time: SystemTime, now: SystemTime) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{format_relative_time, repository_branch, subthreads_label};
+    use super::{format_relative_time, lineage_label, repository_branch, subthreads_label};
+
+    #[test]
+    fn the_lineage_counts_subthreads_and_subchats() {
+        assert_eq!(lineage_label(0, 0, 0), None);
+        assert_eq!(lineage_label(0, 0, 1).as_deref(), Some("1 subchat"));
+        assert_eq!(
+            lineage_label(2, 1, 0).as_deref(),
+            Some("2 subthreads, 1 running")
+        );
+        assert_eq!(
+            lineage_label(1, 0, 3).as_deref(),
+            Some("1 subthread · 3 subchats")
+        );
+    }
 
     #[test]
     fn subthreads_are_counted_with_those_running() {
@@ -5330,130 +5028,126 @@ mod view_tests {
         thread
     }
 
-    /// A parent's subthreads are rows under its card, not cards of their own, and a row opens
-    /// its subthread. A queued one says so, and comes after the running ones.
-    #[gpui::test]
-    fn subthreads_are_rows_under_their_parent(cx: &mut TestAppContext) {
-        let (sidebar, store, cx) = new_sidebar(cx);
-        let mut queued = subthread(3, None);
-        if let Some(task) = queued.task.as_mut() {
-            task.queued = Some(projects::QueuedStart::default());
-        }
-        show(
-            &store,
-            vec![thread(1, false, None), subthread(2, None), queued],
-            cx,
-        );
-        assert!(cx.debug_bounds("thread-card-2").is_none());
-        assert!(cx.debug_bounds("thread-card-3").is_none());
-        let card = bounds(cx, "thread-card-1");
-        let running = bounds(cx, "subthread-row-2");
-        let queued = bounds(cx, "subthread-row-3");
-        assert!(card.bottom() <= running.top());
-        assert!(running.bottom() <= queued.top());
-
-        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        cx.update(|_, cx| {
-            let opened = opened.clone();
-            cx.subscribe(&sidebar, move |_, event: &super::SidebarEvent, _| {
-                if let super::SidebarEvent::OpenThread(key) = event {
-                    opened.borrow_mut().push(key.thread);
-                }
-            })
-            .detach();
+    /// A subchat of thread 1.
+    fn subchat(id: u64) -> Thread {
+        let mut thread = thread(id, false, None);
+        thread.subchat = Some(projects::Subchat {
+            parent: ThreadId(1),
+            entries: 0,
         });
-        click_on("subthread-row-2", cx);
-        assert_eq!(*opened.borrow(), [ThreadId(2)]);
+        thread
     }
 
-    /// `design/subthreads-3/decisions.md`, topics 2 and 3: the ended subthreads come last,
-    /// newest first among the rest, and a parent shows its first 6, then "Show 3 more".
+    /// t3code's `delegatedUnderParent`: subthreads, the agent's own subagents and subchats
+    /// open from their parent's lineage in the inspector, so the sidebar lists none of them,
+    /// neither as cards nor as rows under their parent's.
     #[gpui::test]
-    fn subthread_rows_end_with_the_ended_ones_and_show_more(cx: &mut TestAppContext) {
+    fn subthreads_and_subchats_arent_listed(cx: &mut TestAppContext) {
         let (_, store, cx) = new_sidebar(cx);
-        let mut threads = vec![
-            thread(1, false, None),
-            subthread(2, Some(projects::TaskEnd::Completed)),
-        ];
-        threads.extend((3..=10).map(|id| subthread(id, None)));
-        show(&store, threads, cx);
-        for row in [
-            "subthread-row-5",
-            "subthread-row-6",
-            "subthread-row-7",
-            "subthread-row-8",
-            "subthread-row-9",
-            "subthread-row-10",
-        ] {
-            assert!(cx.debug_bounds(row).is_some(), "{row} shows");
+        let mut own = subthread(3, None);
+        if let Some(task) = own.task.as_mut() {
+            task.agent_session = Some("subagent-session".into());
         }
-        assert!(cx.debug_bounds("subthread-row-4").is_none());
-        assert!(cx.debug_bounds("subthread-row-2").is_none());
-        let newest = bounds(cx, "subthread-row-10");
-        let sixth = bounds(cx, "subthread-row-5");
-        let more = bounds(cx, "subthread-show-more-1");
-        assert!(newest.bottom() <= sixth.top());
-        assert!(sixth.bottom() <= more.top());
-
-        click_on("subthread-show-more-1", cx);
-        assert!(cx.debug_bounds("subthread-show-more-1").is_none());
-        let last_running = bounds(cx, "subthread-row-3");
-        let ended = bounds(cx, "subthread-row-2");
-        assert!(last_running.bottom() <= ended.top());
-    }
-    /// The count on a parent's card folds its subthread rows and opens them again. They fold
-    /// on their own once the last one ends, and open again when another starts.
-    #[gpui::test]
-    fn subthread_rows_fold_once_all_are_done(cx: &mut TestAppContext) {
-        let (_, store, cx) = new_sidebar(cx);
-        show(&store, vec![thread(1, false, None), subthread(2, None)], cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_some());
-        click_on("subthreads-toggle-1", cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_none());
-        click_on("subthreads-toggle-1", cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_some());
-
-        let done = vec![
-            thread(1, false, None),
-            subthread(2, Some(projects::TaskEnd::Completed)),
-        ];
-        show(&store, done.clone(), cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_none());
-        click_on("subthreads-toggle-1", cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_some());
-        click_on("subthreads-toggle-1", cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_none());
-
-        let mut again = done;
-        again.push(subthread(3, None));
-        show(&store, again, cx);
-        assert!(cx.debug_bounds("subthread-row-3").is_some());
-        assert!(cx.debug_bounds("subthread-row-2").is_some());
-    }
-
-    /// The agent's own subagents list only while they run.
-    #[gpui::test]
-    fn an_agents_own_subagent_leaves_once_it_ends(cx: &mut TestAppContext) {
-        let (_, store, cx) = new_sidebar(cx);
-        let own = |end| {
-            let mut thread = subthread(2, end);
-            if let Some(task) = thread.task.as_mut() {
-                task.agent_session = Some("subagent-session".into());
-            }
-            thread
-        };
-        show(&store, vec![thread(1, false, None), own(None)], cx);
-        assert!(cx.debug_bounds("subthread-row-2").is_some());
+        let mut subchat_draft = subchat(5);
+        subchat_draft.is_draft = true;
+        subchat_draft.unsent_text = Some("Typed".into());
         show(
             &store,
             vec![
                 thread(1, false, None),
-                own(Some(projects::TaskEnd::Completed)),
+                subthread(2, None),
+                own,
+                subchat(4),
+                subchat_draft,
             ],
             cx,
         );
-        assert!(cx.debug_bounds("subthread-row-2").is_none());
-        assert!(cx.debug_bounds("subthreads-toggle-1").is_none());
+        assert!(cx.debug_bounds("thread-card-1").is_some());
+        for name in [
+            "thread-card-2",
+            "thread-card-3",
+            "thread-card-4",
+            "draft-row-5",
+            "thread-card-5",
+        ] {
+            assert!(cx.debug_bounds(name).is_none(), "{name} isn't listed");
+        }
+    }
+
+    /// With a subthread or a subchat open, its parent's card is the one marked, and the open
+    /// card keeps its count of subthreads once they're done.
+    #[gpui::test]
+    fn an_open_subthread_or_subchat_marks_its_parents_card(cx: &mut TestAppContext) {
+        let (sidebar, store, cx) = new_sidebar(cx);
+        show(
+            &store,
+            vec![
+                thread(1, false, None),
+                thread(9, false, None),
+                subthread(2, Some(projects::TaskEnd::Completed)),
+                subchat(3),
+            ],
+            cx,
+        );
+        let parent = ThreadKey {
+            machine: MachineId::Local,
+            thread: ThreadId(1),
+        };
+        assert!(cx.debug_bounds("subagents-badge-1").is_none());
+
+        open(&sidebar, 2, cx);
+        assert_eq!(
+            sidebar.read_with(cx, |sidebar, _| sidebar.active_thread),
+            Some(parent)
+        );
+        assert!(cx.debug_bounds("subagents-badge-1").is_some());
+
+        open(&sidebar, 3, cx);
+        assert_eq!(
+            sidebar.read_with(cx, |sidebar, _| sidebar.active_thread),
+            Some(parent)
+        );
+
+        open(&sidebar, 9, cx);
+        assert!(cx.debug_bounds("subagents-badge-1").is_none());
+    }
+
+    /// t3code's subagents badge: a parent's card counts its running subthreads, the agent's
+    /// own subagents among them, and the badge goes once they're done.
+    #[gpui::test]
+    fn a_parents_card_counts_its_running_subagents(cx: &mut TestAppContext) {
+        let (_, store, cx) = new_sidebar(cx);
+        let mut own = subthread(3, None);
+        if let Some(task) = own.task.as_mut() {
+            task.agent_session = Some("subagent-session".into());
+        }
+        show(
+            &store,
+            vec![
+                thread(1, false, None),
+                subthread(2, None),
+                own,
+                subthread(4, Some(projects::TaskEnd::Completed)),
+                subchat(5),
+            ],
+            cx,
+        );
+        let badge = bounds(cx, "subagents-badge-1");
+        assert!(bounds(cx, "thread-card-1").contains(&badge.center()));
+        let count = cx.update(|_, cx| super::subthread_counts(store.read(cx), ThreadId(1)));
+        assert_eq!(count, (3, 2));
+        assert_eq!(super::running_subagents_label(2), "2 subagents running");
+
+        show(
+            &store,
+            vec![
+                thread(1, false, None),
+                subthread(2, Some(projects::TaskEnd::Completed)),
+                subthread(4, Some(projects::TaskEnd::Completed)),
+            ],
+            cx,
+        );
+        assert!(cx.debug_bounds("subagents-badge-1").is_none());
     }
 }
 
@@ -5517,25 +5211,6 @@ pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App
 /// one, and `Color::Player` skips the first (the local user's).
 pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
 
-/// A parent's subthreads as rows under its card (`design/subthreads-3/decisions.md`, topics 2
-/// and 3): those waiting for the user, then running, then queued, then ended, each newest first.
-/// The agent's own subagents show only while they run.
-fn listed_subthreads(store: &projects::ProjectStore, thread: projects::ThreadId) -> Vec<Thread> {
-    let mut subthreads: Vec<Thread> = store
-        .subthreads(thread)
-        .into_iter()
-        .filter(|thread| thread.task.as_ref().is_some_and(projects::Task::is_listed))
-        .cloned()
-        .collect();
-    subthreads.sort_by_key(|thread| {
-        (
-            subthread_rank(store, thread),
-            std::cmp::Reverse((thread.created_at, thread.id)),
-        )
-    });
-    subthreads
-}
-
 /// Where a subthread goes among its parent's: waiting for the user first, then running, then
 /// queued, and ended ones last.
 pub(crate) fn subthread_rank(store: &projects::ProjectStore, thread: &projects::Thread) -> u8 {
@@ -5555,62 +5230,8 @@ pub(crate) fn subthread_rank(store: &projects::ProjectStore, thread: &projects::
     }
 }
 
-/// herdr's tree lines, as the Workspaces view draws them to a workspace's worktrees: ├ for a
-/// row with more below, └ for the last, meeting the row at its first line.
-fn render_subthread_connector(is_last: bool, border: gpui::Hsla) -> gpui::Div {
-    let elbow = px(14.);
-    div()
-        .absolute()
-        .top_0()
-        .left(SUBTHREAD_CONNECTOR_LEFT)
-        .w(px(8.))
-        .map(|this| {
-            if is_last {
-                this.h(elbow)
-            } else {
-                this.h_full()
-            }
-        })
-        .border_l_1()
-        .border_color(border)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top(elbow)
-                .w_full()
-                .border_t_1()
-                .border_color(border),
-        )
-}
-/// How the user left a parent's subthread rows, which holds until another subthread starts or
-/// the last one ends (`design/subthreads-machines/decisions.md`, topic 2).
-#[derive(Clone, Copy, PartialEq)]
-struct SubthreadFold {
-    is_running: bool,
-    newest: Option<ThreadId>,
-    is_open: bool,
-}
-
-impl SubthreadFold {
-    /// The rows show while a subthread runs, and fold once the last one ends.
-    fn of(subthreads: &[Thread]) -> Self {
-        let is_running = subthreads.iter().any(|thread| {
-            thread
-                .task
-                .as_ref()
-                .is_some_and(|task| task.outcome.is_none())
-        });
-        Self {
-            is_running,
-            newest: subthreads.iter().map(|thread| thread.id).max(),
-            is_open: is_running,
-        }
-    }
-}
-
 /// The thread's subthreads, and how many of them still run their task. The agent's own
-/// subagents count only while they run, as their rows show them.
+/// subagents count only while they run, as the inspector's Lineage lists them.
 fn subthread_counts(store: &projects::ProjectStore, thread: projects::ThreadId) -> (usize, usize) {
     let subthreads: Vec<&projects::Thread> = store
         .subthreads(thread)
@@ -5629,6 +5250,15 @@ fn subthread_counts(store: &projects::ProjectStore, thread: projects::ThreadId) 
     (subthreads.len(), running)
 }
 
+/// The subchats opened beside the thread that are still around: archived ones are out of the
+/// way, as their parent's would be.
+fn subchat_count(store: &projects::ProjectStore, thread: projects::ThreadId) -> usize {
+    store
+        .subchats(thread)
+        .filter(|subchat| subchat.archived_at.is_none())
+        .count()
+}
+
 /// "3 subthreads, 1 running", or nothing without any.
 fn subthreads_label(count: usize, running: usize) -> Option<String> {
     match (count, running) {
@@ -5637,6 +5267,34 @@ fn subthreads_label(count: usize, running: usize) -> Option<String> {
         (count, 0) => Some(format!("{count} subthreads")),
         (count, running) => Some(format!("{count} subthreads, {running} running")),
     }
+}
+
+/// "3 subthreads, 1 running · 2 subchats", what the details popover says a card's lineage
+/// holds, now that the sidebar no longer lists it.
+fn lineage_label(subthreads: usize, running: usize, subchats: usize) -> Option<String> {
+    let subchats = match subchats {
+        0 => None,
+        1 => Some("1 subchat".to_string()),
+        count => Some(format!("{count} subchats")),
+    };
+    match (subthreads_label(subthreads, running), subchats) {
+        (Some(subthreads), Some(subchats)) => Some(format!("{subthreads} · {subchats}")),
+        (subthreads, subchats) => subthreads.or(subchats),
+    }
+}
+
+/// t3code's running-subagents badge: "2 subagents running".
+fn running_subagents_label(running: usize) -> String {
+    match running {
+        1 => "1 subagent running".to_string(),
+        running => format!("{running} subagents running"),
+    }
+}
+
+/// Whether the sidebar lists the thread: never a subthread or a subchat, which open from their
+/// parent's lineage in the inspector, as t3code keeps delegated threads under their parent.
+fn is_listed_in_sidebar(thread: &Thread) -> bool {
+    thread.parent().is_none() && thread.remote_parent().is_none()
 }
 
 /// t3code's status pill: a dot and a label in the status color.
