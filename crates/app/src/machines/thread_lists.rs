@@ -1,0 +1,513 @@
+//! The threads and artifacts the views list across machines, in the sidebar's scope.
+
+use std::cmp::Ordering;
+use std::time::SystemTime;
+
+use agentz_protocol::artifacts::{Artifact, ArtifactId, PageTheme};
+use collections::HashMap;
+use gpui::{App, Entity};
+use projects::{ProjectId, Thread, ThreadId, ThreadOrder, ThreadSection, order_key, project_at};
+
+use crate::app_settings::AppSettingsStore;
+use crate::project_store::ThreadStatus;
+
+use super::{MachineId, Machines, ProjectGroup, Scope, ThreadKey};
+
+impl Machines {
+    /// The scope, or all projects when its project is gone, or chats are while they're off. A
+    /// project combined or split off since keeps its scope, by the group it's in now.
+    pub fn scope(&self, cx: &App) -> Scope {
+        let key = match &AppSettingsStore::global(cx).read(cx).settings().scope {
+            Scope::All => return Scope::All,
+            Scope::Chats if Self::chats_enabled(cx) => return Scope::Chats,
+            Scope::Chats => return Scope::All,
+            Scope::Group(key) => key,
+        };
+        let groups = self.project_groups(cx);
+        groups
+            .iter()
+            .find(|group| &group.key == key)
+            .or_else(|| {
+                let project = key.project()?;
+                groups
+                    .iter()
+                    .find(|group| group.contains(project.machine, project.project))
+            })
+            .map_or(Scope::All, |group| Scope::Group(group.key.clone()))
+    }
+
+    pub fn set_scope(scope: Scope, cx: &mut App) {
+        AppSettingsStore::global(cx).update(cx, |settings, cx| {
+            settings.update(|settings| settings.scope = scope, cx)
+        });
+    }
+
+    /// The sidebar's order, kept by this Mac's server.
+    pub fn thread_order(&self, cx: &App) -> ThreadOrder {
+        self.clients[0].read(cx).projects().read(cx).thread_order()
+    }
+
+    pub fn archived_expanded(&self, cx: &App) -> bool {
+        self.clients[0]
+            .read(cx)
+            .projects()
+            .read(cx)
+            .archived_expanded()
+    }
+
+    pub fn workspaces_expanded(&self, cx: &App) -> bool {
+        self.clients[0]
+            .read(cx)
+            .projects()
+            .read(cx)
+            .workspaces_expanded()
+    }
+
+    /// The app's theme for every machine's pages server.
+    pub fn push_page_theme(&self, theme: PageTheme, cx: &App) {
+        for client in &self.clients {
+            client.read(cx).set_page_theme(theme.clone(), cx);
+        }
+    }
+
+    /// Every machine's artifacts, newest publish first. Machines that aren't connected
+    /// contribute nothing.
+    pub fn artifacts(&self, cx: &App) -> Vec<(MachineId, Artifact)> {
+        let mut artifacts: Vec<(MachineId, Artifact)> = self
+            .clients
+            .iter()
+            .filter(|client| client.read(cx).is_online())
+            .flat_map(|client| {
+                let machine = client.read(cx).machine();
+                client
+                    .read(cx)
+                    .artifacts()
+                    .artifacts
+                    .iter()
+                    .map(move |artifact| (machine, artifact.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        artifacts.sort_by_key(|(_, artifact)| std::cmp::Reverse(artifact.published_at()));
+        artifacts
+    }
+
+    /// The artifacts the Artifacts button counts and lists for the picked scope: the picked
+    /// project's threads', chats' under Chats, or every one, chats' too, under All projects
+    /// (`design/artifacts-2`, topic 1).
+    pub fn scoped_artifacts(&self, cx: &App) -> Vec<(MachineId, Artifact)> {
+        let artifacts = self.artifacts(cx);
+        let key = match self.scope(cx) {
+            Scope::All => return artifacts,
+            Scope::Chats => {
+                return artifacts
+                    .into_iter()
+                    .filter(|(_, artifact)| artifact.is_from_chat())
+                    .collect();
+            }
+            Scope::Group(key) => key,
+        };
+        let Some(group) = self.group(&key, cx) else {
+            return Vec::new();
+        };
+        artifacts
+            .into_iter()
+            .filter(|(machine, artifact)| {
+                artifact
+                    .project_id
+                    .is_some_and(|project| group.contains(*machine, project))
+            })
+            .collect()
+    }
+
+    /// What one thread published, for its header's pill.
+    pub fn artifacts_for_thread(&self, key: &ThreadKey, cx: &App) -> Vec<Artifact> {
+        self.client(key.machine, cx)
+            .map(|client| {
+                client
+                    .read(cx)
+                    .artifacts()
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| artifact.thread_id == Some(key.thread))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The artifact's page URL, served by this machine's pages server: remote machines'
+    /// artifacts are relayed through it (`design/artifacts`).
+    pub fn artifact_link(
+        &self,
+        machine: MachineId,
+        artifact: &ArtifactId,
+        // An earlier version, or the latest with `None`, whose page follows new publishes.
+        version: Option<u32>,
+        cx: &App,
+    ) -> Option<String> {
+        let local = self.clients.first()?.read(cx);
+        if !local.is_online() {
+            return None;
+        }
+        let pages = local.artifacts().pages.as_ref()?;
+        let machine_name = match machine {
+            MachineId::Local => None,
+            _ => Some(self.label(machine, cx)),
+        };
+        Some(pages.link(machine_name.as_deref(), artifact, version))
+    }
+
+    /// The artifacts page, served by this machine's pages server, open at a project's place
+    /// when given one.
+    pub fn artifacts_home_link(&self, project: Option<&str>, cx: &App) -> Option<String> {
+        let local = self.clients.first()?.read(cx);
+        if !local.is_online() {
+            return None;
+        }
+        Some(local.artifacts().pages.as_ref()?.home_link(project))
+    }
+
+    /// Settings › Threads' Chats: while it's off, chats are hidden and kept.
+    pub fn chats_enabled(cx: &App) -> bool {
+        AppSettingsStore::global(cx).read(cx).settings().chats
+    }
+
+    /// Every machine's chats the Chats entry counts: those among the threads.
+    pub fn chat_count(&self, cx: &App) -> usize {
+        self.threads_where(cx, |_, thread| {
+            thread.is_chat()
+                && thread.archived_at.is_none()
+                && thread.task.is_none()
+                && !thread.is_draft
+        })
+        .len()
+    }
+
+    /// The most pressing status among every machine's chats.
+    pub fn chats_status(&self, cx: &App) -> Option<ThreadStatus> {
+        self.clients
+            .iter()
+            .filter_map(|client| {
+                client
+                    .read(cx)
+                    .projects()
+                    .read(cx)
+                    .project_status(ProjectId::CHATS)
+            })
+            .max()
+    }
+
+    /// Unarchived top-level threads of the visible projects: the pinned ones in the order the
+    /// user gave them, then the rest, as the user arranged them below the new ones or latest
+    /// active first. Shells aren't threads until an agent CLI runs in them, nor drafts until
+    /// their first message.
+    pub fn active_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+        let scope = self.scope(cx);
+        let groups = self.groups_in(&scope, cx);
+        let mut threads = self.threads_where(cx, |machine, thread| {
+            thread.archived_at.is_none()
+                && thread.task.is_none()
+                && !thread.is_draft
+                && !thread.in_workspaces()
+                && !self.is_shell(machine, thread, cx)
+                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+        });
+        let order = self.thread_order(cx);
+        threads.sort_by(|(a_machine, a), (b_machine, b)| {
+            let created = |thread: &Thread| thread.created_at.or(thread.last_activity_at);
+            let placement = match (a.is_pinned(), b.is_pinned()) {
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (true, true) => order_key::compare(
+                    (a.pin_order_key.as_deref(), a.pinned_at),
+                    (b.pin_order_key.as_deref(), b.pinned_at),
+                    false,
+                ),
+                (false, false) => match order {
+                    ThreadOrder::LastActivity => {
+                        return by_latest_activity((*a_machine, a), (*b_machine, b));
+                    }
+                    ThreadOrder::Created => order_key::compare(
+                        (a.active_order_key.as_deref(), created(a)),
+                        (b.active_order_key.as_deref(), created(b)),
+                        true,
+                    ),
+                },
+            };
+            placement
+                .then(b_machine.cmp(a_machine))
+                .then(b.id.cmp(&a.id))
+        });
+        threads
+    }
+
+    /// The active threads that are snoozed, the soonest to wake first, for the sidebar's
+    /// Snoozed shelf (t3code's).
+    pub fn snoozed_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+        let now = SystemTime::now();
+        let mut threads: Vec<(MachineId, Thread)> = self
+            .active_threads(cx)
+            .into_iter()
+            .filter(|(machine, thread)| self.is_snoozed(*machine, thread.id, now, cx))
+            .collect();
+        threads.sort_by_key(|(_, thread)| thread.snoozed_until);
+        threads
+    }
+
+    /// [`projects::ProjectStore::is_thread_snoozed`] on the thread's machine.
+    pub fn is_snoozed(
+        &self,
+        machine: MachineId,
+        thread: ThreadId,
+        now: SystemTime,
+        cx: &App,
+    ) -> bool {
+        self.projects(machine, cx)
+            .is_some_and(|store| store.read(cx).is_thread_snoozed(thread, now))
+    }
+
+    /// The order keys of every machine's threads in `section`, shown or not: those a reorder
+    /// leaves free.
+    pub fn order_keys(&self, section: ThreadSection, cx: &App) -> HashMap<ThreadKey, String> {
+        let mut keys = HashMap::default();
+        for (machine, thread) in self.threads_where(cx, |_, thread| thread.archived_at.is_none()) {
+            let key = match section {
+                ThreadSection::Pinned if thread.is_pinned() => thread.pin_order_key,
+                ThreadSection::Active if !thread.is_pinned() => thread.active_order_key,
+                _ => None,
+            };
+            if let Some(key) = key {
+                keys.insert(
+                    ThreadKey {
+                        machine,
+                        thread: thread.id,
+                    },
+                    key,
+                );
+            }
+        }
+        keys
+    }
+
+    /// Pins the thread above every pinned thread on any machine, as a menu does (t3code's
+    /// `topOfPinnedRunOrderKey`).
+    pub fn pin_thread(machines: &Entity<Self>, key: ThreadKey, cx: &mut App) {
+        let machines = machines.read(cx);
+        let keys = machines.order_keys(ThreadSection::Pinned, cx);
+        let order_key = order_key::before_all(keys.values().map(String::as_str));
+        let Some(store) = machines.projects(key.machine, cx) else {
+            return;
+        };
+        store.update(cx, |store, cx| store.pin_thread(key.thread, order_key, cx));
+    }
+
+    /// Drafts of the visible projects with something typed in them, newest first: the
+    /// sidebar lists them above the threads, as t3code does.
+    pub fn typed_drafts(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+        let scope = self.scope(cx);
+        let groups = self.groups_in(&scope, cx);
+        let mut threads = self.threads_where(cx, |machine, thread| {
+            thread.is_draft
+                && thread.unsent_text.is_some()
+                && thread.archived_at.is_none()
+                && thread.task.is_none()
+                && !thread.in_workspaces()
+                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+        });
+        threads.sort_by_key(|(_, thread)| std::cmp::Reverse((thread.created_at, thread.id)));
+        threads
+    }
+
+    /// Threads started in a workspace pane, latest active first, for the sidebar's Workspaces
+    /// section: under a project, those whose folder is in it.
+    pub fn workspaces_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+        let scope = self.scope(cx);
+        let groups = self.groups_in(&scope, cx);
+        let mut threads = self.threads_where(cx, |machine, thread| {
+            thread.in_workspaces()
+                && thread.archived_at.is_none()
+                && thread.task.is_none()
+                && !thread.is_draft
+                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+        });
+        threads.sort_by_key(|(_, thread)| {
+            std::cmp::Reverse(thread.last_activity_at.or(thread.created_at))
+        });
+        threads
+    }
+
+    /// Unarchived terminal threads of the visible projects running no agent CLI, latest active
+    /// first, for the sidebar's Shells shelf.
+    pub fn shell_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+        let scope = self.scope(cx);
+        let groups = self.groups_in(&scope, cx);
+        let mut threads = self.threads_where(cx, |machine, thread| {
+            thread.archived_at.is_none()
+                && thread.task.is_none()
+                && !thread.in_workspaces()
+                && self.is_shell(machine, thread, cx)
+                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+        });
+        threads.sort_by_key(|(_, thread)| {
+            std::cmp::Reverse(thread.last_activity_at.or(thread.created_at))
+        });
+        threads
+    }
+
+    /// The project a thread is listed under. A terminal thread belongs to where it is now,
+    /// and a Workspaces thread to where it works: the project its folder is in, or none
+    /// outside every project.
+    pub fn thread_project(
+        &self,
+        machine: MachineId,
+        thread: &Thread,
+        cx: &App,
+    ) -> Option<ProjectId> {
+        let Some(store) = self.projects(machine, cx) else {
+            return Some(thread.project_id);
+        };
+        let store = store.read(cx);
+        if thread.in_workspaces() {
+            return store.thread_project(thread.id);
+        }
+        match store.terminal_folder(thread.id) {
+            Some(folder) => project_at(store.projects(), &folder.path).map(|project| project.id),
+            None => Some(thread.project_id),
+        }
+    }
+
+    /// Whether the scope's groups show the thread. One in no project shows with all
+    /// projects, and a chat with all projects or under Chats.
+    fn is_thread_visible(
+        &self,
+        scope: &Scope,
+        groups: &[ProjectGroup],
+        machine: MachineId,
+        thread: &Thread,
+        cx: &App,
+    ) -> bool {
+        if thread.is_chat() {
+            return Self::shows_chats(scope, cx);
+        }
+        match self.thread_project(machine, thread, cx) {
+            Some(project_id) => groups
+                .iter()
+                .any(|group| group.contains(machine, project_id)),
+            None => *scope == Scope::All,
+        }
+    }
+
+    fn shows_chats(scope: &Scope, cx: &App) -> bool {
+        Self::chats_enabled(cx) && matches!(scope, Scope::All | Scope::Chats)
+    }
+
+    /// A terminal thread with no agent CLI running in it.
+    pub fn is_shell(&self, machine: MachineId, thread: &Thread, cx: &App) -> bool {
+        thread.terminal.is_some()
+            && self
+                .projects(machine, cx)
+                .is_none_or(|store| store.read(cx).terminal_agent(thread.id).is_none())
+    }
+
+    /// Archived top-level threads of the visible projects, and chats while the scope shows them,
+    /// most recently archived first, with the subchats archived among them, which search finds
+    /// though the Archived shelf doesn't list them.
+    pub fn archived_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+        self.archived(usize::MAX, true, cx).1
+    }
+
+    /// How many threads the Archived shelf has, and the `limit` most recently archived of them.
+    /// The list draws a page of them, and only while it's open, so the rest aren't cloned on
+    /// every frame. Subthreads and subchats aren't among them: they open from their parent's
+    /// lineage, as they do unarchived.
+    pub fn archived_page(&self, limit: usize, cx: &App) -> (usize, Vec<(MachineId, Thread)>) {
+        self.archived(limit, false, cx)
+    }
+
+    fn archived(
+        &self,
+        limit: usize,
+        with_subchats: bool,
+        cx: &App,
+    ) -> (usize, Vec<(MachineId, Thread)>) {
+        let scope = self.scope(cx);
+        let groups = self.groups_in(&scope, cx);
+        let shows_chats = Self::shows_chats(&scope, cx);
+        let mut threads: Vec<(MachineId, &Thread)> = Vec::new();
+        for client in &self.clients {
+            let client = client.read(cx);
+            let machine = client.machine();
+            threads.extend(
+                client
+                    .projects()
+                    .read(cx)
+                    .threads()
+                    .iter()
+                    .filter(|thread| {
+                        thread.archived_at.is_some()
+                            && thread.task.is_none()
+                            && (with_subchats || !thread.is_subchat())
+                            && if thread.is_chat() {
+                                shows_chats
+                            } else {
+                                groups
+                                    .iter()
+                                    .any(|group| group.contains(machine, thread.project_id))
+                            }
+                    })
+                    .map(|thread| (machine, thread)),
+            );
+        }
+        threads.sort_by_key(|(_, thread)| std::cmp::Reverse(thread.archived_at));
+        let count = threads.len();
+        let page = threads
+            .into_iter()
+            .take(limit)
+            .map(|(machine, thread)| (machine, thread.clone()))
+            .collect();
+        (count, page)
+    }
+
+    pub(super) fn threads_where(
+        &self,
+        cx: &App,
+        filter: impl Fn(MachineId, &Thread) -> bool,
+    ) -> Vec<(MachineId, Thread)> {
+        let mut threads = Vec::new();
+        for client in &self.clients {
+            let client = client.read(cx);
+            let machine = client.machine();
+            for thread in client.projects().read(cx).threads() {
+                if filter(machine, thread) {
+                    threads.push((machine, thread.clone()));
+                }
+            }
+        }
+        threads
+    }
+
+    /// The most pressing status among the group's threads.
+    pub fn group_status(&self, group: &ProjectGroup, cx: &App) -> Option<ThreadStatus> {
+        group
+            .members
+            .iter()
+            .filter_map(|(machine, project)| {
+                self.projects(*machine, cx)?
+                    .read(cx)
+                    .project_status(project.id)
+            })
+            .max()
+    }
+}
+
+/// How the unpinned threads follow [`ThreadOrder::LastActivity`]: latest active first.
+pub fn by_latest_activity(
+    (a_machine, a): (MachineId, &Thread),
+    (b_machine, b): (MachineId, &Thread),
+) -> Ordering {
+    b.last_activity_at
+        .cmp(&a.last_activity_at)
+        .then(b_machine.cmp(&a_machine))
+        .then(b.id.cmp(&a.id))
+}
