@@ -1,0 +1,289 @@
+//! The shell's tests of drafts and the open thread: the draft New Thread opens and reuses,
+//! where one lands after archiving or deleting the open thread, and the Welcome page.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::spaces::SpacesSnapshot;
+use gpui::TestAppContext;
+use projects::{ProjectId, ProjectsSnapshot, ThreadId};
+
+use super::modal_tests::demo_project;
+use super::*;
+use crate::server_client::ServerClient;
+
+fn demo_thread(id: u64, project: u64, active_at: u64, is_draft: bool) -> projects::Thread {
+    let time = serde_json::json!({ "secs_since_epoch": active_at, "nanos_since_epoch": 0 });
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "project_id": project,
+        "title": format!("Thread {id}"),
+        "agent_id": "mock",
+        "created_at": time,
+        "last_activity_at": time,
+        "is_draft": is_draft,
+    }))
+    .expect("a thread")
+}
+
+/// demo (1) and api (2), with api's thread 6 the latest; demo has 5, then 7. The drafts
+/// a new thread is answered with: 8 in demo, 9 in api.
+fn demo_snapshot(without: &[u64], archived: &[u64]) -> ProjectsSnapshot {
+    let threads = [(5, 1, 100), (6, 2, 200), (7, 1, 50)]
+        .into_iter()
+        .filter(|(id, _, _)| !without.contains(id))
+        .map(|(id, project, active_at)| {
+            let mut thread = demo_thread(id, project, active_at, false);
+            if archived.contains(&id) {
+                thread.archived_at = thread.last_activity_at;
+            }
+            thread
+        })
+        .chain([demo_thread(8, 1, 0, true), demo_thread(9, 2, 0, true)])
+        .collect();
+    ProjectsSnapshot {
+        projects: vec![demo_project(1, "/tmp/demo"), demo_project(2, "/tmp/api")],
+        threads,
+        ..Default::default()
+    }
+}
+
+fn install_mock_agent(cx: &mut App) {
+    use agentz_protocol::agents::{AgentListing, RegistryAgentMetadata, RegistrySnapshot};
+
+    let registry = Machines::local(cx).read(cx).registry().clone();
+    registry.update(cx, |registry, cx| {
+        registry.set_snapshot(
+            RegistrySnapshot {
+                agents: vec![AgentListing {
+                    metadata: RegistryAgentMetadata {
+                        id: AgentId::new("mock".to_string()),
+                        name: "Mock".into(),
+                        description: "Mock, for tests".into(),
+                        version: "1.0.0".into(),
+                        repository: None,
+                        website: None,
+                        license_url: None,
+                        icon: None,
+                    },
+                    supports_current_platform: true,
+                    install_state: InstallState::Installed {
+                        version: "1.0.0".into(),
+                        update_available: false,
+                    },
+                    custom_command: None,
+                    accounts: None,
+                }],
+                is_fetching: false,
+                fetch_error: None,
+            },
+            cx,
+        )
+    });
+}
+
+/// This Mac, online, whose session hasn't arrived yet. A new thread in project `n` is
+/// answered with draft `7 + n`; the projects asked for are returned.
+fn init_for_drafts(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<crate::project_store::ProjectStore>,
+    Rc<RefCell<Vec<ProjectId>>>,
+) {
+    let created = Rc::new(RefCell::new(Vec::new()));
+    let store = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let created = created.clone();
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.answer_for_test(move |request| match request {
+                agentz_protocol::Request::CreateThread { project_id, .. } => {
+                    created.borrow_mut().push(*project_id);
+                    Some(agentz_protocol::Response::ThreadCreated(ThreadId(
+                        7 + project_id.0,
+                    )))
+                }
+                _ => None,
+            });
+        });
+        let store = client.read(cx).projects().clone();
+        crate::machines::init_for_test(vec![client], cx);
+        crate::sidebar::init(cx);
+        store
+    });
+    (store, created)
+}
+
+fn active_thread(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) -> Option<u64> {
+    shell.read_with(cx, |shell, _| {
+        shell.active_thread.map(|thread| thread.thread.0)
+    })
+}
+
+fn local_thread(id: u64) -> ThreadKey {
+    ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(id),
+    }
+}
+
+#[gpui::test]
+fn launch_opens_a_draft_in_the_latest_threads_project(cx: &mut TestAppContext) {
+    let (store, created) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.run_until_parked();
+    // Nothing until the session says what there is.
+    assert!(created.borrow().is_empty());
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(*created.borrow(), [ProjectId(2)]);
+    assert_eq!(active_thread(&shell, cx), Some(9));
+}
+
+#[gpui::test]
+fn archiving_the_open_thread_here_opens_a_draft_in_its_project(cx: &mut TestAppContext) {
+    let (store, created) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+
+    store.update(cx, |store, cx| store.archive_thread(ThreadId(5), cx));
+    cx.run_until_parked();
+    assert_eq!(*created.borrow(), [ProjectId(2), ProjectId(1)]);
+    assert_eq!(active_thread(&shell, cx), Some(8));
+
+    // Archived by an agent or another app, it stays on screen, read-only.
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(6), window, cx)
+    });
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[5, 6]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(6));
+    assert_eq!(created.borrow().len(), 2);
+}
+
+#[gpui::test]
+fn deleting_the_open_thread_opens_the_next_in_its_project(cx: &mut TestAppContext) {
+    let (store, created) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+
+    // api's thread is newer, but 7 is demo's.
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[5], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(7));
+    assert_eq!(created.borrow().len(), 1);
+
+    // With none left there, a draft in it.
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[5, 7], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(*created.borrow(), [ProjectId(2), ProjectId(1)]);
+    assert_eq!(active_thread(&shell, cx), Some(8));
+}
+
+/// Leaving a thread closes its view, so the server can stop its agent once it's idle. Its
+/// queued messages wait on the server.
+#[gpui::test]
+fn leaving_a_thread_closes_its_view(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    let open_threads = |shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
+        shell.read_with(cx, |shell, _| {
+            let mut threads: Vec<u64> = shell.open_threads.keys().map(|key| key.thread.0).collect();
+            threads.sort();
+            threads
+        })
+    };
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(7), window, cx)
+    });
+    assert_eq!(open_threads(&shell, cx), [7]);
+}
+
+#[gpui::test]
+fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
+    let (store, created) = init_for_drafts(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(ProjectsSnapshot::default(), cx)
+    });
+    cx.run_until_parked();
+    let open_folder = cx
+        .debug_bounds("welcome-Open Folder…")
+        .expect("Open Folder is listed");
+    let install = cx
+        .debug_bounds("welcome-Install an Agent…")
+        .expect("installing an agent is listed");
+    let add_machine = cx
+        .debug_bounds("welcome-Add Machine…")
+        .expect("Add Machine is listed");
+    let settings = cx
+        .debug_bounds("welcome-Settings")
+        .expect("Settings is listed");
+    assert!(open_folder.top() < install.top());
+    assert!(install.top() < add_machine.top());
+    assert!(add_machine.top() < settings.top());
+
+    cx.simulate_click(install.center(), gpui::Modifiers::none());
+    assert!(shell.read_with(cx, |shell, _| shell.settings_page.is_some()));
+    shell.update_in(cx, |shell, window, cx| shell.close_settings(window, cx));
+    cx.update(|_, cx| install_mock_agent(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Install an Agent…").is_none());
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_some());
+
+    // The first project opens a draft in it.
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: vec![demo_thread(8, 1, 0, true)],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+    assert_eq!(*created.borrow(), [ProjectId(1)]);
+    assert_eq!(active_thread(&shell, cx), Some(8));
+}

@@ -1,0 +1,967 @@
+//! The sidebar's view tests: search, renaming, the cards and drafts listed, the shelves,
+//! snoozing and lineage, driven headlessly. Dragging has its own, in `drag_tests`.
+
+use std::time::{Duration, SystemTime};
+
+use agentz_protocol::Request;
+use agentz_protocol::spaces::SpacesSnapshot;
+use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext};
+use projects::{Project, ProjectId, ProjectsSnapshot, Thread, ThreadId};
+use serde_json::json;
+
+use super::Sidebar;
+use crate::machines::{MachineId, Machines, Scope, ThreadKey};
+use crate::project_store::ProjectStore;
+use crate::server_client::ServerClient;
+
+pub(super) fn thread(id: u64, is_draft: bool, unsent_text: Option<&str>) -> Thread {
+    serde_json::from_value(json!({
+        "id": id,
+        "project_id": 1,
+        "title": format!("Thread {id}"),
+        "agent_id": "mock",
+        "is_draft": is_draft,
+        "unsent_text": unsent_text,
+    }))
+    .expect("a thread")
+}
+
+pub(super) fn show(store: &Entity<ProjectStore>, threads: Vec<Thread>, cx: &mut VisualTestContext) {
+    show_with(store, threads, false, cx)
+}
+
+fn show_with(
+    store: &Entity<ProjectStore>,
+    threads: Vec<Thread>,
+    workspaces_expanded: bool,
+    cx: &mut VisualTestContext,
+) {
+    show_snapshot(
+        store,
+        ProjectsSnapshot {
+            threads,
+            workspaces_expanded,
+            ..Default::default()
+        },
+        cx,
+    )
+}
+
+/// Shows `snapshot`, with the demo project its threads are in.
+pub(super) fn show_snapshot(
+    store: &Entity<ProjectStore>,
+    snapshot: ProjectsSnapshot,
+    cx: &mut VisualTestContext,
+) {
+    cx.update(|_, cx| {
+        store.update(cx, |store, cx| {
+            store.set_snapshot(
+                ProjectsSnapshot {
+                    projects: vec![Project {
+                        id: ProjectId(1),
+                        path: "/tmp/demo".into(),
+                        custom_name: None,
+                        icon: None,
+                        workspaces: Vec::new(),
+                        repository: None,
+                    }],
+                    ..snapshot
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+}
+
+pub(super) fn pinned(mut thread: Thread, order_key: &str) -> Thread {
+    thread.pinned_at = Some(SystemTime::UNIX_EPOCH);
+    thread.pin_order_key = Some(order_key.to_string());
+    thread
+}
+
+pub(super) fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} is drawn"))
+}
+
+/// The requests that pin, unpin, arrange, archive, unarchive, snooze or wake threads.
+pub(super) fn organizing_requests(cx: &mut VisualTestContext) -> Vec<Request> {
+    cx.update(|_, cx| {
+        let Some(client) = Machines::global(cx).read(cx).client(MachineId::Local, cx) else {
+            return Vec::new();
+        };
+        client
+            .read(cx)
+            .sent_for_test()
+            .into_iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::PinThread { .. }
+                        | Request::UnpinThread(_)
+                        | Request::ReorderThreads { .. }
+                        | Request::ArchiveThread(_)
+                        | Request::UnarchiveThread(_)
+                        | Request::SnoozeThread { .. }
+                        | Request::WakeThread(_)
+                )
+            })
+            .collect()
+    })
+}
+
+/// A thread started in a workspace pane, working in `folder`.
+fn workspaces_thread(id: u64, folder: &str) -> Thread {
+    let mut thread = thread(id, false, None);
+    thread.project_id = ProjectId::WORKSPACES;
+    thread.workspace = Some(folder.into());
+    thread
+}
+
+pub(super) fn new_sidebar(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Sidebar>,
+    Entity<ProjectStore>,
+    &mut VisualTestContext,
+) {
+    let store = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let store = client.read(cx).projects().clone();
+        crate::machines::init_for_test(vec![client], cx);
+        crate::sidebar::init(cx);
+        store
+    });
+    let (sidebar, cx) = cx.add_window_view(|_, cx| Sidebar::new(cx));
+    (sidebar, store, cx)
+}
+
+pub(super) fn open(sidebar: &Entity<Sidebar>, thread: u64, cx: &mut VisualTestContext) {
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.set_active_thread(
+            Some(ThreadKey {
+                machine: MachineId::Local,
+                thread: ThreadId(thread),
+            }),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+}
+
+/// Asserts that `input` draws its cursor, at the end of its text, inside `selector`'s box.
+fn assert_cursor_in_view(
+    input: &Entity<text_input::TextInput>,
+    selector: &'static str,
+    cx: &mut VisualTestContext,
+) {
+    use gpui::EntityInputHandler as _;
+    cx.run_until_parked();
+    let cursor = input
+        .update_in(cx, |input, window, cx| {
+            let end = input.text().len();
+            input.bounds_for_range(end..end, Bounds::default(), window, cx)
+        })
+        .expect("the input is laid out");
+    let frame = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    assert!(
+        frame.left() <= cursor.left() && cursor.left() < frame.right(),
+        "the cursor {cursor:?} is outside {selector} {frame:?}"
+    );
+}
+
+/// The search and a thread's rename follow the cursor past their end, as a browser's
+/// field does, on one line.
+#[gpui::test]
+fn the_search_and_a_rename_follow_the_cursor(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(&store, vec![thread(1, false, None)], cx);
+    let long = "a title far longer than the sidebar has room for ".repeat(10);
+
+    let search = sidebar.read_with(cx, |sidebar, _| sidebar.search.clone());
+    let focus = search.read_with(cx, |search, cx| gpui::Focusable::focus_handle(search, cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input(&long);
+    assert_cursor_in_view(&search, "sidebar-search", cx);
+    search.update(cx, |search, cx| search.set_text("", cx));
+    cx.run_until_parked();
+
+    sidebar.update_in(cx, |sidebar, window, cx| {
+        let key = ThreadKey {
+            machine: MachineId::Local,
+            thread: ThreadId(1),
+        };
+        sidebar.start_renaming(key, "Thread 1".into(), window, cx)
+    });
+    cx.run_until_parked();
+    let one_line = cx
+        .debug_bounds("sidebar-rename")
+        .expect("the rename is shown")
+        .size
+        .height;
+    cx.simulate_input(&long);
+    let rename = sidebar.read_with(cx, |sidebar, _| sidebar.rename_input.clone());
+    assert_cursor_in_view(&rename, "sidebar-rename", cx);
+    let height = cx
+        .debug_bounds("sidebar-rename")
+        .expect("the rename is shown")
+        .size
+        .height;
+    assert_eq!(height, one_line);
+}
+
+/// A thread's agent icon sits on its account's color while the agent has another account,
+/// and only once that account has a color. The details name the account meanwhile.
+#[gpui::test]
+fn colors_a_threads_agent_icon_by_its_account(cx: &mut TestAppContext) {
+    use agentz_protocol::accounts::{AccountChange, AgentAccounts};
+    use agentz_protocol::agents::AgentId;
+
+    use super::parts::thread_account_color;
+    use crate::controls::account_fill_color;
+
+    let (sidebar, _, cx) = new_sidebar(cx);
+    let account_in_details = |thread: &Thread, cx: &mut VisualTestContext| {
+        sidebar.read_with(cx, |sidebar, cx| {
+            sidebar
+                .thread_details(MachineId::Local, thread, None, cx)
+                .account
+                .map(|account| account.name)
+        })
+    };
+    let set_accounts = |accounts: &AgentAccounts, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let client = Machines::global(cx)
+                .read(cx)
+                .client(MachineId::Local, cx)
+                .expect("this Mac's client");
+            client.update(cx, |client, cx| {
+                client.set_accounts_for_test([(AgentId::new("mock"), accounts.clone())].into(), cx)
+            });
+        });
+    };
+    let color_of = |thread: &Thread, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| thread_account_color(MachineId::Local, thread, cx))
+    };
+    let green = "#16a34a";
+
+    let mut accounts = AgentAccounts::default();
+    // From when agents ran on their own login: it's on no account.
+    let outside = thread(1, false, None);
+    set_accounts(&accounts, cx);
+    assert_eq!(color_of(&outside, cx), None);
+    assert_eq!(account_in_details(&outside, cx), None);
+
+    let work = accounts.add();
+    let side = accounts.add();
+    accounts
+        .change(Some(work), AccountChange::SetColor(Some(green.into())))
+        .expect("color");
+    accounts
+        .change(Some(side), AccountChange::SetColor(None))
+        .expect("no color");
+    accounts
+        .change(Some(work), AccountChange::Rename(Some("Work".into())))
+        .expect("name");
+    set_accounts(&accounts, cx);
+    let mut on_work = thread(2, false, None);
+    on_work.account = Some(work);
+    let mut on_side = thread(3, false, None);
+    on_side.account = Some(side);
+    assert!(account_fill_color(green).is_some());
+    assert_eq!(color_of(&outside, cx), None);
+    assert_eq!(color_of(&on_work, cx), account_fill_color(green));
+    assert_eq!(color_of(&on_side, cx), None);
+    assert_eq!(
+        account_in_details(&outside, cx).as_deref(),
+        Some("External")
+    );
+    assert_eq!(account_in_details(&on_work, cx).as_deref(), Some("Work"));
+    // Named even without a color.
+    assert_eq!(
+        account_in_details(&on_side, cx).as_deref(),
+        Some("New account")
+    );
+
+    // A terminal thread has no agent, so no account.
+    let mut terminal = thread(4, false, None);
+    terminal.agent_id = None;
+    assert_eq!(color_of(&terminal, cx), None);
+    assert_eq!(account_in_details(&terminal, cx), None);
+}
+
+#[gpui::test]
+fn threads_started_in_panes_list_in_the_workspaces_shelf(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    let threads = || {
+        vec![
+            thread(1, false, None),
+            workspaces_thread(2, "/tmp/demo/src"),
+            workspaces_thread(3, "/tmp/docs"),
+        ]
+    };
+    // Not among the cards, and closed at first.
+    show(&store, threads(), cx);
+    assert!(shown("thread-card-1", cx));
+    assert!(!shown("thread-card-2", cx));
+    assert!(shown("workspaces-shelf-toggle", cx));
+    assert!(!shown("workspaces-row-2", cx));
+
+    show_with(&store, threads(), true, cx);
+    assert!(shown("workspaces-row-2", cx));
+    assert!(shown("workspaces-row-3", cx));
+
+    // Search finds them, named as Workspaces threads.
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("Thread", cx))
+    });
+    cx.run_until_parked();
+    assert!(shown("search-result-1", cx));
+    assert!(!shown("search-list-Workspaces-1", cx));
+    assert!(shown("search-list-Workspaces-2", cx));
+    assert!(shown("search-list-Workspaces-3", cx));
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("", cx))
+    });
+
+    // Under a project, only those whose folder is in it.
+    cx.update(|_, cx| {
+        let key = Machines::global(cx).read(cx).project_groups(cx)[0]
+            .key
+            .clone();
+        Machines::set_scope(Scope::Group(key), cx);
+    });
+    cx.run_until_parked();
+    assert!(shown("workspaces-row-2", cx));
+    assert!(!shown("workspaces-row-3", cx));
+}
+
+/// A chat, last active `minutes_ago` minutes ago.
+fn chat(id: u64, minutes_ago: u64) -> Thread {
+    let mut thread = thread(id, false, None);
+    thread.project_id = ProjectId::CHATS;
+    thread.last_activity_at = Some(SystemTime::now() - Duration::from_secs(minutes_ago * 60));
+    thread
+}
+
+/// With the setting on, threads whose agents work and need nothing from the user fold into
+/// a Working group, as t3code's Working shelf does. Pinned ones, and one that's blocked on
+/// a permission, stay among the cards.
+#[gpui::test]
+fn working_threads_group_under_working_when_asked(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    let set_grouping = |on: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.working_group = on, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    let mut archived = thread(5, false, None);
+    archived.archived_at = Some(SystemTime::now());
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![
+                thread(1, false, None),
+                thread(2, false, None),
+                pinned(thread(3, false, None), "a"),
+                thread(4, false, None),
+                archived,
+            ],
+            working_threads: vec![ThreadId(2), ThreadId(3), ThreadId(4)],
+            blocked_threads: vec![ThreadId(4)],
+            ..Default::default()
+        },
+        cx,
+    );
+    // Off by default: every card is where it was.
+    for card in [
+        "thread-card-1",
+        "thread-card-2",
+        "thread-card-3",
+        "thread-card-4",
+    ] {
+        assert!(shown(card, cx));
+    }
+    assert!(!shown("working-group-toggle", cx));
+
+    set_grouping(true, cx);
+    assert!(shown("working-group-toggle", cx));
+    let header = bounds(cx, "working-group-toggle");
+    let archived = bounds(cx, "archived-shelf-toggle");
+    // Thread 2 works freely, so it's in the bottom Working shelf above Archived; the others
+    // stay in the top list.
+    assert!(bounds(cx, "thread-card-2").top() > header.top());
+    assert!(bounds(cx, "thread-card-2").bottom() <= archived.top());
+    assert!(bounds(cx, "thread-card-1").top() < header.top());
+    assert!(bounds(cx, "thread-card-3").top() < header.top());
+    assert!(bounds(cx, "thread-card-4").top() < header.top());
+
+    // Collapsing shifts the bottom-anchored Working header down toward Archived.
+    cx.simulate_click(header.center(), Modifiers::none());
+    assert!(!shown("thread-card-2", cx));
+    let collapsed_header = bounds(cx, "working-group-toggle");
+    assert!(collapsed_header.top() > header.top());
+    cx.simulate_click(collapsed_header.center(), Modifiers::none());
+    assert!(shown("thread-card-2", cx));
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None), thread(2, false, None)],
+            ..Default::default()
+        },
+        cx,
+    );
+    assert!(!shown("working-group-toggle", cx));
+    assert!(shown("thread-card-2", cx));
+}
+
+/// Chats are cards among the threads, by when they were last active, archived and snoozed
+/// as threads are. Picking Chats shows only them; turned off, they're hidden everywhere and
+/// kept.
+#[gpui::test]
+fn chats_are_cards_among_the_threads(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    let mut project_thread = thread(1, false, None);
+    project_thread.last_activity_at = Some(SystemTime::now() - Duration::from_secs(150));
+    let mut archived = chat(4, 10);
+    archived.archived_at = Some(SystemTime::now());
+    show(
+        &store,
+        vec![project_thread, chat(2, 1), chat(3, 5), archived],
+        cx,
+    );
+    let listed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let machines = Machines::global(cx).read(cx);
+            let ids = |threads: Vec<(MachineId, Thread)>| {
+                threads
+                    .into_iter()
+                    .map(|(_, thread)| thread.id.0)
+                    .collect::<Vec<_>>()
+            };
+            (
+                ids(machines.active_threads(cx)),
+                ids(machines.archived_threads(cx)),
+            )
+        })
+    };
+    let set_scope = |scope: Scope, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Machines::set_scope(scope, cx));
+        cx.run_until_parked();
+    };
+
+    assert_eq!(listed(cx), (vec![2, 1, 3], vec![4]));
+    assert!(shown("thread-card-1", cx));
+    assert!(shown("thread-card-2", cx));
+    hover_on("thread-card-2", cx);
+    assert!(shown("snooze-thread-2", cx));
+
+    set_scope(Scope::Chats, cx);
+    assert_eq!(listed(cx), (vec![2, 3], vec![4]));
+    assert!(!shown("thread-card-1", cx));
+    assert!(shown("thread-card-2", cx));
+    let key = cx.update(|_, cx| {
+        Machines::global(cx).read(cx).project_groups(cx)[0]
+            .key
+            .clone()
+    });
+    set_scope(Scope::Group(key), cx);
+    assert_eq!(listed(cx), (vec![1], vec![]));
+
+    // Off, Chats shows every project, without them.
+    set_scope(Scope::Chats, cx);
+    let set_chats = |chats: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.chats = chats, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    set_chats(false, cx);
+    assert_eq!(listed(cx), (vec![1], vec![]));
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("Thread", cx))
+    });
+    cx.run_until_parked();
+    assert!(!shown("search-result-2", cx));
+    assert!(shown("search-result-1", cx));
+    set_chats(true, cx);
+    assert!(shown("search-result-2", cx));
+    assert_eq!(listed(cx), (vec![2, 3], vec![4]));
+}
+
+#[gpui::test]
+fn drafts_list_above_threads_once_something_is_typed(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    show(
+        &store,
+        vec![
+            thread(1, true, Some("Fix the login\nand the logout")),
+            thread(2, true, None),
+            thread(3, false, Some("Half typed")),
+            thread(4, false, None),
+        ],
+        cx,
+    );
+    // A draft is a row once something is typed, and never a card.
+    assert!(shown("draft-row-1", cx));
+    assert!(shown("draft-badge-1", cx));
+    assert!(!shown("thread-card-1", cx));
+    assert!(!shown("draft-row-2", cx));
+    assert!(!shown("thread-card-2", cx));
+    // A thread with unsent text is marked Draft, unless it's open.
+    assert!(shown("draft-badge-3", cx));
+    assert!(!shown("draft-badge-4", cx));
+    open(&sidebar, 3, cx);
+    assert!(!shown("draft-badge-3", cx));
+
+    // The open draft keeps its row.
+    open(&sidebar, 1, cx);
+    assert!(shown("draft-row-1", cx));
+
+    // A draft typed in without leaving it has no row until it's left.
+    open(&sidebar, 2, cx);
+    show(
+        &store,
+        vec![
+            thread(1, true, Some("Fix the login")),
+            thread(2, true, Some("New idea")),
+            thread(3, false, Some("Half typed")),
+            thread(4, false, None),
+        ],
+        cx,
+    );
+    assert!(!shown("draft-row-2", cx));
+    open(&sidebar, 4, cx);
+    assert!(shown("draft-row-2", cx));
+
+    // Its first message makes it a thread.
+    show(
+        &store,
+        vec![
+            thread(1, true, Some("Fix the login")),
+            thread(2, false, None),
+            thread(3, false, Some("Half typed")),
+            thread(4, false, None),
+        ],
+        cx,
+    );
+    assert!(!shown("draft-row-2", cx));
+    assert!(shown("thread-card-2", cx));
+}
+
+/// Picking another account or agent for a draft makes it again: the new draft opens in its
+/// place with its text, and the old one is deleted. The old one isn't listed meanwhile,
+/// while the server deletes it, or its row would flash above the cards.
+#[gpui::test]
+fn a_draft_made_again_isnt_listed_while_its_deleted(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    show(
+        &store,
+        vec![thread(1, true, None), thread(3, false, None)],
+        cx,
+    );
+    open(&sidebar, 1, cx);
+    show(
+        &store,
+        vec![
+            thread(1, true, Some("Fix the login")),
+            thread(2, true, None),
+            thread(3, false, None),
+        ],
+        cx,
+    );
+    cx.update(|_, cx| {
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_active_thread(
+                Some(ThreadKey {
+                    machine: MachineId::Local,
+                    thread: ThreadId(2),
+                }),
+                cx,
+            )
+        });
+        store.update(cx, |store, cx| store.delete_thread(ThreadId(1), cx));
+    });
+    cx.run_until_parked();
+    assert!(!shown("draft-row-1", cx));
+    assert!(shown("thread-card-3", cx));
+    let sent = cx.update(|_, cx| {
+        Machines::global(cx)
+            .read(cx)
+            .client(MachineId::Local, cx)
+            .map(|client| client.read(cx).sent_for_test())
+            .unwrap_or_default()
+    });
+    assert!(sent.contains(&Request::DeleteThread(ThreadId(1))));
+}
+
+/// The list draws a page of the archived threads, newest archived first, and none while
+/// Archived is folded; the count is of all of them.
+#[gpui::test]
+fn archived_threads_come_a_page_at_a_time(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    let archived = |id: u64, seconds: u64| {
+        let mut thread = thread(id, false, None);
+        thread.archived_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        thread
+    };
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![
+                thread(1, false, None),
+                archived(2, 10),
+                archived(3, 30),
+                archived(4, 20),
+            ],
+            ..Default::default()
+        },
+        cx,
+    );
+    let ids = |page: Vec<(MachineId, Thread)>| -> Vec<u64> {
+        page.into_iter().map(|(_, thread)| thread.id.0).collect()
+    };
+    cx.update(|_, cx| {
+        let machines = Machines::global(cx).read(cx);
+        let (count, page) = machines.archived_page(0, cx);
+        assert_eq!((count, ids(page)), (3, vec![]));
+        let (count, page) = machines.archived_page(2, cx);
+        assert_eq!((count, ids(page)), (3, vec![3, 4]));
+        assert_eq!(ids(machines.archived_threads(cx)), [3, 4, 2]);
+    });
+}
+
+fn click_on(name: &'static str, cx: &mut VisualTestContext) {
+    let target = bounds(cx, name);
+    cx.simulate_click(target.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn hover_on(name: &'static str, cx: &mut VisualTestContext) {
+    let target = bounds(cx, name);
+    cx.simulate_mouse_move(target.center(), None, Modifiers::none());
+}
+
+fn snoozed(mut thread: Thread, until: SystemTime) -> Thread {
+    thread.snoozed_until = Some(until);
+    thread.snoozed_at = Some(SystemTime::now());
+    thread
+}
+
+/// t3code's clock on a card opens the snooze menu. A preset sends the card to the folded
+/// Snoozed shelf, and the notice's Undo brings it back; the notice goes on its own a while
+/// after.
+#[gpui::test]
+fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    assert!(cx.debug_bounds("snoozed-shelf-toggle").is_none());
+
+    let before = SystemTime::now();
+    hover_on("thread-card-1", cx);
+    click_on("snooze-thread-1", cx);
+    let after = SystemTime::now();
+    click_on("snooze-hour", cx);
+    let requests = organizing_requests(cx);
+    let [Request::SnoozeThread { thread_id, until }] = requests.as_slice() else {
+        panic!("one snooze: {requests:?}");
+    };
+    assert_eq!(*thread_id, ThreadId(1));
+    let hour = Duration::from_secs(60 * 60);
+    assert!(before + hour <= *until && *until <= after + hour);
+    assert!(cx.debug_bounds("thread-card-1").is_none());
+    assert!(cx.debug_bounds("snoozed-shelf-toggle").is_some());
+    assert!(cx.debug_bounds("snoozed-row-1").is_none());
+    assert!(cx.debug_bounds("snooze-undo-notice").is_some());
+
+    click_on("undo-snooze", cx);
+    assert_eq!(
+        &organizing_requests(cx)[1..],
+        [Request::WakeThread(ThreadId(1))]
+    );
+    assert!(cx.debug_bounds("thread-card-1").is_some());
+    assert!(cx.debug_bounds("snoozed-shelf-toggle").is_none());
+    assert!(cx.debug_bounds("snooze-undo-notice").is_none());
+    // Woken by hand, it isn't marked Woke.
+    assert!(cx.debug_bounds("woke-mark-1").is_none());
+
+    hover_on("thread-card-2", cx);
+    click_on("snooze-thread-2", cx);
+    click_on("snooze-tomorrow", cx);
+    assert!(cx.debug_bounds("thread-card-2").is_none());
+    assert!(cx.debug_bounds("snooze-undo-notice").is_some());
+    cx.executor().advance_clock(super::snoozing::UNDO_DURATION);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("snooze-undo-notice").is_none());
+    assert!(cx.debug_bounds("thread-card-2").is_none());
+}
+
+/// t3code's Snoozed shelf: folded at first, keeping the open thread's row; open, the
+/// soonest to wake first, and a row's Wake Now brings its thread back to the cards.
+#[gpui::test]
+fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let now = SystemTime::now();
+    let hour = Duration::from_secs(60 * 60);
+    show(
+        &store,
+        vec![
+            snoozed(thread(1, false, None), now + 3 * hour),
+            snoozed(thread(2, false, None), now + hour),
+            thread(3, false, None),
+        ],
+        cx,
+    );
+    assert!(cx.debug_bounds("thread-card-1").is_none());
+    assert!(cx.debug_bounds("thread-card-2").is_none());
+    let card = bounds(cx, "thread-card-3");
+    let header = bounds(cx, "snoozed-shelf-toggle");
+    assert!(card.bottom() <= header.top());
+    assert!(cx.debug_bounds("snoozed-row-1").is_none());
+
+    open(&sidebar, 1, cx);
+    assert!(cx.debug_bounds("snoozed-row-1").is_some());
+    assert!(cx.debug_bounds("snoozed-row-2").is_none());
+
+    // The shelf rests at the bottom, so the row moved its header up.
+    click_on("snoozed-shelf-toggle", cx);
+    let row = bounds(cx, "snoozed-row-2");
+    assert!(row.top() < bounds(cx, "snoozed-row-1").top());
+
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    click_on("wake-thread-2", cx);
+    assert_eq!(organizing_requests(cx), [Request::WakeThread(ThreadId(2))]);
+    assert!(cx.debug_bounds("thread-card-2").is_some());
+    assert!(cx.debug_bounds("snoozed-row-2").is_none());
+    assert!(cx.debug_bounds("woke-mark-2").is_none());
+}
+
+/// A thread back from its snooze, on time or early because a turn finished, is on the
+/// cards marked Woke until the mark is clicked, which stays among the buttons under the
+/// mouse.
+#[gpui::test]
+fn a_woken_thread_is_marked_until_its_mark_is_clicked(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let now = SystemTime::now();
+    let hour = Duration::from_secs(60 * 60);
+    let mut on_time = snoozed(thread(1, false, None), now - Duration::from_secs(60));
+    on_time.snoozed_at = Some(now - hour);
+    let mut finished = snoozed(thread(2, false, None), now + hour);
+    finished.snoozed_at = Some(now - Duration::from_secs(60));
+    finished.completed_at = Some(now);
+    show(&store, vec![on_time, finished, thread(3, false, None)], cx);
+    assert!(cx.debug_bounds("snoozed-shelf-toggle").is_none());
+    assert!(cx.debug_bounds("woke-mark-1").is_some());
+    assert!(cx.debug_bounds("woke-mark-2").is_some());
+    assert!(cx.debug_bounds("woke-mark-3").is_none());
+
+    hover_on("thread-card-1", cx);
+    click_on("woke-button-1", cx);
+    assert_eq!(organizing_requests(cx), [Request::WakeThread(ThreadId(1))]);
+    assert!(cx.debug_bounds("woke-mark-1").is_none());
+    assert!(cx.debug_bounds("woke-mark-2").is_some());
+}
+
+/// A subthread of thread 1, running until it's given an end.
+fn subthread(id: u64, end: Option<projects::TaskEnd>) -> Thread {
+    let mut thread = thread(id, false, None);
+    let mut task: projects::Task =
+        serde_json::from_value(json!({"parent": 1, "prompt": "Look around"})).expect("a task");
+    task.outcome = end.map(|end| projects::TaskOutcome {
+        end,
+        summary: None,
+        ended_at: SystemTime::now(),
+    });
+    thread.task = Some(task);
+    thread
+}
+
+/// A subchat of thread 1.
+fn subchat(id: u64) -> Thread {
+    let mut thread = thread(id, false, None);
+    thread.subchat = Some(projects::Subchat {
+        parent: ThreadId(1),
+        entries: 0,
+    });
+    thread
+}
+
+/// t3code's `delegatedUnderParent`: subthreads, the agent's own subagents and subchats
+/// open from their parent's lineage in the inspector, so the sidebar lists none of them,
+/// neither as cards nor as rows under their parent's.
+#[gpui::test]
+fn subthreads_and_subchats_arent_listed(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let mut own = subthread(3, None);
+    if let Some(task) = own.task.as_mut() {
+        task.agent_session = Some("subagent-session".into());
+    }
+    let mut subchat_draft = subchat(5);
+    subchat_draft.is_draft = true;
+    subchat_draft.unsent_text = Some("Typed".into());
+    show(
+        &store,
+        vec![
+            thread(1, false, None),
+            subthread(2, None),
+            own,
+            subchat(4),
+            subchat_draft,
+        ],
+        cx,
+    );
+    assert!(cx.debug_bounds("thread-card-1").is_some());
+    for name in [
+        "thread-card-2",
+        "thread-card-3",
+        "thread-card-4",
+        "draft-row-5",
+        "thread-card-5",
+    ] {
+        assert!(cx.debug_bounds(name).is_none(), "{name} isn't listed");
+    }
+}
+
+/// Archived subthreads and subchats stay off the Archived shelf and out of its count, as
+/// they're off the list unarchived; search still finds an archived subchat.
+#[gpui::test]
+fn archived_subthreads_and_subchats_arent_on_the_archived_shelf(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let archive = |mut thread: Thread, seconds: u64| {
+        thread.archived_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        thread
+    };
+    show(
+        &store,
+        vec![
+            archive(thread(1, false, None), 10),
+            archive(subthread(2, Some(projects::TaskEnd::Completed)), 20),
+            archive(subchat(3), 30),
+            archive(thread(4, false, None), 40),
+        ],
+        cx,
+    );
+    cx.update(|_, cx| {
+        let machines = Machines::global(cx).read(cx);
+        let ids = |page: Vec<(MachineId, Thread)>| -> Vec<u64> {
+            page.into_iter().map(|(_, thread)| thread.id.0).collect()
+        };
+        let (count, page) = machines.archived_page(usize::MAX, cx);
+        assert_eq!((count, ids(page)), (2, vec![4, 1]));
+    });
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("Thread 3", cx))
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-result-3").is_some());
+}
+
+/// With a subthread or a subchat open, its parent's card is the one marked, and the open
+/// card keeps its count of subthreads once they're done.
+#[gpui::test]
+fn an_open_subthread_or_subchat_marks_its_parents_card(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![
+            thread(1, false, None),
+            thread(9, false, None),
+            subthread(2, Some(projects::TaskEnd::Completed)),
+            subchat(3),
+        ],
+        cx,
+    );
+    let parent = ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(1),
+    };
+    assert!(cx.debug_bounds("subagents-badge-1").is_none());
+
+    open(&sidebar, 2, cx);
+    assert_eq!(
+        sidebar.read_with(cx, |sidebar, _| sidebar.active_thread),
+        Some(parent)
+    );
+    assert!(cx.debug_bounds("subagents-badge-1").is_some());
+
+    open(&sidebar, 3, cx);
+    assert_eq!(
+        sidebar.read_with(cx, |sidebar, _| sidebar.active_thread),
+        Some(parent)
+    );
+
+    open(&sidebar, 9, cx);
+    assert!(cx.debug_bounds("subagents-badge-1").is_none());
+}
+
+/// t3code's subagents badge: a parent's card counts its running subthreads, the agent's
+/// own subagents among them, and the badge goes once they're done.
+#[gpui::test]
+fn a_parents_card_counts_its_running_subagents(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let mut own = subthread(3, None);
+    if let Some(task) = own.task.as_mut() {
+        task.agent_session = Some("subagent-session".into());
+    }
+    show(
+        &store,
+        vec![
+            thread(1, false, None),
+            subthread(2, None),
+            own,
+            subthread(4, Some(projects::TaskEnd::Completed)),
+            subchat(5),
+        ],
+        cx,
+    );
+    let badge = bounds(cx, "subagents-badge-1");
+    assert!(bounds(cx, "thread-card-1").contains(&badge.center()));
+    let count = cx.update(|_, cx| super::parts::subthread_counts(store.read(cx), ThreadId(1)));
+    assert_eq!(count, (3, 2));
+    assert_eq!(
+        super::parts::running_subagents_label(2),
+        "2 subagents running"
+    );
+
+    show(
+        &store,
+        vec![
+            thread(1, false, None),
+            subthread(2, Some(projects::TaskEnd::Completed)),
+            subthread(4, Some(projects::TaskEnd::Completed)),
+        ],
+        cx,
+    );
+    assert!(cx.debug_bounds("subagents-badge-1").is_none());
+}

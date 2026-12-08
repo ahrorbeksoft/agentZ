@@ -1,0 +1,318 @@
+//! Small pieces of a thread's row that other views draw too (the inspector, the Workspaces
+//! view, Settings, the project switcher): its agent icon and account color, status pill and
+//! dot, lineage labels, branch, relative time and the footer row. Apart so the sidebar's own
+//! modules aren't where those views reach.
+
+use std::path::Path;
+use std::time::SystemTime;
+
+use agentz_protocol::agents::AgentId;
+use gpui::{AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, Window};
+use projects::{Thread, ThreadId};
+use ui::{ContextMenu, ContextMenuEntry, prelude::*};
+
+use crate::agent_icons::agent_icon;
+use crate::controls::{AgentIcon, account_fill_color};
+use crate::machines::{MachineId, Machines};
+use crate::project_store::ThreadStatus;
+use crate::server_client::ServerClient;
+
+/// The row at the bottom of the sidebar. Settings shows its Back row with this same layout, so
+/// the two land under the same pointer position.
+pub fn render_footer_item(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    div()
+        .flex_none()
+        .p_1()
+        .border_t_1()
+        .border_color(colors.border)
+        .child(
+            h_flex()
+                .id(id)
+                .h(px(28.))
+                .px_2()
+                .gap_2()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|item| item.bg(colors.ghost_element_hover))
+                .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                .child(Label::new(label).color(Color::Muted))
+                .on_click(on_click),
+        )
+        .into_any_element()
+}
+
+/// A short "time ago" label: `now`, `5m`, `3h`, `2d`, `1w`.
+pub(crate) fn format_relative_time(time: SystemTime, now: SystemTime) -> String {
+    let seconds = now.duration_since(time).unwrap_or_default().as_secs();
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+    match seconds {
+        seconds if seconds < MINUTE => "now".to_string(),
+        seconds if seconds < HOUR => format!("{}m", seconds / MINUTE),
+        seconds if seconds < DAY => format!("{}h", seconds / HOUR),
+        seconds if seconds < WEEK => format!("{}d", seconds / DAY),
+        seconds => format!("{}w", seconds / WEEK),
+    }
+}
+
+/// t3code's Regenerate title, after Rename in a thread's menus, while the thread's machine
+/// titles threads; "Regenerating Title…" and disabled till the new title is set.
+pub(crate) fn with_regenerate_title(
+    menu: ContextMenu,
+    client: &Entity<ServerClient>,
+    thread: ThreadId,
+    cx: &App,
+) -> ContextMenu {
+    if !client.read(cx).can_regenerate_titles() {
+        return menu;
+    }
+    let is_regenerating = client.read(cx).is_regenerating_title(thread);
+    let client = client.clone();
+    menu.item(
+        ContextMenuEntry::new(if is_regenerating {
+            "Regenerating Title…"
+        } else {
+            "Regenerate Title"
+        })
+        .icon(IconName::RefreshTitle)
+        .icon_color(Color::Muted)
+        .disabled(is_regenerating)
+        .handler(move |_, cx| {
+            client.update(cx, |client, cx| client.regenerate_title(thread, cx));
+        }),
+    )
+}
+
+/// The icon of the agent a thread runs, in `color`, on its account's color
+/// ([`thread_account_color`]). A terminal thread's is a terminal.
+pub(crate) fn thread_agent_icon(
+    machine: MachineId,
+    thread: &Thread,
+    color: Color,
+    cx: &App,
+) -> AgentIcon {
+    let icon = thread
+        .agent_id
+        .as_ref()
+        .and_then(|agent_id| agent_icon(&AgentId::new(agent_id.clone()), cx))
+        .map(Icon::from_svg_markup)
+        .unwrap_or_else(|| Icon::new(IconName::Terminal));
+    AgentIcon::new(icon.color(color), thread_account_color(machine, thread, cx))
+}
+
+/// The color of the account a thread runs on, while its agent has others
+/// ([`AgentAccounts::thread_color`]), behind its agent's icon.
+///
+/// [`AgentAccounts::thread_color`]: agentz_protocol::accounts::AgentAccounts::thread_color
+pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App) -> Option<Hsla> {
+    let agent_id = AgentId::new(thread.agent_id.clone()?);
+    let client = Machines::global(cx).read(cx).client(machine, cx)?;
+    let hex = client.read(cx).thread_color(&agent_id, thread.account)?;
+    account_fill_color(hex)
+}
+
+/// Purple, apart from the other statuses' colors. Every bundled theme's fourth player color is
+/// one, and `Color::Player` skips the first (the local user's).
+pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
+
+/// Where a subthread goes among its parent's: waiting for the user first, then running, then
+/// queued, and ended ones last.
+pub(crate) fn subthread_rank(store: &projects::ProjectStore, thread: &projects::Thread) -> u8 {
+    let Some(task) = thread.task.as_ref() else {
+        return 3;
+    };
+    if task.outcome.is_some() {
+        3
+    } else if task.is_queued() {
+        2
+    } else if store.is_thread_or_subthread_blocked(thread.id)
+        || store.is_thread_awaiting_input(thread.id)
+    {
+        0
+    } else {
+        1
+    }
+}
+
+/// The thread's subthreads, and how many of them still run their task. The agent's own
+/// subagents count only while they run, as the inspector's Lineage lists them.
+pub(super) fn subthread_counts(
+    store: &projects::ProjectStore,
+    thread: projects::ThreadId,
+) -> (usize, usize) {
+    let subthreads: Vec<&projects::Thread> = store
+        .subthreads(thread)
+        .into_iter()
+        .filter(|thread| thread.task.as_ref().is_some_and(projects::Task::is_listed))
+        .collect();
+    let running = subthreads
+        .iter()
+        .filter(|thread| {
+            thread
+                .task
+                .as_ref()
+                .is_some_and(|task| task.outcome.is_none())
+        })
+        .count();
+    (subthreads.len(), running)
+}
+
+/// The subchats opened beside the thread that are still around: archived ones are out of the
+/// way, as their parent's would be.
+pub(super) fn subchat_count(store: &projects::ProjectStore, thread: projects::ThreadId) -> usize {
+    store
+        .subchats(thread)
+        .filter(|subchat| subchat.archived_at.is_none())
+        .count()
+}
+
+/// "3 subthreads, 1 running", or nothing without any.
+pub(super) fn subthreads_label(count: usize, running: usize) -> Option<String> {
+    match (count, running) {
+        (0, _) => None,
+        (1, 0) => Some("1 subthread".to_string()),
+        (count, 0) => Some(format!("{count} subthreads")),
+        (count, running) => Some(format!("{count} subthreads, {running} running")),
+    }
+}
+
+/// "3 subthreads, 1 running · 2 subchats", what the details popover says a card's lineage
+/// holds, now that the sidebar no longer lists it.
+pub(super) fn lineage_label(subthreads: usize, running: usize, subchats: usize) -> Option<String> {
+    let subchats = match subchats {
+        0 => None,
+        1 => Some("1 subchat".to_string()),
+        count => Some(format!("{count} subchats")),
+    };
+    match (subthreads_label(subthreads, running), subchats) {
+        (Some(subthreads), Some(subchats)) => Some(format!("{subthreads} · {subchats}")),
+        (subthreads, subchats) => subthreads.or(subchats),
+    }
+}
+
+/// t3code's running-subagents badge: "2 subagents running".
+pub(super) fn running_subagents_label(running: usize) -> String {
+    match running {
+        1 => "1 subagent running".to_string(),
+        running => format!("{running} subagents running"),
+    }
+}
+
+/// Whether the sidebar lists the thread: never a subthread or a subchat, which open from their
+/// parent's lineage in the inspector, as t3code keeps delegated threads under their parent.
+pub(super) fn is_listed_in_sidebar(thread: &Thread) -> bool {
+    thread.parent().is_none() && thread.remote_parent().is_none()
+}
+
+/// t3code's status pill: a dot and a label in the status color.
+pub(crate) fn render_status_pill(status: ThreadStatus, cx: &App) -> impl IntoElement {
+    let (label, color) = match status {
+        ThreadStatus::PendingApproval => ("Pending Approval", Color::Warning),
+        ThreadStatus::AwaitingInput => ("Awaiting Input", AWAITING_INPUT_COLOR),
+        ThreadStatus::Working => ("Working", Color::Accent),
+        ThreadStatus::Completed => ("Completed", Color::Success),
+    };
+    h_flex().gap_1().child(render_status_dot(status, cx)).child(
+        Label::new(label)
+            .size(LabelSize::Small)
+            .weight(FontWeight::MEDIUM)
+            .color(color),
+    )
+}
+
+pub(crate) fn render_status_dot(status: ThreadStatus, cx: &App) -> impl IntoElement {
+    let color = match status {
+        ThreadStatus::PendingApproval => Color::Warning,
+        ThreadStatus::AwaitingInput => AWAITING_INPUT_COLOR,
+        ThreadStatus::Working => Color::Accent,
+        ThreadStatus::Completed => Color::Success,
+    };
+    div()
+        .flex_none()
+        .size_1p5()
+        .rounded_full()
+        .bg(color.color(cx))
+}
+
+/// The branch a terminal's folder is on, or outside git, where the folder is. Under a title
+/// that isn't the repository's name, the branch says which repository it's in.
+pub(super) fn folder_branch_label(
+    folder: &projects::TerminalFolder,
+    title: Option<&str>,
+) -> Option<String> {
+    if folder.is_repository {
+        let branch = folder.branch.as_deref()?;
+        Some(repository_branch(
+            title,
+            folder.repository.as_deref(),
+            branch,
+        ))
+    } else {
+        Some(
+            folder
+                .display_path
+                .clone()
+                .unwrap_or_else(|| folder.path.display().to_string()),
+        )
+    }
+}
+
+/// `repository/branch`, unless the title already is the repository's name.
+pub(crate) fn repository_branch(
+    title: Option<&str>,
+    repository: Option<&str>,
+    branch: &str,
+) -> String {
+    match (title, repository) {
+        (Some(title), Some(repository)) if title != repository => {
+            format!("{repository}/{branch}")
+        }
+        _ => branch.to_string(),
+    }
+}
+
+/// A chat's icon, in a slot as wide as a project's icon so names line up.
+pub(crate) fn render_chat_icon() -> AnyElement {
+    h_flex()
+        .size_4()
+        .flex_none()
+        .justify_center()
+        .child(
+            Icon::new(IconName::Chat)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn render_folder_icon() -> AnyElement {
+    h_flex()
+        .size_4()
+        .flex_none()
+        .justify_center()
+        .child(
+            Icon::new(IconName::Folder)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+        .into_any_element()
+}
+
+pub(super) fn folder_name(folder: &Path) -> SharedString {
+    folder
+        .file_name()
+        .map_or_else(
+            || folder.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+        .into()
+}

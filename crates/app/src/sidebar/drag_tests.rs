@@ -1,0 +1,333 @@
+//! The sidebar's tests of pinning, ordering and dragging cards and archived rows, apart from
+//! its other view tests for size. They share `view_tests`' helpers.
+
+use std::time::{Duration, SystemTime};
+
+use agentz_protocol::Request;
+use gpui::{
+    Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+};
+use projects::{ProjectsSnapshot, ThreadId, ThreadOrder, ThreadSection};
+
+use super::Sidebar;
+use super::drag::{DRAG_LABEL_HEIGHT, DragSection, ThreadDrag};
+use super::view_tests::{
+    bounds, new_sidebar, organizing_requests, pinned, show, show_snapshot, thread,
+};
+use crate::machines::{MachineId, ThreadKey};
+
+/// Presses on `at` and moves a little, which picks up what's there. Returns where the
+/// pointer is then.
+fn pick_up(at: Point<Pixels>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let start = at + point(px(0.), px(4.));
+    cx.simulate_mouse_move(start, MouseButton::Left, Modifiers::none());
+    start
+}
+
+fn hold(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+}
+
+fn let_go(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn drag_target(sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext) -> Option<DragSection> {
+    sidebar.read_with(cx, |sidebar, _| {
+        sidebar.thread_drag.as_ref().map(ThreadDrag::target)
+    })
+}
+
+/// The threads given order keys in `section`, in the order of their keys.
+fn reordered(request: &Request, section: ThreadSection) -> Vec<u64> {
+    let Request::ReorderThreads {
+        section: written,
+        keys,
+    } = request
+    else {
+        panic!("a reorder, not {request:?}");
+    };
+    assert_eq!(*written, section);
+    let mut keys = keys.clone();
+    keys.sort_by(|(_, a), (_, b)| a.cmp(b));
+    keys.into_iter().map(|(thread, _)| thread.0).collect()
+}
+
+#[gpui::test]
+fn a_pinned_card_leads_and_its_pin_unpins_it(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![pinned(thread(1, false, None), "m"), thread(2, false, None)],
+        cx,
+    );
+    let first = bounds(cx, "thread-card-1");
+    assert!(first.top() < bounds(cx, "thread-card-2").top());
+    assert!(cx.debug_bounds("pin-mark-1").is_some());
+    assert!(cx.debug_bounds("pin-mark-2").is_none());
+    assert!(cx.debug_bounds("unpin-thread-2").is_none());
+
+    cx.simulate_mouse_move(first.center(), None, Modifiers::none());
+    let unpin = bounds(cx, "unpin-thread-1");
+    cx.simulate_click(unpin.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(organizing_requests(cx), [Request::UnpinThread(ThreadId(1))]);
+    assert!(cx.debug_bounds("pin-mark-1").is_none());
+    assert!(bounds(cx, "thread-card-2").top() < bounds(cx, "thread-card-1").top());
+}
+
+#[gpui::test]
+fn a_card_dragged_up_among_the_pinned_ones_is_pinned_where_it_is_let_go(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    // Shown 1, then the rest newest first: 3, 2.
+    show(
+        &store,
+        vec![
+            pinned(thread(1, false, None), "m"),
+            thread(2, false, None),
+            thread(3, false, None),
+        ],
+        cx,
+    );
+    let first = bounds(cx, "thread-card-1");
+    let last = bounds(cx, "thread-card-2");
+    assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+
+    let start = pick_up(last.center(), cx);
+    // The labels open where the cards started, and the card is raised where it was.
+    let label = bounds(cx, "drag-label-Pinned");
+    assert_eq!(label.top(), first.top() - px(2.));
+    assert_eq!(label.size.height, DRAG_LABEL_HEIGHT);
+    assert!(cx.debug_bounds("drag-label-Active").is_some());
+    let raised = bounds(cx, "thread-card-2");
+    assert_eq!(raised.top(), last.top());
+    assert_eq!(
+        (raised.left(), raised.size.width),
+        (last.left(), last.size.width)
+    );
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+    assert!(cx.debug_bounds("drop-badge-Pin").is_none());
+
+    // Up to the top, past the pinned card.
+    let held = point(start.x, start.y - (last.top() - first.top()));
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Pinned));
+    assert!(cx.debug_bounds("drop-badge-Pin").is_some());
+
+    let_go(held, cx);
+    let requests = organizing_requests(cx);
+    let [
+        Request::PinThread {
+            thread_id,
+            order_key: Some(order_key),
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("one pin: {requests:?}");
+    };
+    assert_eq!(*thread_id, ThreadId(2));
+    assert!(order_key.as_str() < "m", "{order_key} goes before m");
+    // It shows there at once, and the labels close.
+    assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+    assert_eq!(bounds(cx, "thread-card-2").top(), first.top());
+    assert!(cx.debug_bounds("pin-mark-2").is_some());
+    assert!(bounds(cx, "thread-card-1").top() < bounds(cx, "thread-card-3").top());
+}
+
+#[gpui::test]
+fn a_pinned_card_dragged_among_the_rest_is_unpinned_and_stays_where_it_is_let_go(
+    cx: &mut TestAppContext,
+) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![
+            pinned(thread(1, false, None), "m"),
+            thread(2, false, None),
+            thread(3, false, None),
+        ],
+        cx,
+    );
+    let first = bounds(cx, "thread-card-1");
+    let second = bounds(cx, "thread-card-3");
+    let step = second.top() - first.top();
+
+    // Down between 3 and 2, past the Active label.
+    let start = pick_up(first.center(), cx);
+    hold(point(start.x, start.y + step + DRAG_LABEL_HEIGHT), cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+    assert!(cx.debug_bounds("drop-badge-Unpin").is_some());
+
+    let_go(point(start.x, start.y + step + DRAG_LABEL_HEIGHT), cx);
+    let requests = organizing_requests(cx);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0], Request::UnpinThread(ThreadId(1)));
+    // The rest had no keys of their own, so they all get one.
+    assert_eq!(reordered(&requests[1], ThreadSection::Active), [3, 1, 2]);
+    assert_eq!(bounds(cx, "thread-card-3").top(), first.top());
+    assert_eq!(bounds(cx, "thread-card-1").top(), second.top());
+    assert!(cx.debug_bounds("pin-mark-1").is_none());
+}
+
+#[gpui::test]
+fn a_card_dragged_onto_archived_is_archived(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    // With nothing archived, Archived shows only while a card is held.
+    assert!(cx.debug_bounds("archived-shelf-toggle").is_none());
+    let card = bounds(cx, "thread-card-1");
+    let start = pick_up(card.center(), cx);
+    let header = bounds(cx, "archived-shelf-toggle");
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+
+    let held = point(start.x, header.center().y);
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    assert!(cx.debug_bounds("drop-badge-Archive").is_some());
+
+    let_go(held, cx);
+    assert_eq!(
+        organizing_requests(cx),
+        [Request::ArchiveThread(ThreadId(1))]
+    );
+    assert!(cx.debug_bounds("thread-card-1").is_none());
+    // Folded, it stays folded.
+    assert!(cx.debug_bounds("archived-shelf-toggle").is_some());
+    assert!(cx.debug_bounds("archived-row-1").is_none());
+}
+
+#[gpui::test]
+fn an_archived_row_dragged_among_the_cards_is_unarchived_there(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut archived = thread(3, false, None);
+    archived.archived_at = Some(SystemTime::UNIX_EPOCH);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None), thread(2, false, None), archived],
+            archived_expanded: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    // Shown 2, 1.
+    let first = bounds(cx, "thread-card-2");
+    let second = bounds(cx, "thread-card-1");
+    let row = bounds(cx, "archived-row-3");
+
+    let start = pick_up(row.center(), cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    assert!(cx.debug_bounds("drop-badge-Unarchive").is_none());
+    // Its top where the second card's place is, under the labels.
+    let held = point(
+        start.x,
+        start.y - (row.top() - second.top()) + DRAG_LABEL_HEIGHT * 2.,
+    );
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+    assert!(cx.debug_bounds("drop-badge-Unarchive").is_some());
+
+    let_go(held, cx);
+    let requests = organizing_requests(cx);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0], Request::UnarchiveThread(ThreadId(3)));
+    assert_eq!(reordered(&requests[1], ThreadSection::Active), [2, 3, 1]);
+    assert!(cx.debug_bounds("archived-row-3").is_none());
+    assert_eq!(bounds(cx, "thread-card-2").top(), first.top());
+    assert_eq!(bounds(cx, "thread-card-3").top(), second.top());
+}
+
+#[gpui::test]
+fn latest_active_first_the_rest_keep_their_order(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let active = |id: u64, seconds: u64| {
+        let mut thread = thread(id, false, None);
+        thread.last_activity_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        thread
+    };
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![active(1, 30), active(2, 20), active(3, 10)],
+            thread_order: ThreadOrder::LastActivity,
+            ..Default::default()
+        },
+        cx,
+    );
+    let first = bounds(cx, "thread-card-1");
+    let last = bounds(cx, "thread-card-3");
+
+    // Held above the others it stays last among them, so letting go there does nothing.
+    let start = pick_up(last.center(), cx);
+    let held = point(start.x, start.y - (last.top() - first.top()) + px(8.));
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+    let shown = sidebar.read_with(cx, |sidebar, _| {
+        sidebar
+            .thread_drag
+            .as_ref()
+            .map(|drag| drag.shown(DragSection::Active))
+    });
+    let key = |thread| ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(thread),
+    };
+    assert_eq!(shown, Some(vec![key(1), key(2), key(3)]));
+    let_go(held, cx);
+    assert_eq!(organizing_requests(cx), []);
+
+    // Above the Active label, it's pinned.
+    let start = pick_up(last.center(), cx);
+    let held = point(start.x, start.y - (last.top() - first.top()) - px(20.));
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Pinned));
+    let_go(held, cx);
+    assert!(matches!(
+        organizing_requests(cx).as_slice(),
+        [Request::PinThread {
+            thread_id: ThreadId(3),
+            ..
+        }]
+    ));
+}
+
+#[gpui::test]
+fn an_agent_cli_card_moves_only_among_the_unpinned_cards(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut terminal = thread(4, false, None);
+    terminal.agent_id = None;
+    terminal.terminal = Some(projects::TerminalCommand {
+        command: Some("claude".to_string()),
+    });
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![
+                pinned(thread(1, false, None), "m"),
+                thread(2, false, None),
+                terminal,
+            ],
+            terminal_agents: vec![(ThreadId(4), "Claude Code".to_string())],
+            ..Default::default()
+        },
+        cx,
+    );
+    let first = bounds(cx, "thread-card-1");
+    let card = bounds(cx, "thread-card-4");
+    let start = pick_up(card.center(), cx);
+    // Terminals aren't archived.
+    assert!(cx.debug_bounds("archived-shelf-toggle").is_none());
+    let held = point(start.x, start.y - (card.top() - first.top()) - px(40.));
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+    assert!(cx.debug_bounds("drop-badge-Pin").is_none());
+    let_go(held, cx);
+    assert_eq!(organizing_requests(cx), []);
+}
