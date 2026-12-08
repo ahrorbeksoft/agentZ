@@ -1,0 +1,382 @@
+//! Tests of the notices in the conversation: the agent's notices and compactions, failed and
+//! lost messages, logins, and archived and starting threads.
+
+use super::*;
+
+/// The agent's notices stack above the composer until each is dismissed, which only the
+/// server hears. A compaction is a divider that opens what the agent kept in place, and
+/// hides "Working for…" while it runs. The context ring sends the agent's compact command.
+#[gpui::test]
+fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::{Compaction, ContextUsage, SessionNotice};
+
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.notices = vec![
+                    SessionNotice {
+                        id: 3,
+                        severity: acp::NoticeSeverity::Warning,
+                        title: "MCP server unavailable".into(),
+                        description: Some("Continuing without it.".into()),
+                    },
+                    SessionNotice {
+                        id: 4,
+                        severity: acp::NoticeSeverity::Other("maintenance".into()),
+                        title: "Scheduled maintenance".into(),
+                        description: None,
+                    },
+                ]
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("session-notices").is_some());
+    click_on("dismiss-session-notice-3", cx);
+    assert!(
+        sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::DismissNotice { notice: 3, .. }))
+    );
+
+    let mut compaction = Compaction::new(acp::CompactionId::new("compaction-1"));
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("/compact".into()),
+                Entry::Compaction(compaction.clone()),
+            ],
+            cx,
+        );
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("compaction-1").is_some());
+    assert!(view.read_with(cx, |view, _| !view.rows.contains(&Row::Thinking)));
+
+    compaction.status = acp::CompactionStatus::Completed;
+    compaction.summary = "Kept the plan.".into();
+    thread.update(cx, |thread, cx| {
+        thread.set_working_for_test(false, cx);
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("/compact".into()),
+                Entry::Compaction(compaction),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    click_on("compaction-1", cx);
+    assert!(view.read_with(cx, |view, _| view.expanded_compactions.contains(&1)));
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.usage = Some(ContextUsage {
+                    used: 174_000,
+                    size: 200_000,
+                });
+                state.available_commands = vec![acp::AvailableCommand::new(
+                    "compact",
+                    "Summarize the conversation",
+                )];
+            },
+            cx,
+        )
+    });
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.run_until_parked();
+    // The context is a bar in the details card, not a ring in the composer, and with the
+    // agent's compact command, a click on it compacts.
+    assert!(cx.debug_bounds("context-usage").is_none());
+    let bar = cx
+        .debug_bounds("inspector-context")
+        .expect("the context bar");
+    let card = cx
+        .debug_bounds("thread-inspector")
+        .expect("the details card");
+    assert!(card.contains(&bar.center()));
+    click_on("inspector-context", cx);
+    assert!(sent(&client, cx).iter().any(|request| matches!(
+        request,
+        Request::Prompt { prompt, .. } if *prompt == PromptPart::text("/compact")
+    )));
+}
+
+/// An archived thread takes no messages, so there's nothing to start.
+#[gpui::test]
+fn an_archived_thread_shows_its_conversation(cx: &mut TestAppContext) {
+    let (_, cx) = open(2, true, cx);
+    assert!(cx.debug_bounds("new-thread").is_none());
+}
+
+#[gpui::test]
+fn options_show_as_loading_while_the_agent_starts(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let set_status = |status: ConnectionStatus, cx: &mut VisualTestContext| {
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| thread.set_status_for_test(status, cx));
+        cx.run_until_parked();
+    };
+    set_status(ConnectionStatus::Connecting, cx);
+    assert!(cx.debug_bounds("new-thread").is_some());
+    assert!(cx.debug_bounds("session-settings-loading").is_some());
+    set_status(ConnectionStatus::Ready, cx);
+    assert!(cx.debug_bounds("session-settings-loading").is_none());
+}
+
+/// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which
+/// works once the agent is ready. A failed turn's message has it too.
+#[gpui::test]
+fn failed_messages_have_retry(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let retries = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| matches!(request, Request::RetryMessage(_)))
+            .count()
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::AuthRequired;
+                state.failed_message = Some(FailedMessage::NeedsLogin);
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let retry = cx.debug_bounds("retry-message").expect("Retry");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(retries(cx), 0, "not before the agent is logged in");
+
+    thread.update(cx, |thread, cx| {
+        thread.set_status_for_test(ConnectionStatus::Ready, cx)
+    });
+    cx.run_until_parked();
+    let retry = cx.debug_bounds("retry-message").expect("Retry");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(retries(cx), 1);
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.failed_message = Some(FailedMessage::TurnFailed);
+                state.turn_error = Some("API Error: Connection error.".into());
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let retry = cx.debug_bounds("retry-message").expect("Retry");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(retries(cx), 2);
+
+    // An error with nothing to send again has no Retry.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.failed_message = None, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("retry-message").is_none());
+}
+
+/// A thread whose conversation didn't load says why over the composer, and its message waits
+/// for Resend with Context.
+#[gpui::test]
+fn a_lost_conversation_waits_to_resend_with_context(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            None
+        });
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Go on".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::Ready;
+                state.session_restore = Some(SessionRestore::Unavailable);
+                state.lost_history = Some(LostHistory::AccountChanged);
+                state.failed_message = Some(FailedMessage::LostHistory);
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("lost-history-notice").is_some());
+
+    click("retry-message", cx);
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::RetryMessage(_)))
+    );
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.lost_history = None;
+                state.failed_message = None;
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("lost-history-notice").is_none());
+}
+
+fn login_methods() -> Vec<acp::AuthMethod> {
+    vec![
+        acp::AuthMethod::Agent(acp::AuthMethodAgent::new("login", "Log In")),
+        acp::AuthMethod::Agent(acp::AuthMethodAgent::new("key", "Use an API key").meta(
+            acp::Meta::from_iter([("api-key".to_string(), serde_json::json!({}))]),
+        )),
+    ]
+}
+
+fn authenticated_with(
+    client: &Entity<ServerClient>,
+    method: &str,
+    cx: &mut VisualTestContext,
+) -> bool {
+    sent(client, cx).iter().any(|request| {
+        matches!(request, Request::Authenticate { method_id, .. } if method_id.0.as_ref() == method)
+    })
+}
+
+/// An empty thread's login is a card in its middle: the methods as rows, and the one picked
+/// shows its step in their place, with Back to them.
+#[gpui::test]
+fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::AuthRequired;
+                state.auth_methods = login_methods();
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-card").is_some());
+    assert!(cx.debug_bounds("login-notice").is_none());
+    assert!(cx.debug_bounds("login-back").is_none());
+
+    click("login-method-key", cx);
+    assert!(
+        cx.debug_bounds("login-method-login").is_none(),
+        "the step takes the methods' place"
+    );
+    assert!(cx.debug_bounds("login-back").is_some());
+    cx.simulate_input("sk-test");
+    click("login-submit", cx);
+    assert!(authenticated_with(&client, "key", cx));
+
+    click("login-back", cx);
+    assert!(cx.debug_bounds("login-method-login").is_some());
+    assert!(cx.debug_bounds("login-back").is_none());
+}
+
+/// After a message, the login is a line over the composer offering each way to log in,
+/// the first filled and last, and the message that didn't go is marked under it. Each
+/// opens the login dialog on its step. Logged in, the dialog says as whom, with Done, and
+/// only the mark stays.
+#[gpui::test]
+fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::AuthRequired;
+                state.auth_methods = login_methods();
+                state.failed_message = Some(FailedMessage::NeedsLogin);
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-card").is_none());
+    assert!(cx.debug_bounds("message-not-sent").is_some());
+    assert!(
+        cx.debug_bounds("login-dialog").is_none(),
+        "it doesn't open by itself"
+    );
+    let first = cx
+        .debug_bounds("login-notice-method-login")
+        .expect("the first way to log in");
+    let other = cx
+        .debug_bounds("login-notice-method-key")
+        .expect("the other way to log in");
+    assert!(other.right() <= first.left(), "the first one comes last");
+    let placeholder = view.read_with(cx, |view, cx| {
+        view.composer.read(cx).placeholder().to_string()
+    });
+    assert_eq!(placeholder, "Your message is sent once you're logged in");
+
+    click("login-notice-method-key", cx);
+    assert!(cx.debug_bounds("login-dialog").is_some());
+    assert!(
+        cx.debug_bounds("login-dialog-log-in").is_some(),
+        "it opens on the key's step"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-dialog").is_none());
+
+    click("login-notice-method-key", cx);
+    click("login-dialog-back", cx);
+    assert!(cx.debug_bounds("login-method-key").is_some());
+    click("login-dialog-cancel", cx);
+    assert!(cx.debug_bounds("login-dialog").is_none());
+
+    click("login-notice-method-login", cx);
+    assert!(authenticated_with(&client, "login", cx));
+    assert!(cx.debug_bounds("login-dialog-back").is_some());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::Ready;
+                state.auth_status = Some(agentz_protocol::thread::AuthStatus {
+                    kind: "account".into(),
+                    account: Some(agentz_protocol::thread::AuthAccount {
+                        email: Some("alex@hey.com".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-dialog-logged-in").is_some());
+    assert!(cx.debug_bounds("login-notice").is_none());
+    assert!(cx.debug_bounds("message-not-sent").is_some());
+    click("login-dialog-done", cx);
+    assert!(cx.debug_bounds("login-dialog").is_none());
+}

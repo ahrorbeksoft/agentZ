@@ -1,0 +1,438 @@
+//! How the view lays itself out for its size: the Render impl, the header, conversation,
+//! composer and drawer around each other, and the widths where each goes compact.
+
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::ConnectionStatus;
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, App, Context, DragMoveEvent, Pixels, Window,
+    container_query, list, pulsating_between,
+};
+use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
+
+use crate::thread_inspector::INSPECTOR_GAP;
+
+use super::panes::DraggedDrawerEdge;
+use super::{
+    AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
+    StartSubchat, THREAD_KEY_CONTEXT, ToggleCaseSensitive, ToggleRegex, ToggleThreadDetails,
+    ToggleWholeWord,
+};
+
+const MIN_DRAWER_HEIGHT: Pixels = px(100.);
+/// What a dragged drawer leaves of the conversation.
+const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
+
+/// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
+/// (`design/thread-narrow`, topic 2C).
+const COMPACT_HEADER_WIDTH: Pixels = px(480.);
+
+/// Narrower than this, the composer's agent shows only its icon (`design/thread-narrow`,
+/// topic 3B).
+const COMPACT_COMPOSER_WIDTH: Pixels = px(560.);
+/// Narrower or shorter than this, the new thread screen shrinks its headline and gaps and
+/// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
+const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
+const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
+
+impl AgentView {
+    /// The header, the conversation or new thread screen, the composer and the drawer, laid
+    /// out for the view's size.
+    fn render_contents(
+        &mut self,
+        layout: ContentsLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ContentsLayout {
+            has_rows,
+            is_connecting,
+            needs_login,
+            is_read_only,
+            is_drawer_full_screen,
+            shows_new_thread_screen,
+        } = layout;
+        // The panel docks at the right of the conversation (or the new thread screen) and the
+        // drawer, or where that leaves the conversation too narrow, floats over them
+        // (`design/thread-panel`, topics 1 A and 5 A). A full-screen terminal hides it.
+        let is_floating = !self.is_inspector_inline();
+        let panel = (!is_drawer_full_screen && self.shows_inspector())
+            .then(|| {
+                let is_new_thread = shows_new_thread_screen && !self.is_fresh_fork(cx);
+                self.render_thread_panel(is_new_thread, is_floating, cx)
+            })
+            .flatten();
+        let (docked_panel, floating_panel) = if is_floating {
+            (None, panel)
+        } else {
+            (panel, None)
+        };
+        let thread = v_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(!is_drawer_full_screen && shows_new_thread_screen, |this| {
+                this.child(self.render_new_thread(window, cx))
+            })
+            // A full-screen terminal hides the conversation and the composer.
+            .when(!is_drawer_full_screen && !shows_new_thread_screen, |this| {
+                this.child(
+                    v_flex()
+                        .debug_selector(|| "thread-canvas".into())
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .children(self.render_find_bar(cx))
+                        .children(self.render_restore_notice(cx))
+                        .child(
+                            // Only the rows in view are drawn, so long threads stay quick (Zed's list).
+                            v_flex()
+                                .id("agent-conversation")
+                                .debug_selector(|| "agent-conversation".into())
+                                .flex_1()
+                                .min_h_0()
+                                // A link scrolled from under the mouse no longer shows its image.
+                                .on_scroll(cx.listener(|this, _, _, cx| {
+                                    if this.hovered_image.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }))
+                                .when(!has_rows, |this| this.pt_2().pb_4())
+                                .relative()
+                                .items_center()
+                                .when(has_rows, |this| {
+                                    this.child(
+                                        list(
+                                            self.list_state.clone(),
+                                            cx.processor(|this, index: usize, window, cx| {
+                                                this.render_conversation_row(index, window, cx)
+                                            }),
+                                        )
+                                        .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+                                        .flex_1()
+                                        .w_full(),
+                                    )
+                                    .child(self.render_conversation_measure(cx))
+                                    .children(self.render_turn_rail(window, cx))
+                                    .map(|this| match self.render_waiting_pill(cx) {
+                                        // The request's pill scrolls down too.
+                                        Some(pill) => this.child(pill),
+                                        None => this.children(self.render_scroll_to_end_pill(cx)),
+                                    })
+                                    .vertical_scrollbar_for(&self.list_state, window, cx)
+                                })
+                                .when(!has_rows && is_connecting, |this| {
+                                    // Zed's loading state: while the agent starts and the session (and its
+                                    // history) loads, not the empty-thread prompt.
+                                    this.child(
+                                        v_flex()
+                                            .flex_1()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                Label::new("Loading…")
+                                                    .color(Color::Muted)
+                                                    .with_animation(
+                                                        "loading-agent-label",
+                                                        Animation::new(Duration::from_secs(2))
+                                                            .repeat()
+                                                            .with_max_fps(LOOPING_ANIMATION_FPS)
+                                                            .with_easing(pulsating_between(
+                                                                0.3, 0.7,
+                                                            )),
+                                                        |label, delta| label.alpha(delta),
+                                                    ),
+                                            ),
+                                    )
+                                })
+                                .when(!has_rows && !is_connecting && !needs_login, |this| {
+                                    let prompt = format!(
+                                        "Start a conversation with {}.",
+                                        self.agent_name(cx)
+                                    );
+                                    this.child(
+                                        div()
+                                            .w_full()
+                                            .max_w(MAX_CONTENT_WIDTH)
+                                            .px_5()
+                                            .py_8()
+                                            .child(Label::new(prompt).color(Color::Muted)),
+                                    )
+                                })
+                                // The login's card takes the empty thread's middle. After a message,
+                                // a line over the composer opens it in a dialog.
+                                .when(needs_login && !has_rows, |this| {
+                                    this.child(
+                                        v_flex()
+                                            .debug_selector(|| "thread-login".into())
+                                            .w_full()
+                                            .max_w(MAX_CONTENT_WIDTH)
+                                            .px_5()
+                                            .py_8()
+                                            .items_center()
+                                            .flex_1()
+                                            .justify_center()
+                                            .child(self.login.clone()),
+                                    )
+                                }),
+                        )
+                        .children(self.render_request_elicitations(cx))
+                        .children(self.render_limit_notice(cx))
+                        .children(self.render_login_notice(has_rows, cx))
+                        .children(self.render_lost_history_notice(cx))
+                        .children(self.render_session_notices(cx))
+                        .children(self.render_errors(cx))
+                        .children(self.render_snooze_notice(cx))
+                        .children(self.render_activity_bar(window, cx))
+                        .map(|this| {
+                            // A read-only subthread has no composer, and its conversation runs
+                            // to the bottom.
+                            if is_read_only {
+                                this
+                            } else if self.is_archived {
+                                this.child(self.render_archived_notice(cx))
+                            } else if !self.client.read(cx).is_online() {
+                                this.child(self.render_offline_notice(cx))
+                            } else {
+                                this.child(self.render_thread_composer(window, cx))
+                            }
+                        }),
+                )
+            })
+            .children(self.render_drawer(cx))
+            // A click outside the floating panel closes it.
+            .when(floating_panel.is_some(), |this| {
+                this.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.is_inspector_floating = false;
+                        cx.notify();
+                    }),
+                )
+            })
+            .children(floating_panel.map(|panel| {
+                div()
+                    .absolute()
+                    .top(INSPECTOR_GAP)
+                    .right(INSPECTOR_GAP)
+                    .child(panel)
+            }));
+        v_flex()
+            .size_full()
+            .relative()
+            .when(!self.is_in_pane, |this| this.child(self.render_toolbar(cx)))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(thread)
+                    .children(docked_panel),
+            )
+            .children(self.render_image_hover(cx))
+            .children(self.render_image_viewer())
+            .children(self.render_login_dialog())
+            .into_any_element()
+    }
+
+    /// Whether the view is narrower than `width`. Before it's drawn, it's taken to be wide.
+    pub(super) fn is_narrower_than(&self, width: Pixels) -> bool {
+        self.view_width > px(0.) && self.view_width < width
+    }
+
+    pub(super) fn is_at_most(&self, width: Pixels) -> bool {
+        self.view_width > px(0.) && self.view_width <= width
+    }
+
+    pub(super) fn is_header_compact(&self) -> bool {
+        self.is_narrower_than(COMPACT_HEADER_WIDTH)
+    }
+
+    /// Whether the new thread screen is small: a pane among many in the Workspaces view.
+    pub(super) fn is_new_thread_compact(&self) -> bool {
+        self.is_narrower_than(COMPACT_NEW_THREAD_WIDTH)
+            || (self.view_height > px(0.) && self.view_height < COMPACT_NEW_THREAD_HEIGHT)
+    }
+
+    pub(super) fn is_composer_compact(&self) -> bool {
+        self.is_narrower_than(COMPACT_COMPOSER_WIDTH)
+    }
+
+    /// Whether this is a fork with no message of its own yet: its entries are still only the
+    /// ones copied from its source. It opens on the new thread screen, the copied conversation
+    /// a chip in the composer, until its first message.
+    pub(super) fn is_fresh_fork(&self, cx: &App) -> bool {
+        let Some(fork_point) = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .and_then(|thread| thread.forked_from)
+        else {
+            return false;
+        };
+        let thread = self.thread.read(cx);
+        // Fewer entries than were copied means they're still loading.
+        thread.entries().len() == fork_point.entries
+            && thread.state.queued_messages.is_empty()
+            && !thread.is_working()
+            && !self.is_subthread(cx)
+            && !self.is_archived
+            && !self.needs_login(cx)
+            && self.client.read(cx).is_online()
+    }
+}
+
+/// What the view's render works out before its size is known, for its contents.
+#[derive(Clone, Copy)]
+struct ContentsLayout {
+    has_rows: bool,
+    is_connecting: bool,
+    needs_login: bool,
+    /// A subthread the user can't message: no composer.
+    is_read_only: bool,
+    is_drawer_full_screen: bool,
+    shows_new_thread_screen: bool,
+}
+
+impl Render for AgentView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_thinking(cx);
+        if let Some(position) = self.pending_composer_menu.take() {
+            self.deploy_composer_menu(position, window, cx);
+        }
+        if let Some((images, index, composer_image)) = self.pending_image_viewer.take() {
+            self.open_image_viewer(images, index, composer_image, window, cx);
+        }
+        self.remeasure_loaded_images(window, cx);
+        self.sync_mention_query(cx);
+        let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
+        self.composer
+            .update(cx, |composer, cx| composer.set_menu_open(menu_open, cx));
+        // The thread is Zed's center pane: the editor's color, between the docks' panel color.
+        let thread_background = cx.theme().colors().editor_background;
+        let entry_count = self.thread.read(cx).entries().len();
+        let has_rows = entry_count > 0 || !self.render_tail_rows(cx).is_empty();
+        let is_connecting = self.thread.read(cx).status() == &ConnectionStatus::Connecting;
+        let needs_login = self.needs_login(cx);
+
+        let parent = self.parent(cx);
+        let is_subthread = self.is_subthread(cx);
+        let is_drawer_full_screen =
+            self.drawer_full_screen && self.is_drawer_open && self.drawer.is_some();
+        // A thread that never had a session has no history to load, so it shows the new
+        // thread screen while its agent starts too.
+        let is_never_opened = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(|thread| thread.session_id.is_none());
+        let is_new_thread = !has_rows
+            && self.thread.read(cx).state.queued_messages.is_empty()
+            && (!is_connecting || is_never_opened)
+            && !needs_login
+            && !is_subthread
+            && !self.is_archived
+            && self.client.read(cx).is_online();
+        if is_new_thread {
+            self.load_new_thread_git(cx);
+        }
+        let shows_new_thread_screen = is_new_thread || self.is_fresh_fork(cx);
+        if needs_login && !has_rows {
+            let account = self.login_account(cx);
+            self.login
+                .update(cx, |login, cx| login.set_account(account, cx));
+        }
+
+        let layout = ContentsLayout {
+            has_rows,
+            is_connecting,
+            needs_login,
+            is_read_only: !self.takes_messages(cx),
+            is_drawer_full_screen,
+            shows_new_thread_screen,
+        };
+        let view = cx.entity();
+
+        v_flex()
+            .key_context(THREAD_KEY_CONTEXT)
+            // Otherwise clicking the conversation would take focus from the message editor.
+            .when(!self.takes_messages(cx), |this| {
+                this.track_focus(&self.focus_handle)
+            })
+            .when_some(parent, |this, parent| {
+                this.on_action(cx.listener(move |this, _: &OpenParentThread, _, cx| {
+                    this.open_thread(parent, cx)
+                }))
+            })
+            .on_action(cx.listener(|this, _: &AllowOnce, _, cx| {
+                this.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
+            }))
+            .on_action(cx.listener(|this, _: &AllowAlways, _, cx| {
+                this.answer_first_request(acp::PermissionOptionKind::AllowAlways, cx)
+            }))
+            .on_action(cx.listener(|this, _: &RejectOnce, _, cx| {
+                this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
+            }))
+            .on_action(cx.listener(Self::find_in_thread))
+            .when(self.inspector.is_some(), |this| {
+                this.on_action(
+                    cx.listener(|this, _: &ToggleThreadDetails, _, cx| this.toggle_inspector(cx)),
+                )
+                .when(self.can_start_subchat(cx), |this| {
+                    this.on_action(
+                        cx.listener(|this, _: &StartSubchat, _, cx| this.start_subchat(cx)),
+                    )
+                })
+            })
+            .when(self.find.is_some(), |this| {
+                this.on_action(cx.listener(Self::dismiss_thread_search))
+                    .on_action(cx.listener(Self::select_next_thread_match))
+                    .on_action(cx.listener(Self::select_previous_thread_match))
+                    .on_action(cx.listener(|this, _: &ToggleCaseSensitive, _, cx| {
+                        this.toggle_find_option(
+                            |options| options.case_sensitive = !options.case_sensitive,
+                            cx,
+                        )
+                    }))
+                    .on_action(cx.listener(|this, _: &ToggleWholeWord, _, cx| {
+                        this.toggle_find_option(
+                            |options| options.whole_word = !options.whole_word,
+                            cx,
+                        )
+                    }))
+                    .on_action(cx.listener(|this, _: &ToggleRegex, _, cx| {
+                        this.toggle_find_option(|options| options.regex = !options.regex, cx)
+                    }))
+            })
+            .size_full()
+            .bg(thread_background)
+            .when(!self.is_in_pane, |this| {
+                this.on_action(cx.listener(Self::toggle_terminal_drawer))
+                    .on_action(cx.listener(Self::open_in_editor))
+            })
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedDrawerEdge>, _, cx| {
+                    let available = event.bounds.size.height - MIN_CONVERSATION_HEIGHT;
+                    let height = (event.bounds.bottom() - event.event.position.y)
+                        .min(available)
+                        .max(MIN_DRAWER_HEIGHT);
+                    if this.drawer_height != height {
+                        this.drawer_height = height;
+                        cx.notify();
+                    }
+                }),
+            )
+            // The header and composer leave parts out as the view narrows, so its contents
+            // are built for the size it was given.
+            .child(container_query(move |size, window, cx| {
+                view.update(cx, |view, cx| {
+                    (view.view_width, view.view_height) = (size.width, size.height);
+                    view.render_contents(layout, window, cx)
+                })
+            }))
+    }
+}

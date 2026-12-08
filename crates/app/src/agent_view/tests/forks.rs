@@ -1,0 +1,309 @@
+//! Tests of a finished reply's buttons, and forking a thread and merging it back.
+
+use super::*;
+
+/// Each finished reply has t3code's buttons (`design/thread-timeline` topic 8 B): Copy,
+/// Fork, Reply, Subchat and Read Aloud, then the time its turn ended. Reply puts it in the
+/// composer as a chip.
+#[gpui::test]
+fn finished_replies_have_t3codes_buttons(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+
+    for reply in [1, 3] {
+        for button in [
+            "copy-reply",
+            "fork-reply",
+            "reply-to-reply",
+            "read-aloud-reply",
+        ] {
+            assert!(
+                cx.debug_bounds(format!("{button}-{reply}").leak())
+                    .is_some(),
+                "{button} under reply {reply}"
+            );
+        }
+    }
+    assert!(cx.debug_bounds("reply-footer-0").is_none());
+
+    click_on("reply-to-reply-3", cx);
+    let mentions = view.read_with(cx, |view, _| {
+        view.mentions.values().cloned().collect::<Vec<_>>()
+    });
+    assert!(matches!(
+        mentions.as_slice(),
+        [Mention::Conversation { text, .. }] if text == "Added one."
+    ));
+}
+
+/// The demo snapshot with thread 6, a fork of thread 2 from its first reply.
+fn snapshot_with_fork() -> ProjectsSnapshot {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    if let Some(source) = snapshot.threads.iter_mut().find(|thread| thread.id.0 == 2) {
+        source.title = "Fix the login redirect loop".into();
+    }
+    let mut fork = thread(6, None);
+    fork.title = "Fix the login redirect loop fork".into();
+    fork.forked_from = Some(projects::ForkPoint {
+        thread: ThreadId(2),
+        entries: 2,
+    });
+    snapshot.threads.push(fork);
+    snapshot
+}
+
+fn two_turns() -> (Vec<Entry>, Vec<TurnTime>) {
+    let turn = |entries: std::ops::Range<usize>| TurnTime {
+        entries_start: entries.start,
+        entries_end: entries.end,
+        duration: Duration::from_secs(52),
+        agent: None,
+        model: None,
+        effort: None,
+        outcome: agentz_protocol::thread::TurnOutcome::Completed,
+    };
+    (
+        vec![
+            Entry::UserMessage("The login page redirects back to itself. Fix it.".into()),
+            Entry::AgentMessage("Fixed.".into()),
+            Entry::UserMessage("Add a test for it".into()),
+            Entry::AgentMessage("Added one.".into()),
+        ],
+        vec![turn(0..2), turn(2..4)],
+    )
+}
+
+/// Fork from This Response sits next to Copy, and opens the fork it makes. The source has
+/// a Conversation fork divider where each fork left it, and a merge back waits in its
+/// composer, then marks the message that brought it.
+#[gpui::test]
+fn a_reply_forks_into_a_thread_that_merges_back(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::{HandoffMark, PendingHandoff};
+    use std::cell::RefCell;
+
+    let (view, cx) = open_in(snapshot_with_fork(), 2, false, cx);
+    let opened = opened_threads(&view, cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            match request {
+                Request::ForkThread { .. } => Some(Response::ThreadCreated(ThreadId(7))),
+                Request::DropHandoff { .. } => Some(Response::Ok),
+                _ => None,
+            }
+        });
+    });
+    let made_at = SystemTime::now();
+    let merge = HandoffSource::Merge {
+        fork: ThreadId(6),
+        title: "Fix the login redirect loop fork".into(),
+    };
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(
+            |state| {
+                state.finished_turns = turns;
+                state.handoffs.push(HandoffMark {
+                    entry: 2,
+                    source: merge.clone(),
+                    made_at,
+                });
+                state.pending_handoffs.push(PendingHandoff {
+                    source: merge.clone(),
+                    text: "Merged back".into(),
+                    messages: 2,
+                    made_at,
+                });
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("conversation-fork-6").is_some());
+    assert!(cx.debug_bounds("forked-from").is_none());
+    assert!(cx.debug_bounds("thread-header-fork-source").is_none());
+    assert!(cx.debug_bounds("merged-divider-2").is_some());
+    assert!(cx.debug_bounds("merge-chip-6").is_some());
+    assert!(cx.debug_bounds("fork-reply-3").is_some());
+    let fork = cx
+        .debug_bounds("fork-reply-1")
+        .expect("an earlier reply forks too");
+    cx.simulate_click(fork.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::ForkThread {
+            thread_id: ThreadId(2),
+            entry: 1,
+        }
+    )));
+    assert_eq!(*opened.borrow(), vec![ThreadId(7)]);
+
+    let divider = cx
+        .debug_bounds("conversation-fork-6")
+        .expect("the fork's divider");
+    cx.simulate_click(divider.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*opened.borrow(), vec![ThreadId(7), ThreadId(6)]);
+
+    let drop = cx
+        .debug_bounds("drop-handoff-0")
+        .expect("the merge can be dropped");
+    cx.simulate_click(drop.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::DropHandoff { made_at: dropped, .. } if *dropped == made_at
+    )));
+}
+
+/// A fork has Forked from conversation where it left its source, and the source in its
+/// header, whose Merge Back sends what happened in the fork there and opens it.
+#[gpui::test]
+fn a_fork_names_its_source_and_merges_back(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let (view, cx) = open_in(snapshot_with_fork(), 6, false, cx);
+    let opened = opened_threads(&view, cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            matches!(request, Request::MergeBack(_)).then_some(Response::Ok)
+        });
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("forked-from").is_some());
+    assert!(cx.debug_bounds("conversation-fork-6").is_none());
+    assert!(cx.debug_bounds("thread-header-fork-source").is_some());
+
+    let divider = cx
+        .debug_bounds("forked-from")
+        .expect("the source's divider");
+    cx.simulate_click(divider.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
+
+    view.update(cx, |view, cx| view.merge_back(cx));
+    cx.run_until_parked();
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::MergeBack(ThreadId(6))))
+    );
+    assert_eq!(*opened.borrow(), vec![ThreadId(2), ThreadId(2)]);
+}
+
+/// A fork with no message of its own opens on the new thread screen, the conversation it
+/// carries a chip in the composer that previews what goes to the agent and can be dropped;
+/// its first message brings the long conversation back.
+#[gpui::test]
+fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::PendingHandoff;
+    use std::cell::RefCell;
+
+    let (view, cx) = open_in(snapshot_with_fork(), 6, false, cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            matches!(request, Request::DropHandoff { .. }).then_some(Response::Ok)
+        });
+    });
+    let made_at = SystemTime::now();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (mut entries, turns) = two_turns();
+    entries.truncate(2);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(
+            |state| {
+                state.finished_turns = turns[..1].to_vec();
+                state.pending_handoffs.push(PendingHandoff {
+                    source: HandoffSource::Fork {
+                        source: ThreadId(2),
+                    },
+                    text: "Context handoff: the fork's conversation".into(),
+                    messages: 2,
+                    made_at,
+                });
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread").is_some());
+    assert!(cx.debug_bounds("new-thread-project").is_none());
+    assert!(cx.debug_bounds("forked-from").is_none());
+    // The header still names the source.
+    assert!(cx.debug_bounds("thread-header-fork-source").is_some());
+    let composer = cx.debug_bounds("composer").expect("the composer");
+    let chip = cx
+        .debug_bounds("fork-chip-2")
+        .expect("the carried conversation");
+    assert!(chip.bottom() <= composer.top());
+    assert!(cx.debug_bounds("handoff-preview").is_none());
+    // The agent can change here as in any thread that exists.
+    assert!(cx.debug_bounds("thread-agent").is_some());
+    assert!(cx.debug_bounds("new-thread-agent").is_none());
+
+    cx.simulate_click(
+        gpui::point(chip.left() + px(12.), chip.center().y),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("handoff-preview").is_some());
+
+    let drop = cx
+        .debug_bounds("drop-handoff-0")
+        .expect("the conversation can be left behind");
+    cx.simulate_click(drop.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::DropHandoff { made_at: dropped, .. } if *dropped == made_at
+    )));
+
+    // Without the chip it's still a thread of its own to start.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.pending_handoffs.clear(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread").is_some());
+    assert!(cx.debug_bounds("fork-chip-2").is_none());
+    assert!(cx.debug_bounds("thread-header-fork-source").is_some());
+
+    // Its first message makes it the long conversation, ending at the source's divider.
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread").is_none());
+    assert!(cx.debug_bounds("forked-from").is_some());
+}

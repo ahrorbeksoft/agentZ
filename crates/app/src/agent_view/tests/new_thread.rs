@@ -1,0 +1,559 @@
+//! Tests of the new thread screen: its card and panel, its headline, the worktree it plans,
+//! and the agent and account it's made with.
+
+use super::*;
+
+#[gpui::test]
+fn a_thread_without_messages_opens_on_the_new_thread_screen(cx: &mut TestAppContext) {
+    let (_, cx) = open(1, false, cx);
+    assert!(cx.debug_bounds("new-thread").is_some());
+}
+
+/// A draft picks its agent in the card, beside +. Where it will work (the machine, the
+/// checkout and the branch) is in the panel at its right, as the sent thread's rows, and
+/// the composer has no strip under it (`design/thread-panel`, topic 4 A;
+/// `design/thread-panel-2`, topic 2 A).
+#[gpui::test]
+fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.git_heads = vec![(
+        "/tmp/demo".into(),
+        projects::GitHead {
+            branch: "main".into(),
+            worktree: None,
+        },
+    )];
+    let (_, cx) = open_in(snapshot, 1, false, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    let footer = bounds("composer-footer", cx);
+    let agent = bounds("new-thread-agent", cx);
+    assert!(footer.contains(&agent.center()));
+    assert!(agent.left() < bounds("composer-controls", cx).left());
+
+    assert!(cx.debug_bounds("composer-strip").is_none());
+    let panel = bounds("thread-inspector", cx);
+    let checkout = bounds("new-thread-checkout", cx);
+    let machine = bounds("new-thread-machine", cx);
+    let branch = bounds("new-thread-branch", cx);
+    for part in [checkout, machine, branch] {
+        assert!(panel.contains(&part.center()));
+    }
+    assert!(footer.right() < panel.left());
+    // As a sent thread's rows (`design/thread-panel-2`, topic 2 A): the machine, the
+    // checkout and Open in, then the branch; the terminal is the header's.
+    let open_in = bounds("panel-open", cx);
+    assert!(machine.bottom() <= checkout.top());
+    assert!(checkout.bottom() <= open_in.top());
+    assert!(open_in.bottom() <= branch.top());
+    assert!(cx.debug_bounds("panel-terminal").is_none());
+    // Its rows are as wide as the panel's, not chips.
+    assert!(checkout.size.width > panel.size.width * 0.8);
+}
+
+/// In a small pane (one of nine in the Workspaces view) the new thread screen shrinks its
+/// headline and gaps, wraps what's under the composer, and starts at its top when it
+/// doesn't fit, rather than being cut off above.
+#[gpui::test]
+fn the_new_thread_screen_fits_a_small_pane(cx: &mut TestAppContext) {
+    let (_, cx) = open(1, false, cx);
+    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    cx.simulate_resize(gpui::size(px(1000.), px(800.)));
+    cx.run_until_parked();
+    let roomy_gap = bounds("composer", cx).top() - bounds("new-thread-headline", cx).bottom();
+
+    for (width, height) in [(300., 220.), (420., 300.), (330., 160.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        cx.run_until_parked();
+        let screen = bounds("new-thread", cx);
+        let headline = bounds("new-thread-headline", cx);
+        assert!(
+            headline.top() >= screen.top(),
+            "{width}×{height}: the headline is cut off above the screen"
+        );
+        let controls = bounds("composer-controls", cx);
+        assert!(
+            controls.right() <= screen.right(),
+            "{width}×{height}: the composer's controls overflow"
+        );
+        assert!(
+            bounds("composer", cx).top() - headline.bottom() < roomy_gap,
+            "{width}×{height}: the gaps shrink"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_workspaces_draft_works_in_its_folder(cx: &mut TestAppContext) {
+    let (view, cx) = open(4, false, cx);
+    assert!(cx.debug_bounds("thread-header-folder").is_some());
+    assert!(cx.debug_bounds("new-thread-folder").is_some());
+    assert!(cx.debug_bounds("new-thread-folder-menu").is_none());
+    // In git, it can start in a new worktree or pasture instead.
+    view.update(cx, |view, cx| {
+        view.draft_git = Some(ProjectGit {
+            is_repository: true,
+            ..Default::default()
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread-folder").is_none());
+    assert!(cx.debug_bounds("new-thread-folder-menu").is_some());
+}
+
+/// The demo snapshot with a second project and a chat draft (5).
+fn snapshot_with_chat() -> ProjectsSnapshot {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.projects.push(Project {
+        id: ProjectId(2),
+        path: "/tmp/api".into(),
+        custom_name: None,
+        icon: None,
+        workspaces: Vec::new(),
+        repository: None,
+    });
+    let mut chat = thread(5, None);
+    chat.project_id = ProjectId::CHATS;
+    chat.is_draft = true;
+    snapshot.threads.push(chat);
+    snapshot
+}
+
+/// A project's draft names its project in its headline. The name's menu, and "or start a
+/// chat" under it, make the draft again in another project or as a chat.
+#[gpui::test]
+fn a_drafts_headline_moves_it_to_a_chat_or_another_project(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let (view, cx) = open_in(snapshot_with_chat(), 1, false, cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            match request {
+                Request::CreateThread { .. } => Some(Response::ThreadCreated(ThreadId(9))),
+                _ => None,
+            }
+        });
+    });
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    let created_in = |project: ProjectId, requests: &RefCell<Vec<Request>>| {
+        requests.borrow().iter().any(|request| {
+            matches!(request, Request::CreateThread { project_id, .. } if *project_id == project)
+        })
+    };
+
+    click_on("new-thread-start-chat", cx);
+    assert!(created_in(ProjectId::CHATS, &requests));
+
+    store.update(cx, |store, cx| store.set_snapshot(snapshot_with_chat(), cx));
+    cx.run_until_parked();
+    requests.borrow_mut().clear();
+    click_on("new-thread-project", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-Chat").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Add Project…").is_some());
+    click_on("headline-project-api", cx);
+    assert!(created_in(ProjectId(2), &requests));
+
+    // Its own project makes nothing.
+    store.update(cx, |store, cx| store.set_snapshot(snapshot_with_chat(), cx));
+    cx.run_until_parked();
+    requests.borrow_mut().clear();
+    click_on("new-thread-project", cx);
+    click_on("headline-project-demo", cx);
+    assert!(requests.borrow().is_empty());
+
+    // Off, chats aren't offered.
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.chats = false, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread-start-chat").is_none());
+}
+
+/// A chat asks what to talk about. It has no project to pick, no checkout or branch, and
+/// its header has Chat where the project is, and no Changes or Terminal.
+#[gpui::test]
+fn a_chat_has_no_project_or_checkout(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(snapshot_with_chat(), 5, false, cx);
+    assert!(cx.debug_bounds("new-thread-headline").is_some());
+    assert!(cx.debug_bounds("new-thread-project").is_none());
+    assert!(cx.debug_bounds("new-thread-start-chat").is_none());
+    assert!(cx.debug_bounds("new-thread-checkout-menu").is_none());
+    assert!(cx.debug_bounds("new-thread-branch").is_none());
+    assert!(cx.debug_bounds("thread-header-chat").is_some());
+    assert!(cx.debug_bounds("thread-header-project").is_none());
+    assert!(cx.debug_bounds("thread-header-folder").is_none());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
+        })
+    });
+    assert!(view.read_with(cx, |view, _| !view.is_drawer_open));
+}
+
+/// A draft in its project's folder only plans its new worktree, from what's checked out
+/// unless another branch is picked in its From list, where Fetch brings origin's new
+/// ones. Local checkout drops the plan.
+#[gpui::test]
+fn a_new_worktree_is_planned_from_the_branch_picked(cx: &mut TestAppContext) {
+    use agentz_protocol::workspace::GitBranch;
+    use std::cell::RefCell;
+
+    let (view, cx) = open(1, false, cx);
+    let branch = |name: &str, is_remote: bool| GitBranch {
+        name: name.into(),
+        is_remote,
+        is_checked_out: name == "login-fix",
+    };
+    let git = ProjectGit {
+        is_repository: true,
+        branch: Some("login-fix".into()),
+        default_branch: Some("main".into()),
+        has_origin: true,
+        branches: vec![
+            branch("login-fix", false),
+            branch("main", false),
+            branch("origin/main", true),
+        ],
+        ..Default::default()
+    };
+    let mut fetched = git.clone();
+    fetched.branches.push(branch("origin/teammate", true));
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            match request {
+                Request::PlanWorkspace { .. } => Some(Response::Ok),
+                Request::FetchOrigin(_) => Some(Response::ProjectGit(fetched.clone())),
+                _ => None,
+            }
+        });
+    });
+    view.update(cx, |view, cx| {
+        view.draft_git = Some(git);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread-base").is_none());
+    let planned = |base: Option<&str>| Request::PlanWorkspace {
+        thread_id: ThreadId(1),
+        plan: Some(PlannedWorkspace {
+            kind: WorkspaceKind::Worktree,
+            base: base.map(str::to_string),
+            branch: None,
+        }),
+    };
+
+    click_on("new-thread-checkout-menu", cx);
+    click_on("MENU_ITEM-New worktree", cx);
+    assert_eq!(*requests.borrow(), vec![planned(None)]);
+    let base = cx
+        .debug_bounds("new-thread-base")
+        .expect("From shows for the new worktree");
+    let checkout = cx
+        .debug_bounds("new-thread-checkout-menu")
+        .expect("the checkout picker stays");
+    assert!(checkout.bottom() <= base.top());
+
+    click_on("new-thread-base", cx);
+    assert!(cx.debug_bounds("branch-picker").is_some());
+    assert!(cx.debug_bounds("branch-origin/teammate").is_none());
+    click_on("branch-picker-fetch", cx);
+    assert!(
+        requests
+            .borrow()
+            .contains(&Request::FetchOrigin("/tmp/demo".into()))
+    );
+    click_on("branch-origin/teammate", cx);
+    assert!(cx.debug_bounds("branch-picker").is_none());
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&planned(Some("origin/teammate")))
+    );
+    // The fetched branches stay for the next time it opens.
+    click_on("new-thread-base", cx);
+    assert!(cx.debug_bounds("branch-origin/teammate").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    click_on("new-thread-checkout-menu", cx);
+    click_on("MENU_ITEM-Local checkout", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&Request::PlanWorkspace {
+            thread_id: ThreadId(1),
+            plan: None,
+        })
+    );
+    assert!(cx.debug_bounds("new-thread-base").is_none());
+}
+
+/// While its worktree is made, the first message shows above the steps making it, and
+/// messages typed meanwhile wait in the queue. A failed step offers Retry and Use Local.
+#[gpui::test]
+fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let mut setup = WorkspaceSetup::new(
+        WorkspaceKind::Worktree,
+        "origin/main".into(),
+        "Fix the login".into(),
+        false,
+    );
+    assert_eq!(
+        setup
+            .steps
+            .iter()
+            .map(|step| setup_step_label(&setup, step.kind, step.state))
+            .collect::<Vec<_>>(),
+        ["Fetch main from origin", "Check out"]
+    );
+    setup.steps[0].state = SetupStepState::Done;
+    setup.steps[0].took = Some(Duration::from_millis(1200));
+    setup.steps[1].state = SetupStepState::Running;
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup.clone()), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread").is_none());
+    assert!(cx.debug_bounds("workspace-setup").is_some());
+    assert!(cx.debug_bounds("workspace-setup-retry").is_none());
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("Then the docs");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let queued = sent(&client, cx);
+    assert!(queued.iter().any(|request| matches!(request,
+        Request::QueueMessage { prompt, .. } if *prompt == PromptPart::text("Then the docs"))));
+    assert!(
+        !queued
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. }))
+    );
+
+    setup.steps[1].state = SetupStepState::Failed;
+    setup.error = Some("fatal: invalid reference: origin/main".into());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx)
+    });
+    cx.run_until_parked();
+    click_on("workspace-setup-retry", cx);
+    click_on("workspace-setup-use-local", cx);
+    let sent = sent(&client, cx);
+    assert!(sent.contains(&Request::RetryWorkspaceSetup(ThreadId(1))));
+    assert!(sent.contains(&Request::UseLocal(ThreadId(1))));
+}
+
+/// A worktree a cleanup removed is made again on its branch before the message goes: an
+/// activity row says so, and a failure offers Retry but not Use Local.
+#[gpui::test]
+fn a_removed_worktree_is_made_again_before_the_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let mut setup = WorkspaceSetup::remake(
+        WorkspaceKind::Worktree,
+        "agentz/fix-login".into(),
+        "Go on".into(),
+        false,
+    );
+    setup.steps[0].state = SetupStepState::Running;
+    assert_eq!(
+        setup_step_label(&setup, setup.steps[0].kind, SetupStepState::Running),
+        "Checking out agentz/fix-login"
+    );
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup.clone()), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workspace-remake").is_some());
+    assert!(cx.debug_bounds("workspace-setup").is_none());
+    assert!(cx.debug_bounds("workspace-setup-retry").is_none());
+
+    setup.steps[0].state = SetupStepState::Failed;
+    setup.error = Some("fatal: 'agentz/fix-login' is already used by a worktree".into());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workspace-remake").is_some());
+    assert!(cx.debug_bounds("workspace-setup-use-local").is_none());
+    click_on("workspace-setup-retry", cx);
+    assert!(sent(&client, cx).contains(&Request::RetryWorkspaceSetup(ThreadId(1))));
+}
+
+/// With two accounts, the agent picker has the draft's agent's accounts in a submenu, and
+/// picking another makes the draft again on it. Another checkout keeps the account; another
+/// agent takes its own account for new threads.
+#[gpui::test]
+fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
+    use agentz_protocol::accounts::{AccountStatus, AgentAccounts, LimitWindow, StatusRead};
+    use std::cell::RefCell;
+
+    let (view, cx) = open(1, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    cx.update(|_, cx| install_agents(&client, &[("mock", "Mock")], cx));
+    cx.run_until_parked();
+    // With one account, its row has no submenu.
+    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    assert!(cx.debug_bounds("new-thread-account-1").is_none());
+    dismiss_menu(cx);
+
+    let mock = AgentId::new("mock");
+    let mut accounts = AgentAccounts::default();
+    let personal = accounts.add();
+    if let Some(account) = accounts.account_mut(personal) {
+        account.logged_in = Some(true);
+        account.status = Some(StatusRead {
+            status: AccountStatus {
+                email: Some("alex@hey.com".into()),
+                plan: Some("Max 5x".into()),
+                windows: vec![LimitWindow {
+                    label: "5-hour".into(),
+                    used_percent: 38.,
+                    resets_at: None,
+                    length: None,
+                }],
+                ..AccountStatus::default()
+            },
+            read_at: SystemTime::now(),
+        });
+    }
+    let work = accounts.add();
+    if let Some(account) = accounts.account_mut(work) {
+        account.choices.label = Some("Work".into());
+        account.logged_in = Some(true);
+    }
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let events: Rc<RefCell<Vec<AgentId>>> = Rc::default();
+    client.update(cx, |client, cx| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            match request {
+                Request::CreateThread { .. } => Some(Response::ThreadCreated(ThreadId(9))),
+                Request::PlanWorkspace { .. } => Some(Response::Ok),
+                _ => None,
+            }
+        });
+        client.set_accounts_for_test([(mock.clone(), accounts)].into(), cx);
+    });
+    cx.update(|_, cx| {
+        let events = events.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenAgentAccounts { agent_id } = event {
+                events.borrow_mut().push(agent_id.clone());
+            }
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let created = |account: AccountChoice, workspace: WorkspaceChoice| Request::CreateThread {
+        project_id: ProjectId(1),
+        agent_id: AgentId::new("mock"),
+        workspace,
+        account,
+    };
+
+    // In the order they were added.
+    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    let on_personal = cx
+        .debug_bounds("new-thread-account-1")
+        .expect("the first account is offered");
+    let on_work = cx
+        .debug_bounds("new-thread-account-2")
+        .expect("Work is offered");
+    assert!(on_personal.top() < on_work.top());
+    click("new-thread-account-2", cx);
+    assert!(requests.borrow().contains(&created(
+        AccountChoice::Account(work),
+        WorkspaceChoice::Checkout
+    )));
+
+    // A draft on Work only plans its new worktree, and stays on Work.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    let mut on_work = snapshot(Some("Fix the login"));
+    on_work.threads[0].account = Some(work);
+    store.update(cx, |store, cx| store.set_snapshot(on_work.clone(), cx));
+    cx.run_until_parked();
+    requests.borrow_mut().clear();
+    let worktree = WorkspaceChoice::New {
+        kind: WorkspaceKind::Worktree,
+        base: None,
+        branch: None,
+    };
+    view.update(cx, |view, cx| {
+        view.change_new_thread_checkout(worktree.clone(), cx)
+    });
+    cx.run_until_parked();
+    let plan = PlannedWorkspace {
+        kind: WorkspaceKind::Worktree,
+        base: None,
+        branch: None,
+    };
+    assert_eq!(
+        *requests.borrow(),
+        vec![Request::PlanWorkspace {
+            thread_id: ThreadId(1),
+            plan: Some(plan),
+        }]
+    );
+    // Another account makes the draft again with its plan.
+    requests.borrow_mut().clear();
+    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    click("new-thread-account-1", cx);
+    assert!(
+        requests
+            .borrow()
+            .contains(&created(AccountChoice::Account(personal), worktree.clone()))
+    );
+    // The draft it was made again from is deleted; this view stands for it again.
+    store.update(cx, |store, cx| store.set_snapshot(on_work.clone(), cx));
+    cx.run_until_parked();
+    requests.borrow_mut().clear();
+    view.update(cx, |view, cx| {
+        view.change_new_thread_starter(Starter::Agent(AgentId::new("other")), cx)
+    });
+    cx.run_until_parked();
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::CreateThread {
+            account: AccountChoice::Default,
+            ..
+        }
+    )));
+
+    // Manage Accounts… opens the agent's accounts, and there's no Add Account… beside it.
+    store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
+    cx.run_until_parked();
+    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-Add Account…").is_none());
+    click("MENU_ITEM-Manage Accounts…", cx);
+    assert_eq!(*events.borrow(), vec![mock]);
+}

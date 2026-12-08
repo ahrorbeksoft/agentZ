@@ -1,0 +1,392 @@
+//! What changing a new thread's choices does: its agent, checkout, base, machine, project
+//! or account, by making the thread again in its place.
+
+use agentz_protocol::accounts::{AccountChoice, AccountId};
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::terminal::TerminalCommand;
+use agentz_protocol::workspace::WorkspaceChoice;
+use collections::HashMap;
+use gpui::{App, Context};
+use projects::{PlannedWorkspace, ProjectId, Thread};
+use util::ResultExt as _;
+
+use crate::machines::{Machines, ProjectKey, ThreadKey};
+
+use super::{AgentView, AgentViewEvent};
+
+/// What a new thread is made again to run, from its agent picker.
+#[derive(Clone)]
+pub(super) enum Starter {
+    Agent(AgentId),
+    /// A login shell, as the thread's terminal.
+    Terminal,
+}
+
+impl AgentView {
+    /// Asks for the project's repository once, for the checkout picker.
+    pub(super) fn load_new_thread_git(&mut self, cx: &mut Context<Self>) {
+        if self._draft_git_load.is_some() {
+            return;
+        }
+        let store = self.store.read(cx);
+        let Some(thread) = store.thread(self.thread_id) else {
+            return;
+        };
+        let git = if thread.in_workspaces() {
+            let Some(folder) = thread.starting_folder().cloned() else {
+                return;
+            };
+            let checkouts = store.repository_checkouts(folder, cx);
+            // Outside git, the server answers with an error.
+            cx.spawn(async move |_, _| anyhow::Ok(checkouts.await?.git))
+        } else {
+            store.project_git(thread.project_id, cx)
+        };
+        self._draft_git_load = Some(cx.spawn(async move |this, cx| {
+            // An older server, or one that can't read the repository, offers only the checkout.
+            let git = git.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.draft_git = Some(git);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Where the thread works now, as a choice for a thread made in its place. A Workspaces
+    /// thread's checkout is the folder it was started in.
+    fn current_workspace_choice(&self, cx: &App) -> WorkspaceChoice {
+        let store = self.store.read(cx);
+        let Some(thread) = store.thread(self.thread_id) else {
+            return WorkspaceChoice::Checkout;
+        };
+        if let Some(plan) = &thread.planned_workspace {
+            return WorkspaceChoice::New {
+                kind: plan.kind,
+                base: plan.base.clone(),
+                branch: plan.branch.clone(),
+            };
+        }
+        match &thread.workspace {
+            Some(_) if thread.in_workspaces() && thread.started_in.is_none() => {
+                WorkspaceChoice::Checkout
+            }
+            Some(path) => WorkspaceChoice::Existing(path.clone()),
+            None => WorkspaceChoice::Checkout,
+        }
+    }
+
+    pub(super) fn in_workspaces(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(Thread::in_workspaces)
+    }
+
+    fn current_project(&self, cx: &App) -> Option<ProjectKey> {
+        let store = self.store.read(cx);
+        Some(ProjectKey {
+            machine: store.machine(),
+            project: store.thread(self.thread_id)?.project_id,
+        })
+    }
+
+    pub(super) fn change_new_thread_starter(&mut self, starter: Starter, cx: &mut Context<Self>) {
+        if let Starter::Agent(agent_id) = &starter
+            && self.agent_id.as_ref() == Some(agent_id)
+        {
+            return;
+        }
+        let Some(project) = self.current_project(cx) else {
+            return;
+        };
+        let workspace = self.current_workspace_choice(cx);
+        // Another agent's accounts are its own, so it starts on its account for new threads.
+        self.replace_new_thread(project, starter, workspace, AccountChoice::Default, cx);
+    }
+
+    /// The new worktree or pasture the draft will work in, made with its first message.
+    pub(super) fn planned_workspace(&self, cx: &App) -> Option<PlannedWorkspace> {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)?
+            .planned_workspace
+            .clone()
+    }
+
+    /// Whether the draft works in the folder it was made in, where a new worktree or pasture
+    /// is planned rather than made.
+    fn draft_in_own_folder(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(|thread| match &thread.workspace {
+                None => true,
+                Some(_) => thread.in_workspaces() && thread.started_in.is_none(),
+            })
+    }
+
+    pub(super) fn change_new_thread_checkout(
+        &mut self,
+        workspace: WorkspaceChoice,
+        cx: &mut Context<Self>,
+    ) {
+        if workspace == self.current_workspace_choice(cx) {
+            return;
+        }
+        // Until the first message, a new worktree or pasture is only the draft's plan.
+        if self.draft_in_own_folder(cx) {
+            let planned = self.planned_workspace(cx);
+            match workspace {
+                WorkspaceChoice::Checkout => return self.plan_new_workspace(None, cx),
+                WorkspaceChoice::New { kind, branch, .. } => {
+                    if planned.as_ref().is_some_and(|plan| plan.kind == kind) {
+                        return;
+                    }
+                    let base = planned.and_then(|plan| plan.base);
+                    let plan = PlannedWorkspace { kind, base, branch };
+                    return self.plan_new_workspace(Some(plan), cx);
+                }
+                WorkspaceChoice::Existing(_) => {}
+            }
+        }
+        let (Some(project), Some(agent_id)) = (self.current_project(cx), self.agent_id.clone())
+        else {
+            return;
+        };
+        let account = self.current_account_choice(cx);
+        self.replace_new_thread(project, Starter::Agent(agent_id), workspace, account, cx);
+    }
+
+    pub(super) fn change_new_thread_base(&mut self, base: String, cx: &mut Context<Self>) {
+        let Some(mut plan) = self.planned_workspace(cx) else {
+            return;
+        };
+        plan.base = Some(base);
+        self.plan_new_workspace(Some(plan), cx);
+    }
+
+    fn plan_new_workspace(&mut self, plan: Option<PlannedWorkspace>, cx: &mut Context<Self>) {
+        let thread_id = self.thread_id;
+        let planned = self
+            .store
+            .update(cx, |store, cx| store.plan_workspace(thread_id, plan, cx));
+        self.replace_error = None;
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = planned.await {
+                this.update(cx, |this, cx| {
+                    this.replace_error = Some(format!("{error:#}").into());
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The thread moves to the project's checkout on another machine, in its own folder there,
+    /// on that machine's account for new threads: each machine has its own accounts. A machine
+    /// without the thread's agent gives it the one its own new threads start with.
+    pub(super) fn change_new_thread_machine(
+        &mut self,
+        project: ProjectKey,
+        cx: &mut Context<Self>,
+    ) {
+        if Some(project) == self.current_project(cx) {
+            return;
+        }
+        let (Some(agent_id), Some(client)) = (
+            self.agent_id.clone(),
+            Machines::global(cx).read(cx).client(project.machine, cx),
+        ) else {
+            return;
+        };
+        let client = client.read(cx);
+        let agent_id = if client.is_installed(&agent_id, cx) {
+            agent_id
+        } else {
+            match client.default_agent(cx) {
+                Some(agent_id) => agent_id,
+                None => return,
+            }
+        };
+        self.replace_new_thread(
+            project,
+            Starter::Agent(agent_id),
+            WorkspaceChoice::Checkout,
+            AccountChoice::Default,
+            cx,
+        );
+    }
+
+    /// The draft moves to another project, or out of every project into a chat, keeping what's
+    /// typed, as t3code's headline retargets its draft. On its own machine it keeps its
+    /// account.
+    pub(super) fn change_new_thread_project(
+        &mut self,
+        project: ProjectKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.current_project(cx) else {
+            return;
+        };
+        if project == current {
+            return;
+        }
+        if project.machine != current.machine {
+            return self.change_new_thread_machine(project, cx);
+        }
+        let Some(agent_id) = self.agent_id.clone() else {
+            return;
+        };
+        let account = self.current_account_choice(cx);
+        self.replace_new_thread(
+            project,
+            Starter::Agent(agent_id),
+            WorkspaceChoice::Checkout,
+            account,
+            cx,
+        );
+    }
+
+    pub(super) fn change_new_thread_to_chat(&mut self, cx: &mut Context<Self>) {
+        let chats = ProjectKey {
+            machine: self.store.read(cx).machine(),
+            project: ProjectId::CHATS,
+        };
+        self.change_new_thread_project(chats, cx);
+    }
+
+    /// The draft made again with the agent on the account, `None` being the External one.
+    pub(super) fn change_new_thread_account(
+        &mut self,
+        agent_id: AgentId,
+        account: Option<AccountId>,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .map(|thread| thread.account);
+        if self.agent_id.as_ref() == Some(&agent_id) && current == Some(account) {
+            return;
+        }
+        let Some(project) = self.current_project(cx) else {
+            return;
+        };
+        let workspace = self.current_workspace_choice(cx);
+        self.replace_new_thread(
+            project,
+            Starter::Agent(agent_id),
+            workspace,
+            AccountChoice::of(account),
+            cx,
+        );
+    }
+
+    /// The thread's account, for a thread made in its place on this machine; the account for
+    /// new threads once it's no longer listed.
+    fn current_account_choice(&self, cx: &App) -> AccountChoice {
+        let (Some(agent_id), Some(thread)) = (
+            self.agent_id.as_ref(),
+            self.store.read(cx).thread(self.thread_id),
+        ) else {
+            return AccountChoice::Default;
+        };
+        let accounts = self.client.read(cx).accounts(agent_id);
+        if accounts.listed().contains(&thread.account) {
+            AccountChoice::of(thread.account)
+        } else {
+            AccountChoice::Default
+        }
+    }
+
+    /// ACP can't change a session's agent, account or folder, so the new thread is made again
+    /// with what was picked, shown in its place, and this one is deleted.
+    fn replace_new_thread(
+        &mut self,
+        project: ProjectKey,
+        starter: Starter,
+        workspace: WorkspaceChoice,
+        account: AccountChoice,
+        cx: &mut Context<Self>,
+    ) {
+        if self.replacing.is_some() {
+            return;
+        }
+        let Some(store) = Machines::global(cx).read(cx).projects(project.machine, cx) else {
+            return;
+        };
+        let starting_folder = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .filter(|thread| thread.in_workspaces())
+            .and_then(|thread| thread.starting_folder().cloned());
+        // A terminal has no composer to carry the draft to.
+        let carries_draft = matches!(starter, Starter::Agent(_));
+        self.replacing = Some("Starting…".into());
+        self.replace_error = None;
+        cx.notify();
+        let created = store.update(cx, |store, cx| match starter {
+            Starter::Agent(agent_id) => match starting_folder {
+                Some(folder) => {
+                    store.create_workspaces_thread(folder, agent_id, workspace, account, cx)
+                }
+                None => store.create_thread(project.project, agent_id, workspace, account, cx),
+            },
+            Starter::Terminal => store.create_terminal_thread(
+                project.project,
+                TerminalCommand::default(),
+                workspace,
+                cx,
+            ),
+        });
+        self._replacing = cx.spawn(async move |this, cx| {
+            // This thread's images are deleted with it, so they're copied first.
+            let created = match created.await {
+                Ok(thread) if carries_draft => {
+                    let Ok(copying) = this.update(cx, |this, cx| {
+                        this.copy_composer_images(project.machine, thread, cx)
+                    }) else {
+                        return;
+                    };
+                    Ok((thread, copying.await))
+                }
+                Ok(thread) => Ok((thread, HashMap::default())),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                this.replacing = None;
+                match created {
+                    Ok((thread, copied)) => {
+                        let draft = this.carried_draft(project.machine, &copied, cx);
+                        cx.emit(AgentViewEvent::Replaced {
+                            thread: ThreadKey {
+                                machine: project.machine,
+                                thread,
+                            },
+                            draft,
+                        });
+                        // After the event: a workspace pane shows the new thread before this
+                        // one is deleted, which would close the pane.
+                        this.forget_unsent_text(cx);
+                        let store = this.store.clone();
+                        let old = this.thread_id;
+                        cx.defer(move |cx| {
+                            store.update(cx, |store, cx| store.delete_thread(old, cx))
+                        });
+                    }
+                    Err(error) => {
+                        log::error!("couldn't make the new thread again: {error:#}");
+                        this.replace_error = Some(format!("{error:#}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        });
+    }
+}

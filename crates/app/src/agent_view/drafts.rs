@@ -1,0 +1,333 @@
+//! Composer drafts: what the composer holds, carried to a thread made in its place, and its
+//! unsent text kept on the server as it's typed.
+
+use std::time::Duration;
+
+use agentz_protocol::attachments::AttachmentId;
+use agentz_protocol::thread::Entry;
+use agentz_protocol::{PromptPart, Request, Response};
+use collections::{HashMap, HashSet};
+use gpui::{App, Context, Entity, Task};
+use projects::{ThreadId, UnsentMention};
+use text_input::ChipId;
+use util::ResultExt as _;
+
+use crate::image_markup::Mark;
+use crate::machines::{MachineId, Machines};
+use crate::mention_menu::Mention;
+use crate::server_client::ServerClient;
+
+use super::AgentView;
+
+/// How long typing pauses before what's typed is kept on the server.
+pub(super) const UNSENT_TEXT_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+impl AgentView {
+    /// A plain draft with nothing typed, which New Thread opens again rather than making
+    /// another, as t3code does.
+    pub(crate) fn is_untouched_draft(&self, cx: &App) -> bool {
+        self.is_draft(cx) && self.typed_draft(cx).text.is_none() && self.replacing.is_none()
+    }
+
+    /// A new thread nothing has been sent in yet (t3code's draft thread).
+    pub(crate) fn is_draft(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(|thread| thread.is_draft)
+            && !self
+                .thread
+                .read(cx)
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Entry::UserMessage(_)))
+    }
+
+    /// Copies the composer's images to `thread` on `machine`, made in this one's place, and
+    /// gives each copy's id by the image's here.
+    pub(super) fn copy_composer_images(
+        &self,
+        machine: MachineId,
+        thread: ThreadId,
+        cx: &mut Context<Self>,
+    ) -> Task<HashMap<AttachmentId, AttachmentId>> {
+        let images: HashSet<AttachmentId> = self
+            .composer
+            .read(cx)
+            .chips()
+            .iter()
+            .filter_map(|chip| match self.mentions.get(&chip.id) {
+                Some(Mention::Image(id)) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let source = self.client.clone();
+        let from = self.thread_id;
+        let target = Machines::global(cx).read(cx).client(machine, cx);
+        cx.spawn(async move |_, cx| {
+            let mut copied = HashMap::default();
+            let Some(target) = target else {
+                return copied;
+            };
+            for id in images {
+                match copy_image(&source, from, &target, thread, id.clone(), cx).await {
+                    Ok(copy) => {
+                        copied.insert(id, copy);
+                    }
+                    Err(error) => {
+                        log::error!("couldn't copy an image to the new thread: {error:#}")
+                    }
+                }
+            }
+            copied
+        })
+    }
+
+    /// The composer's message and marks for the thread made in this one's place on `machine`:
+    /// its images as their `copied` ones there, and its files and threads, on another machine,
+    /// as their text.
+    pub(super) fn carried_draft(
+        &self,
+        machine: MachineId,
+        copied: &HashMap<AttachmentId, AttachmentId>,
+        cx: &App,
+    ) -> ComposerDraft {
+        let same_machine = machine == self.client.read(cx).machine();
+        let composer = self.composer.read(cx);
+        let text = composer.text();
+        let mut draft = ComposerDraft::default();
+        let mut index = 0;
+        for chip in composer.chips() {
+            if chip.range.start > index {
+                draft
+                    .prompt
+                    .push(PromptPart::Text(text[index..chip.range.start].to_string()));
+            }
+            index = chip.range.end;
+            let part = match self.mentions.get(&chip.id) {
+                Some(Mention::Image(id)) => {
+                    let Some(copy) = copied.get(id) else {
+                        continue;
+                    };
+                    if let Some(marked) = self.marked_chips.get(&chip.id) {
+                        draft.marks.push((copy.clone(), marked.marks.clone()));
+                    }
+                    PromptPart::Image(copy.clone())
+                }
+                Some(Mention::Path(_) | Mention::Thread(_)) if !same_machine => {
+                    PromptPart::Text(chip.copy_text.to_string())
+                }
+                Some(mention) => mention.prompt_part(),
+                // Still uploading here, so there's nothing to carry yet.
+                None if self.uploads.contains_key(&chip.id) => continue,
+                None => PromptPart::Text(chip.copy_text.to_string()),
+            };
+            draft.prompt.push(part);
+        }
+        if index < text.len() {
+            draft
+                .prompt
+                .push(PromptPart::Text(text[index..].to_string()));
+        }
+        draft
+    }
+
+    /// What was typed in a thread this one replaced, with its chips and their marks.
+    pub(crate) fn set_composer_draft(&mut self, draft: ComposerDraft, cx: &mut Context<Self>) {
+        self.restore_prompt(&draft.prompt, cx);
+        if draft.marks.is_empty() {
+            return;
+        }
+        let images: Vec<(ChipId, AttachmentId)> = self
+            .composer
+            .read(cx)
+            .chips()
+            .iter()
+            .filter_map(|chip| match self.mentions.get(&chip.id) {
+                Some(Mention::Image(id)) => Some((chip.id, id.clone())),
+                _ => None,
+            })
+            .collect();
+        for (chip, id) in images {
+            if let Some((_, marks)) = draft.marks.iter().find(|(marked, _)| *marked == id) {
+                self.apply_marks(chip, id, marks.clone(), cx);
+            }
+        }
+    }
+
+    /// What's typed: the text with each chip as what copying it gives, and what the chips
+    /// mention.
+    fn typed_draft(&self, cx: &App) -> UnsentDraft {
+        let composer = self.composer.read(cx);
+        let content = composer.text();
+        let mut text = String::new();
+        let mut mentions = Vec::new();
+        let mut index = 0;
+        for chip in composer.chips() {
+            text.push_str(&content[index..chip.range.start]);
+            let start = text.len();
+            text.push_str(&chip.copy_text);
+            if let Some(target) = self.mentions.get(&chip.id).and_then(Mention::target) {
+                mentions.push(UnsentMention {
+                    range: start..text.len(),
+                    target,
+                });
+            }
+            index = chip.range.end;
+        }
+        text.push_str(&content[index..]);
+        if text.trim().is_empty() {
+            return UnsentDraft::default();
+        }
+        UnsentDraft {
+            text: Some(text),
+            mentions,
+        }
+    }
+
+    /// Keeps what's typed on the thread's machine once typing pauses, so it's there after the
+    /// user leaves the thread or quits, as t3code keeps composer drafts. Emptied, as sending
+    /// does, it's saved at once.
+    pub(super) fn save_unsent_text(&mut self, cx: &mut Context<Self>) {
+        let draft = self.typed_draft(cx);
+        if draft == self.saved_unsent {
+            self._save_unsent_text = Task::ready(());
+            return;
+        }
+        if draft.text.is_none() {
+            self.save_unsent_text_now(cx);
+            return;
+        }
+        self._save_unsent_text = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNSENT_TEXT_SAVE_DELAY).await;
+            this.update(cx, |this, cx| this.save_unsent_text_now(cx))
+                .log_err();
+        });
+    }
+
+    pub(super) fn save_unsent_text_now(&mut self, cx: &mut App) {
+        self._save_unsent_text = Task::ready(());
+        let draft = self.typed_draft(cx);
+        if draft == self.saved_unsent {
+            return;
+        }
+        self.saved_unsent = draft.clone();
+        self.store
+            .read(cx)
+            .set_unsent_text(self.thread_id, draft.text, draft.mentions, cx);
+    }
+
+    /// Empties the composer when its text was discarded elsewhere, such as from the sidebar.
+    pub(super) fn follow_discarded_unsent_text(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
+            return;
+        };
+        let current = thread.unsent_text.clone();
+        if current == self.observed_unsent_text {
+            return;
+        }
+        // Only a change from what was seen counts: a save of this view's own may not be back.
+        self.observed_unsent_text = current.clone();
+        if current.is_none() && self.saved_unsent.text.is_some() {
+            self.saved_unsent = UnsentDraft::default();
+            self._save_unsent_text = Task::ready(());
+            self.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+        }
+    }
+
+    /// Forgets the composer's text without saving it, for a thread that's going away.
+    pub(super) fn forget_unsent_text(&mut self, cx: &App) {
+        self._save_unsent_text = Task::ready(());
+        self.saved_unsent = self.typed_draft(cx);
+    }
+}
+
+/// What a new thread's composer held, for the thread made in its place
+/// ([`AgentViewEvent::Replaced`]): its message, with images copied to that thread, and the
+/// marks still to be drawn on them.
+#[derive(Clone, Debug, Default)]
+pub struct ComposerDraft {
+    pub(super) prompt: Vec<PromptPart>,
+    pub(super) marks: Vec<(AttachmentId, Vec<Mark>)>,
+}
+
+#[cfg(test)]
+impl ComposerDraft {
+    pub(crate) fn text(text: &str) -> Self {
+        Self {
+            prompt: PromptPart::text(text),
+            marks: Vec::new(),
+        }
+    }
+}
+
+/// Copies an image kept for thread `from` on `source`'s machine to thread `to` on `target`'s,
+/// and gives the copy's id.
+pub(super) async fn copy_image(
+    source: &Entity<ServerClient>,
+    from: ThreadId,
+    target: &Entity<ServerClient>,
+    to: ThreadId,
+    id: AttachmentId,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<AttachmentId> {
+    let response = source
+        .read_with(cx, |client, _| {
+            client.request(Request::Attachment {
+                thread_id: from,
+                id,
+                thumbnail: false,
+            })
+        })
+        .await?;
+    let Response::AttachmentData(data) = response else {
+        anyhow::bail!("unexpected response: {response:?}");
+    };
+    let response = target
+        .read_with(cx, |client, _| {
+            client.request(Request::AddAttachment {
+                thread_id: to,
+                mime_type: data.mime_type,
+                data: data.data,
+            })
+        })
+        .await?;
+    match response {
+        Response::Attachment(id) => Ok(id),
+        response => Err(anyhow::anyhow!("unexpected response: {response:?}")),
+    }
+}
+
+/// What's typed in a composer, as a thread keeps it ([`projects::Thread::unsent_text`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct UnsentDraft {
+    pub(super) text: Option<String>,
+    pub(super) mentions: Vec<UnsentMention>,
+}
+
+/// A composer draft as a message, its mentions in place of their `@name`.
+pub(super) fn unsent_prompt(text: &str, mentions: &[UnsentMention]) -> Vec<PromptPart> {
+    let mut prompt = Vec::new();
+    let mut index = 0;
+    for mention in mentions {
+        let Some(part) = Mention::from_target(&mention.target).map(|mention| mention.prompt_part())
+        else {
+            continue;
+        };
+        if mention.range.start < index || text.get(mention.range.clone()).is_none() {
+            continue;
+        }
+        if mention.range.start > index {
+            prompt.push(PromptPart::Text(
+                text[index..mention.range.start].to_string(),
+            ));
+        }
+        prompt.push(part);
+        index = mention.range.end;
+    }
+    if index < text.len() {
+        prompt.push(PromptPart::Text(text[index..].to_string()));
+    }
+    prompt
+}

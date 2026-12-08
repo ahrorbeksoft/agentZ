@@ -1,0 +1,356 @@
+//! How a tool call reads in a line: its kind, its input, and the sentence that names
+//! what it does, with what's styled in it.
+
+use std::ops::Range;
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::{ToolAnswer, ToolCall};
+use gpui::{AnyElement, App, Context, Window, canvas};
+use projects::ThreadId;
+use ui::prelude::*;
+
+use crate::thread_find::FindTarget;
+use crate::tool_calls::{
+    self, ActionLabel, CallState, LabelPart, Sentence, SubjectStyle, ToolCallKind,
+};
+
+use super::find::{found_text, scroll_bounds_at_top};
+use super::format::one_line;
+use super::tool_call::{command_text, tool_output_style};
+use super::work_groups::work_row_color;
+use super::{AgentView, RAW_INPUT_PART};
+
+impl AgentView {
+    /// What the tool call is, and for one of agentZ's tools, what it did, naming the threads it
+    /// acted on by their titles now.
+    pub(super) fn tool_call_kind(
+        &self,
+        tool_call: &ToolCall,
+        cx: &App,
+    ) -> (ToolCallKind, Option<Sentence>) {
+        let kind = ToolCallKind::of(tool_call);
+        let sentence = match &kind {
+            ToolCallKind::Own {
+                tool,
+                arguments,
+                output,
+            } => {
+                let store = self.store.read(cx);
+                let title_of = |thread_id: ThreadId| {
+                    store.thread(thread_id).map(|thread| thread.title.clone())
+                };
+                Some(tool.sentence(
+                    arguments,
+                    output.as_ref(),
+                    CallState::of(&tool_call.status),
+                    &title_of,
+                ))
+            }
+            _ => None,
+        };
+        (kind, sentence)
+    }
+
+    /// The "Input" line at the end of an opened tool call, opening to its input as JSON.
+    pub(super) fn render_tool_input(
+        &self,
+        index: usize,
+        tool_call_id: &acp::ToolCallId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_expanded = self.expanded_tool_inputs.contains(tool_call_id);
+        let toggle = {
+            let tool_call_id = tool_call_id.clone();
+            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                if !this.expanded_tool_inputs.remove(&tool_call_id) {
+                    this.expanded_tool_inputs.insert(tool_call_id.clone());
+                }
+                cx.notify();
+            })
+        };
+        let input = is_expanded
+            .then(|| {
+                self.markdown(
+                    (index, RAW_INPUT_PART),
+                    tool_output_style(true, window, cx),
+                    cx,
+                )
+            })
+            .flatten()
+            .map(|markdown| {
+                div()
+                    .debug_selector(move || format!("tool-call-input-json-{index}"))
+                    .text_xs()
+                    .child(markdown)
+            });
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex().child(
+                    h_flex()
+                        .id(("tool-call-input", index))
+                        .debug_selector(move || format!("tool-call-input-{index}"))
+                        .h(px(20.))
+                        .px_0p5()
+                        .gap_1()
+                        .rounded_xs()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(cx.theme().colors().element_hover))
+                        .on_click(toggle)
+                        .child(
+                            Label::new("Input")
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted)
+                                .buffer_font(cx),
+                        )
+                        .child(
+                            Icon::new(if is_expanded {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                        ),
+                ),
+            )
+            .children(input)
+            .into_any_element()
+    }
+
+    /// What the tool call did: "Ran" and the command in the code font, "Edited" and the file,
+    /// agentZ's own tools as what they did ("Started a subthread:" and its title); otherwise
+    /// the agent's own ACP title, as Zed shows it.
+    /// Paths in the thread's folder read relative to it. Find's matches in the line of the
+    /// conversation's `entry` are painted in it.
+    pub(super) fn render_tool_call_label(
+        &self,
+        entry: Option<usize>,
+        tool_call: &ToolCall,
+        kind: &ToolCallKind,
+        sentence: Option<&Sentence>,
+        cx: &App,
+    ) -> AnyElement {
+        // One dim gray for the whole row, so rows read apart from the agent's messages; the
+        // command keeps the code font.
+        let label = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .text_size(rems_from_px(13_f32))
+            .text_color(work_row_color(cx));
+        let line = self.tool_call_line(tool_call, kind, sentence, cx);
+        let find = entry.and(self.find.as_ref());
+        let found = |piece: usize| match (entry, find) {
+            (Some(entry), Some(find)) => find.found_in(&FindTarget::Title { entry, piece }),
+            _ => Vec::new(),
+        };
+        // The line of the current match scrolls it into place once it's laid out.
+        let scroll = find
+            .filter(|find| {
+                find.active_match().is_some_and(|found| {
+                    matches!(found.target, FindTarget::Title { entry: matched, .. }
+                        if Some(matched) == entry)
+                })
+            })
+            .map(|find| find.scroll_to_line.clone());
+        let label = match scroll {
+            Some(scroll) => label.relative().child(
+                canvas(
+                    move |bounds, window, _| {
+                        if let Some(view_height) = scroll.take() {
+                            window.request_autoscroll(scroll_bounds_at_top(
+                                bounds.origin,
+                                view_height,
+                            ));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            ),
+            None => label,
+        };
+        render_action_label(label, line, &found, cx)
+    }
+
+    /// The words of a tool call's line, as [`Self::render_tool_call_label`] draws them and find
+    /// searches them, each in the text it shows.
+    pub(super) fn tool_call_line(
+        &self,
+        tool_call: &ToolCall,
+        kind: &ToolCallKind,
+        sentence: Option<&Sentence>,
+        cx: &App,
+    ) -> ActionLabel {
+        let folder = self.store.read(cx).thread_folder(self.thread_id);
+        let line = match (kind, sentence) {
+            (ToolCallKind::Own { .. }, Some(sentence)) => {
+                let Some(subject) = &sentence.subject else {
+                    return ActionLabel {
+                        parts: vec![LabelPart::Name(one_line(&sentence.verb))],
+                        detail: None,
+                    };
+                };
+                let subject_part = |subject: &tool_calls::Subject| {
+                    let text = one_line(&subject.text);
+                    match subject.style {
+                        SubjectStyle::Title => LabelPart::Title(text),
+                        SubjectStyle::Code => LabelPart::Code(text),
+                        SubjectStyle::Plain => LabelPart::Name(text),
+                    }
+                };
+                let mut parts = vec![
+                    LabelPart::Words(sentence.verb.to_string()),
+                    subject_part(subject),
+                ];
+                if let Some((joint, object)) = &sentence.object {
+                    parts.push(LabelPart::Words(joint.to_string()));
+                    parts.push(subject_part(object));
+                }
+                ActionLabel {
+                    parts,
+                    detail: None,
+                }
+            }
+            _ => {
+                if tool_call.diffs.len() <= 1
+                    && let Some(label) = tool_calls::plain_label(tool_call, folder.as_deref())
+                {
+                    label
+                } else {
+                    let folder = folder.map(|folder| format!("{}/", folder.display()));
+                    let relative = |text: &str| -> String {
+                        match &folder {
+                            Some(folder) => text.replace(folder.as_str(), ""),
+                            None => text.to_string(),
+                        }
+                    };
+                    let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
+                    let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
+                        let verb = if tool_call.is_running() {
+                            "Running"
+                        } else if denied {
+                            "Run"
+                        } else {
+                            "Ran"
+                        };
+                        (Some(verb), Some(command_text(tool_call)))
+                    } else if let [diff] = tool_call.diffs.as_slice() {
+                        (
+                            Some(if denied { "Edit" } else { "Edited" }),
+                            Some(relative(&diff.path.display().to_string())),
+                        )
+                    } else if tool_call.diffs.len() > 1 {
+                        (
+                            None,
+                            Some(format!(
+                                "{} {} files",
+                                if denied { "Edit" } else { "Edited" },
+                                tool_call.diffs.len()
+                            )),
+                        )
+                    } else {
+                        (None, Some(relative(&tool_call.title)))
+                    };
+                    let subject = one_line(&subject.unwrap_or_default());
+                    let mut parts: Vec<LabelPart> = verb
+                        .map(|verb| LabelPart::Words(verb.to_string()))
+                        .into_iter()
+                        .collect();
+                    parts.push(match verb {
+                        Some(_) => LabelPart::Code(subject),
+                        None => LabelPart::Name(subject),
+                    });
+                    ActionLabel {
+                        parts,
+                        detail: None,
+                    }
+                }
+            }
+        };
+        // As drawn: names, paths and titles on one line.
+        ActionLabel {
+            parts: line
+                .parts
+                .into_iter()
+                .map(|part| match part {
+                    LabelPart::Name(text) => LabelPart::Name(one_line(&text)),
+                    LabelPart::Code(text) => LabelPart::Code(one_line(&text)),
+                    LabelPart::Title(text) => LabelPart::Title(one_line(&text)),
+                    part => part,
+                })
+                .collect(),
+            detail: line.detail,
+        }
+    }
+}
+
+/// A row's words from `tool_calls::ActionLabel`: words that never shrink, names cut short
+/// with "…", paths and patterns in the code font, links that open in the browser, and dim
+/// words after them. `found` gives find's matches in each piece, by its place in the line.
+fn render_action_label(
+    label: Div,
+    action_label: ActionLabel,
+    found: &dyn Fn(usize) -> Vec<(Range<usize>, bool)>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    let piece_count = action_label.parts.len();
+    let parts = action_label
+        .parts
+        .into_iter()
+        .enumerate()
+        .map(|(piece, part)| match part {
+            LabelPart::Words(text) => div()
+                .flex_none()
+                .child(found_text(text, found(piece), cx))
+                .into_any_element(),
+            LabelPart::Name(text) => div()
+                .min_w_0()
+                .truncate()
+                .child(found_text(one_line(&text), found(piece), cx))
+                .into_any_element(),
+            LabelPart::Code(text) => div()
+                .min_w_0()
+                .truncate()
+                .font_buffer(cx)
+                .text_size(rems_from_px(12_f32))
+                .child(found_text(one_line(&text), found(piece), cx))
+                .into_any_element(),
+            LabelPart::Title(text) => div()
+                .min_w_0()
+                .truncate()
+                .text_color(colors.text_muted)
+                .child(found_text(one_line(&text), found(piece), cx))
+                .into_any_element(),
+        })
+        .collect::<Vec<_>>();
+    label
+        .children(parts)
+        .children(action_label.detail.map(|detail| {
+            div()
+                .flex_none()
+                .text_size(rems_from_px(12_f32))
+                .text_color(colors.text_placeholder)
+                .child(found_text(detail, found(piece_count), cx))
+        }))
+        .into_any_element()
+}
+
+/// The text of each piece of a tool call's line as it's drawn, its parts and then the dim
+/// words after them, for find.
+pub(super) fn line_pieces(line: &ActionLabel) -> Vec<String> {
+    line.parts
+        .iter()
+        .map(|part| match part {
+            LabelPart::Words(text) => text.clone(),
+            LabelPart::Name(text) | LabelPart::Code(text) | LabelPart::Title(text) => {
+                one_line(text)
+            }
+        })
+        .chain(line.detail.clone())
+        .collect()
+}

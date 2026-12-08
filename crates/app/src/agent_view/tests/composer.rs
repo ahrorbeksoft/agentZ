@@ -1,0 +1,588 @@
+//! Tests of the composer: unsent text, renaming, new lines and sending, @-mentions, its menu,
+//! queued messages and drafts.
+
+use super::*;
+
+#[gpui::test]
+fn unsent_text_comes_back_and_goes_when_discarded(cx: &mut TestAppContext) {
+    let (view, cx) = open(3, false, cx);
+    let composer_text = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string())
+    };
+    assert_eq!(composer_text(cx), "Fix the login");
+    assert!(view.read_with(cx, |view, cx| view.is_draft(cx)));
+    assert!(!view.read_with(cx, |view, cx| view.is_untouched_draft(cx)));
+
+    // Another window's save leaves this composer alone; a discard empties it.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| {
+        store.set_snapshot(snapshot(Some("Fix the login page")), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(composer_text(cx), "Fix the login");
+    store.update(cx, |store, cx| store.set_snapshot(snapshot(None), cx));
+    cx.run_until_parked();
+    assert_eq!(composer_text(cx), "");
+    assert!(view.read_with(cx, |view, cx| view.is_untouched_draft(cx)));
+}
+
+/// Renaming in the header follows the cursor past the field's end, as a browser's field
+/// does, on one line.
+#[gpui::test]
+fn the_headers_rename_follows_the_cursor(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (view, cx) = open(2, false, cx);
+    view.update_in(cx, |view, window, cx| view.start_rename(window, cx));
+    cx.run_until_parked();
+    let rename = view.read_with(cx, |view, _| view.rename_input.clone());
+    let focus = rename.read_with(cx, |rename, cx| rename.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let one_line = cx
+        .debug_bounds("header-rename")
+        .expect("the rename is shown")
+        .size
+        .height;
+    cx.simulate_input(&"a title far longer than the header has room for ".repeat(10));
+    cx.run_until_parked();
+    let cursor = rename
+        .update_in(cx, |rename, window, cx| {
+            let end = rename.text().len();
+            rename.bounds_for_range(end..end, Bounds::default(), window, cx)
+        })
+        .expect("the field is laid out");
+    let frame = cx
+        .debug_bounds("header-rename")
+        .expect("the rename is shown");
+    assert!(
+        frame.left() <= cursor.left() && cursor.left() < frame.right(),
+        "the cursor {cursor:?} is outside the field {frame:?}"
+    );
+    assert_eq!(frame.size.height, one_line);
+}
+
+#[gpui::test]
+fn the_composer_takes_several_lines_and_has_a_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("two");
+    let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(text, "one\ntwo");
+
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("composer").expect("the composer");
+    let position = gpui::point(bounds.left() + px(4.), bounds.top() + px(8.));
+    cx.simulate_mouse_down(position, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let menu = view.read_with(cx, |view, _| {
+        view.composer_menu.as_ref().map(|(menu, _, _)| menu.clone())
+    });
+    assert!(menu.is_some());
+}
+
+#[gpui::test]
+fn enter_makes_a_new_line_when_a_modifier_sends(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.use_modifier_to_send = true, cx)
+        })
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("two");
+    let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(text, "one\ntwo");
+}
+
+#[gpui::test]
+fn at_mentions_files_and_threads(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ListFiles(_) => Some(Response::Files(agentz_protocol::FileListing {
+                root: "/tmp/demo".into(),
+                entries: ["src/total.ts", "README.md"]
+                    .into_iter()
+                    .map(|path| agentz_protocol::FileEntry {
+                        path: path.into(),
+                        is_dir: false,
+                    })
+                    .collect(),
+            })),
+            _ => None,
+        })
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("look at @tot");
+    cx.run_until_parked();
+    let labels = view.read_with(cx, |view, _| {
+        view.mention_matches
+            .iter()
+            .map(|found| found.label.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(labels, ["total.ts"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    // Threads too: thread 1 is the project's other thread.
+    cx.simulate_input("and @new");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    let (text, prompt) = view.read_with(cx, |view, cx| {
+        (
+            view.composer.read(cx).plain_text(),
+            view.composer_prompt(cx),
+        )
+    });
+    assert_eq!(text, "look at @total.ts and @New thread ");
+    assert_eq!(
+        prompt,
+        [
+            PromptPart::Text("look at ".into()),
+            PromptPart::Path("/tmp/demo/src/total.ts".into()),
+            PromptPart::Text(" and ".into()),
+            PromptPart::Thread(ThreadId(1)),
+            PromptPart::Text(" ".into()),
+        ]
+    );
+}
+
+/// `design/artifacts-2` topic 20: @ lists artifacts first, this thread's, then the
+/// project's, then any other's, and a mention is a short reference the agent reads it by.
+#[gpui::test]
+fn at_mentions_artifacts_this_threads_first(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    let artifact = |id: &str, title: &str, thread: u64, project: u64, minutes_ago: u64| Artifact {
+        id: ArtifactId(id.into()),
+        title: title.into(),
+        kind: ArtifactKind::Document,
+        versions: vec![agentz_protocol::artifacts::ArtifactVersion {
+            published_at: now - minutes_ago * 60_000,
+            bytes: 1,
+            files: Vec::new(),
+        }],
+        thread_id: Some(ThreadId(thread)),
+        project_id: Some(ProjectId(project)),
+        agent_id: None,
+        preview: String::new(),
+        design: None,
+        frame_key: "key".into(),
+    };
+    // Newest first would put them the other way around.
+    let artifacts = vec![
+        artifact("mine", "Plan notes", 2, 1, 30),
+        artifact("project", "Plan for login", 1, 1, 20),
+        artifact("elsewhere", "Planning research", 9, 2, 10),
+        artifact("other", "Release notes", 2, 1, 5),
+    ];
+    client.update(cx, |client, cx| {
+        client.set_artifacts_for_test(
+            agentz_protocol::artifacts::Artifacts {
+                artifacts,
+                pages: None,
+            },
+            cx,
+        )
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("@plan");
+    cx.run_until_parked();
+    let found = view.read_with(cx, |view, _| {
+        view.mention_matches
+            .iter()
+            .filter(|found| matches!(found.target, MentionTarget::Artifact { .. }))
+            .map(|found| (found.label.to_string(), found.detail.to_string()))
+            .collect::<Vec<_>>()
+    });
+    let pair = |label: &str, detail: &str| (label.to_string(), detail.to_string());
+    assert_eq!(
+        found,
+        [
+            pair("Plan notes", "This thread"),
+            pair("Plan for login", "New thread"),
+            pair("Planning research", "From a deleted thread"),
+        ]
+    );
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let prompt = view.read_with(cx, |view, cx| view.composer_prompt(cx));
+    assert_eq!(
+        prompt,
+        [
+            PromptPart::Conversation {
+                uri: "agentz://artifact/mine/1".into(),
+                title: "Plan notes".into(),
+                text: "Plan notes: a document (v1), from this thread.\nRead it with \
+                       agentz_artifact_read {\"artifactId\":\"mine\",\"version\":1}."
+                    .into(),
+            },
+            PromptPart::Text(" ".into()),
+        ]
+    );
+}
+
+#[gpui::test]
+fn the_plus_menus_artifacts_lists_only_artifacts(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.answer_for_test(|request| match request {
+            Request::ListFiles(_) => Some(Response::Files(agentz_protocol::FileListing {
+                root: "/tmp/demo".into(),
+                entries: vec![agentz_protocol::FileEntry {
+                    path: "README.md".into(),
+                    is_dir: false,
+                }],
+            })),
+            _ => None,
+        });
+        client.set_artifacts_for_test(
+            agentz_protocol::artifacts::Artifacts {
+                artifacts: vec![Artifact {
+                    id: ArtifactId("notes".into()),
+                    title: "Plan notes".into(),
+                    kind: ArtifactKind::Document,
+                    versions: vec![agentz_protocol::artifacts::ArtifactVersion {
+                        published_at: 0,
+                        bytes: 1,
+                        files: Vec::new(),
+                    }],
+                    thread_id: Some(ThreadId(2)),
+                    project_id: Some(ProjectId(1)),
+                    agent_id: None,
+                    preview: String::new(),
+                    design: None,
+                    frame_key: "key".into(),
+                }],
+                pages: None,
+            },
+            cx,
+        )
+    });
+    let labels = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.mention_matches
+                .iter()
+                .map(|found| found.label.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("@");
+    cx.run_until_parked();
+    assert_eq!(labels(cx), ["Plan notes", "README.md", "New thread"]);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+
+    click_on("add-context", cx);
+    click_on("MENU_ITEM-Artifacts", cx);
+    let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(text, "@");
+    assert_eq!(labels(cx), ["Plan notes"]);
+}
+
+/// A message typed while the agent works goes to the queue the server keeps, and the
+/// queue opens to show it, also after the user closed it.
+#[gpui::test]
+fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
+        thread.set_working_for_test(true, cx);
+    });
+    view.update(cx, |view, _| view.queue_expanded = false);
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("Then the docs");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let sent = sent(&client, cx);
+    assert!(sent.iter().any(|request| matches!(request,
+        Request::QueueMessage { prompt, .. } if *prompt == PromptPart::text("Then the docs"))));
+    assert!(
+        !sent
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. }))
+    );
+    thread.update(cx, |thread, cx| {
+        thread.set_queued_messages_for_test(
+            vec![QueuedMessage {
+                id: 1,
+                prompt: PromptPart::text("Then the docs"),
+            }],
+            false,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("queued-messages").is_some());
+}
+
+/// Enter in the focused, empty composer steers the message next in the queue, once: a
+/// message already steering is left as it is.
+#[gpui::test]
+fn enter_in_an_empty_composer_steers_the_next_queued_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let queue = |steering: bool, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.set_queued_messages_for_test(
+                vec![
+                    QueuedMessage {
+                        id: 3,
+                        prompt: PromptPart::text("Then the docs"),
+                    },
+                    QueuedMessage {
+                        id: 4,
+                        prompt: PromptPart::text("And the changelog"),
+                    },
+                ],
+                steering,
+                cx,
+            );
+        })
+    };
+    let steers = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| matches!(request, Request::SteerQueuedMessage { id: 3, .. }))
+            .count()
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
+        thread.set_working_for_test(true, cx);
+    });
+    queue(false, cx);
+    cx.run_until_parked();
+
+    // Not while the composer isn't the focus, nor while it has text.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(steers(cx), 0);
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("More");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(steers(cx), 0);
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(steers(cx), 1);
+
+    queue(true, cx);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert_eq!(steers(cx), 1, "steering again would stop it");
+}
+
+/// A steered message the agent hasn't taken in yet stays in the queue, marked steering,
+/// until it shows in the thread, and what's typed meanwhile queues behind it.
+#[gpui::test]
+fn a_steered_message_stays_in_the_queue_until_the_agent_takes_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
+        thread.set_steering_messages_for_test(
+            vec![QueuedMessage {
+                id: 3,
+                prompt: PromptPart::text("Use tabs"),
+            }],
+            cx,
+        );
+    });
+    view.update(cx, |view, _| view.queue_expanded = true);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("queued-messages").is_some());
+    assert!(cx.debug_bounds("steering-message-0").is_some());
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("Then the docs");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let sent = sent(&client, cx);
+    assert!(sent.iter().any(|request| matches!(request,
+        Request::QueueMessage { prompt, .. } if *prompt == PromptPart::text("Then the docs"))));
+    assert!(
+        !sent
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. }))
+    );
+    thread.update(cx, |thread, cx| {
+        thread.set_steering_messages_for_test(Vec::new(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("steering-message-0").is_none());
+    assert!(cx.debug_bounds("queued-messages").is_none());
+}
+
+/// The queue shows what the server keeps. Editing a message takes it out of the queue and
+/// brings it back to the composer as it was, its mentions as chips.
+#[gpui::test]
+fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    let prompt = vec![
+        PromptPart::Text("Compare ".into()),
+        PromptPart::Image(image_id()),
+        PromptPart::Text(" with ".into()),
+        PromptPart::Path("/tmp/demo/README.md".into()),
+        PromptPart::Text(" ".into()),
+    ];
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
+        thread.set_working_for_test(true, cx);
+        thread.set_queued_messages_for_test(
+            vec![QueuedMessage {
+                id: 7,
+                prompt: prompt.clone(),
+            }],
+            false,
+            cx,
+        );
+    });
+    view.update(cx, |view, cx| {
+        view.queue_expanded = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("queued-image-0-0").is_some());
+
+    view.update_in(cx, |view, window, cx| {
+        view.edit_queued_message(7, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(
+        sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 7, .. }))
+    );
+    let (text, restored) = view.read_with(cx, |view, cx| {
+        (
+            view.composer.read(cx).plain_text(),
+            view.composer_prompt(cx),
+        )
+    });
+    assert_eq!(text, "Compare @Image with @README.md ");
+    assert_eq!(restored, prompt);
+}
+
+/// What's typed is kept when the user leaves the thread, and comes back with its images
+/// and mentions as chips.
+#[gpui::test]
+fn a_draft_keeps_its_chips(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    let png = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(TINY_PNG)
+            .expect("a PNG")
+    };
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.insert("Compare ", cx));
+        view.insert_image(gpui::ImageFormat::Png, png, cx);
+        view.composer
+            .update(cx, |composer, cx| composer.insert("with ", cx));
+        view.mention_path("/tmp/demo/README.md".into(), cx);
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+    cx.run_until_parked();
+    let saves = |cx: &mut VisualTestContext| -> Vec<(Option<String>, Vec<UnsentMention>)> {
+        sent(&client, cx)
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::SetUnsentText { text, mentions, .. } => Some((text, mentions)),
+                _ => None,
+            })
+            .collect()
+    };
+    let (text, mentions) = saves(cx).pop().expect("the draft is saved");
+    assert_eq!(text.as_deref(), Some("Compare @Image with @README.md "));
+    assert_eq!(
+        mentions,
+        [
+            UnsentMention {
+                range: 8..14,
+                target: projects::Mentioned::Image(image_id().as_str().into()),
+            },
+            UnsentMention {
+                range: 20..30,
+                target: projects::Mentioned::Path("/tmp/demo/README.md".into()),
+            },
+        ]
+    );
+
+    // The server keeps it, and the thread opens with it again.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| {
+        let mut snapshot = snapshot(None);
+        let typed = snapshot
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == ThreadId(2))
+            .expect("the thread");
+        typed.unsent_text = text;
+        typed.unsent_mentions = mentions;
+        store.set_snapshot(snapshot, cx)
+    });
+    let save_count = saves(cx).len();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let reopened = cx.update(|_, cx| {
+        cx.new(|cx| {
+            AgentView::new(
+                ThreadId(2),
+                thread,
+                "New thread".into(),
+                Some(AgentId::new("mock")),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    let (text, prompt) = reopened.read_with(cx, |view, cx| {
+        (
+            view.composer.read(cx).plain_text(),
+            view.composer_prompt(cx),
+        )
+    });
+    assert_eq!(text, "Compare @Image with @README.md ");
+    assert_eq!(
+        prompt,
+        [
+            PromptPart::Text("Compare ".into()),
+            PromptPart::Image(image_id()),
+            PromptPart::Text(" with ".into()),
+            PromptPart::Path("/tmp/demo/README.md".into()),
+            PromptPart::Text(" ".into()),
+        ]
+    );
+    cx.executor().advance_clock(UNSENT_TEXT_SAVE_DELAY * 2);
+    cx.run_until_parked();
+    assert_eq!(saves(cx).len(), save_count, "nothing new to save");
+}

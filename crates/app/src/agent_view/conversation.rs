@@ -1,0 +1,429 @@
+//! The conversation list's rows: dividers to the parent, each entry's row and the rows
+//! after the last entry, and getting around it: turns, the waiting pill and scrolling to the end.
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::Entry;
+use gpui::{AnyElement, App, Context, FollowMode, ListOffset, ListState, Window, canvas};
+use ui::{Tooltip, prelude::*};
+use util::ResultExt as _;
+
+use crate::tool_calls::ToolCallKind;
+
+use super::timeline::Row;
+use super::turn_rail::TurnsInView;
+use super::{AgentView, MAX_CONTENT_WIDTH};
+
+impl AgentView {
+    /// t3code's divider at the top of a subagent or side chat (`TimelineSystemDivider`):
+    /// "Subagent of · parent", or a subchat's "Context from · parent", a pill between two
+    /// lines that opens the parent.
+    fn render_parent_divider(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let parent = self.parent(cx)?;
+        let (icon, label) = if self.is_subthread(cx) {
+            (IconName::Bot, "Subagent of")
+        } else {
+            (IconName::MessagesSquare, "Context from")
+        };
+        let title = self.parent_title(cx);
+        let colors = cx.theme().colors();
+        let border = colors.border;
+        let hover = colors.ghost_element_hover;
+        let line = || div().flex_1().min_w_4().h_px().bg(border);
+        Some(
+            h_flex()
+                .debug_selector(|| "parent-divider".into())
+                .w_full()
+                .px_5()
+                .pt_2()
+                .pb_1()
+                .gap_2()
+                .child(line())
+                .child(
+                    h_flex()
+                        .id("parent-divider-pill")
+                        .debug_selector(|| "parent-divider-pill".into())
+                        .flex_none()
+                        .max_w(px(420.))
+                        .min_w_0()
+                        .px_2p5()
+                        .py_1()
+                        .gap_1p5()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(border)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .tooltip(Tooltip::text("Open Parent Thread"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx)))
+                        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                        .child(
+                            Label::new(label)
+                                .size(LabelSize::XSmall)
+                                .weight(gpui::FontWeight::MEDIUM)
+                                .color(Color::Muted),
+                        )
+                        .when(!title.is_empty(), |pill| {
+                            pill.child(
+                                div().min_w_0().max_w(px(320.)).child(
+                                    Label::new(format!("· {title}"))
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Muted)
+                                        .alpha(0.7)
+                                        .truncate(),
+                                ),
+                            )
+                        }),
+                )
+                .child(line())
+                .into_any_element(),
+        )
+    }
+
+    /// One of the conversation list's rows: the head (where the thread came from), an entry,
+    /// or the tail (what follows the entries).
+    pub(super) fn render_conversation_row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = self.rows.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let content = match row {
+            Row::Head => match self.render_parent_divider(cx) {
+                Some(divider) => divider,
+                None => div().pt_2().into_any_element(),
+            },
+            Row::Entry(entry_index) => {
+                let thread = self.thread.read(cx);
+                let is_last = entry_index + 1 == thread.entries().len();
+                let Some(entry) = thread.entries().get(entry_index).cloned() else {
+                    return div().into_any_element();
+                };
+                let element = self.render_entry(entry_index, &entry, is_last, window, cx);
+                let dividers = self.render_fork_dividers(entry_index, cx);
+                if dividers.is_empty() {
+                    element
+                } else {
+                    v_flex()
+                        .w_full()
+                        .child(element)
+                        .children(dividers)
+                        .into_any_element()
+                }
+            }
+            Row::TurnHead(head) => self.render_turn_head(&head, cx),
+            Row::Group(group) => {
+                let element = self.render_group(&group, window, cx);
+                let dividers = self.render_fork_dividers(group.entries.end - 1, cx);
+                if dividers.is_empty() {
+                    element
+                } else {
+                    v_flex()
+                        .w_full()
+                        .child(element)
+                        .children(dividers)
+                        .into_any_element()
+                }
+            }
+            Row::Thinking => self.render_thinking_row(cx),
+            Row::Tail => v_flex()
+                .w_full()
+                .pb_4()
+                .children(self.render_tail_rows(cx))
+                .into_any_element(),
+        };
+        div()
+            .debug_selector(|| format!("conversation-row-{index}"))
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(div().w_full().max_w(MAX_CONTENT_WIDTH).child(content))
+            .into_any_element()
+    }
+
+    /// What follows the entries: where the thread went on, permission requests without a tool
+    /// call or from subthreads, requests for input, and the working indicator.
+    pub(super) fn render_tail_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let entry_count = self.thread.read(cx).entries().len();
+        let mut rows = self.render_workspace_setup(cx);
+        let orphans: Vec<(acp::ToolCallId, String)> = self
+            .thread
+            .read(cx)
+            .orphan_permission_requests()
+            .map(|request| (request.tool_call_id.clone(), request.title.clone()))
+            .collect();
+        for (offset, (tool_call_id, title)) in orphans.iter().enumerate() {
+            if let Some(element) =
+                self.render_orphan_permission(entry_count + offset, tool_call_id, title, cx)
+            {
+                rows.push(element);
+            }
+        }
+        // The agent's own subagents ask here too, each card naming the subagent that asks.
+        let subagent_requests: Vec<(acp::ToolCallId, String, String)> = {
+            let thread = self.thread.read(cx);
+            thread
+                .state
+                .permission_requests
+                .iter()
+                .filter_map(|request| {
+                    let card = request.subagent_card.as_ref()?;
+                    let description = thread.entries().iter().find_map(|entry| match entry {
+                        Entry::ToolCall(tool_call) if &tool_call.id == card => {
+                            match ToolCallKind::of(tool_call) {
+                                ToolCallKind::Subagent(subagent) => Some(subagent.description),
+                                _ => Some(tool_call.title.clone()),
+                            }
+                        }
+                        _ => None,
+                    })?;
+                    Some((
+                        request.tool_call_id.clone(),
+                        request.title.clone(),
+                        description,
+                    ))
+                })
+                .collect()
+        };
+        for (offset, (tool_call_id, title, asker)) in subagent_requests.iter().enumerate() {
+            let index = entry_count + orphans.len() + offset;
+            if let Some(card) =
+                self.render_permission_card(index, tool_call_id, title, Some(asker), cx)
+            {
+                rows.push(
+                    card.debug_selector(move || format!("subagent-permission-{offset}"))
+                        .my_1p5()
+                        .mx_5()
+                        .into_any_element(),
+                );
+            }
+        }
+        rows.extend(self.render_subthread_permissions(cx));
+        rows.extend(
+            self.elicitation_cards
+                .iter()
+                .filter(|card| !card.read(cx).is_for_request())
+                .map(|card| div().px_5().py_1p5().child(card.clone()).into_any_element()),
+        );
+        rows
+    }
+
+    /// The entries of the user's own messages: the turns the turn rail goes between.
+    pub(super) fn user_turns(&self, cx: &App) -> Vec<usize> {
+        let thread = self.thread.read(cx);
+        thread
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(index, entry)| {
+                matches!(entry, Entry::UserMessage(_)) && !thread.is_task_notice(*index)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Scrolls to a turn's message, which stops following the end of the conversation.
+    pub(super) fn scroll_to_turn(&mut self, entry: usize, cx: &mut Context<Self>) {
+        self.list_state.scroll_to(ListOffset {
+            item_ix: self.entry_row(entry),
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    }
+
+    /// The row of the first request in the conversation waiting on the user: a permission's
+    /// tool call, or the tail, where the other requests show.
+    fn waiting_row(&self, cx: &App) -> Option<usize> {
+        let thread = self.thread.read(cx);
+        let entries = thread.entries();
+        let tail = self.rows.len().saturating_sub(1);
+        let permissions = thread.state.permission_requests.iter().map(|request| {
+            entries
+                .iter()
+                .position(|entry| {
+                    request.subagent_card.is_none()
+                        && matches!(entry, Entry::ToolCall(tool_call) if tool_call.id == request.tool_call_id)
+                })
+                .map_or(tail, |index| self.entry_row(index))
+        });
+        let elsewhere = (!self.blocked_subthreads.is_empty()
+            || self.elicitation_cards.iter().any(|card| {
+                let card = card.read(cx);
+                card.is_waiting() && !card.is_for_request()
+            }))
+        .then_some(tail);
+        permissions.chain(elsewhere).min()
+    }
+
+    /// Whether the conversation's first request waiting on the user is out of view: above it,
+    /// or below it.
+    fn waiting_out_of_view(list_state: &ListState, row: Option<usize>) -> Option<bool> {
+        let row = row?;
+        if list_state.item_is_below_viewport(row) == Some(true) {
+            Some(false)
+        } else if list_state.item_is_above_viewport(row) == Some(true) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    /// While a request waits out of view, a pill over the composer that scrolls to it.
+    pub(super) fn render_waiting_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = self.waiting_row(cx);
+        let is_above = Self::waiting_out_of_view(&self.list_state, row)?;
+        let warning = cx.theme().status().warning;
+        // Opaque, as the thread's background is see-through over a picture and the text
+        // behind the pill would show through.
+        let mut thread_background = cx.theme().colors().editor_background;
+        thread_background.a = 1.;
+        let background = thread_background.blend(warning.opacity(0.16));
+        Some(
+            h_flex()
+                .absolute()
+                .bottom_2()
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .id("waiting-pill")
+                        .debug_selector(|| "waiting-pill".into())
+                        .h(px(26.))
+                        .px_3()
+                        .gap_1p5()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(warning.opacity(0.4))
+                        .bg(background)
+                        .text_size(rems_from_px(12_f32))
+                        .text_color(warning)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(row) = this.waiting_row(cx) {
+                                // Following the end would take it back down at once.
+                                this.list_state.pause_following_tail();
+                                this.list_state.scroll_to_reveal_item(row);
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            Icon::new(IconName::Warning)
+                                .size(IconSize::XSmall)
+                                .color(Color::Warning),
+                        )
+                        .child(format!("{} is waiting for you", self.agent_name(cx)))
+                        .child(
+                            Icon::new(if is_above {
+                                IconName::ArrowUp
+                            } else {
+                                IconName::ArrowDown
+                            })
+                            .size(IconSize::XSmall)
+                            .color(Color::Warning),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Whether the conversation is scrolled up from its end. Unknown (all of it fits, or it
+    /// isn't measured yet) counts as at the end.
+    fn is_scrolled_up(list_state: &ListState) -> bool {
+        list_state.is_scrolled_to_end() == Some(false)
+    }
+
+    /// t3code's Scroll to end: while the conversation is scrolled up from its end, a pill over
+    /// the composer that goes back down and follows the end again.
+    pub(super) fn render_scroll_to_end_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.drawn_at_end {
+            return None;
+        }
+        let colors = cx.theme().colors();
+        // Opaque, as the panel's background is see-through over a blurred window.
+        let mut background = colors.elevated_surface_background;
+        background.a = 1.;
+        Some(
+            h_flex()
+                .absolute()
+                .bottom_2()
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .id("scroll-to-end")
+                        .debug_selector(|| "scroll-to-end".into())
+                        .h(px(26.))
+                        .pl_2()
+                        .pr_3()
+                        .gap_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(background)
+                        .shadow_md()
+                        .text_size(rems_from_px(12_f32))
+                        .text_color(colors.text)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.list_state.set_follow_mode(FollowMode::Tail);
+                            this.drawn_at_end = true;
+                            cx.notify();
+                        }))
+                        .child(
+                            Icon::new(IconName::ChevronDown)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child("Scroll to end"),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Measures the conversation, whose width places the turn rail, and draws it again when
+    /// that changes, when it's scrolled to its end or away from it, or when the rows laid out after the rail was drawn put other turns in
+    /// view (as after a jump to a turn whose rows weren't measured yet), or move the request
+    /// waiting on the user into view or out of it.
+    pub(super) fn render_conversation_measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let drawn_width = self.conversation_width;
+        let turns: Vec<usize> = self
+            .user_turns(cx)
+            .into_iter()
+            .map(|entry| self.entry_row(entry))
+            .collect();
+        let list_state = self.list_state.clone();
+        let drawn_turns = TurnsInView::of(&list_state, &turns);
+        let waiting_row = self.waiting_row(cx);
+        let drawn_waiting = Self::waiting_out_of_view(&list_state, waiting_row);
+        let drawn_at_end = self.drawn_at_end;
+        canvas(
+            move |bounds, window, cx| {
+                let width = bounds.size.width;
+                let is_at_end = !Self::is_scrolled_up(&list_state);
+                if width != drawn_width
+                    || TurnsInView::of(&list_state, &turns) != drawn_turns
+                    || Self::waiting_out_of_view(&list_state, waiting_row) != drawn_waiting
+                    || is_at_end != drawn_at_end
+                {
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |view, cx| {
+                            view.conversation_width = width;
+                            view.drawn_at_end = is_at_end;
+                            cx.notify();
+                        })
+                        .log_err();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+}
