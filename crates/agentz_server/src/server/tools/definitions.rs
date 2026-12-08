@@ -1,0 +1,463 @@
+//! The tools' MCP definitions, for `tools/list`.
+
+use agentz_protocol::artifacts::DesignDefaults;
+use serde_json::{Value, json};
+
+use super::{
+    MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_PATCH_CHARS, MAX_PROMPT_CHARS,
+    MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, commands,
+    project_tools, relay, terminals,
+};
+
+/// The tools as MCP tool definitions, for `tools/list`. Names, descriptions and behavior follow
+/// t3code's orchestrator tools, with `agentz_` for `t3_`.
+pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
+    let thread_id =
+        json!({"type": "integer", "description": "A thread id from agentz_thread_list."});
+    let client_request_id = json!({
+        "type": "string",
+        "maxLength": 256,
+        "description": "Stable idempotency key to reuse when retrying this mutation.",
+    });
+    let workspace_strategy = |default: &str| {
+        json!({
+            "type": "object",
+            "description": format!("Where the thread works. {default} type=worktree or pasture makes a new one on a new branch (branch, default agentz/<short id>) from baseRef (default: the checkout's current branch); a pasture is a copy-on-write clone of the whole project folder, so dependencies, .env and caches come along. type=existing reuses one of the project's worktrees or pastures by path, from agentz_workspace_list. type=root is the project's own checkout."),
+            "properties": {
+                "type": {"type": "string", "enum": ["root", "worktree", "pasture", "existing"]},
+                "baseRef": {"type": "string", "maxLength": 256},
+                "branch": {"type": "string", "maxLength": 256},
+                "path": {"type": "string", "maxLength": 4096},
+            },
+            "required": ["type"],
+            "additionalProperties": false,
+        })
+    };
+    let account = json!({"type": "string", "maxLength": 256, "description": "For an agent with several accounts in orchestrator_capabilities: one of them, by its account key or name. Each account has its own models. Defaults to the agent's default account."});
+    let launch = json!({
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "The first message, a complete task for the new thread's agent. Without it the thread starts idle."},
+            "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "Optional concise title. Without it, the prompt names the thread."},
+            "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to this thread's agent."},
+            "account": account,
+            "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises in orchestrator_capabilities. Defaults to this thread's model for the same agent, or the agent's default."},
+            "workspaceStrategy": workspace_strategy("Defaults to the project's own checkout, whatever this thread's workspace."),
+        },
+        "additionalProperties": false,
+    });
+    // One delegated task's settings; `delegate_tasks` takes its idempotency key once for all.
+    let delegated_task_properties = |with_request_id: bool| {
+        let mut properties = json!({
+            "task": {"type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "A self-contained task for one delegated child agent."},
+            "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
+            "role": {"type": "string", "enum": ["implementation", "research", "review", "design", "test", "general"], "description": "The kind of work: implementation (builds or changes it), research (finds things out), review (checks work), design (plans or designs it), test (tests it), or general. Defaults to general. A role the user picked agents for (roles in orchestrator_capabilities) runs on those picks, with an account chosen for the user; leave agentId, account and model out then, unless the user asked for another agent."},
+            "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to the user's picks for the role, else this thread's agent."},
+            "account": account,
+            "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises. Defaults to the user's picks for the role, else this thread's model for the same agent, or the agent's default."},
+            "canDelegate": {"type": "boolean", "description": "Let the child delegate tasks of its own. Defaults to false."},
+            "workspaceStrategy": workspace_strategy("Defaults to this thread's own folder, so parallel tasks that edit files should each get a worktree or pasture."),
+        });
+        if with_request_id {
+            properties["clientRequestId"] = client_request_id.clone();
+        } else {
+            properties["machine"] = json!({
+                "type": "string",
+                "maxLength": 256,
+                "description": "Another machine with this project, by its name in orchestrator_capabilities' otherMachines, to run this task there. Omit for this machine.",
+            });
+        }
+        properties
+    };
+    let mut delegate_task_properties = delegated_task_properties(true);
+    delegate_task_properties["mode"] = json!({"type": "string", "enum": ["async", "wait"], "description": "async (the default) returns at once. wait only if this turn needs the result: it returns once the task ends, asks a question or an approval, or timeoutMs is up."});
+    delegate_task_properties["timeoutMs"] = json!({"type": "integer", "minimum": 1, "maximum": MAX_TASK_WAIT.as_millis() as u64, "description": "Mode wait only. At most 45000 (the default). A timeout doesn't cancel the task."});
+    let mut launch_with_request_id = launch.clone();
+    launch_with_request_id["properties"]["clientRequestId"] = client_request_id.clone();
+    let mut tools = json!([
+        {
+            "name": "orchestrator_capabilities",
+            "title": "Get orchestration capabilities",
+            "description": "List the agents installed on this machine with the models and modes each advertises (and, for an agent with several accounts, each account's), this thread's agent and model, the machine, and the agentZ thread-management features available to this thread.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_thread_list",
+            "title": "List agentZ threads",
+            "description": "List agentZ threads in the calling thread's project, newest first. Filter by status (idle, starting, running, waiting_for_approval, waiting_for_input, queued, needs_login, failed), title, or archived state, and paginate with the returned cursor. Threads from other projects are never exposed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "statuses": {"type": "array", "items": {"type": "string", "enum": ["idle", "starting", "running", "waiting_for_approval", "waiting_for_input", "queued", "needs_login", "failed"]}, "maxItems": 10},
+                    "titleContains": {"type": "string", "maxLength": 256},
+                    "archived": {"type": "boolean", "description": "true lists only archived threads; the default lists only active ones."},
+                    "cursor": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                },
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_thread_read",
+            "title": "Read an agentZ thread",
+            "description": "Read a thread's state and a paginated timeline, from a thread in the calling project. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true. position reads the one item there, whatever its kind, as a context handoff names the items it left out. Long item text is cut at maxCharsPerItem and marked textTruncated.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "view": {"type": "string", "enum": ["messages", "activity"]},
+                    "afterPosition": {"type": "integer", "minimum": 0, "description": "Return items after this position."},
+                    "position": {"type": "integer", "minimum": 0, "description": "Return only the item at this position."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "maxCharsPerItem": {"type": "integer", "minimum": 1, "maximum": MAX_CHARS_PER_ITEM},
+                },
+                "required": ["threadId"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_thread_launch",
+            "title": "Launch an agentZ thread",
+            "description": "Create one ORDINARY TOP-LEVEL agentZ thread in this project, optionally with a first prompt, agent and model. Use it only when the user asks for a separate or new thread or conversation. The new thread is marked as created by this thread's agent. Use agentz_thread_wait or agentz_thread_read to follow its work.",
+            "inputSchema": launch_with_request_id,
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "create_threads",
+            "title": "Create agentZ threads",
+            "description": "Create one or more ORDINARY TOP-LEVEL agentZ threads in this project, sharing this checkout. This is not delegation. Prefer agentz_thread_launch for a single thread. Both require the user to request separate, new or top-level threads or conversations. Each entry may choose its agent and model; omitted settings inherit.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threads": {"type": "array", "items": launch, "minItems": 1, "maxItems": MAX_BATCH_THREADS},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["threads"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "agentz_thread_send",
+            "title": "Send to an agentZ thread",
+            "description": "Send a message to another agentZ thread in the calling project. mode='auto' (the default) starts an idle thread's turn, steers a running thread directly if its agent takes messages mid-turn (delivery='steered'), or queues behind the running turn; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. clientRequestId makes retries idempotent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "message": {"type": "string", "maxLength": MAX_PROMPT_CHARS},
+                    "mode": {"type": "string", "enum": ["auto", "queue", "restart"]},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["threadId", "message"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "agentz_thread_wait",
+            "title": "Wait for an agentZ thread",
+            "description": "Wait until another thread in the calling project finishes its current turn and the messages queued for it, then return its status and last agent message. An idle thread returns immediately. timeoutMs defaults to 10 minutes; a timeout returns timedOut=true and doesn't interrupt the work, so call again or read the thread later. A task this thread delegated returns its task_status at once: its end is announced to this thread, so end the turn instead of waiting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "timeoutMs": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT.as_millis() as u64},
+                },
+                "required": ["threadId"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_thread_interrupt",
+            "title": "Interrupt an agentZ thread",
+            "description": "Stop the running turn of another thread in the calling project, and drop the messages agents queued for it. A thread without a running turn returns no_active_run. clientRequestId makes retries idempotent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "reason": {"type": "string", "maxLength": 2000},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["threadId"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
+            "name": "agentz_thread_update",
+            "title": "Rename an agentZ thread",
+            "description": "Rename a thread in the calling project with action='rename' and title. Omit threadId to rename this thread. The new title replaces automatic titles, as a rename by the user does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "action": {"type": "string", "enum": ["rename"]},
+                    "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["title"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_thread_organize",
+            "title": "Organize an agentZ thread",
+            "description": "Pin, unpin, archive or unarchive a thread in the calling project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Thread History, unpinned. Deleting threads is left to the user.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "action": {"type": "string", "enum": ["pin", "unpin", "archive", "unarchive"]},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["action"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_thread_diff",
+            "title": "Read an agentZ thread's changes",
+            "description": "Read the file changes a thread in the calling project made, from the git checkpoints agentZ takes before its first turn and after each turn. Omit threadId for this thread. scope='all' (the default) covers every finished turn; latest_turn only the last one. Changes are those of the thread's folder, so they include edits by anyone else working there at the same time. A turn still running isn't included yet. format='files' returns only the changed files with line counts; the default patch also returns the unified diff, cut at maxChars. status is not_repository outside git and no_turns before a turn has finished.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threadId": thread_id,
+                    "scope": {"type": "string", "enum": ["all", "latest_turn"]},
+                    "format": {"type": "string", "enum": ["patch", "files"]},
+                    "maxChars": {"type": "integer", "minimum": 1, "maximum": MAX_PATCH_CHARS},
+                },
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "delegate_task",
+            "title": "Delegate a child task",
+            "description": "Delegate one task to an agentZ-owned child agent (a subagent) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. Give each task its role (implementation, research, review, design, test or general): the user picks the agents and models each role runs on (roles in orchestrator_capabilities), and a role with picks runs on them, so name an agent or model only for a role without picks, or when the user asked for other agents. Prefer your own native subagent tools for same-agent work when they support the chosen model; use this for other agents or models, or for explicitly agentZ-owned child tasks. For several tasks at once, use delegate_tasks. Without picks for its role, the agent and model inherit from this thread unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. By default (mode async) it returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. mode wait is only for when this turn needs the result: it returns once the task ends, asks a question (hasPendingQuestion; read and answer it with agentz_pending_request on childThreadId, or the user does) or asks for an approval (pendingApproval, which only the user gives), or after timeoutMs (at most 45000) with waitTimedOut, which leaves the task running. A question also wakes this thread with a message once its turn ends. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel.",
+            "inputSchema": {
+                "type": "object",
+                "properties": delegate_task_properties,
+                "required": ["task"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "delegate_tasks",
+            "title": "Delegate child tasks",
+            "description": "Delegate several tasks at once, each to its own agentZ-owned child agent of THIS thread, as delegate_task does for one. Each task gets only its own task prompt, followed by the shared instructions when given (context or rules every child needs). Each entry may choose its title, role, agent, account, model, workspace and machine; parallel tasks that edit files should each get a worktree or pasture. They start together, up to the number of tasks a thread runs at once (the user's setting); the rest are queued and start in order as others end. The result lists every task in order with its taskId. When they end, this thread is sent one message with their results, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting. clientRequestId makes retries idempotent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": delegated_task_properties(false),
+                            "required": ["task"],
+                            "additionalProperties": false,
+                        },
+                        "minItems": 1,
+                        "maxItems": MAX_BATCH_TASKS,
+                    },
+                    "instructions": {"type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "Shared instructions added after every task's own prompt."},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["tasks"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "agentz_workspace_status",
+            "title": "Get this thread's workspace",
+            "description": "Report where this thread works: kind (checkout, worktree or pasture), whether it's attached to a worktree or pasture, its folder and branch, the branch it started from, and the project's own checkout. Call this before agentz_workspace_handoff to see whether a handoff is possible.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_workspace_list",
+            "title": "List branches and workspaces",
+            "description": "List the project repository's local branches, most recently committed first, with the checkouts each is checked out in, and the project's worktrees and pastures with the threads working in each. pastures tells whether new pastures are copy_on_write, a full_copy (slow and as big as the project) or unsupported here.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "maxLength": 256, "description": "Only branches whose name contains this."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+                },
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "agentz_workspace_handoff",
+            "title": "Hand off this thread to a new workspace",
+            "description": "Move this thread into a new git worktree or pasture on a new branch (branch, default agentz/<short id>) from baseRef (default: the checkout's current branch). A worktree has only tracked files; a pasture is a copy-on-write clone of the whole project folder, with dependencies, .env and caches. To launch a separate agent in a new or existing workspace, use agentz_thread_launch or delegate_task with workspaceStrategy instead. The agent restarts in the new folder once this turn ends, with the conversation kept when the agent can load sessions, so call this as the last action of the turn. To keep working, pass continuationPrompt with the remaining work: it starts the next turn there. Uncommitted changes in the checkout don't come along to a worktree. Fails if this thread already works in a worktree or pasture.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ["worktree", "pasture"]},
+                    "branch": {"type": "string", "maxLength": 256},
+                    "baseRef": {"type": "string", "maxLength": 256},
+                    "continuationPrompt": {"type": "string", "maxLength": MAX_PROMPT_CHARS},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["type"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
+        },
+        {
+            "name": "agentz_workspace_sync",
+            "title": "Sync this pasture from the project",
+            "description": "For a thread in a pasture: fetch a branch from the project's checkout (default: the branch the pasture started from) and rebase the pasture's branch onto it, or merge with strategy=merge. Commit first: uncommitted changes to tracked files stop it. On conflicts the rebase or merge is undone and the conflicting files are named. Worktrees share the project's branches, so they don't need this.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "branch": {"type": "string", "maxLength": 256},
+                    "strategy": {"type": "string", "enum": ["rebase", "merge"]},
+                },
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
+            "name": "agentz_workspace_bring_back",
+            "title": "Bring this pasture's branch to the project",
+            "description": "For a thread in a pasture: create a branch in the project's checkout (default: the pasture's branch) at the pasture's HEAD, or fast-forward it there, ready to review and push from there. Only committed work comes along. A branch the checkout has checked out can't be updated; sync first if the branch has moved on.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"branch": {"type": "string", "maxLength": 256}},
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
+            "name": "task_status",
+            "title": "Get delegated task status",
+            "description": "Read a task this thread delegated. status is queued, running, waiting (for the user's approval, input or login), completed, failed, cancelled or interrupted. workState tells working, waiting_to_start (queued until this thread runs fewer tasks), waiting_for_children (its turn ended but its own tasks are still running) and result_available apart. summary is the task's result once it has ended: the child's last message, or the error; changes counts the files its thread changed. hasPendingQuestion says its agent waits on an answer (agentz_pending_request reads and answers it, on childThreadId), and pendingApproval names the oldest approval it waits on, which only the user gives. executedModel is the model its agent last answered with, which can differ from model. Reading an ended task's result means this thread isn't sent a message about it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"taskId": {"type": "integer", "description": "The taskId from delegate_task."}},
+                "required": ["taskId"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
+        },
+        {
+            "name": "task_cancel",
+            "title": "Cancel delegated task",
+            "description": "Stop a task this thread delegated, and the tasks it delegated in turn; a queued task is cancelled without starting. This thread isn't sent a message about it. An ended task's result stays available.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": {"type": "integer"},
+                    "reason": {"type": "string", "maxLength": 2000},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["taskId"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
+            "name": "task_send",
+            "title": "Send to a delegated task",
+            "description": "Send more work to a task this thread delegated, as a message from this thread. A running task gets it into its current turn if its agent takes messages mid-turn (delivery='steered'), and otherwise once its current turn ends (delivery='queued'); a queued task gets it after its own prompt. An ended task runs again with it, and this thread is sent a message with its new result once it ends, so end the turn instead of waiting. clientRequestId makes retries idempotent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": {"type": "integer", "description": "The taskId from delegate_task or delegate_tasks."},
+                    "message": {"type": "string", "maxLength": MAX_PROMPT_CHARS},
+                    "clientRequestId": client_request_id,
+                },
+                "required": ["taskId", "message"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "agentz_pending_request",
+            "title": "Answer a pending question",
+            "description": "The questions a thread's agent waits on the user to answer, such as a delegated task's: list gives their requestIds, read one by requestId with its message, questions and schema, and respond answers it with answers. Omit threadId for this thread. Answer a task's question when the answer follows from the task or the user's instructions; otherwise ask the user first. Permission requests aren't listed: only the user answers them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "read", "respond"]},
+                    "threadId": thread_id,
+                    "requestId": {"type": "integer", "minimum": 0},
+                    "answers": {"type": "object", "description": "With respond: the schema's fields, each a string (a choice's value), a list of them, a number or a boolean.", "additionalProperties": true},
+                },
+                "required": ["action"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+    ]);
+    if let Value::Array(tools) = &mut tools {
+        tools.extend(terminals::definitions());
+        tools.extend(commands::definitions());
+        tools.extend(background_wait::definitions());
+        tools.extend(project_tools::definitions());
+        tools.extend(artifact_tools::definitions(design_defaults));
+        let machine = json!({
+            "type": "string",
+            "maxLength": 256,
+            "description": "Another machine with this project, by its name in orchestrator_capabilities' otherMachines. Thread ids are per machine, so pass it again for that machine's threads. Omit for this machine.",
+        });
+        let any_machine = json!({
+            "type": "string",
+            "maxLength": 256,
+            "description": "Another machine, by its name in orchestrator_capabilities' otherMachines, with this project or not. Thread, pane and workspace ids are per machine, so pass it again for that machine's. Omit for this machine.",
+        });
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap_or_default().to_string();
+            if !relay::RELAYED_TOOLS.contains(&name.as_str()) {
+                continue;
+            }
+            if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
+                // Its own description, which names where the machine comes from.
+                if properties.contains_key("machine") {
+                    continue;
+                }
+                let machine = if relay::MACHINE_TOOLS.contains(&name.as_str()) {
+                    &any_machine
+                } else {
+                    &machine
+                };
+                properties.insert("machine".into(), machine.clone());
+            }
+        }
+    }
+    tools
+}
+
+#[cfg(test)]
+mod tests {
+    use agentz_protocol::mcp_servers::AGENTZ_TOOLS;
+
+    /// Clients name the tools from the protocol's list, so it must be the server's.
+    #[test]
+    fn the_protocol_lists_every_tool_with_its_title() {
+        let definitions = super::definitions(&Default::default());
+        let defined: Vec<(&str, &str)> = definitions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|tool| {
+                (
+                    tool["name"].as_str().unwrap_or_default(),
+                    tool["title"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(defined, AGENTZ_TOOLS.to_vec());
+    }
+}
