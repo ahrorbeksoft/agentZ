@@ -2388,19 +2388,12 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
 - In the app: a subthread opens read-only; its permission requests show on the parent,
   which becomes blocked, without a sound. The parent waits for its subthreads and completes
   once, after the last one's end reaches it.
-- **In the sidebar** (`sidebar::render_subthread_row`, picked in
-  `design/subthreads-machines/`, ordered and capped in `design/subthreads-3` topics 2 and 3):
-  each subthread is a row under its parent's card (`listed_subthreads`: waiting for the user,
-  then running, then queued, then ended, each newest first; `subthread_rank`), the first 6
-  and then t3code Lineage's "Show 12 more", 12 at a time (`SUBTHREADS_INITIAL_COUNT`,
-  `SUBTHREADS_PAGE_COUNT`; the open one shows past the cap), with herdr's tree lines as the
-  Workspaces view draws worktrees: the agent's icon, the
-  title and its state (Working, Queued, a status pill, or how long ago it ended), then the
-  agent, the model, the machine it runs on, its worktree or pasture and the lines it changed
-  (`Task::changes`). A click opens it, and while it's open its row is marked in place of the
-  parent's card. The count on the card folds the rows ("Hide Subthreads"): they show while
-  one runs and fold once the last one ends, and what the user chose holds until another
-  starts or the last one ends (`SubthreadFold`).
+- **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
+  their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
+  card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`)
+  and is marked while one of its subthreads is open, and the details popover says what its
+  lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
+  `sidebar/parts.rs`).
 - **An open subthread** opens full screen, with t3code's breadcrumb in the header
   (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, built from the user's screenshots
   without a design round): the project, the parent's title, which a click opens, "/", its own
