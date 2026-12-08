@@ -1,0 +1,441 @@
+//! The store's projects, scope and saving. The methods for threads and what the server
+//! reports about them are in the submodules.
+
+mod folder_info;
+mod status;
+mod terminals;
+mod thread_details;
+mod threads;
+mod workspaces;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use anyhow::Result;
+use collections::HashSet;
+
+use crate::{
+    PersistedState, Project, ProjectIcon, ProjectId, ProjectScope, ProjectStore, ProjectsSnapshot,
+    RepositoryIdentity, Saver, Thread, ThreadOrder, read_state,
+};
+
+impl ProjectStore {
+    /// Loads the store from `state_path`, and saves every change back to it. With `None`,
+    /// nothing is read or saved. A file that's there but can't be read is an error, never an
+    /// empty store that would be saved over it.
+    pub fn load(state_path: Option<PathBuf>) -> Result<Self> {
+        let state = match &state_path {
+            Some(path) => read_state::<PersistedState>(path)?.unwrap_or_default(),
+            None => PersistedState::default(),
+        };
+        Ok(Self::from_state(state, state_path))
+    }
+
+    fn from_state(state: PersistedState, state_path: Option<PathBuf>) -> Self {
+        let mut this = Self {
+            next_id: state.next_id,
+            projects: state.projects,
+            threads: state.threads,
+            scope: state.scope,
+            thread_order: state.thread_order,
+            archived_expanded: state.archived_expanded,
+            workspaces_expanded: state.workspaces_expanded,
+            chats_folder: None,
+            working_threads: HashSet::default(),
+            blocked_threads: HashSet::default(),
+            awaiting_input_threads: HashSet::default(),
+            waiting_threads: HashSet::default(),
+            busy_since: BTreeMap::new(),
+            terminal_agents: BTreeMap::new(),
+            terminal_commands: BTreeMap::new(),
+            terminal_folders: BTreeMap::new(),
+            git_heads: BTreeMap::new(),
+            favicons: BTreeMap::new(),
+            copy_statuses: BTreeMap::new(),
+            drawer_commands: BTreeMap::new(),
+            revision: 0,
+            saver: state_path.map(|path| Saver::new(path, "projects-saver")),
+        };
+        let highest_id = this
+            .projects
+            .iter()
+            .map(|project| project.id.0)
+            .chain(this.threads.iter().map(|thread| thread.id.0))
+            .max();
+        if let Some(highest_id) = highest_id {
+            this.next_id = this.next_id.max(highest_id + 1);
+        }
+        this.threads.retain(|thread| {
+            thread.in_workspaces()
+                || thread.is_chat()
+                || this.projects.iter().any(|p| p.id == thread.project_id)
+        });
+        if let ProjectScope::Project(id) = this.scope
+            && this.project(id).is_none()
+        {
+            this.scope = ProjectScope::All;
+        }
+        this
+    }
+
+    /// Goes up by at least one with every change.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    pub fn project(&self, id: ProjectId) -> Option<&Project> {
+        self.projects.iter().find(|project| project.id == id)
+    }
+
+    /// The project's threads in the current [`ThreadOrder`].
+    pub fn threads_for(&self, project_id: ProjectId) -> impl Iterator<Item = &Thread> {
+        let mut threads: Vec<&Thread> = self
+            .threads
+            .iter()
+            .filter(|thread| {
+                thread.project_id == project_id
+                    && thread.archived_at.is_none()
+                    && thread.task.is_none()
+            })
+            .collect();
+        match self.thread_order {
+            ThreadOrder::LastActivity => threads.sort_by(|a, b| {
+                b.last_activity_at
+                    .cmp(&a.last_activity_at)
+                    .then(b.id.cmp(&a.id))
+            }),
+            ThreadOrder::Created => threads.sort_by_key(|thread| std::cmp::Reverse(thread.id)),
+        }
+        threads.into_iter()
+    }
+
+    pub fn archived_expanded(&self) -> bool {
+        self.archived_expanded
+    }
+
+    pub fn toggle_archived_expanded(&mut self) {
+        self.archived_expanded = !self.archived_expanded;
+        self.changed();
+    }
+
+    pub fn workspaces_expanded(&self) -> bool {
+        self.workspaces_expanded
+    }
+
+    pub fn toggle_workspaces_expanded(&mut self) {
+        self.workspaces_expanded = !self.workspaces_expanded;
+        self.changed();
+    }
+
+    /// Where chats' own folders are made, and where a chat works until it has one.
+    pub fn set_chats_folder(&mut self, folder: PathBuf) {
+        self.chats_folder = Some(folder);
+    }
+
+    pub fn chats_folder(&self) -> Option<&Path> {
+        self.chats_folder.as_deref()
+    }
+
+    /// Unarchived threads of every visible project, in the current [`ThreadOrder`].
+    pub fn active_threads(&self) -> Vec<&Thread> {
+        let mut threads: Vec<&Thread> = self
+            .visible_projects()
+            .flat_map(|project| self.threads_for(project.id))
+            .collect();
+        match self.thread_order {
+            ThreadOrder::LastActivity => threads.sort_by(|a, b| {
+                b.last_activity_at
+                    .cmp(&a.last_activity_at)
+                    .then(b.id.cmp(&a.id))
+            }),
+            ThreadOrder::Created => threads.sort_by_key(|thread| std::cmp::Reverse(thread.id)),
+        }
+        threads
+    }
+
+    pub fn thread_order(&self) -> ThreadOrder {
+        self.thread_order
+    }
+
+    pub fn set_thread_order(&mut self, order: ThreadOrder) {
+        if self.thread_order != order {
+            self.thread_order = order;
+            self.changed();
+        }
+    }
+
+    fn latest_activity(&self, project_id: ProjectId) -> Option<SystemTime> {
+        self.threads
+            .iter()
+            .filter(|thread| thread.project_id == project_id)
+            .filter_map(|thread| thread.last_activity_at)
+            .max()
+    }
+
+    pub fn thread_count(&self, project_id: ProjectId) -> usize {
+        self.threads_for(project_id).count()
+    }
+
+    pub fn scope(&self) -> ProjectScope {
+        self.scope
+    }
+
+    /// The projects the current scope shows. With [`ThreadOrder::LastActivity`] the most
+    /// recently active project comes first; otherwise projects keep the order they were added.
+    pub fn visible_projects(&self) -> impl Iterator<Item = &Project> {
+        let scope = self.scope;
+        let mut projects: Vec<&Project> = self
+            .projects
+            .iter()
+            .filter(|project| match scope {
+                ProjectScope::All => true,
+                ProjectScope::Project(id) => project.id == id,
+            })
+            .collect();
+        if self.thread_order == ThreadOrder::LastActivity {
+            // Stable sort, so projects without threads keep their added order at the end.
+            projects.sort_by_key(|project| std::cmp::Reverse(self.latest_activity(project.id)));
+        }
+        projects.into_iter()
+    }
+
+    pub fn set_scope(&mut self, scope: ProjectScope) {
+        if let ProjectScope::Project(id) = scope
+            && self.project(id).is_none()
+        {
+            return;
+        }
+        if self.scope != scope {
+            self.scope = scope;
+            self.changed();
+        }
+    }
+
+    /// Adds the folder at `path` (or finds it if it was already added) and returns its id.
+    pub fn add_project(&mut self, path: PathBuf) -> ProjectId {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        if let Some(existing) = self.projects.iter().find(|project| project.path == path) {
+            return existing.id;
+        }
+        let id = ProjectId(self.allocate_id());
+        self.projects.push(Project {
+            id,
+            path,
+            custom_name: None,
+            icon: None,
+            workspaces: Vec::new(),
+            repository: None,
+        });
+        self.changed();
+        id
+    }
+
+    /// Removes the project from the list. Nothing on disk is touched.
+    /// Sets the project's display name; an empty name goes back to the folder name.
+    pub fn set_project_name(&mut self, id: ProjectId, name: &str) {
+        let name = name.trim();
+        let Some(project) = self.projects.iter_mut().find(|project| project.id == id) else {
+            return;
+        };
+        let custom_name =
+            (!name.is_empty() && *name != *project.folder_name()).then(|| name.to_string());
+        if project.custom_name != custom_name {
+            project.custom_name = custom_name;
+            self.changed();
+        }
+    }
+
+    pub fn set_project_icon(&mut self, id: ProjectId, icon: Option<ProjectIcon>) {
+        if let Some(project) = self.projects.iter_mut().find(|project| project.id == id)
+            && project.icon != icon
+        {
+            project.icon = icon;
+            self.changed();
+        }
+    }
+
+    pub fn set_project_repository(
+        &mut self,
+        id: ProjectId,
+        repository: Option<RepositoryIdentity>,
+    ) {
+        if let Some(project) = self.projects.iter_mut().find(|project| project.id == id)
+            && project.repository != repository
+        {
+            project.repository = repository;
+            self.changed();
+        }
+    }
+
+    pub fn remove_project(&mut self, id: ProjectId) {
+        let count_before = self.projects.len();
+        self.projects.retain(|project| project.id != id);
+        if self.projects.len() == count_before {
+            return;
+        }
+        self.threads.retain(|thread| thread.project_id != id);
+        let threads = &self.threads;
+        self.working_threads
+            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
+        self.blocked_threads
+            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
+        self.awaiting_input_threads
+            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
+        self.waiting_threads
+            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
+        self.busy_since
+            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
+        self.terminal_agents
+            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
+        self.terminal_commands
+            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
+        self.terminal_folders
+            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
+        self.drawer_commands
+            .retain(|(thread_id, _), _| threads.iter().any(|thread| thread.id == *thread_id));
+        if self.scope == ProjectScope::Project(id) {
+            self.scope = ProjectScope::All;
+        }
+        self.changed();
+    }
+
+    /// Everything in the store, for a client's copy.
+    pub fn snapshot(&self) -> ProjectsSnapshot {
+        let mut working_threads: Vec<_> = self.working_threads.iter().copied().collect();
+        working_threads.sort();
+        let mut blocked_threads: Vec<_> = self.blocked_threads.iter().copied().collect();
+        blocked_threads.sort();
+        let mut awaiting_input_threads: Vec<_> =
+            self.awaiting_input_threads.iter().copied().collect();
+        awaiting_input_threads.sort();
+        let mut waiting_threads: Vec<_> = self.waiting_threads.iter().copied().collect();
+        waiting_threads.sort();
+        let busy_since = self
+            .busy_since
+            .iter()
+            .map(|(id, since)| (*id, *since))
+            .collect();
+        ProjectsSnapshot {
+            projects: self.projects.clone(),
+            threads: self.threads.clone(),
+            scope: self.scope,
+            thread_order: self.thread_order,
+            archived_expanded: self.archived_expanded,
+            workspaces_expanded: self.workspaces_expanded,
+            working_threads,
+            blocked_threads,
+            awaiting_input_threads,
+            waiting_threads,
+            busy_since,
+            terminal_agents: self
+                .terminal_agents
+                .iter()
+                .map(|(id, agent)| (*id, agent.clone()))
+                .collect(),
+            terminal_commands: self
+                .terminal_commands
+                .iter()
+                .map(|(id, command)| (*id, command.clone()))
+                .collect(),
+            terminal_folders: self
+                .terminal_folders
+                .iter()
+                .map(|(id, folder)| (*id, folder.clone()))
+                .collect(),
+            git_heads: self
+                .git_heads
+                .iter()
+                .map(|(folder, head)| (folder.clone(), head.clone()))
+                .collect(),
+            favicons: self
+                .favicons
+                .iter()
+                .map(|(id, path)| (*id, path.clone()))
+                .collect(),
+            copy_statuses: self
+                .copy_statuses
+                .iter()
+                .map(|(id, status)| (*id, status.clone()))
+                .collect(),
+            drawer_commands: self
+                .drawer_commands
+                .iter()
+                .map(|((id, number), command)| (*id, *number, command.clone()))
+                .collect(),
+        }
+    }
+
+    /// A client's read-only copy of a server's store. Nothing is saved.
+    pub fn from_snapshot(snapshot: ProjectsSnapshot) -> Self {
+        let mut this = Self::from_state(
+            PersistedState {
+                next_id: 0,
+                projects: snapshot.projects,
+                threads: snapshot.threads,
+                scope: snapshot.scope,
+                thread_order: snapshot.thread_order,
+                archived_expanded: snapshot.archived_expanded,
+                workspaces_expanded: snapshot.workspaces_expanded,
+            },
+            None,
+        );
+        this.working_threads = snapshot.working_threads.into_iter().collect();
+        this.blocked_threads = snapshot.blocked_threads.into_iter().collect();
+        this.awaiting_input_threads = snapshot.awaiting_input_threads.into_iter().collect();
+        this.waiting_threads = snapshot.waiting_threads.into_iter().collect();
+        this.busy_since = snapshot.busy_since.into_iter().collect();
+        this.terminal_agents = snapshot.terminal_agents.into_iter().collect();
+        this.terminal_commands = snapshot.terminal_commands.into_iter().collect();
+        this.terminal_folders = snapshot.terminal_folders.into_iter().collect();
+        this.git_heads = snapshot.git_heads.into_iter().collect();
+        this.favicons = snapshot.favicons.into_iter().collect();
+        this.copy_statuses = snapshot.copy_statuses.into_iter().collect();
+        this.drawer_commands = snapshot
+            .drawer_commands
+            .into_iter()
+            .map(|(id, number, command)| ((id, number), command))
+            .collect();
+        this
+    }
+
+    /// Writes the state now, and returns once it's written.
+    pub fn flush_saves(&self) {
+        if let Some(saver) = &self.saver {
+            saver.flush();
+        }
+    }
+
+    /// Stops writing the state: another process owns it now.
+    pub fn stop_saving(&mut self) {
+        if let Some(saver) = self.saver.take() {
+            saver.discard();
+        }
+    }
+
+    fn allocate_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn changed(&mut self) {
+        self.revision += 1;
+        let Some(saver) = &self.saver else {
+            return;
+        };
+        saver.save(PersistedState {
+            next_id: self.next_id,
+            projects: self.projects.clone(),
+            threads: self.threads.clone(),
+            scope: self.scope,
+            thread_order: self.thread_order,
+            archived_expanded: self.archived_expanded,
+            workspaces_expanded: self.workspaces_expanded,
+        });
+    }
+}

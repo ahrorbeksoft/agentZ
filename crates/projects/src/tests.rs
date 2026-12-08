@@ -1,0 +1,848 @@
+use std::io::Write as _;
+use std::ops::Range;
+use std::time::Duration;
+
+use super::*;
+use crate::monogram::monogram_color_index;
+use crate::saving::SAVE_DEBOUNCE;
+
+#[test]
+fn durable_writes_replace_the_file_or_leave_it() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let path = folder.path().join("state.json");
+    let temporary = path.with_extension("json.tmp");
+    write_durably(&path, &temporary, |file| file.write_all(b"one")).expect("writes");
+    write_durably(&path, &temporary, |file| file.write_all(b"two")).expect("replaces");
+    assert_eq!(std::fs::read(&path).expect("reads"), b"two");
+    assert!(!temporary.exists());
+
+    let failed = write_durably(&path, &temporary, |file| {
+        file.write_all(b"thr")?;
+        Err(std::io::Error::other("the disk is full"))
+    });
+    assert!(format!("{:#}", failed.expect_err("fails")).contains("the disk is full"));
+    assert_eq!(std::fs::read(&path).expect("reads"), b"two");
+    assert!(!temporary.exists());
+}
+
+#[test]
+fn an_unreadable_state_is_an_error_and_stays() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    std::fs::write(&state_path, b"{\"projects\": 7}").expect("writes");
+    assert!(ProjectStore::load(Some(state_path.clone())).is_err());
+    assert_eq!(
+        std::fs::read(&state_path).expect("reads"),
+        b"{\"projects\": 7}"
+    );
+    // One that isn't there yet is a new, empty store.
+    let store = ProjectStore::load(Some(dir.path().join("new.json"))).expect("loads");
+    assert!(store.projects().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn durable_writes_are_for_their_owner_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempfile::tempdir().expect("temp dir");
+    let path = folder.path().join("mcp-servers.json");
+    let temporary = path.with_extension("json.tmp");
+    // Left by a crash, as anyone could read it.
+    std::fs::write(&temporary, b"").expect("writes");
+    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o644))
+        .expect("opens it up");
+    write_durably(&path, &temporary, |file| {
+        file.write_all(b"{\"API_KEY\": \"x\"}")
+    })
+    .expect("writes");
+    let mode = std::fs::metadata(&path)
+        .expect("there")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// An older write that runs after a newer one, as background tasks can, is skipped.
+#[test]
+fn ordered_writes_never_put_an_older_over_a_newer() {
+    let mut writes = OrderedWrites::default();
+    let older = writes.next();
+    let newer = writes.next();
+    let written = std::cell::RefCell::new(Vec::new());
+    let record = |name: &'static str| {
+        written.borrow_mut().push(name);
+        Ok(())
+    };
+    newer.write(|| record("newer")).expect("writes");
+    older.write(|| record("older")).expect("skips");
+    writes.next().write(|| record("newest")).expect("writes");
+    assert_eq!(*written.borrow(), ["newer", "newest"]);
+}
+
+#[test]
+fn monograms() {
+    assert_eq!(monogram("dramabot"), "DT");
+    assert_eq!(monogram("shop-landing"), "SL");
+    assert_eq!(monogram("web3app"), "W3");
+    assert_eq!(monogram("x"), "XX");
+    assert_eq!(monogram("--"), "PR");
+}
+
+#[test]
+fn monogram_colors_are_stable() {
+    assert_eq!(
+        monogram_color_index("agentZ"),
+        monogram_color_index("AGENTZ")
+    );
+    assert!(monogram_color_index("anything") < MONOGRAM_COLORS.len());
+}
+
+#[test]
+fn adding_removing_and_scoping_projects() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    let first_folder = dir.path().join("first");
+    let second_folder = dir.path().join("second");
+    std::fs::create_dir_all(&first_folder).expect("create first");
+    std::fs::create_dir_all(&second_folder).expect("create second");
+
+    let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    let revision = store.revision();
+    let first = store.add_project(first_folder.clone());
+    let second = store.add_project(second_folder);
+    assert!(store.revision() > revision);
+    let revision = store.revision();
+    assert_eq!(store.add_project(first_folder), first);
+    assert_eq!(store.revision(), revision, "re-adding changes nothing");
+    store.add_thread(first, "Fix login bug", None);
+    store.set_scope(ProjectScope::Project(second));
+
+    assert_eq!(store.projects().len(), 2);
+    assert_eq!(store.thread_count(first), 1);
+    let visible: Vec<_> = store.visible_projects().map(|p| p.id).collect();
+    assert_eq!(visible, vec![second]);
+
+    // Dropping the store writes what's pending.
+    drop(store);
+    let mut store = ProjectStore::load(Some(state_path)).expect("loads");
+    assert_eq!(store.projects().len(), 2);
+    assert_eq!(store.scope(), ProjectScope::Project(second));
+    assert_eq!(store.project(first).map(|p| p.name()), Some("first".into()));
+
+    let older = store.add_thread(first, "Older", None).expect("thread");
+    let newer = store.add_thread(first, "Newer", None).expect("thread");
+    store.set_thread_order(ThreadOrder::LastActivity);
+    store.set_thread_working(older, true);
+    let order: Vec<_> = store.threads_for(first).map(|thread| thread.id).collect();
+    assert_eq!(order[0], older, "most recent activity first");
+    store.set_thread_order(ThreadOrder::Created);
+    let order: Vec<_> = store.threads_for(first).map(|thread| thread.id).collect();
+    assert_eq!(order[0], newer, "newest thread first");
+    store.set_thread_session(newer, "session-7".into());
+    assert_eq!(
+        store
+            .thread(newer)
+            .and_then(|thread| thread.session_id.clone()),
+        Some("session-7".into())
+    );
+
+    store.set_scope(ProjectScope::All);
+    let thread = store.add_thread(first, "To archive", None).expect("thread");
+    store.archive_thread(thread);
+    assert!(store.threads_for(first).all(|t| t.id != thread));
+    assert!(store.archived_threads().iter().any(|t| t.id == thread));
+    store.unarchive_thread(thread);
+    assert!(store.threads_for(first).any(|t| t.id == thread));
+    store.set_custom_title(thread, "Mine".into());
+    store.rename_thread(thread, "Automatic".into());
+    assert_eq!(store.thread(thread).map(|t| t.title.as_str()), Some("Mine"));
+    // Automatic titles keep coming in underneath, and clearing the user's shows the latest.
+    store.rename_thread(thread, "Later".into());
+    store.set_custom_title(thread, " ".into());
+    let renamed = store.thread(thread).expect("thread");
+    assert_eq!(
+        (renamed.title.as_str(), renamed.has_custom_title),
+        ("Later", false)
+    );
+    store.rename_thread(thread, "Latest".into());
+    assert_eq!(
+        store.thread(thread).map(|t| t.title.as_str()),
+        Some("Latest")
+    );
+    store.delete_thread(thread);
+    assert!(store.thread(thread).is_none());
+
+    store.set_project_name(first, "  Renamed ");
+    assert_eq!(
+        store.project(first).map(|p| p.name()),
+        Some("Renamed".into())
+    );
+    store.set_project_name(first, "first");
+    assert_eq!(
+        store.project(first).and_then(|p| p.custom_name.clone()),
+        None
+    );
+    let icon = ProjectIcon::Monogram {
+        text: "FI".into(),
+        color: "teal".into(),
+    };
+    store.set_project_icon(first, Some(icon.clone()));
+    assert_eq!(
+        store.project(first).and_then(|p| p.icon.clone()),
+        Some(icon)
+    );
+
+    store.remove_project(second);
+    assert_eq!(store.scope(), ProjectScope::All);
+    assert_eq!(store.projects().len(), 1);
+}
+
+#[test]
+fn pinning_and_arranging_threads() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let first = store.add_thread(project, "First", None).expect("thread");
+    let second = store.add_thread(project, "Second", None).expect("thread");
+    let pinned = |store: &ProjectStore, id| {
+        store
+            .thread(id)
+            .map(|thread| (thread.is_pinned(), thread.pin_order_key.clone()))
+    };
+
+    store.pin_thread(first, None).expect("pin");
+    assert_eq!(pinned(&store, first), Some((true, None)));
+    let pinned_at = store.thread(first).and_then(|thread| thread.pinned_at);
+    store.pin_thread(first, Some("m".into())).expect("move");
+    assert_eq!(pinned(&store, first), Some((true, Some("m".into()))));
+    assert_eq!(
+        store.thread(first).and_then(|thread| thread.pinned_at),
+        pinned_at,
+        "moving keeps when it was pinned"
+    );
+    assert!(store.pin_thread(second, Some("ma".into())).is_err());
+
+    // All the keys or none.
+    let revision = store.revision();
+    assert!(
+        store
+            .set_order_keys(
+                ThreadSection::Pinned,
+                vec![(first, "g".into()), (second, "t".into())],
+            )
+            .is_err()
+    );
+    assert_eq!(store.revision(), revision);
+    assert_eq!(pinned(&store, first), Some((true, Some("m".into()))));
+    store
+        .set_order_keys(ThreadSection::Active, vec![(second, "t".into())])
+        .expect("arrange");
+    assert_eq!(
+        store
+            .thread(second)
+            .and_then(|thread| thread.active_order_key.clone()),
+        Some("t".into())
+    );
+
+    // Unpinning keeps its place among the rest; archiving forgets both.
+    store
+        .set_order_keys(ThreadSection::Active, vec![(first, "f".into())])
+        .expect_err("pinned");
+    store.unpin_thread(first);
+    assert_eq!(pinned(&store, first), Some((false, None)));
+    store.pin_thread(second, Some("m".into())).expect("pin");
+    store.archive_thread(second);
+    let archived = store.thread(second).expect("thread");
+    assert_eq!(
+        (archived.is_pinned(), archived.active_order_key.clone()),
+        (false, None)
+    );
+    store.pin_thread(second, None).expect("pin from archived");
+    let thread = store.thread(second).expect("thread");
+    assert!(thread.is_pinned() && thread.archived_at.is_none());
+
+    let shell = store
+        .add_terminal_thread(project, TerminalCommand::default())
+        .expect("shell");
+    assert!(store.pin_thread(shell, None).is_err());
+    store
+        .set_order_keys(ThreadSection::Active, vec![(shell, "f".into())])
+        .expect("an agent CLI arranges among the rest");
+    let draft = store.add_thread(project, "Draft", None).expect("thread");
+    store.set_draft(draft, true);
+    assert!(store.pin_thread(draft, None).is_err());
+}
+
+#[test]
+fn subthreads_belong_to_their_parent() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let parent = store.add_thread(project, "Parent", None).expect("thread");
+    let task = |parent| Task {
+        parent,
+        prompt: "Look into it".into(),
+        role: None,
+        client_request_id: None,
+        outcome: None,
+        delivered: false,
+        agent_session: None,
+        runs_on: None,
+        parent_machine: None,
+        stoppable: false,
+        queued: None,
+        can_delegate: false,
+        changes: None,
+    };
+    let child = store.add_subthread(task(parent), None).expect("subthread");
+    let grandchild = store.add_subthread(task(child), None).expect("subthread");
+
+    let listed: Vec<_> = store.threads_for(project).map(|thread| thread.id).collect();
+    assert_eq!(listed, vec![parent]);
+    assert_eq!(store.thread(child).and_then(Thread::parent), Some(parent));
+    assert_eq!(store.root_thread(grandchild), parent);
+    assert_eq!(
+        store.thread_and_subthreads(parent),
+        vec![parent, child, grandchild]
+    );
+    store.set_thread_blocked(grandchild, true);
+    assert!(store.is_thread_or_subthread_blocked(parent));
+    assert!(!store.is_thread_blocked(parent));
+
+    store.delete_thread(parent);
+    assert!(store.threads().is_empty());
+    assert!(!store.is_thread_blocked(grandchild));
+}
+
+/// An update carries only the threads that changed, and brings an older snapshot to the
+/// newer one: threads changed, added and gone, in the newer one's order.
+#[test]
+fn updates_carry_only_the_threads_that_changed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let first = store.add_thread(project, "First", None).expect("thread");
+    let second = store.add_thread(project, "Second", None).expect("thread");
+    let third = store.add_thread(project, "Third", None).expect("thread");
+    let before = store.snapshot();
+
+    store.rename_thread(second, "Second, renamed".into());
+    store.delete_thread(third);
+    let fourth = store.add_thread(project, "Fourth", None).expect("thread");
+    store.set_thread_blocked(first, true);
+    let after = store.snapshot();
+
+    let update = before.update_to(&after);
+    let changed: Vec<ThreadId> = update
+        .changed
+        .threads
+        .iter()
+        .map(|thread| thread.id)
+        .collect();
+    assert_eq!(changed, [second, fourth]);
+    assert_eq!(update.changed.blocked_threads, [first]);
+    let mut applied = before;
+    applied.apply(update);
+    assert_eq!(applied, after);
+}
+
+#[test]
+fn threads_await_input_until_answered_or_deleted() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let thread = store.add_thread(project, "Thread", None).expect("thread");
+
+    store.set_thread_awaiting_input(thread, true);
+    let copy = ProjectStore::from_snapshot(store.snapshot());
+    assert!(copy.is_thread_awaiting_input(thread));
+    store.set_thread_awaiting_input(thread, false);
+    assert!(!store.is_thread_awaiting_input(thread));
+
+    store.set_thread_awaiting_input(thread, true);
+    store.delete_thread(thread);
+    assert!(!store.is_thread_awaiting_input(thread));
+    assert!(store.snapshot().awaiting_input_threads.is_empty());
+}
+
+#[test]
+fn a_waiting_thread_completes_once_its_work_is_over() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let thread = store.add_thread(project, "Thread", None).expect("thread");
+    let completed_at = |store: &ProjectStore| store.thread(thread)?.completed_at;
+
+    store.set_thread_working(thread, true);
+    let since = store.busy_since(thread);
+    assert!(since.is_some());
+    store.set_thread_waiting(thread, true);
+    store.set_thread_working(thread, false);
+    assert_eq!(completed_at(&store), None);
+    let copy = ProjectStore::from_snapshot(store.snapshot());
+    assert!(copy.is_thread_waiting(thread));
+    assert_eq!(copy.busy_since(thread), since);
+
+    // Work it goes on with doesn't complete it either, until it ends, and it's been busy
+    // since the first turn.
+    std::thread::sleep(Duration::from_millis(2));
+    store.set_thread_working(thread, true);
+    store.set_thread_waiting(thread, false);
+    assert_eq!(completed_at(&store), None);
+    assert_eq!(store.busy_since(thread), since);
+    store.set_thread_working(thread, false);
+    assert!(completed_at(&store).is_some());
+    assert_eq!(store.busy_since(thread), None);
+
+    // Without a turn after it, the end of the wait completes it.
+    let first = completed_at(&store);
+    store.set_thread_waiting(thread, true);
+    std::thread::sleep(Duration::from_millis(2));
+    store.set_thread_waiting(thread, false);
+    assert!(completed_at(&store) > first);
+}
+
+#[test]
+fn unsent_text_keeps_only_mentions_in_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let thread = store.add_thread(project, "Thread", None).expect("thread");
+    let mention = |range: Range<usize>| UnsentMention {
+        range,
+        target: Mentioned::Image("image.png".into()),
+    };
+
+    // "see @Image and é", where é takes two bytes.
+    store.set_unsent_text(
+        thread,
+        Some("see @Image and é".into()),
+        vec![
+            mention(4..10),
+            mention(2..6),
+            mention(16..17),
+            mention(15..15),
+        ],
+    );
+    let unsent = store.thread(thread).expect("thread");
+    assert_eq!(unsent.unsent_mentions, vec![mention(4..10)]);
+
+    store.set_unsent_text(thread, Some("  ".into()), vec![mention(0..1)]);
+    let unsent = store.thread(thread).expect("thread");
+    assert_eq!(unsent.unsent_text, None);
+    assert!(unsent.unsent_mentions.is_empty());
+}
+
+#[test]
+fn saves_after_changes_pause() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    store.add_project(dir.path().to_path_buf());
+    assert!(!state_path.exists(), "saving waits for changes to pause");
+    std::thread::sleep(SAVE_DEBOUNCE * 3);
+    let saved: PersistedState = read_state(&state_path).expect("readable").expect("saved");
+    assert_eq!(saved.projects.len(), 1);
+}
+
+#[test]
+fn threads_work_in_workspaces() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let project_path = store.project(project).expect("project").path.clone();
+    let pasture = dir.path().join("pastures/demo/agentz-1");
+    store.add_workspace(
+        project,
+        Workspace {
+            kind: WorkspaceKind::Pasture,
+            path: pasture.clone(),
+            branch: Some("agentz/1".into()),
+            base: Some("main".into()),
+            created_at: SystemTime::now(),
+        },
+    );
+    let lead = store.add_thread(project, "Lead", None).expect("thread");
+    assert_eq!(store.thread_folder(lead), Some(project_path.clone()));
+    store.set_thread_workspace(lead, Some(pasture.clone()));
+    assert_eq!(store.thread_folder(lead), Some(pasture.clone()));
+    assert_eq!(
+        store.thread_workspace(lead).map(|workspace| workspace.kind),
+        Some(WorkspaceKind::Pasture)
+    );
+
+    let child = store
+        .add_subthread(
+            Task {
+                parent: lead,
+                prompt: "Help".into(),
+                role: None,
+                client_request_id: None,
+                outcome: None,
+                delivered: false,
+                agent_session: None,
+                runs_on: None,
+                parent_machine: None,
+                stoppable: false,
+                queued: None,
+                can_delegate: false,
+                changes: None,
+            },
+            None,
+        )
+        .expect("subthread");
+    assert_eq!(store.thread_folder(child), Some(pasture.clone()));
+    assert_eq!(store.threads_in_folder(&pasture), vec![lead, child]);
+    assert!(store.threads_in_folder(&project_path).is_empty());
+
+    store.remove_workspace(project, &pasture);
+    assert!(store.thread_workspace(lead).is_none());
+    assert_eq!(store.thread_folder(lead), Some(pasture), "keeps its folder");
+}
+
+#[test]
+fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    let project_folder = dir.path().join("storefront");
+    let outside = dir.path().join("docs");
+    std::fs::create_dir_all(project_folder.join("src")).expect("create project");
+    let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    let project = store.add_project(project_folder);
+    let project_path = store.project(project).expect("project").path.clone();
+    let worktree = dir.path().join("worktrees/storefront/agentz-1");
+    store.add_workspace(
+        project,
+        Workspace {
+            kind: WorkspaceKind::Worktree,
+            path: worktree.clone(),
+            branch: Some("agentz/1".into()),
+            base: None,
+            created_at: SystemTime::now(),
+        },
+    );
+
+    let in_src = store
+        .add_thread(ProjectId::WORKSPACES, NEW_THREAD_TITLE, None)
+        .expect("thread");
+    store.set_thread_workspace(in_src, Some(project_path.join("src")));
+    let in_worktree = store
+        .add_thread(ProjectId::WORKSPACES, NEW_THREAD_TITLE, None)
+        .expect("thread");
+    store.set_thread_workspace(in_worktree, Some(worktree));
+    let in_docs = store
+        .add_thread(ProjectId::WORKSPACES, NEW_THREAD_TITLE, None)
+        .expect("thread");
+    store.set_thread_workspace(in_docs, Some(outside.clone()));
+
+    assert!(store.threads_for(project).next().is_none(), "not listed");
+    assert_eq!(store.thread_folder(in_src), Some(project_path.join("src")));
+    assert_eq!(store.thread_project(in_src), Some(project));
+    assert_eq!(store.thread_project(in_worktree), Some(project));
+    assert_eq!(
+        store.thread_workspace(in_worktree).map(|w| w.kind),
+        Some(WorkspaceKind::Worktree)
+    );
+    assert_eq!(store.thread_project(in_docs), None);
+
+    // They outlive a restart, and so does whether the section is open.
+    assert!(!store.workspaces_expanded());
+    store.toggle_workspaces_expanded();
+    drop(store);
+    let mut store = ProjectStore::load(Some(state_path)).expect("loads");
+    assert_eq!(store.threads().len(), 3);
+    assert!(store.workspaces_expanded());
+
+    let child = store
+        .add_subthread(
+            Task {
+                parent: in_src,
+                prompt: "Help".into(),
+                role: None,
+                client_request_id: None,
+                outcome: None,
+                delivered: false,
+                agent_session: None,
+                runs_on: None,
+                parent_machine: None,
+                stoppable: false,
+                queued: None,
+                can_delegate: false,
+                changes: None,
+            },
+            None,
+        )
+        .expect("subthread");
+    assert!(store.thread(child).is_some_and(Thread::in_workspaces));
+    store.move_thread_to_project(in_src, project);
+    for id in [in_src, child] {
+        let thread = store.thread(id).expect("thread");
+        assert_eq!(thread.project_id, project);
+        assert_eq!(store.thread_folder(id), Some(project_path.join("src")));
+    }
+    assert_eq!(
+        store.threads_for(project).map(|t| t.id).collect::<Vec<_>>(),
+        vec![in_src]
+    );
+
+    let docs = store.add_project(outside.clone());
+    store.move_thread_to_project(in_docs, docs);
+    let thread = store.thread(in_docs).expect("thread");
+    assert_eq!(thread.workspace, None, "works in the project's own folder");
+    assert_eq!(store.thread_folder(in_docs), Some(outside));
+}
+
+#[test]
+fn chats_are_kept_apart_from_projects_and_archived_like_threads() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    let chats_folder = dir.path().join("chats");
+    let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    store.set_chats_folder(chats_folder.clone());
+    let chat = store
+        .add_thread(ProjectId::CHATS, "Async Rust", None)
+        .expect("chat");
+    let draft = store
+        .add_thread(ProjectId::CHATS, NEW_THREAD_TITLE, None)
+        .expect("chat");
+    store.set_draft(draft, true);
+
+    assert!(store.thread(chat).is_some_and(Thread::is_chat));
+    assert!(store.thread(chat).is_some_and(Thread::can_arrange));
+    assert!(
+        !store.thread(draft).is_some_and(Thread::can_arrange),
+        "drafts aren't listed"
+    );
+
+    // Until its first message, a chat works where its folder will be made.
+    assert_eq!(store.thread_folder(chat), Some(chats_folder.clone()));
+    let own = chats_folder.join("2026-01-01-async-rust-1");
+    store.set_thread_workspace(chat, Some(own.clone()));
+    assert_eq!(store.thread_folder(chat), Some(own));
+
+    let in_an_hour = SystemTime::now() + Duration::from_secs(3600);
+    store.snooze_thread(chat, in_an_hour).expect("snooze");
+    store.pin_thread(chat, None).expect("pin");
+    store.archive_thread(chat);
+    let archived = |store: &ProjectStore| {
+        store
+            .archived_threads()
+            .iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(archived(&store), vec![chat]);
+    assert!(
+        store
+            .thread(chat)
+            .is_some_and(|t| !t.is_pinned() && t.snoozed_until.is_none())
+    );
+
+    // It outlives a restart, archived, and comes back as a thread does.
+    drop(store);
+    let mut store = ProjectStore::load(Some(state_path)).expect("loads");
+    assert_eq!(archived(&store), vec![chat]);
+    store.unarchive_thread(chat);
+    assert!(archived(&store).is_empty());
+}
+
+#[test]
+fn only_idle_unpinned_threads_left_alone_are_stale() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(Some(dir.path().join("state.json"))).expect("loads");
+    let project = store.add_project(dir.path().join("storefront"));
+    let long_ago = SystemTime::now() - std::time::Duration::from_secs(5 * 86_400);
+    let cutoff = SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+    let old_thread = |store: &mut ProjectStore, title: &str| {
+        let id = store.add_thread(project, title, None).expect("thread");
+        let thread = store
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == id)
+            .expect("the thread");
+        thread.last_activity_at = Some(long_ago);
+        id
+    };
+    let stale = old_thread(&mut store, "Fix the cart");
+    let pinned = old_thread(&mut store, "Pinned");
+    store.pin_thread(pinned, None).expect("pin");
+    let working = old_thread(&mut store, "Working");
+    store.set_thread_working(working, true);
+    let archived = old_thread(&mut store, "Archived");
+    store.archive_thread(archived);
+    let snoozed = old_thread(&mut store, "Snoozed");
+    let in_an_hour = SystemTime::now() + Duration::from_secs(3600);
+    store.snooze_thread(snoozed, in_an_hour).expect("snooze");
+    let chat = store
+        .add_thread(ProjectId::CHATS, "Trip ideas", None)
+        .expect("chat");
+    store
+        .threads
+        .iter_mut()
+        .find(|thread| thread.id == chat)
+        .expect("the chat")
+        .last_activity_at = Some(long_ago);
+    let recent = store.add_thread(project, "Just now", None).expect("thread");
+
+    assert_eq!(store.stale_threads(cutoff), vec![stale, chat]);
+    assert!(store.thread(recent).is_some());
+    store.set_thread_working(working, false);
+    assert_eq!(
+        store.stale_threads(cutoff),
+        vec![stale, chat],
+        "just worked"
+    );
+    store.wake_thread(snoozed);
+    assert_eq!(store.stale_threads(cutoff), vec![stale, chat], "just woken");
+}
+
+#[test]
+fn snoozed_threads_wake_on_time_or_once_they_need_the_user() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    let project = store.add_project(dir.path().join("storefront"));
+    let thread = store
+        .add_thread(project, "Fix the cart", None)
+        .expect("thread");
+    let now = SystemTime::now();
+    let hour = Duration::from_secs(3600);
+    assert!(
+        store.snooze_thread(thread, now - hour).is_err(),
+        "in the past"
+    );
+    store.snooze_thread(thread, now + hour).expect("snooze");
+    assert!(store.is_thread_snoozed(thread, now));
+    assert!(!store.has_thread_woken(thread, now));
+    assert!(!store.is_thread_snoozed(thread, now + 2 * hour), "on time");
+    assert!(store.has_thread_woken(thread, now + 2 * hour));
+
+    store.set_thread_blocked(thread, true);
+    assert!(!store.is_thread_snoozed(thread, now), "asks for permission");
+    assert!(store.snooze_thread(thread, now + 2 * hour).is_err());
+    store.set_thread_blocked(thread, false);
+    store.set_thread_awaiting_input(thread, true);
+    assert!(!store.is_thread_snoozed(thread, now), "asks for input");
+    store.set_thread_awaiting_input(thread, false);
+    store.set_thread_working(thread, true);
+    assert!(
+        store.is_thread_snoozed(thread, now),
+        "works on while snoozed"
+    );
+    store.set_thread_working(thread, false);
+    assert!(!store.is_thread_snoozed(thread, now), "finished its turn");
+    assert!(store.has_thread_woken(thread, now));
+    store.wake_thread(thread);
+    assert!(!store.has_thread_woken(thread, now));
+    assert!(store.thread(thread).expect("thread").woke_at.is_some());
+
+    store
+        .snooze_thread(thread, now + hour)
+        .expect("snooze again");
+    assert!(
+        store.is_thread_snoozed(thread, now),
+        "an earlier turn doesn't wake it"
+    );
+    drop(store);
+    let mut store = ProjectStore::load(Some(state_path)).expect("loads");
+    assert!(store.is_thread_snoozed(thread, now), "kept");
+    store.pin_thread(thread, None).expect("pin");
+    assert!(!store.has_thread_woken(thread, now), "pinning wakes it");
+
+    store
+        .snooze_thread(thread, now + hour)
+        .expect("snooze once more");
+    store.archive_thread(thread);
+    assert_eq!(store.thread(thread).expect("thread").snoozed_until, None);
+    assert!(
+        store.snooze_thread(thread, now + hour).is_err(),
+        "archived threads aren't snoozed"
+    );
+}
+
+#[test]
+fn imported_sessions_become_threads_in_their_folder() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let project_path = store.project(project).expect("project").path.clone();
+    let worktree = dir.path().join("worktrees/demo/agentz-1");
+    store.add_workspace(
+        project,
+        Workspace {
+            kind: WorkspaceKind::Worktree,
+            path: worktree.clone(),
+            branch: Some("agentz/1".into()),
+            base: None,
+            created_at: SystemTime::now(),
+        },
+    );
+    assert_eq!(store.folder_owner(&project_path), Some((project, None)));
+    assert_eq!(
+        store.folder_owner(&worktree),
+        Some((project, Some(worktree.clone())))
+    );
+    assert_eq!(store.folder_owner(&dir.path().join("elsewhere")), None);
+
+    let earlier = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    let recent = store.add_thread(project, "Recent", None).expect("thread");
+    let imported = store
+        .add_imported_thread(ImportedSession {
+            project_id: project,
+            workspace: Some(worktree.clone()),
+            agent_id: "codex".into(),
+            account: None,
+            session_id: "session-a".into(),
+            title: "Fix the login".into(),
+            updated_at: Some(earlier),
+            archived: false,
+        })
+        .expect("imported");
+    let thread = store.thread(imported).expect("thread");
+    assert_eq!(thread.session_id.as_deref(), Some("session-a"));
+    assert_eq!(thread.title, "Fix the login");
+    assert_eq!(thread.last_activity_at, Some(earlier));
+    assert_eq!(store.thread_folder(imported), Some(worktree));
+    store.set_thread_order(ThreadOrder::LastActivity);
+    let listed: Vec<_> = store.threads_for(project).map(|thread| thread.id).collect();
+    assert_eq!(
+        listed,
+        vec![recent, imported],
+        "ordered by when it was active"
+    );
+
+    assert_eq!(
+        store.thread_for_session("codex", None, "session-a"),
+        Some(imported)
+    );
+    assert_eq!(store.thread_for_session("claude", None, "session-a"), None);
+    assert_eq!(
+        store.thread_for_session("codex", Some(AccountId(1)), "session-a"),
+        None
+    );
+
+    let archived = store
+        .add_imported_thread(ImportedSession {
+            project_id: project,
+            workspace: None,
+            agent_id: "codex".into(),
+            account: Some(AccountId(1)),
+            session_id: "session-b".into(),
+            title: "Old work".into(),
+            updated_at: None,
+            archived: true,
+        })
+        .expect("imported");
+    assert_eq!(
+        store
+            .archived_threads()
+            .iter()
+            .map(|thread| thread.id)
+            .collect::<Vec<_>>(),
+        vec![archived]
+    );
+    assert_eq!(
+        store.thread(archived).and_then(|thread| thread.account),
+        Some(AccountId(1))
+    );
+}
