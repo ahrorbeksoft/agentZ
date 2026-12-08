@@ -49,15 +49,8 @@ impl Server {
         prompt: Vec<PromptPart>,
         steer: Option<u64>,
     ) -> Result<Response> {
-        if let ConnectionId::Thread(thread_id) = connection
-            && self
-                .projects
-                .thread(thread_id)
-                .is_some_and(|thread| thread.task.is_some())
-        {
-            return Err(anyhow!(
-                "a subthread only takes its task; message its parent instead"
-            ));
+        if let ConnectionId::Thread(thread_id) = connection {
+            self.ensure_takes_messages(thread_id)?;
         }
         let prompt = match connection {
             ConnectionId::Thread(thread_id) => {

@@ -6760,16 +6760,39 @@ async fn agents_delegate_tasks_to_subthreads() {
         config_value(client.thread(ConnectionId::Thread(helper)), "mode").as_deref(),
         Some("plan")
     );
-    // Subthreads aren't in the thread list, and only take their task.
+    // Subthreads aren't in the thread list. The user can message one, as t3code's
+    // subagents: its agent answers, and the task keeps its result, its parent not told.
     let list = client.tool(parent, "agentz_thread_list", json!({})).await;
     assert_eq!(thread_ids(&list), vec![parent.0]);
-    let refused = client
+    client
         .request(Request::Prompt {
             connection: ConnectionId::Thread(helper),
             prompt: PromptPart::text("more"),
         })
+        .await
+        .expect("the user messages the subthread");
+    client
+        .wait_until(|client| {
+            client
+                .thread(ConnectionId::Thread(helper))
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Entry::AgentMessage(text) if text.contains("Echo: more")))
+                && !client.thread(ConnectionId::Thread(helper)).is_working()
+        })
         .await;
-    assert!(refused.is_err());
+    let status = client
+        .tool(parent, "task_status", json!({"taskId": helper.0}))
+        .await;
+    assert_eq!(status["status"], json!("completed"));
+    assert_eq!(status["summary"], json!("Echo: hello"));
+    assert!(
+        !client
+            .user_messages(parent)
+            .iter()
+            .any(|message| message.contains("Echo: more"))
+    );
+    // Other agents still go through the task's tools.
     let code = client
         .tool_failure(
             ToolCaller::Thread(parent),

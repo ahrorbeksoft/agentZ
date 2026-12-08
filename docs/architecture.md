@@ -983,8 +983,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
   and the header's toggle floats it over the conversation as a card, which a click outside
   closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
-  from `/btw` (below); Start Subchat (`agent::StartSubchat`) is also in the title's menu and
-  under each finished reply.
+  from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
+  the title's menu has none (the user's word).
 - **Composer** (`agent_view.rs`, `text_input`'s several-line mode; picked in `design/composer/`
   and `design/composer-2/`): Zed's message editor, in a card (rounded, outlined, with a
   shadow) in a sent thread as on the new thread screen, 16 px in from the thread's sides
@@ -2337,11 +2337,18 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `ProviderSubagentBar`: the agent's icon and "Opus 5.5 · Working 1m 20s" or "· Done in 2m
   14s" (`subthread_status`, from the subthread's `created_at`, when it was delegated, to now
   or its task's `ended_at`), then Stop while it runs. A subchat has the same breadcrumb,
-  marked Subchat, and keeps its composer. Its first message,
-  the task, is a card ("Task from “…”" and the role) instead of a bubble
-  (`render_task_card`). The task and the parent's later messages show their first four
-  lines, fading out, with Show more for the rest (`render_folded_message`,
-  `FOLDED_MESSAGE_LINES`). It has no composer: the conversation runs to the bottom. Ctrl-−
+  marked Subchat. As t3code's subagent (the user's screenshot of December 8, 2026), the
+  conversation opens with t3code's divider (`TimelineSystemDivider`, `render_parent_divider`):
+  "Subagent of · parent" (a subchat's "Context from · parent"), a pill that opens the parent.
+  Messages from other threads' agents, the task among them, fold to t3code's one-line bubble
+  (`FoldedMessageHeader`, `render_folded_bubble`): speech bubbles, the sender's title, the
+  first line and ⌄, which opens the whole message under it (replacing
+  `design/subthreads-machines` topic 6's four-line fold). A subthread has a composer, as
+  t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`): the server
+  takes the user's messages to it (`Server::ensure_takes_messages`), without telling its
+  parent, and an ended task keeps its result while the lineage shows it running again. The
+  agent's own subagents, a queued task and one running on another machine are read-only:
+  no composer, and the conversation runs to the bottom. Ctrl-−
   (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
   subchat, which the command palette lists there, and the parent's crumb shows it in its
   tooltip.

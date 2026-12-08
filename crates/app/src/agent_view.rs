@@ -47,16 +47,17 @@ use markdown::{
     Markdown, MarkdownElement, MarkdownFont, MarkdownImage, MarkdownOptions, MarkdownStyle,
 };
 use projects::{
-    PlannedWorkspace, ProjectId, TaskEnd, Thread, ThreadId, UnsentMention, WorkspaceKind,
+    PlannedWorkspace, ProjectId, TaskEnd, Thread, ThreadCreator, ThreadId, UnsentMention,
+    WorkspaceKind,
 };
 use text_input::{
     ChipId, ChipPreview, CopiedChip, FittedImage, TextInput, TextInputEvent, secondary,
 };
 use ui::{
-    ButtonLike, Callout, Chip, CommonAnimationExt as _, ContextMenu, ContextMenuEntry,
-    ContextMenuItem, Disclosure, DocumentationAside, DocumentationSide, IconPosition,
-    LOOPING_ANIMATION_FPS, PopoverMenu, PopoverMenuHandle, ScrollAxes, Scrollbars, Severity,
-    SpinnerLabel, Switch, ToggleState, Tooltip, WithScrollbar as _, prelude::*,
+    ButtonLike, Callout, CommonAnimationExt as _, ContextMenu, ContextMenuEntry, ContextMenuItem,
+    Disclosure, DocumentationAside, DocumentationSide, IconPosition, LOOPING_ANIMATION_FPS,
+    PopoverMenu, PopoverMenuHandle, ScrollAxes, Scrollbars, Severity, SpinnerLabel, Switch,
+    ToggleState, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::ResultExt as _;
 
@@ -533,11 +534,6 @@ const COMPOSER_MAX_LINES: usize = 8;
 /// How long typing pauses before what's typed is kept on the server.
 const UNSENT_TEXT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// The lines a subthread's task, and each later message from its parent, folds to
-/// (`design/subthreads-machines/decisions.md`, topic 6): agents fill them with the same rules
-/// every time, which buried the task itself.
-const FOLDED_MESSAGE_LINES: usize = 4;
-
 /// An image link in a message under the mouse, whose thumbnail shows above it.
 struct HoveredImage {
     key: MarkdownKey,
@@ -652,10 +648,7 @@ pub struct AgentView {
     toggled_thoughts: HashSet<usize>,
     /// The compactions whose summary is open.
     expanded_compactions: HashSet<usize>,
-    /// The messages that fold ([`Self::render_folded_message`]) and were last drawn taller
-    /// than they fold to.
-    tall_messages: HashSet<usize>,
-    /// The folded messages opened with Show more.
+    /// The messages from other agents opened from their folded line.
     expanded_messages: HashSet<usize>,
     plan_expanded: bool,
     /// The find bar, while it's open.
@@ -916,7 +909,6 @@ impl AgentView {
             is_inspector_floating: false,
             toggled_thoughts: HashSet::default(),
             expanded_compactions: HashSet::default(),
-            tall_messages: HashSet::default(),
             expanded_messages: HashSet::default(),
             plan_expanded: false,
             find: None,
@@ -1197,6 +1189,17 @@ impl AgentView {
             .read(cx)
             .thread(self.thread_id)
             .is_some_and(|thread| thread.task.is_some())
+    }
+
+    /// Whether the user can message the thread. A subthread delegated here can, as t3code's
+    /// subagents can (`sideThreadComposer`); the agent's own subagents, a task waiting for its
+    /// turn and one running on another machine are read-only.
+    fn takes_messages(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .and_then(|thread| thread.task.as_ref())
+            .is_none_or(|task| !task.is_agents_own() && !task.is_queued() && task.runs_on.is_none())
     }
 
     /// The thread that delegated this one, also from another machine.
@@ -3852,6 +3855,71 @@ impl AgentView {
         )
     }
 
+    /// t3code's divider at the top of a subagent or side chat (`TimelineSystemDivider`):
+    /// "Subagent of · parent", or a subchat's "Context from · parent", a pill between two
+    /// lines that opens the parent.
+    fn render_parent_divider(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let parent = self.parent(cx)?;
+        let (icon, label) = if self.is_subthread(cx) {
+            (IconName::Bot, "Subagent of")
+        } else {
+            (IconName::MessagesSquare, "Context from")
+        };
+        let title = self.parent_title(cx);
+        let colors = cx.theme().colors();
+        let border = colors.border;
+        let hover = colors.ghost_element_hover;
+        let line = || div().flex_1().min_w_4().h_px().bg(border);
+        Some(
+            h_flex()
+                .debug_selector(|| "parent-divider".into())
+                .w_full()
+                .px_5()
+                .pt_2()
+                .pb_1()
+                .gap_2()
+                .child(line())
+                .child(
+                    h_flex()
+                        .id("parent-divider-pill")
+                        .debug_selector(|| "parent-divider-pill".into())
+                        .flex_none()
+                        .max_w(px(420.))
+                        .min_w_0()
+                        .px_2p5()
+                        .py_1()
+                        .gap_1p5()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(border)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .tooltip(Tooltip::text("Open Parent Thread"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx)))
+                        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                        .child(
+                            Label::new(label)
+                                .size(LabelSize::XSmall)
+                                .weight(gpui::FontWeight::MEDIUM)
+                                .color(Color::Muted),
+                        )
+                        .when(!title.is_empty(), |pill| {
+                            pill.child(
+                                div().min_w_0().max_w(px(320.)).child(
+                                    Label::new(format!("· {title}"))
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Muted)
+                                        .alpha(0.7)
+                                        .truncate(),
+                                ),
+                            )
+                        }),
+                )
+                .child(line())
+                .into_any_element(),
+        )
+    }
+
     /// One of the conversation list's rows: the head (where the thread came from), an entry,
     /// or the tail (what follows the entries).
     fn render_conversation_row(
@@ -3864,7 +3932,10 @@ impl AgentView {
             return div().into_any_element();
         };
         let content = match row {
-            Row::Head => div().pt_2().into_any_element(),
+            Row::Head => match self.render_parent_divider(cx) {
+                Some(divider) => divider,
+                None => div().pt_2().into_any_element(),
+            },
             Row::Entry(entry_index) => {
                 let thread = self.thread.read(cx);
                 let is_last = entry_index + 1 == thread.entries().len();
@@ -4434,7 +4505,7 @@ impl AgentView {
             has_rows,
             is_connecting,
             needs_login,
-            is_subthread,
+            is_read_only,
             is_drawer_full_screen,
             shows_new_thread_screen,
         } = layout;
@@ -4574,9 +4645,9 @@ impl AgentView {
                         .children(self.render_snooze_notice(cx))
                         .children(self.render_activity_bar(window, cx))
                         .map(|this| {
-                            // A subthread's messages come from its parent's agent, so it has no
-                            // composer and its conversation runs to the bottom.
-                            if is_subthread {
+                            // A read-only subthread has no composer, and its conversation runs
+                            // to the bottom.
+                            if is_read_only {
                                 this
                             } else if self.is_archived {
                                 this.child(self.render_archived_notice(cx))
@@ -5238,8 +5309,6 @@ impl AgentView {
                 .log_err();
         });
         let rename_from_menu = rename.clone();
-        let subchat_view = cx.weak_entity();
-        let can_start_subchat = self.can_start_subchat(cx);
         PopoverMenu::new("thread-title-menu")
             .with_handle(self.title_menu.clone())
             // As wide as the header leaves it, so a long title truncates rather than running
@@ -5250,7 +5319,6 @@ impl AgentView {
                 let title = title.clone();
                 let rename = rename_from_menu.clone();
                 let client = client.clone();
-                let subchat_view = subchat_view.clone();
                 // Drafts, Workspaces threads and agents' subthreads aren't pinned.
                 let is_pinned = store
                     .read(cx)
@@ -5316,19 +5384,6 @@ impl AgentView {
                         );
                     if !is_draft {
                         menu = crate::sidebar::with_regenerate_title(menu, &client, thread_id, cx);
-                    }
-                    if can_start_subchat {
-                        let subchat_view = subchat_view.clone();
-                        menu = menu.item(
-                            ContextMenuEntry::new("Start Subchat")
-                                .icon(IconName::Chat)
-                                .icon_color(Color::Muted)
-                                .handler(move |_, cx| {
-                                    subchat_view
-                                        .update(cx, |view, cx| view.start_subchat(cx))
-                                        .log_err();
-                                }),
-                        );
                     }
                     menu.separator()
                         .when(can_archive, |menu| {
@@ -6402,89 +6457,109 @@ impl AgentView {
                 == Some(index)
     }
 
-    /// A subthread's task as a card across the conversation, rather than a bubble of the
-    /// user's: who sent it and its role, then the task.
-    fn render_task_card(
+    /// Who sent a message from another thread's agent: a subthread's task comes from its
+    /// parent, and messages sent with `task_send` or `agentz_thread_send` name their thread
+    /// (t3code's `linkedSender`). The user's own have none.
+    fn message_sender(&self, index: usize, cx: &App) -> Option<SharedString> {
+        if self.is_task_message(index, cx) {
+            let title = self.parent_title(cx);
+            return Some(if title.is_empty() {
+                "Agent".into()
+            } else {
+                title
+            });
+        }
+        let sender = self.thread.read(cx).prompt_sender(index)?;
+        Some(match sender {
+            ThreadCreator::Thread(id) => self
+                .store
+                .read(cx)
+                .thread(id)
+                .map(|thread| SharedString::from(thread.title.clone()))
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| "Agent".into()),
+            ThreadCreator::Command => "agentZ CLI".into(),
+        })
+    }
+
+    /// t3code's folded bubble (`FoldedMessageHeader`) for a message another agent sent: its
+    /// sender and first line with a chevron, which opens the whole message under them.
+    fn render_folded_bubble(
         &self,
         index: usize,
-        style: MarkdownStyle,
-        line_height: Pixels,
+        sender: SharedString,
+        text: Div,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let task = self
-            .store
-            .read(cx)
-            .thread(self.thread_id)
-            .and_then(|thread| thread.task.clone());
-        let parent_title = self.parent_title(cx);
-        let role = task.and_then(|task| task.role).map(|role| {
-            let mut characters = role.chars();
-            match characters.next() {
-                Some(first) => first.to_uppercase().chain(characters).collect(),
-                None => role,
-            }
-        });
-        let border = Self::tool_card_border_color(cx);
+        let expanded = self.expanded_messages.contains(&index);
+        let summary: SharedString = match self.thread.read(cx).entries().get(index) {
+            Some(Entry::UserMessage(message)) => without_handoff(message)
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string()
+                .into(),
+            _ => SharedString::default(),
+        };
         v_flex()
-            .id(("user-message", index))
-            .debug_selector(|| "subthread-task".into())
-            .pt_3()
-            .pb_1()
-            .px_5()
-            .w_full()
+            .debug_selector(move || format!("folded-message-{index}"))
+            .min_w_0()
+            .max_w(relative(0.8))
+            .when(expanded, |bubble| bubble.w(relative(0.8)))
+            .rounded_xl()
+            .bg(user_message_background(cx))
+            .text_ui(cx)
             .child(
-                v_flex()
+                h_flex()
+                    .id(("folded-message-header", index))
+                    .debug_selector(move || format!("folded-message-header-{index}"))
                     .w_full()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border)
-                    .bg(cx.theme().colors().editor_background)
-                    .overflow_hidden()
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .gap_1p5()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(index, cx)))
                     .child(
-                        h_flex()
-                            .px_2p5()
-                            .py_1p5()
-                            .gap_2()
-                            .bg(Self::tool_card_header_bg(cx))
-                            .border_b_1()
-                            .border_color(border)
-                            .child(
-                                Icon::new(IconName::Notepad)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .child(
-                                Label::new("Task")
-                                    .size(LabelSize::Small)
-                                    .weight(gpui::FontWeight::MEDIUM),
-                            )
-                            .child(
-                                div().min_w_0().child(
-                                    Label::new(format!("from “{parent_title}”"))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .truncate(),
-                                ),
-                            )
-                            .child(div().flex_1())
-                            .children(role.map(|role| {
-                                div()
-                                    .debug_selector(|| "subthread-task-role".into())
-                                    .child(Chip::new(role))
-                            })),
+                        Icon::new(IconName::MessagesSquare)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
                     )
-                    .child(div().px_3().py_2().text_ui(cx).child({
-                        let task = div().children(self.markdown((index, 0), style, cx));
-                        let background = cx.theme().colors().editor_background;
-                        self.render_folded_message(
-                            index,
-                            task.into_any_element(),
-                            line_height,
-                            background,
-                            cx,
-                        )
-                    })),
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(0.5))
+                            .child(Label::new(sender).color(Color::Muted).truncate()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(summary).truncate()),
+                    )
+                    .child(
+                        Icon::new(if expanded {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                    ),
             )
+            .when(expanded, |bubble| {
+                bubble.child(
+                    div()
+                        .id(("folded-message-body", index))
+                        .debug_selector(move || format!("folded-message-body-{index}"))
+                        .px_3()
+                        .pb_3()
+                        .max_h(px(384.))
+                        .overflow_y_scroll()
+                        .child(text),
+                )
+            })
             .into_any_element()
     }
 
@@ -6502,39 +6577,27 @@ impl AgentView {
             }
             Entry::UserMessage(_) => {
                 let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
-                let line_height = style
-                    .base_text_style
-                    .line_height_in_pixels(window.rem_size());
-                if self.is_task_message(index, cx) {
-                    return self.render_task_card(index, style, line_height, cx);
-                }
-                // Messages from other threads' agents are marked, as t3code marks
-                // `createdBy: agent`.
-                let sent_by = self.thread.read(cx).prompt_sender(index).map(|sender| {
-                    format!(
-                        "Sent by {}",
-                        self.store.clone().read(cx).describe_creator(sender)
-                    )
-                });
+                // Messages from other threads' agents (a subthread's task among them) fold to a
+                // line naming who sent them, as t3code folds `attribution: agent`.
+                let sender = self.message_sender(index, cx);
                 let sent_at = self
                     .thread
                     .read(cx)
                     .sent_time(index)
                     .map(|time| day_aware_time(time, SystemTime::now()));
                 let group = SharedString::from(format!("user-message-{index}"));
-                let is_from_parent = sent_by.is_some() && self.is_subthread(cx);
                 let text = div().children(self.markdown((index, 0), style, cx));
-                let text = if is_from_parent {
-                    let background = user_message_background(cx);
-                    self.render_folded_message(
-                        index,
-                        text.into_any_element(),
-                        line_height,
-                        background,
-                        cx,
-                    )
-                } else {
-                    text.into_any_element()
+                let bubble = match sender {
+                    Some(sender) => self.render_folded_bubble(index, sender, text, cx),
+                    None => div()
+                        .max_w(relative(0.8))
+                        .px_3()
+                        .py_2()
+                        .rounded_xl()
+                        .bg(user_message_background(cx))
+                        .text_ui(cx)
+                        .child(text)
+                        .into_any_element(),
                 };
                 // t3code's bubble: on the right, soft, at most four fifths wide; its time and
                 // Copy under it on hover.
@@ -6547,33 +6610,7 @@ impl AgentView {
                     .w_full()
                     .items_end()
                     .gap_1()
-                    .when_some(sent_by, |this, sent_by| {
-                        this.child(
-                            h_flex()
-                                .px_1()
-                                .gap_1()
-                                .child(
-                                    Icon::new(IconName::Sparkle)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Muted),
-                                )
-                                .child(
-                                    Label::new(sent_by)
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Muted),
-                                ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .max_w(relative(0.8))
-                            .px_3()
-                            .py_2()
-                            .rounded_xl()
-                            .bg(user_message_background(cx))
-                            .text_ui(cx)
-                            .child(text),
-                    )
+                    .child(bubble)
                     .child(
                         h_flex()
                             .h_5()
@@ -6808,90 +6845,14 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// A subthread's task, or a later message from its parent, folded to its first
-    /// [`FOLDED_MESSAGE_LINES`] lines, fading out, with Show more for the rest. Whether it's
-    /// taller than that is measured as it's drawn.
-    fn render_folded_message(
-        &self,
-        index: usize,
-        content: AnyElement,
-        line_height: Pixels,
-        background: Hsla,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let folded_height = line_height * FOLDED_MESSAGE_LINES as f32;
-        let is_tall = self.tall_messages.contains(&index);
-        let is_folded = !self.expanded_messages.contains(&index);
-        let view = cx.weak_entity();
-        v_flex()
-            .child(
-                div()
-                    .debug_selector(move || format!("folded-message-{index}"))
-                    .relative()
-                    .when(is_folded, |this| {
-                        this.max_h(folded_height).overflow_hidden()
-                    })
-                    .child(div().flex_none().child(content))
-                    .on_children_prepainted(move |bounds, _, cx| {
-                        let Some(content) = bounds.first() else {
-                            return;
-                        };
-                        // Rounding can leave a hair over the folded height.
-                        let is_tall = content.size.height > folded_height + px(1.);
-                        let view = view.clone();
-                        // The list is being laid out, so it's measured again once it's done.
-                        cx.defer(move |cx| {
-                            view.update(cx, |view, cx| view.set_message_tall(index, is_tall, cx))
-                                .log_err();
-                        });
-                    })
-                    .when(is_folded && is_tall, |this| {
-                        this.child(div().absolute().inset_0().size_full().bg(
-                            gpui::linear_gradient(
-                                180.,
-                                gpui::linear_color_stop(background.opacity(0.), 0.5),
-                                gpui::linear_color_stop(background, 1.),
-                            ),
-                        ))
-                    }),
-            )
-            .when(is_folded && is_tall, |this| {
-                this.child(
-                    h_flex().child(
-                        div()
-                            .debug_selector(move || format!("show-more-message-{index}"))
-                            .child(
-                                Button::new(("show-more-message", index), "Show more")
-                                    .label_size(LabelSize::Small)
-                                    .color(Color::Muted)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.expand_message(index, cx)
-                                    })),
-                            ),
-                    ),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn set_message_tall(&mut self, index: usize, is_tall: bool, cx: &mut Context<Self>) {
-        let changed = if is_tall {
-            self.tall_messages.insert(index)
-        } else {
-            self.tall_messages.remove(&index)
-        };
-        if changed {
-            self.remeasure_entry(index);
-            cx.notify();
+    fn toggle_message(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.expanded_messages.remove(&index) {
+            // Following the end would scroll to the message's foot, and it's read from the top.
+            if self.list_state.is_following_tail() {
+                self.list_state.pause_following_tail();
+            }
+            self.expanded_messages.insert(index);
         }
-    }
-
-    fn expand_message(&mut self, index: usize, cx: &mut Context<Self>) {
-        // Following the end would scroll to the message's foot, and it's read from the top.
-        if self.list_state.is_following_tail() {
-            self.list_state.pause_following_tail();
-        }
-        self.expanded_messages.insert(index);
         self.remeasure_entry(index);
         cx.notify();
     }
@@ -16265,7 +16226,7 @@ fn with_scrollbar(
 
 impl Focusable for AgentView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.is_subthread(cx) {
+        if !self.takes_messages(cx) {
             self.focus_handle.clone()
         } else {
             self.composer.focus_handle(cx)
@@ -16281,7 +16242,8 @@ struct ContentsLayout {
     has_rows: bool,
     is_connecting: bool,
     needs_login: bool,
-    is_subthread: bool,
+    /// A subthread the user can't message: no composer.
+    is_read_only: bool,
     is_drawer_full_screen: bool,
     shows_new_thread_screen: bool,
 }
@@ -16339,7 +16301,7 @@ impl Render for AgentView {
             has_rows,
             is_connecting,
             needs_login,
-            is_subthread,
+            is_read_only: !self.takes_messages(cx),
             is_drawer_full_screen,
             shows_new_thread_screen,
         };
@@ -16348,7 +16310,9 @@ impl Render for AgentView {
         v_flex()
             .key_context(THREAD_KEY_CONTEXT)
             // Otherwise clicking the conversation would take focus from the message editor.
-            .when(is_subthread, |this| this.track_focus(&self.focus_handle))
+            .when(!self.takes_messages(cx), |this| {
+                this.track_focus(&self.focus_handle)
+            })
             .when_some(parent, |this, parent| {
                 this.on_action(cx.listener(move |this, _: &OpenParentThread, _, cx| {
                     this.open_thread(parent, cx)
@@ -24428,9 +24392,11 @@ mod tests {
         opened
     }
 
-    /// An open subthread, full screen: t3code's breadcrumb in the header (the project, the
-    /// parent, then the subthread, marked, with the model, how long it works and Stop), its task
-    /// as a card, and no composer: the conversation runs to the bottom.
+    /// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
+    /// project, the parent, then the subthread, marked, with the model, how long it works and
+    /// Stop), "Subagent of · parent" at the top of the conversation, which opens the parent,
+    /// its task folded to a line naming the parent, and a composer, as the user can message
+    /// it. The agent's own subagents are read-only: their conversation runs to the bottom.
     #[gpui::test]
     fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
@@ -24457,12 +24423,23 @@ mod tests {
             "thread-header-child-title",
             "thread-header-child-kind",
             "subthread-stop",
-            "subthread-task",
-            "subthread-task-role",
             "subthread-status",
+            "parent-divider",
+            "folded-message-0",
+            "composer",
         ] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
         }
+        // The divider is above the task, and opens the parent.
+        assert!(
+            cx.debug_bounds("parent-divider")
+                .expect("the divider")
+                .bottom()
+                <= cx.debug_bounds("folded-message-0").expect("the task").top()
+        );
+        let opened = opened_threads(&view, cx);
+        click_on("parent-divider-pill", cx);
+        assert_eq!(opened.borrow().len(), 1);
         assert!(cx.debug_bounds("subthread-done").is_none());
         let crumbs = cx
             .debug_bounds("thread-lineage-crumbs")
@@ -24473,12 +24450,6 @@ mod tests {
         let parent = cx.debug_bounds("thread-header-parent").expect("the parent");
         assert!(project.right() <= parent.left());
         assert!(crumbs.top() < project.bottom());
-        let conversation = cx
-            .debug_bounds("agent-conversation")
-            .expect("the conversation");
-        let window_height = cx.update(|window, _| window.viewport_size().height);
-        assert_eq!(conversation.bottom(), window_height);
-
         let store = view.read_with(cx, |view, _| view.store.clone());
         store.update(cx, |store, cx| {
             store.set_snapshot(subthreads_snapshot(&[]), cx)
@@ -24486,39 +24457,51 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("subthread-done").is_some());
         assert!(cx.debug_bounds("subthread-stop").is_none());
+        // Ended, it still takes messages.
+        assert!(cx.debug_bounds("composer").is_some());
+
+        // The agent's own subagent has no composer.
+        let mut own = subthreads_snapshot(&[10]);
+        if let Some(task) = own
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == ThreadId(10))
+            .and_then(|thread| thread.task.as_mut())
+        {
+            task.agent_session = Some("its-agents-session".into());
+        }
+        store.update(cx, |store, cx| store.set_snapshot(own, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("composer").is_none());
+        let conversation = cx
+            .debug_bounds("agent-conversation")
+            .expect("the conversation");
+        let window_height = cx.update(|window, _| window.viewport_size().height);
+        assert_eq!(conversation.bottom(), window_height);
     }
 
-    /// A subthread's long task folds to its first four lines, and Show more opens the rest.
-    /// A short one shows whole.
+    /// A subthread's task folds to one line, its parent's title and the task's first line, as
+    /// t3code folds messages from agents; a click opens the whole task and another folds it.
     #[gpui::test]
-    fn a_long_task_folds_to_four_lines(cx: &mut TestAppContext) {
+    fn a_task_folds_to_one_line(cx: &mut TestAppContext) {
         let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
         let rules: Vec<String> = (1..=12).map(|rule| format!("Rule {rule}.")).collect();
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
         thread.update(cx, |thread, cx| {
             thread.set_entries_for_test(vec![Entry::UserMessage(rules.join("\n\n"))], cx)
         });
         cx.run_until_parked();
         let folded = cx.debug_bounds("folded-message-0").expect("the task");
-        let show_more = cx
-            .debug_bounds("show-more-message-0")
-            .expect("Show more is offered");
-        cx.simulate_click(show_more.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
+        assert!(cx.debug_bounds("folded-message-body-0").is_none());
+        click_on("folded-message-header-0", cx);
         let opened = cx.debug_bounds("folded-message-0").expect("the task");
+        assert!(cx.debug_bounds("folded-message-body-0").is_some());
         assert!(
             folded.size.height * 2. < opened.size.height,
             "{folded:?} folds {opened:?}"
         );
-        assert!(cx.debug_bounds("show-more-message-0").is_none());
-
-        thread.update(cx, |thread, cx| {
-            thread.set_entries_for_test(vec![Entry::UserMessage("Look into it".into())], cx)
-        });
-        view.update(cx, |view, _| view.expanded_messages.clear());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("folded-message-0").is_some());
-        assert!(cx.debug_bounds("show-more-message-0").is_none());
+        click_on("folded-message-header-0", cx);
+        assert!(cx.debug_bounds("folded-message-body-0").is_none());
     }
 
     /// This Mac's [`subthreads_snapshot`], whose 10 was delegated to Devbox 1, where its

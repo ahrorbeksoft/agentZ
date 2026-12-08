@@ -184,17 +184,37 @@ impl Server {
         Ok(Response::Ok)
     }
 
-    /// The thread whose queue a request changes: one the user messages, not a subthread.
+    /// The thread whose queue a request changes: one the user messages.
     pub(super) fn queue_thread(&self, connection: ConnectionId) -> Result<ThreadId> {
         let ConnectionId::Thread(thread_id) = connection else {
             return Err(anyhow!("only threads have queues"));
         };
-        let thread = self.projects.thread(thread_id).context("no such thread")?;
-        anyhow::ensure!(
-            thread.task.is_none(),
-            "a subthread only takes its task; message its parent instead"
-        );
+        self.ensure_takes_messages(thread_id)?;
         Ok(thread_id)
+    }
+
+    /// Whether the user can message the thread. A subthread delegated here takes their
+    /// messages as t3code's subagents do (`sideThreadComposer`); its parent isn't told of
+    /// them, and an ended task keeps its result. The agent's own subagents, which only their
+    /// agent runs, a task waiting for its turn, and one running on another machine don't.
+    pub(super) fn ensure_takes_messages(&self, thread_id: ThreadId) -> Result<()> {
+        let thread = self.projects.thread(thread_id).context("no such thread")?;
+        let Some(task) = &thread.task else {
+            return Ok(());
+        };
+        anyhow::ensure!(
+            !task.is_agents_own(),
+            "the agent's own subagent only takes its agent's messages"
+        );
+        anyhow::ensure!(
+            !task.is_queued(),
+            "the task hasn't started yet; message it once it has"
+        );
+        anyhow::ensure!(
+            task.runs_on.is_none(),
+            "the task runs on another machine; message it there"
+        );
+        Ok(())
     }
 
     fn queued_message(&mut self, thread_id: ThreadId, id: u64) -> Result<(&mut Queue, usize)> {

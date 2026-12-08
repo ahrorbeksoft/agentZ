@@ -840,7 +840,11 @@ impl ThreadInspector {
             let Some(task) = thread.task.as_ref().filter(|task| task.is_listed()) else {
                 continue;
             };
-            let outcome = task.outcome.as_ref();
+            // An ended task the user messaged works again, as t3code's `currentSubagent` has a
+            // newer run; it keeps its first result.
+            let works_again = task.outcome.is_some()
+                && project_store.thread_status(thread.id) == Some(ThreadStatus::Working);
+            let outcome = task.outcome.as_ref().filter(|_| !works_again);
             let state = match outcome.map(|outcome| outcome.end) {
                 None if task.is_queued() => LineageState::Queued,
                 None => LineageState::Running,
@@ -876,6 +880,8 @@ impl ThreadInspector {
             // A failed one says so; the others how long they've worked or took.
             let trailing = match state {
                 LineageState::Failed => Some(state.label().into()),
+                // Its time is the first run's.
+                _ if works_again => Some(state.label().into()),
                 _ => subthread_elapsed(thread.created_at, outcome, now),
             };
             let row = LineageRow {
@@ -885,7 +891,7 @@ impl ThreadInspector {
                 state,
                 trailing,
                 card: Some(card),
-                can_stop: task.can_stop() && outcome.is_none(),
+                can_stop: task.can_stop() && task.outcome.is_none(),
             };
             if outcome.is_some() {
                 previous.push(row);
