@@ -1,0 +1,467 @@
+//! Settings › Machines: this Mac and each SSH machine, how its connection is doing, and its
+//! server's update, restart and removal. Cloud providers' groups are in `cloud_providers`.
+
+use agentz_protocol::Request;
+use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
+use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
+
+use super::rows::render_section_with_actions;
+use super::{SettingsPage, SettingsPageEvent};
+use crate::app_settings::MachineProfile;
+use crate::machine_icon_picker::MachineIconPicker;
+use crate::machines::{MachineId, Machines};
+use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
+
+impl SettingsPage {
+    fn confirm_restart_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Restart the background server?",
+            Some("Agents that are working now will stop."),
+            &["Restart", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            if answer.await == Ok(0) {
+                // The app starts the server again when the connection drops.
+                cx.update(|cx| Machines::local(cx).read(cx).send(Request::Shutdown, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Hands the server's terminals to the binary installed now. While turns run, asks first
+    /// whether to stop them.
+    pub(super) fn update_server(
+        &mut self,
+        client: Entity<ServerClient>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !client.read(cx).can_update_server() {
+            self.restart_to_update(client, window, cx);
+            return;
+        }
+        let machine = client.read(cx).machine();
+        if !self.updating.insert(machine) {
+            return;
+        }
+        let update = client.read(cx).update_server(false, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match update.await {
+                Ok(ServerUpdate::TurnsRunning(threads)) => {
+                    let detail = format!(
+                        "{} will stop: {}. Terminals keep running.",
+                        if threads.len() == 1 {
+                            "This thread's turn".to_string()
+                        } else {
+                            format!("These {} threads' turns", threads.len())
+                        },
+                        threads.join(", ")
+                    );
+                    let Ok(answer) = cx.update(|window, cx| {
+                        window.prompt(
+                            PromptLevel::Warning,
+                            "Stop the running turns and update?",
+                            Some(&detail),
+                            &["Update", "Cancel"],
+                            cx,
+                        )
+                    }) else {
+                        return;
+                    };
+                    if answer.await != Ok(0) {
+                        this.update(cx, |this, _| this.updating.remove(&machine))
+                            .ok();
+                        return;
+                    }
+                    let update = client.read_with(cx, |client, cx| client.update_server(true, cx));
+                    update.await
+                }
+                result => result,
+            };
+            this.update(cx, |this, _| this.updating.remove(&machine))
+                .ok();
+            // What runs there can't carry over, but restarting still brings in the new server.
+            if let Err(error) = result {
+                cx.update(|_, cx| client.read(cx).restart_server(cx)).ok();
+                let detail = format!(
+                    "Its terminals and agents couldn't be handed over, so they stopped. Agents \
+                     load their sessions again when their threads open.\n\n{error:#}"
+                );
+                let answer = cx.update(|window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        "The server restarted to update",
+                        Some(&detail),
+                        &["OK"],
+                        cx,
+                    )
+                });
+                if let Ok(answer) = answer {
+                    answer.await.ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A server too old to hand its terminals over updates by restarting, which stops what
+    /// runs there; it asks first only when something does.
+    fn restart_to_update(
+        &mut self,
+        client: Entity<ServerClient>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let running = client.read(cx).running(cx);
+        if running.is_empty() {
+            client.read(cx).restart_server(cx);
+            return;
+        }
+        let detail = format!(
+            "Updating restarts agentz-server on {}, which stops {}.",
+            client.read(cx).label(),
+            running.join(", ")
+        );
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Stop what's running and update?",
+            Some(&detail),
+            &["Update", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            if answer.await == Ok(0) {
+                cx.update(|cx| client.read(cx).restart_server(cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Settings › Machines: this Mac, the saved machines with how their connections are doing,
+    /// and the form that adds or edits one (herdr's endpoints).
+    pub(super) fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // Cloud machines are under their providers.
+        let profiles: Vec<MachineProfile> = self
+            .app_settings
+            .read(cx)
+            .settings()
+            .machines
+            .iter()
+            .filter(|profile| profile.cloud.is_none())
+            .cloned()
+            .collect();
+        let mut rows = vec![self.render_machine_row(None, cx)];
+        rows.extend(
+            profiles
+                .iter()
+                .map(|profile| self.render_machine_row(Some(profile), cx)),
+        );
+        // t3code's header: Update All for the outdated servers, and Add.
+        let updatable: Vec<Entity<ServerClient>> = self
+            .machines
+            .read(cx)
+            .clients()
+            .into_iter()
+            .filter(|client| client.read(cx).is_outdated())
+            .cloned()
+            .collect();
+        let actions = h_flex()
+            .gap_1()
+            .when(!updatable.is_empty(), |actions| {
+                actions.child(
+                    Button::new("machines-update-all", "Update All")
+                        .style(ButtonStyle::Subtle)
+                        .label_size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            for client in &updatable {
+                                this.update_server(client.clone(), window, cx);
+                            }
+                        })),
+                )
+            })
+            .child(self.render_add_machine_menu(cx));
+        let mut sections = vec![render_section_with_actions(
+            "This Mac and SSH",
+            rows,
+            actions.into_any_element(),
+            cx,
+        )];
+        sections.extend(self.render_cloud_providers(cx));
+        sections
+    }
+
+    /// t3code's `EnvironmentRow`: the machine's icon (which opens the icon picker), its name
+    /// over one line of how it's reached, its status and (when there's an update) its server's
+    /// version, then its actions as buttons and another machine's switch. A switched-off row
+    /// dims.
+    fn render_machine_row(
+        &self,
+        profile: Option<&MachineProfile>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let machine = profile.map_or(MachineId::Local, |profile| MachineId::Remote(profile.id));
+        let client = self.machines.read(cx).client(machine, cx);
+        let is_enabled = profile.is_none_or(|profile| profile.enabled);
+        let label: SharedString = match profile {
+            Some(profile) => profile.display_label().into(),
+            None => crate::machines::LOCAL_MACHINE_NAME.into(),
+        };
+        let transport = match profile {
+            Some(profile) => format!("SSH {}", profile.target),
+            None => "Local".to_string(),
+        };
+        let connection = match &client {
+            None => ConnectionLine {
+                status: Some("Off".into()),
+                ..ConnectionLine::default()
+            },
+            Some(client) => connection_line(client, cx),
+        };
+        let ConnectionLine {
+            status,
+            is_error,
+            hint,
+            server_version,
+        } = connection;
+        let subtitle: SharedString = [Some(transport), status, server_version]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into();
+        let is_online = client
+            .as_ref()
+            .is_some_and(|client| client.read(cx).is_online());
+        let is_outdated = client
+            .as_ref()
+            .is_some_and(|client| client.read(cx).is_outdated());
+        let id_suffix = machine.slug();
+        let element_id = |action: &str| SharedString::from(format!("machine-{action}-{id_suffix}"));
+        let current_icon = self.machines.read(cx).machine_icon(machine, cx);
+
+        // Updating hands the terminals to the new server, or restarts an older one; either
+        // asks first only when something running would stop.
+        let update_button = client
+            .clone()
+            .filter(|_| is_online && is_outdated)
+            .map(|client| {
+                IconButton::new(element_id("update"), IconName::CircleArrowUp)
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Muted)
+                    .tooltip(Tooltip::text("Update Server"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.update_server(client.clone(), window, cx)
+                    }))
+            });
+        // Another machine's switch connects to it or not; Remove… is its own button.
+        let switch = profile.map(|profile| {
+            let id = profile.id;
+            let tooltip = if profile.enabled {
+                "Switch Off"
+            } else {
+                "Switch On"
+            };
+            div()
+                .id(element_id("switch-tooltip"))
+                .tooltip(Tooltip::text(tooltip))
+                .child(
+                    Switch::new(element_id("switch"), profile.enabled.into()).on_click(
+                        cx.listener(move |this, state: &ToggleState, _, cx| {
+                            let enabled = *state == ToggleState::Selected;
+                            this.update_machine(id, |profile| profile.enabled = enabled, cx)
+                        }),
+                    ),
+                )
+        });
+        let retry_button = client
+            .clone()
+            .filter(|client| !client.read(cx).is_online())
+            .map(|client| {
+                IconButton::new(element_id("retry"), IconName::RotateCw)
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Muted)
+                    .tooltip(Tooltip::text("Retry Now"))
+                    .on_click(move |_, _, cx| client.update(cx, |client, _| client.retry()))
+            });
+        let restart_button = (profile.is_none() && is_online).then(|| {
+            IconButton::new(element_id("restart"), IconName::ArrowCircle)
+                .icon_size(IconSize::Small)
+                .icon_color(Color::Muted)
+                .tooltip(Tooltip::text("Restart Server…"))
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.confirm_restart_server(window, cx)),
+                )
+        });
+        let edit_button = profile.map(|profile| {
+            let profile = profile.clone();
+            IconButton::new(element_id("edit"), IconName::Pencil)
+                .icon_size(IconSize::Small)
+                .icon_color(Color::Muted)
+                .tooltip(Tooltip::text("Edit…"))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(SettingsPageEvent::EditMachine(Some(profile.clone())))
+                }))
+        });
+        let remove_button = profile.map(|profile| {
+            let id = profile.id;
+            let name = label.clone();
+            IconButton::new(element_id("remove"), IconName::Trash)
+                .icon_size(IconSize::Small)
+                .icon_color(Color::Muted)
+                .tooltip(Tooltip::text("Remove…"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.confirm_remove_machine(id, name.clone(), window, cx)
+                }))
+        });
+        let icon_picker = PopoverMenu::new(element_id("icon"))
+            .menu(move |window, cx| {
+                let client = client.clone();
+                Some(cx.new(|cx| MachineIconPicker::new(client, window, cx)))
+            })
+            .trigger_with_tooltip(
+                IconButton::new(element_id("icon-trigger"), current_icon)
+                    .icon_size(IconSize::Medium)
+                    .icon_color(Color::Muted),
+                Tooltip::text("Change Icon"),
+            )
+            .anchor(gpui::Anchor::TopLeft)
+            .offset(gpui::point(px(0.), px(4.)));
+        h_flex()
+            .debug_selector(|| format!("machine-row-{id_suffix}"))
+            .px_4()
+            .py_2p5()
+            .gap_3()
+            .when(!is_enabled, |row| row.opacity(0.6))
+            .child(icon_picker)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(label).truncate())
+                    .child(
+                        Label::new(subtitle)
+                            .size(LabelSize::Small)
+                            .color(if is_error { Color::Error } else { Color::Muted })
+                            .truncate(),
+                    )
+                    .children(
+                        hint.map(|hint| {
+                            Label::new(hint).size(LabelSize::Small).color(Color::Muted)
+                        }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .children(update_button)
+                    .children(retry_button)
+                    .children(restart_button)
+                    .children(edit_button)
+                    .children(remove_button)
+                    .children(switch),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn update_machine(
+        &mut self,
+        id: u64,
+        change: impl FnOnce(&mut MachineProfile),
+        cx: &mut Context<Self>,
+    ) {
+        self.app_settings.update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    if let Some(profile) = settings
+                        .machines
+                        .iter_mut()
+                        .find(|profile| profile.id == id)
+                    {
+                        change(profile);
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
+    fn confirm_remove_machine(
+        &mut self,
+        id: u64,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Remove {name}?"),
+            Some(
+                "agentZ stops connecting to it. Its server keeps running there, with its agents and threads; add it again to see them.",
+            ),
+            &["Remove", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update(cx, |this, cx| {
+                    this.app_settings.update(cx, |store, cx| {
+                        store.update(
+                            |settings| settings.machines.retain(|profile| profile.id != id),
+                            cx,
+                        )
+                    });
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+}
+
+/// How a machine's connection is doing, under its name.
+#[derive(Default)]
+pub(super) struct ConnectionLine {
+    /// `None` for a cloud machine that isn't running, whose badge says so.
+    pub(super) status: Option<String>,
+    pub(super) is_error: bool,
+    /// What may fix it.
+    pub(super) hint: Option<SharedString>,
+    /// Its server's version, when there's an update.
+    pub(super) server_version: Option<String>,
+}
+
+pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> ConnectionLine {
+    let client = client.read(cx);
+    let mut line = ConnectionLine::default();
+    match client.status() {
+        MachineStatus::Connecting => {
+            line.status = Some(match client.upload_progress() {
+                Some(progress) => format!("Uploading agentz-server · {}%", progress.percent()),
+                None => "Connecting".into(),
+            })
+        }
+        MachineStatus::Online => {
+            if client.is_outdated() {
+                line.server_version = client
+                    .connection()
+                    .map(|connection| connection.welcome().server_version.clone());
+            }
+            line.status = Some("Connected".into());
+        }
+        MachineStatus::Reconnecting(error) => {
+            line.status = Some(format!("Reconnecting: {error}"));
+            line.is_error = true;
+        }
+        MachineStatus::Attention { error, hint } => {
+            line.status = Some(error.to_string());
+            line.is_error = true;
+            line.hint = hint.clone();
+        }
+        MachineStatus::NotRunning(_) => {}
+    }
+    line
+}

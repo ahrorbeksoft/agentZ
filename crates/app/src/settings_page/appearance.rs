@@ -1,0 +1,339 @@
+//! Settings › Appearance: the theme, reduced motion, and the window's background and picture.
+
+use gpui::{AnyElement, App, Context, PathPromptOptions, Window};
+use theme::{Appearance, ThemeRegistry};
+use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
+use util::ResultExt as _;
+
+use super::rows::{render_row, render_section};
+use super::{SettingsPage, skills};
+use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
+use crate::slider::Slider;
+use crate::window_background;
+
+impl SettingsPage {
+    pub(super) fn render_appearance(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let settings = self.app_settings.read(cx).settings().clone();
+        let app_settings = self.app_settings.clone();
+        let mode_menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+            for (mode, label) in [
+                (ThemeMode::System, "System"),
+                (ThemeMode::Light, "Light"),
+                (ThemeMode::Dark, "Dark"),
+            ] {
+                let app_settings = app_settings.clone();
+                menu = menu.toggleable_entry(
+                    label,
+                    settings.theme_mode == mode,
+                    IconPosition::End,
+                    None,
+                    move |_, cx| {
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.theme_mode = mode, cx)
+                        })
+                    },
+                );
+            }
+            menu
+        });
+        let mode_label = match settings.theme_mode {
+            ThemeMode::System => "System",
+            ThemeMode::Light => "Light",
+            ThemeMode::Dark => "Dark",
+        };
+        let themes = ThemeRegistry::global(cx).list();
+        let theme_menu = |appearance: Appearance, window: &mut Window, cx: &mut App| {
+            let current = match appearance {
+                Appearance::Light => settings.light_theme.clone(),
+                Appearance::Dark => settings.dark_theme.clone(),
+            };
+            let mut names: Vec<SharedString> = themes
+                .iter()
+                .filter(|theme| theme.appearance == appearance)
+                .map(|theme| theme.name.clone())
+                .collect();
+            names.sort();
+            let app_settings = self.app_settings.clone();
+            let menu = ContextMenu::build(window, cx, {
+                let current = current.clone();
+                move |mut menu, _, _| {
+                    for name in names {
+                        let app_settings = app_settings.clone();
+                        let is_current = *name == *current;
+                        menu = menu.toggleable_entry(
+                            name.clone(),
+                            is_current,
+                            IconPosition::End,
+                            None,
+                            move |_, cx| {
+                                let name = name.to_string();
+                                app_settings.update(cx, |store, cx| {
+                                    store.update(
+                                        |settings| match appearance {
+                                            Appearance::Light => settings.light_theme = name,
+                                            Appearance::Dark => settings.dark_theme = name,
+                                        },
+                                        cx,
+                                    )
+                                })
+                            },
+                        );
+                    }
+                    menu
+                }
+            });
+            (current, menu)
+        };
+        let (light_theme, light_menu) = theme_menu(Appearance::Light, window, cx);
+        let (dark_theme, dark_menu) = theme_menu(Appearance::Dark, window, cx);
+        let theme_section = render_section(
+            "Theme",
+            vec![
+                render_row(
+                    "Mode",
+                    "Follow macOS, or always use the light or dark theme.",
+                    DropdownMenu::new("theme-mode", mode_label, mode_menu).into_any_element(),
+                    cx,
+                ),
+                render_row(
+                    "Light theme",
+                    "Used when the appearance is light.",
+                    DropdownMenu::new("light-theme", light_theme, light_menu).into_any_element(),
+                    cx,
+                ),
+                render_row(
+                    "Dark theme",
+                    "Used when the appearance is dark.",
+                    DropdownMenu::new("dark-theme", dark_theme, dark_menu).into_any_element(),
+                    cx,
+                ),
+            ],
+            cx,
+        );
+        let mut sections = vec![theme_section, self.render_window_section(window, cx)];
+        sections.extend(
+            self.picture_error
+                .clone()
+                .map(|error| skills::render_error(error, "picture-error")),
+        );
+        sections.push(render_section(
+            "Motion",
+            vec![self.render_reduce_motion_row(cx)],
+            cx,
+        ));
+        sections
+    }
+
+    /// Zed's "Reduce Motion", in its words, as a switch.
+    fn render_reduce_motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().reduce_motion;
+        let app_settings = self.app_settings.clone();
+        render_row(
+            "Reduce motion",
+            "Whether to reduce non-essential motion, such as loading spinners, by rendering \
+             them in a static state.",
+            Switch::new("reduce-motion", enabled.into())
+                .on_click(move |state, _, cx| {
+                    let enabled = *state == ToggleState::Selected;
+                    app_settings.update(cx, |store, cx| {
+                        store.update(|settings| settings.reduce_motion = enabled, cx)
+                    })
+                })
+                .into_any_element(),
+            cx,
+        )
+    }
+
+    /// What's behind the window (`design/appearance`, topic 4): solid, or a picture of the
+    /// user's under the theme's colors, softened or not, with how much of it shows.
+    fn render_window_section(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.app_settings.read(cx).settings().clone();
+        let app_settings = self.app_settings.clone();
+        let current = settings.window_background;
+        let background_menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
+            for background in WindowBackground::ALL {
+                let app_settings = app_settings.clone();
+                menu = menu.toggleable_entry(
+                    background.label(),
+                    background == current,
+                    IconPosition::End,
+                    None,
+                    move |_, cx| {
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.window_background = background, cx)
+                        })
+                    },
+                );
+            }
+            menu
+        });
+        let mut rows = vec![render_row(
+            "Background",
+            "What shows behind the window.",
+            DropdownMenu::new("window-background", current.label(), background_menu)
+                .into_any_element(),
+            cx,
+        )];
+        if current == WindowBackground::Picture {
+            rows.push(render_row(
+                "Picture",
+                "Shown behind the window, covering it.",
+                self.render_picture_control(&settings, cx),
+                cx,
+            ));
+            let app_settings = self.app_settings.clone();
+            rows.push(render_row(
+                "Soften picture",
+                "Blur it, so it reads as color rather than detail.",
+                Switch::new(
+                    "soften-background-picture",
+                    settings.soften_background_picture.into(),
+                )
+                .on_click(move |state, _, cx| {
+                    let soften = *state == ToggleState::Selected;
+                    app_settings.update(cx, |store, cx| {
+                        // The copy no longer shown would stay in memory.
+                        if let Some(name) = &store.settings().background_picture {
+                            window_background::forget_picture(
+                                window_background::picture_path(name, !soften),
+                                cx,
+                            );
+                        }
+                        store.update(|settings| settings.soften_background_picture = soften, cx)
+                    })
+                })
+                .into_any_element(),
+                cx,
+            ));
+            let app_settings = self.app_settings.clone();
+            rows.push(render_row(
+                "Shows through",
+                "How much of the picture shows through the theme's colors.",
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Label::new("Solid")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "background-picture-opacity".to_string())
+                            .child(
+                                Slider::new(
+                                    "background-picture-opacity",
+                                    (1. - settings.background_picture_opacity)
+                                        / window_background::MAX_SHOWS_THROUGH,
+                                )
+                                .on_release(
+                                    move |position, _, cx| {
+                                        app_settings.update(cx, |store, cx| {
+                                            store.update(
+                                                |settings| {
+                                                    settings.background_picture_opacity = 1.
+                                                        - position
+                                                            * window_background::MAX_SHOWS_THROUGH
+                                                },
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                ),
+                            ),
+                    )
+                    .child(
+                        Label::new(format!(
+                            "{:.0}%",
+                            window_background::MAX_SHOWS_THROUGH * 100.
+                        ))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    )
+                    .into_any_element(),
+                cx,
+            ));
+        }
+        render_section("Window", rows, cx)
+    }
+
+    /// The picture's thumbnail beside Choose…, which waits while a new one is copied.
+    fn render_picture_control(&self, settings: &AppSettings, cx: &mut Context<Self>) -> AnyElement {
+        let border = cx.theme().colors().border;
+        // The copy the window shows, so Settings doesn't load the other one too.
+        let thumbnail = settings.background_picture.as_deref().map(|name| {
+            gpui::img(window_background::picture_path(
+                name,
+                settings.soften_background_picture,
+            ))
+            .w(px(54.))
+            .h(px(34.))
+            .rounded_sm()
+            .border_1()
+            .border_color(border)
+            .object_fit(gpui::ObjectFit::Cover)
+        });
+        let is_choosing = self.choosing_picture.is_some();
+        h_flex()
+            .gap_2()
+            .children(thumbnail)
+            .child(
+                Button::new(
+                    "choose-background-picture",
+                    if is_choosing {
+                        "Copying…"
+                    } else {
+                        "Choose…"
+                    },
+                )
+                .style(ButtonStyle::Outlined)
+                .disabled(is_choosing)
+                .on_click(cx.listener(|this, _, _, cx| this.choose_background_picture(cx))),
+            )
+            .into_any_element()
+    }
+
+    /// Picks a picture on this Mac and shows it behind the window.
+    fn choose_background_picture(&mut self, cx: &mut Context<Self>) {
+        if self.choosing_picture.is_some() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use as Background".into()),
+        });
+        self.picture_error = None;
+        self.choosing_picture = Some(cx.spawn(async move |this, cx| {
+            let source = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(error)) => {
+                    log::error!("failed to pick a background picture: {error:#}");
+                    None
+                }
+            };
+            let chosen = match source {
+                Some(source) => {
+                    cx.update(|cx| window_background::choose_picture(source, cx))
+                        .await
+                }
+                None => Ok(()),
+            };
+            this.update(cx, |this, cx| {
+                this.choosing_picture = None;
+                if let Err(error) = chosen {
+                    this.picture_error =
+                        Some(format!("Couldn't use that picture: {error:#}").into());
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+}

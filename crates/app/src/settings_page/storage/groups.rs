@@ -1,0 +1,662 @@
+//! The rows of Storage's groups: threads by project, worktrees and pastures, agents, Node.js
+//! and caches, each with what it takes, and deleting or clearing them after asking.
+
+use std::collections::BTreeMap;
+use std::time::SystemTime;
+
+use agentz_protocol::storage::{CheckoutStorage, Storage, StorageCache};
+use agentz_protocol::workspace::WorkspaceRemoval;
+use gpui::{AnyElement, Context, Entity};
+use projects::{ProjectId, Thread, ThreadId, WorkspaceKind};
+use ui::{Tooltip, prelude::*};
+use util::ResultExt as _;
+
+use super::super::{SettingsPage, SettingsPageEvent};
+use super::{StorageRow, THREAD_INDENT, format_size, long_ago, render_storage_row, trash_button};
+use crate::confirm_dialog::ConfirmRequest;
+use crate::machines::MachineId;
+use crate::project_info::{render_project_icon, workspace_icon};
+use crate::project_store::ProjectStore;
+use crate::server_client::ServerClient;
+use crate::sidebar::format_relative_time;
+
+/// An open project's biggest threads shown at first, and how many more Show more adds, as the
+/// Threads tab pages an agent's sessions.
+const THREADS_INITIAL_COUNT: usize = 5;
+const THREADS_PAGE_COUNT: usize = 25;
+
+/// A thread or chat's row.
+pub(super) struct ThreadRow {
+    id: ThreadId,
+    title: SharedString,
+    pub(super) bytes: u64,
+    last_used: Option<SystemTime>,
+    is_archived: bool,
+    is_working: bool,
+}
+
+/// A project's row in Threads, with its threads biggest first.
+pub(super) struct ProjectThreads {
+    project_id: ProjectId,
+    pub(super) bytes: u64,
+    threads: Vec<ThreadRow>,
+}
+
+impl SettingsPage {
+    pub(super) fn render_thread_row(
+        &self,
+        machine: MachineId,
+        thread: &ThreadRow,
+        is_indented: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = thread.id;
+        let icon = if thread.is_archived {
+            IconName::Archive
+        } else {
+            IconName::Chat
+        };
+        let end = (!thread.is_working).then(|| {
+            trash_button(
+                format!("storage-delete-thread-{}", id.0),
+                cx.listener(move |this, _, _, cx| this.confirm_delete_thread(machine, id, cx)),
+            )
+        });
+        render_storage_row(
+            StorageRow {
+                selector: format!("storage-thread-{}", id.0),
+                lead: Icon::new(icon)
+                    .size(IconSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+                name: thread.title.clone(),
+                detail: None,
+                tag: thread.is_working.then_some(("Working", Color::Warning)),
+                bytes: thread.bytes,
+                when: Some(
+                    thread
+                        .last_used
+                        .map(|time| format_relative_time(time, SystemTime::now()))
+                        .unwrap_or_default(),
+                ),
+                end,
+                is_indented,
+            },
+            cx,
+        )
+    }
+
+    /// A project's row, and when it's open, its biggest threads and Show more.
+    pub(super) fn render_project_threads(
+        &self,
+        machine: MachineId,
+        project: &ProjectThreads,
+        store: &ProjectStore,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let key = (machine, project.project_id);
+        let is_open = self.storage_page.open_projects.contains(&key);
+        let (name, icon) = match store.project(project.project_id) {
+            Some(listed) => (
+                listed.name(),
+                render_project_icon(machine, listed, px(14.), cx),
+            ),
+            // Workspaces threads, which belong to no project.
+            None => (
+                SharedString::from("Workspaces"),
+                Icon::new(IconName::Folder)
+                    .size(IconSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            ),
+        };
+        let lead = h_flex()
+            .gap_1p5()
+            .child(
+                Icon::new(if is_open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(IconSize::XSmall)
+                .color(Color::Muted),
+            )
+            .child(icon)
+            .into_any_element();
+        let count = project.threads.len();
+        let row = render_storage_row(
+            StorageRow {
+                selector: format!("storage-project-{}", project.project_id.0),
+                lead,
+                name,
+                detail: Some(
+                    if count == 1 {
+                        "1 thread".to_string()
+                    } else {
+                        format!("{count} threads")
+                    }
+                    .into(),
+                ),
+                tag: None,
+                bytes: project.bytes,
+                when: None,
+                end: None,
+                is_indented: false,
+            },
+            cx,
+        );
+        let mut rows = vec![
+            div()
+                .id(SharedString::from(format!(
+                    "storage-project-toggle-{}",
+                    project.project_id.0
+                )))
+                .cursor_pointer()
+                .child(row)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let page = &mut this.storage_page;
+                    if !page.open_projects.remove(&key) {
+                        page.open_projects.insert(key);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        if !is_open {
+            return rows;
+        }
+        let shown = self
+            .storage_page
+            .threads_shown
+            .get(&key)
+            .copied()
+            .unwrap_or(THREADS_INITIAL_COUNT);
+        rows.extend(
+            project
+                .threads
+                .iter()
+                .take(shown)
+                .map(|thread| self.render_thread_row(machine, thread, true, cx)),
+        );
+        let hidden = count.saturating_sub(shown);
+        if hidden > 0 {
+            rows.push(
+                h_flex()
+                    .id(SharedString::from(format!(
+                        "storage-show-more-{}",
+                        project.project_id.0
+                    )))
+                    .debug_selector(move || format!("storage-show-more-{}", key.1.0))
+                    .min_h(px(34.))
+                    .pl(THREAD_INDENT)
+                    .pr_3()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(cx.theme().colors().ghost_element_hover))
+                    .child(
+                        Label::new(format!("Show {} more", hidden.min(THREADS_PAGE_COUNT)))
+                            .color(Color::Accent),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        *this
+                            .storage_page
+                            .threads_shown
+                            .entry(key)
+                            .or_insert(THREADS_INITIAL_COUNT) += THREADS_PAGE_COUNT;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// A worktree or pasture, with its project, kind and what its thread is doing.
+    pub(super) fn render_checkout_row(
+        &self,
+        client: &Entity<ServerClient>,
+        checkout: &CheckoutStorage,
+        store: &ProjectStore,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let project = checkout
+            .project_id
+            .and_then(|project_id| store.project(project_id))
+            .map_or_else(
+                || SharedString::from(checkout.repository.clone()),
+                |project| project.name(),
+            );
+        let threads: Vec<&Thread> = store
+            .threads_in_folder(&checkout.path)
+            .into_iter()
+            .filter_map(|thread_id| store.thread(thread_id))
+            .collect();
+        let is_working = threads
+            .iter()
+            .any(|thread| store.is_thread_working(thread.id));
+        let state = if is_working {
+            "Its thread is working".to_string()
+        } else if checkout.changed_files > 0 {
+            match checkout.changed_files {
+                1 => "Uncommitted changes in 1 file".to_string(),
+                files => format!("Uncommitted changes in {files} files"),
+            }
+        } else if checkout.has_own_commits {
+            "Commits the project doesn't have".to_string()
+        } else {
+            thread_state(&threads, checkout, SystemTime::now())
+        };
+        let tag = if is_working {
+            Some(("Working", Color::Warning))
+        } else if checkout.has_changes() {
+            Some(("Has changes", Color::Success))
+        } else {
+            None
+        };
+        let name: SharedString = checkout
+            .branch
+            .clone()
+            .or_else(|| {
+                checkout
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default()
+            .into();
+        let end = tag.is_none().then(|| {
+            let client = client.clone();
+            let checkout = checkout.clone();
+            let name = name.clone();
+            trash_button(
+                format!("storage-delete-checkout-{name}"),
+                cx.listener(move |this, _, _, cx| {
+                    this.confirm_delete_checkout(&client, &checkout, &name, cx)
+                }),
+            )
+        });
+        let row = render_storage_row(
+            StorageRow {
+                selector: format!("storage-checkout-{name}"),
+                lead: Icon::new(workspace_icon(checkout.kind))
+                    .size(IconSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+                name,
+                detail: Some(format!("{project} · {} · {state}", checkout.kind.label()).into()),
+                tag,
+                bytes: checkout.bytes,
+                when: None,
+                end,
+                is_indented: false,
+            },
+            cx,
+        );
+        // Pastures of one project can be on the same branch, so the row's id is kept apart by
+        // its path's, or their hovers would be one.
+        div()
+            .id(SharedString::from(
+                checkout.path.to_string_lossy().into_owned(),
+            ))
+            .child(row)
+            .into_any_element()
+    }
+
+    pub(super) fn render_node_row(
+        &self,
+        client: &Entity<ServerClient>,
+        version: &str,
+        bytes: u64,
+        in_use: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let major = version_major(version).to_string();
+        let name = format!("Node.js {major}");
+        let client = client.clone();
+        let button = Button::new("storage-delete-node", "Delete")
+            .style(ButtonStyle::Outlined)
+            .size(ButtonSize::Compact)
+            .label_size(LabelSize::Small)
+            .disabled(in_use)
+            .when(in_use, |button| {
+                button.tooltip(Tooltip::text(
+                    "An agent is running on it. Stop its threads to delete it.",
+                ))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let request = this.clear_request(
+                    &client,
+                    StorageCache::Node,
+                    ConfirmRequest::delete_storage(
+                        format!("Delete Node.js {major}?"),
+                        format!(
+                            "It takes {}. It's downloaded again when an agent needs it.",
+                            format_size(bytes)
+                        ),
+                        |_, _| {},
+                    ),
+                    cx,
+                );
+                cx.emit(SettingsPageEvent::Confirm(request));
+            }));
+        render_storage_row(
+            StorageRow {
+                selector: "storage-node".into(),
+                lead: Icon::new(IconName::Box)
+                    .size(IconSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+                name: name.into(),
+                detail: Some(
+                    "Downloaded for agents that run on Node; downloaded again when one needs it"
+                        .into(),
+                ),
+                tag: None,
+                bytes,
+                when: None,
+                end: Some(
+                    div()
+                        .debug_selector(|| "storage-delete-node".into())
+                        .child(button)
+                        .into_any_element(),
+                ),
+                is_indented: false,
+            },
+            cx,
+        )
+    }
+
+    /// The registry's cache or the server's log, which Clear empties.
+    pub(super) fn render_cache_row(
+        &self,
+        client: &Entity<ServerClient>,
+        cache: StorageCache,
+        bytes: u64,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (selector, icon, name, detail) = match cache {
+            StorageCache::RegistryCache => (
+                "storage-registry-cache",
+                IconName::AcpRegistry,
+                "Registry cache",
+                "The ACP Registry’s list and icons, fetched again when needed",
+            ),
+            StorageCache::ServerLog => (
+                "storage-server-log",
+                IconName::FileTextOutlined,
+                "Server log",
+                "Started over when it passes its limit",
+            ),
+            StorageCache::Node => unreachable!("Node.js has a row of its own"),
+        };
+        let client = client.clone();
+        let button = Button::new(format!("{selector}-clear"), "Clear")
+            .style(ButtonStyle::Outlined)
+            .size(ButtonSize::Compact)
+            .label_size(LabelSize::Small)
+            .disabled(bytes == 0)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let size = format_size(bytes);
+                let confirm = match cache {
+                    StorageCache::RegistryCache => ConfirmRequest::clear_storage(
+                        "Clear the registry cache?",
+                        format!(
+                            "It takes {size}: the ACP Registry’s list and icons, fetched again \
+                             at once."
+                        ),
+                        |_, _| {},
+                    ),
+                    _ => ConfirmRequest::clear_storage(
+                        "Clear the server’s log?",
+                        format!("It takes {size}. What the server logged so far is gone."),
+                        |_, _| {},
+                    ),
+                };
+                let request = this.clear_request(&client, cache, confirm, cx);
+                cx.emit(SettingsPageEvent::Confirm(request));
+            }));
+        render_storage_row(
+            StorageRow {
+                selector: selector.into(),
+                lead: Icon::new(icon)
+                    .size(IconSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+                name: name.into(),
+                detail: Some(detail.into()),
+                tag: None,
+                bytes,
+                when: None,
+                end: Some(
+                    div()
+                        .debug_selector(move || format!("{selector}-clear"))
+                        .child(button)
+                        .into_any_element(),
+                ),
+                is_indented: false,
+            },
+            cx,
+        )
+    }
+
+    /// `confirm`, sending the Delete or Clear once it's agreed to.
+    fn clear_request(
+        &self,
+        client: &Entity<ServerClient>,
+        cache: StorageCache,
+        confirm: ConfirmRequest,
+        cx: &mut Context<Self>,
+    ) -> ConfirmRequest {
+        let page = cx.weak_entity();
+        let client = client.clone();
+        ConfirmRequest {
+            on_confirm: std::rc::Rc::new(move |_, cx| {
+                let client = client.clone();
+                page.update(cx, |page, cx| page.clear_storage(&client, cache, cx))
+                    .log_err();
+            }),
+            ..confirm
+        }
+    }
+
+    fn clear_storage(
+        &mut self,
+        client: &Entity<ServerClient>,
+        cache: StorageCache,
+        cx: &mut Context<Self>,
+    ) {
+        self.storage_page.error = None;
+        let cleared = client.read(cx).clear_storage(cache, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(error) = cleared.await else {
+                return;
+            };
+            let what = match cache {
+                StorageCache::Node => "Couldn't delete Node.js",
+                StorageCache::ServerLog => "Couldn't clear the server’s log",
+                StorageCache::RegistryCache => "Couldn't clear the registry cache",
+            };
+            this.update(cx, |this, cx| {
+                this.storage_page.error = Some(format!("{what}: {error:#}").into());
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn confirm_delete_thread(
+        &mut self,
+        machine: MachineId,
+        thread_id: ThreadId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.machines.read(cx).projects(machine, cx) else {
+            return;
+        };
+        let Some(thread) = store.read(cx).thread(thread_id).cloned() else {
+            return;
+        };
+        let client = self.machines.read(cx).client(machine, cx);
+        let bytes = client
+            .and_then(|client| {
+                client
+                    .read(cx)
+                    .storage()
+                    .thread(thread_id)
+                    .map(|thread| thread.bytes)
+            })
+            .unwrap_or_default();
+        let size = format_size(bytes);
+        let message = if thread.is_chat() {
+            format!("It takes {size}: its conversation, images and folder. This can’t be undone.")
+        } else if let Some(kind) = store.read(cx).workspace_removed_on_delete(thread_id, cx) {
+            format!(
+                "It takes {size}: its conversation, images and subthreads. Its {} goes too, \
+                 unless it has changes or another thread uses it. This can’t be undone.",
+                kind.label().to_lowercase()
+            )
+        } else {
+            format!(
+                "It takes {size}: its conversation, images and subthreads. Its worktree or \
+                 pasture stays. This can’t be undone."
+            )
+        };
+        let request = ConfirmRequest::delete_storage(
+            format!("Delete “{}”?", thread.title),
+            message,
+            move |_, cx| {
+                store.update(cx, |store, cx| store.delete_thread(thread_id, cx));
+            },
+        );
+        cx.emit(SettingsPageEvent::Confirm(request));
+    }
+
+    fn confirm_delete_checkout(
+        &mut self,
+        client: &Entity<ServerClient>,
+        checkout: &CheckoutStorage,
+        name: &SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        let size = format_size(checkout.bytes);
+        let (title, message) = match checkout.kind {
+            WorkspaceKind::Worktree => (
+                format!("Delete the {name} worktree?"),
+                format!(
+                    "It takes {size}. Its folder is deleted from disk, and its branch stays. \
+                     This can’t be undone."
+                ),
+            ),
+            WorkspaceKind::Pasture => (
+                format!("Delete the {name} pasture?"),
+                format!(
+                    "It takes {size}. Its folder, a copy of the project, is deleted from disk. \
+                     This can’t be undone."
+                ),
+            ),
+        };
+        let page = cx.weak_entity();
+        let client = client.clone();
+        let path = checkout.path.clone();
+        let name = name.clone();
+        let request = ConfirmRequest::delete_storage(title, message, move |_, cx| {
+            let store = client.read(cx).projects().clone();
+            let removal = store.read(cx).remove_workspace(path.clone(), false, cx);
+            let name = name.clone();
+            page.update(cx, |page, cx| {
+                page.storage_page.error = None;
+                cx.spawn(async move |this, cx| {
+                    let failure = match removal.await {
+                        Ok(WorkspaceRemoval::NeedsConfirmation(reason)) => reason,
+                        Ok(_) => return,
+                        Err(error) => format!("{error:#}"),
+                    };
+                    this.update(cx, |this, cx| {
+                        this.storage_page.error =
+                            Some(format!("Couldn't delete {name}: {failure}").into());
+                        cx.notify();
+                    })
+                    .log_err();
+                })
+                .detach();
+            })
+            .log_err();
+        });
+        cx.emit(SettingsPageEvent::Confirm(request));
+    }
+}
+
+/// The chats, and the other threads by project, with their sizes, biggest first. Only those
+/// the thread lists show: subthreads count in their thread, and drafts keep nothing.
+pub(super) fn listed_threads(
+    storage: &Storage,
+    store: &ProjectStore,
+) -> (Vec<ThreadRow>, Vec<ProjectThreads>) {
+    let mut chats = Vec::new();
+    let mut projects: BTreeMap<ProjectId, Vec<ThreadRow>> = BTreeMap::new();
+    for measured in &storage.threads {
+        let Some(thread) = store.thread(measured.thread_id) else {
+            continue;
+        };
+        let row = ThreadRow {
+            id: thread.id,
+            title: thread.title.clone().into(),
+            bytes: measured.bytes,
+            last_used: thread.last_activity_at,
+            is_archived: thread.archived_at.is_some(),
+            is_working: store
+                .thread_and_subthreads(thread.id)
+                .into_iter()
+                .any(|thread_id| store.is_thread_working(thread_id)),
+        };
+        if thread.is_chat() {
+            chats.push(row);
+        } else {
+            projects.entry(thread.project_id).or_default().push(row);
+        }
+    }
+    chats.sort_by_key(|chat| std::cmp::Reverse(chat.bytes));
+    let mut projects: Vec<ProjectThreads> = projects
+        .into_iter()
+        .map(|(project_id, mut threads)| {
+            threads.sort_by_key(|thread| std::cmp::Reverse(thread.bytes));
+            ProjectThreads {
+                project_id,
+                bytes: threads.iter().map(|thread| thread.bytes).sum(),
+                threads,
+            }
+        })
+        .collect();
+    projects.sort_by_key(|project| std::cmp::Reverse(project.bytes));
+    (chats, projects)
+}
+
+/// What a checkout's threads did last, when none is working: the newest one's.
+pub(super) fn thread_state(
+    threads: &[&Thread],
+    checkout: &CheckoutStorage,
+    now: SystemTime,
+) -> String {
+    let Some(thread) = threads.iter().max_by_key(|thread| thread.last_activity_at) else {
+        if checkout.thread_deleted {
+            return "Its thread was deleted".to_string();
+        }
+        return format!(
+            "No thread uses this {}",
+            checkout.kind.label().to_lowercase()
+        );
+    };
+    match (thread.archived_at, thread.last_activity_at) {
+        (Some(archived_at), _) => format!("Its thread was archived {}", long_ago(archived_at, now)),
+        (None, Some(last_activity_at)) => {
+            format!("Its thread finished {}", long_ago(last_activity_at, now))
+        }
+        (None, None) => "Its thread finished".to_string(),
+    }
+}
+
+pub(super) fn version_major(version: &str) -> &str {
+    let version = version.trim_start_matches('v');
+    version.split('.').next().unwrap_or(version)
+}
