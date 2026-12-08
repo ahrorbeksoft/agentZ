@@ -1,0 +1,71 @@
+{
+  "topics": {
+    "working": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "live": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "A": "but i guess, it is grouped you know, and collapsed only the last call and the last thinking (if it is recent shown), when clicked all the tool calls in this group is shown you know"
+      },
+      "note": "",
+      "also": []
+    },
+    "groups": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "rows": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "thinking": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "images": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "fold": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "buttons": {
+      "pick": "B",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    }
+  },
+  "updated": "2026-12-08T05:23:23.084Z"
+}
