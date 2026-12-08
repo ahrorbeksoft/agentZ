@@ -1,0 +1,515 @@
+//! Making an input and setting its text, chips and selection; replacing text, with undo and
+//! redo; what copying takes; and the words and lines around an offset.
+
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{App, ClipboardItem, Context, SharedString, Window, px};
+
+use crate::{
+    CHIP_END, CHIP_ICON_ROOM, CHIP_LABEL_MAX_CHARS, CharKind, Chip, ChipId, ChipPreview,
+    CopiedChip, MASK, Redo, SelectMode, Snapshot, TextInput, TextInputEvent, UNDO_GROUP_INTERVAL,
+    Undo,
+};
+
+impl TextInput {
+    pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            content: SharedString::default(),
+            placeholder: placeholder.into(),
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            layout: None,
+            is_selecting: false,
+            select_mode: SelectMode::Character,
+            cursor_visible: true,
+            is_blinking: false,
+            blink_epoch: 0,
+            focus_subscription: None,
+            masked: false,
+            max_lines: None,
+            line_breaks: false,
+            chips: Vec::new(),
+            next_chip_id: 0,
+            scroll_top: px(0.),
+            scroll_left: px(0.),
+            autoscroll: false,
+            goal_x: None,
+            menu_open: false,
+            handles_paste: false,
+            hovered_chip: None,
+            pressed_chip: None,
+            scroll_area: Rc::default(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            last_edit_at: None,
+        }
+    }
+
+    /// For secrets such as API keys: shows a bullet for each character and doesn't copy them.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    /// Wraps its text, and grows with it up to `max_lines` before scrolling. Shift-Enter makes a
+    /// new line, and pasted text keeps its line breaks.
+    pub fn multi_line(mut self, max_lines: usize) -> Self {
+        self.max_lines = Some(max_lines.max(1));
+        self.line_breaks = true;
+        self
+    }
+
+    /// Wraps its text and grows with it up to `max_lines` before scrolling, as
+    /// [`Self::multi_line`] does, but makes no line breaks: Shift-Enter does nothing, and pasted
+    /// lines are joined with spaces.
+    pub fn wrapping(mut self, max_lines: usize) -> Self {
+        self.max_lines = Some(max_lines.max(1));
+        self.line_breaks = false;
+        self
+    }
+
+    /// Whether it wraps its text over several rows.
+    pub fn wraps(&self) -> bool {
+        self.is_multi_line()
+    }
+
+    /// Leaves pasting to the owner, as [`TextInputEvent::Paste`].
+    pub fn handles_paste(mut self) -> Self {
+        self.handles_paste = true;
+        self
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
+    }
+
+    /// Shows or hides a masked input's text, as a password field's eye button does.
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        self.masked = masked;
+        cx.notify();
+    }
+
+    /// Whether the owner shows a menu for it, whose keys then come first ([`MENU_CONTEXT`]).
+    pub fn set_menu_open(&mut self, menu_open: bool, cx: &mut Context<Self>) {
+        if self.menu_open != menu_open {
+            self.menu_open = menu_open;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn is_multi_line(&self) -> bool {
+        self.max_lines.is_some()
+    }
+
+    /// Where a byte offset into the content falls in the text shown.
+    pub(super) fn display_offset(&self, offset: usize) -> usize {
+        if !self.masked {
+            return offset;
+        }
+        self.content[..offset.min(self.content.len())]
+            .chars()
+            .count()
+            * MASK.len_utf8()
+    }
+
+    /// The byte offset into the content for one into the text shown.
+    pub(super) fn content_offset(&self, display_offset: usize) -> usize {
+        if !self.masked {
+            return display_offset;
+        }
+        self.content
+            .char_indices()
+            .nth(display_offset / MASK.len_utf8())
+            .map_or(self.content.len(), |(offset, _)| offset)
+    }
+
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
+    pub fn placeholder(&self) -> &SharedString {
+        &self.placeholder
+    }
+
+    /// The text, chips included as their text.
+    pub fn text(&self) -> &SharedString {
+        &self.content
+    }
+
+    /// The text with each chip as what copying it gives.
+    pub fn plain_text(&self) -> String {
+        self.text_for_copy(0..self.content.len())
+    }
+
+    pub fn chips(&self) -> &[Chip] {
+        &self.chips
+    }
+
+    /// Where the cursor is, as a byte offset.
+    pub fn cursor_offset(&self) -> usize {
+        if self.selection_reversed {
+            self.selected_range.start
+        } else {
+            self.selected_range.end
+        }
+    }
+
+    /// Replaces the whole text, as one edit that undo brings the text back from.
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        if text != self.content || !self.chips.is_empty() {
+            self.record_undo(None);
+        }
+        self.content = text;
+        self.chips.clear();
+        self.selected_range = self.content.len()..self.content.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.autoscroll = true;
+        cx.emit(TextInputEvent::Changed);
+        self.pause_blinking(cx);
+    }
+
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
+        self.move_to(0, cx);
+        self.select_to(self.content.len(), cx)
+    }
+
+    /// Types `text` in place of the selection.
+    pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = if self.line_breaks {
+            text.replace("\r\n", "\n")
+        } else {
+            text.replace(['\r', '\n'], " ")
+        };
+        self.marked_range = None;
+        let range = self.replace_range(self.selected_range.clone(), &text, cx);
+        let cursor = range.start + text.len();
+        self.selected_range = cursor..cursor;
+        self.selection_reversed = false;
+        cx.emit(TextInputEvent::Changed);
+        self.pause_blinking(cx);
+    }
+
+    pub fn has_selection(&self) -> bool {
+        !self.selected_range.is_empty()
+    }
+
+    /// Puts a chip, then a space, in place of `range` (or the selection), and the cursor after
+    /// them.
+    pub fn insert_chip(
+        &mut self,
+        range: Option<Range<usize>>,
+        label: &str,
+        icon: SharedString,
+        preview: ChipPreview,
+        copy_text: SharedString,
+        cx: &mut Context<Self>,
+    ) -> ChipId {
+        let mut label: String = label
+            .chars()
+            .map(|character| {
+                if character.is_whitespace() {
+                    '\u{a0}'
+                } else {
+                    character
+                }
+            })
+            .collect();
+        if label.chars().count() > CHIP_LABEL_MAX_CHARS {
+            label = label.chars().take(CHIP_LABEL_MAX_CHARS - 1).collect();
+            label.push('…');
+        }
+        let chip_text = format!("{CHIP_ICON_ROOM}{label}{CHIP_END}");
+        let range = range.unwrap_or(self.selected_range.clone());
+        self.marked_range = None;
+        self.replace_range(range.clone(), &format!("{chip_text} "), cx);
+        let id = self.next_chip_id;
+        self.next_chip_id += 1;
+        let chip_range = range.start..range.start + chip_text.len();
+        let index = self
+            .chips
+            .iter()
+            .position(|chip| chip.range.start > chip_range.start)
+            .unwrap_or(self.chips.len());
+        self.chips.insert(
+            index,
+            Chip {
+                id,
+                range: chip_range,
+                icon,
+                preview,
+                copy_text,
+                payload: None,
+            },
+        );
+        let cursor = range.start + chip_text.len() + 1;
+        self.selected_range = cursor..cursor;
+        self.selection_reversed = false;
+        self.autoscroll = true;
+        cx.emit(TextInputEvent::Changed);
+        self.pause_blinking(cx);
+        id
+    }
+
+    /// Gives a chip what copying it brings along ([`CopiedChip`]).
+    pub fn set_chip_payload(&mut self, id: ChipId, payload: impl Into<SharedString>) {
+        if let Some(chip) = self.chips.iter_mut().find(|chip| chip.id == id) {
+            chip.payload = Some(payload.into());
+        }
+    }
+
+    /// Gives a chip another icon and preview, as when what it mentions changes.
+    pub fn set_chip_look(
+        &mut self,
+        id: ChipId,
+        icon: SharedString,
+        preview: ChipPreview,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(chip) = self.chips.iter_mut().find(|chip| chip.id == id) {
+            chip.icon = icon;
+            chip.preview = preview;
+            cx.notify();
+        }
+    }
+
+    /// Takes a chip out of the text, with the space after it.
+    pub fn remove_chip(&mut self, id: ChipId, cx: &mut Context<Self>) {
+        let Some(mut range) = self
+            .chips
+            .iter()
+            .find(|chip| chip.id == id)
+            .map(|chip| chip.range.clone())
+        else {
+            return;
+        };
+        if self.content[range.end..].starts_with(' ') {
+            range.end += 1;
+        }
+        let cursor = self.cursor_offset();
+        self.marked_range = None;
+        let removed = self.replace_range(range, "", cx);
+        let cursor = if cursor >= removed.end {
+            cursor - removed.len()
+        } else {
+            cursor.min(removed.start)
+        };
+        self.selected_range = cursor..cursor;
+        self.selection_reversed = false;
+        cx.emit(TextInputEvent::Changed);
+        cx.notify();
+    }
+
+    /// Replaces `range` with `new_text`, taking whole any chip it touches, and moves the chips
+    /// after it. Leaves the selection to the caller.
+    pub(super) fn replace_range(
+        &mut self,
+        range: Range<usize>,
+        new_text: &str,
+        cx: &App,
+    ) -> Range<usize> {
+        let mut range = range;
+        let mut removed = Vec::new();
+        for chip in &self.chips {
+            let overlaps = chip.range.start < range.end && range.start < chip.range.end;
+            let inside =
+                range.is_empty() && range.start > chip.range.start && range.start < chip.range.end;
+            if overlaps || inside {
+                range.start = range.start.min(chip.range.start);
+                range.end = range.end.max(chip.range.end);
+                removed.push(chip.id);
+            }
+        }
+        if range.is_empty() && new_text.is_empty() {
+            return range;
+        }
+        self.record_undo(Some(cx.background_executor().now()));
+        self.chips.retain(|chip| !removed.contains(&chip.id));
+        self.content =
+            (self.content[..range.start].to_owned() + new_text + &self.content[range.end..]).into();
+        let removed_len = range.end - range.start;
+        for chip in &mut self.chips {
+            if chip.range.start >= range.end {
+                chip.range.start = chip.range.start - removed_len + new_text.len();
+                chip.range.end = chip.range.end - removed_len + new_text.len();
+            }
+        }
+        self.goal_x = None;
+        self.autoscroll = true;
+        range
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            content: self.content.clone(),
+            chips: self.chips.clone(),
+            selected_range: self.selected_range.clone(),
+            selection_reversed: self.selection_reversed,
+        }
+    }
+
+    /// Keeps the text as it is before an edit, unless the edit made at `now` goes with the
+    /// last one; with no `now`, the edit is a group of its own.
+    pub(super) fn record_undo(&mut self, now: Option<Instant>) {
+        let joins_last = match (now, self.last_edit_at) {
+            (Some(now), Some(last)) => {
+                !self.undo_stack.is_empty() && now.duration_since(last) < UNDO_GROUP_INTERVAL
+            }
+            _ => false,
+        };
+        if !joins_last {
+            self.undo_stack.push(self.snapshot());
+        }
+        self.redo_stack.clear();
+        self.last_edit_at = now;
+    }
+
+    fn restore(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        self.content = snapshot.content;
+        self.chips = snapshot.chips;
+        self.selected_range = snapshot.selected_range;
+        self.selection_reversed = snapshot.selection_reversed;
+        self.marked_range = None;
+        self.goal_x = None;
+        self.autoscroll = true;
+        self.last_edit_at = None;
+        cx.emit(TextInputEvent::Changed);
+        self.pause_blinking(cx);
+    }
+
+    pub(super) fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.undo_stack.pop() {
+            self.redo_stack.push(self.snapshot());
+            self.restore(before, cx);
+        }
+    }
+
+    pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(after) = self.redo_stack.pop() {
+            self.undo_stack.push(self.snapshot());
+            self.restore(after, cx);
+        }
+    }
+
+    /// The text of `range`, with each chip as what copying it gives.
+    fn text_for_copy(&self, range: Range<usize>) -> String {
+        self.copy_range(range).0
+    }
+
+    /// What copying `range` puts on the clipboard.
+    pub(super) fn clipboard_item_for(&self, range: Range<usize>) -> ClipboardItem {
+        let (text, chips) = self.copy_range(range);
+        CopiedChip::clipboard_item(text, chips)
+    }
+
+    /// The text of `range`, with each chip as what copying it gives, and where the chips with
+    /// a payload are in that text.
+    fn copy_range(&self, range: Range<usize>) -> (String, Vec<CopiedChip>) {
+        let mut text = String::new();
+        let mut copied = Vec::new();
+        let mut index = range.start;
+        for chip in &self.chips {
+            if chip.range.end <= range.start || chip.range.start >= range.end {
+                continue;
+            }
+            text.push_str(&self.content[index..chip.range.start.max(index)]);
+            let start = text.len();
+            text.push_str(&chip.copy_text);
+            if let Some(payload) = &chip.payload {
+                copied.push(CopiedChip {
+                    range: start..text.len(),
+                    payload: payload.to_string(),
+                });
+            }
+            index = chip.range.end.min(range.end).max(index);
+        }
+        if index < range.end {
+            text.push_str(&self.content[index..range.end]);
+        }
+        (text, copied)
+    }
+
+    /// The chip an offset is strictly inside of.
+    fn chip_around(&self, offset: usize) -> Option<&Chip> {
+        self.chips
+            .iter()
+            .find(|chip| offset > chip.range.start && offset < chip.range.end)
+    }
+
+    /// An offset moved out of any chip, to its nearer end.
+    pub(super) fn snap(&self, offset: usize) -> usize {
+        match self.chip_around(offset) {
+            Some(chip) if offset - chip.range.start < chip.range.end - offset => chip.range.start,
+            Some(chip) => chip.range.end,
+            None => offset,
+        }
+    }
+
+    /// The word, run of punctuation or run of spaces around an offset, which a double-click
+    /// selects (Zed's `surrounding_word`). A chip is a word of its own.
+    pub(super) fn surrounding_word(&self, offset: usize) -> Range<usize> {
+        if let Some(chip) = self.chip_around(offset) {
+            return chip.range.clone();
+        }
+        let chip_starts_at =
+            |offset: usize| self.chips.iter().any(|chip| chip.range.start == offset);
+        let chip_ends_at = |offset: usize| self.chips.iter().any(|chip| chip.range.end == offset);
+        let before = self.content[..offset]
+            .chars()
+            .next_back()
+            .filter(|_| !chip_ends_at(offset))
+            .map(CharKind::of);
+        let after = self.content[offset..]
+            .chars()
+            .next()
+            .filter(|_| !chip_starts_at(offset))
+            .map(CharKind::of);
+        let kind = before.max(after);
+        let mut start = offset;
+        for character in self.content[..offset].chars().rev() {
+            if chip_ends_at(start) || character == '\n' || Some(CharKind::of(character)) != kind {
+                break;
+            }
+            start -= character.len_utf8();
+        }
+        let mut end = offset;
+        for character in self.content[offset..].chars() {
+            if chip_starts_at(end) || character == '\n' || Some(CharKind::of(character)) != kind {
+                break;
+            }
+            end += character.len_utf8();
+        }
+        start..end
+    }
+
+    pub(super) fn is_inside_word(&self, offset: usize) -> bool {
+        let before = self.content[..offset].chars().next_back();
+        let after = self.content[offset..].chars().next();
+        self.chip_around(offset).is_some()
+            || before
+                .zip(after)
+                .map(|(before, after)| (CharKind::of(before), CharKind::of(after)))
+                == Some((CharKind::Word, CharKind::Word))
+    }
+
+    /// The line around an offset with its line break, which a triple-click selects.
+    pub(super) fn line_range(&self, offset: usize) -> Range<usize> {
+        let start = self.content[..offset]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let end = self.content[offset..]
+            .find('\n')
+            .map_or(self.content.len(), |index| offset + index + 1);
+        start..end
+    }
+}
