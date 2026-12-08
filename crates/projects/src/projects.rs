@@ -2351,6 +2351,14 @@ impl ProjectStore {
         }
     }
 
+    /// One folder's branch, read again after agentZ changed it.
+    pub fn set_git_head(&mut self, folder: PathBuf, head: GitHead) {
+        if self.git_heads.get(&folder) != Some(&head) {
+            self.git_heads.insert(folder, head);
+            self.changed();
+        }
+    }
+
     /// The project's icon file on its server's machine, if any ([`ProjectsSnapshot::favicons`]).
     pub fn favicon(&self, project: ProjectId) -> Option<&Path> {
         self.favicons.get(&project).map(PathBuf::as_path)

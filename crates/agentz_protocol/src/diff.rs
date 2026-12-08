@@ -19,6 +19,11 @@ pub enum DiffScope {
     WorkingTree,
     /// The branch's commits since it left its base branch: t3code's "Branch changes".
     Branch,
+    /// The folder as it is now, uncommitted and untracked changes included, against where it
+    /// left its base ([`ThreadDiff::base_ref`], such as `origin/main`): the thread inspector's
+    /// "Changes vs origin/main". Unlike [`DiffScope::Branch`], the base may be the remote copy of
+    /// the branch checked out, so `main` is compared with `origin/main`.
+    AgainstBase,
 }
 
 impl DiffScope {
@@ -44,10 +49,17 @@ pub struct ThreadDiff {
     /// The finished turns, oldest first, for picking one.
     #[serde(default)]
     pub finished_turns: Vec<FinishedTurn>,
-    /// What [`DiffScope::Branch`] compared with, such as `origin/main`; `None` when the branch has
-    /// no base to compare with.
+    /// What [`DiffScope::Branch`] or [`DiffScope::AgainstBase`] compared with, such as
+    /// `origin/main`; `None` when the branch has no base to compare with.
     #[serde(default)]
     pub base_ref: Option<String>,
+    /// Lines added in all of [`Self::files`], counted by git, so they stay right when the patch
+    /// was cut short.
+    #[serde(default)]
+    pub added: u32,
+    /// Lines removed, as [`Self::added`].
+    #[serde(default)]
+    pub removed: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

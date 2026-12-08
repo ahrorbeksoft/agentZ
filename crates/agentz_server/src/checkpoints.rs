@@ -19,7 +19,7 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
 use projects::ThreadId;
 
-use crate::git::{git, git_limited, is_repository};
+use crate::git::{base_ref, git, git_limited, is_repository};
 
 pub(crate) const REF_ROOT: &str = "refs/agentz/checkpoints";
 /// Git's empty tree, what an unborn branch's working tree is compared with.
@@ -57,6 +57,9 @@ pub(crate) struct RawDiff {
     pub truncated: bool,
     pub finished_turns: Vec<FinishedTurn>,
     pub base_ref: Option<String>,
+    /// Lines added and removed, counted by git when the patch was cut short, since the patch
+    /// then misses some.
+    pub totals: Option<(u32, u32)>,
 }
 
 impl Checkpoints {
@@ -202,6 +205,7 @@ impl Checkpoints {
             truncated: false,
             finished_turns: Vec::new(),
             base_ref: None,
+            totals: None,
         };
         if !is_repository(&self.cwd).await {
             diff.status = DiffStatus::NotRepository;
@@ -245,10 +249,29 @@ impl Checkpoints {
                 }
             }
             DiffScope::Branch => {
-                diff.base_ref = self.base_branch().await;
+                diff.base_ref = base_ref(&self.cwd, false).await;
                 diff.base_ref
                     .as_ref()
                     .map(|base| (format!("{base}...HEAD"), String::new()))
+            }
+            DiffScope::AgainstBase => {
+                diff.base_ref = base_ref(&self.cwd, true).await;
+                match &diff.base_ref {
+                    None => None,
+                    Some(base) => {
+                        // Where the branch left the base, as `base...HEAD` does, so the base's
+                        // newer commits don't show as removed.
+                        let fork_point = git(&self.cwd, &["merge-base", base, "HEAD"], &[])
+                            .await
+                            .map(|commit| commit.trim().to_string())
+                            .unwrap_or_else(|_| base.clone());
+                        match self.snapshot_tree().await? {
+                            Some(tree) => Some((fork_point, tree)),
+                            // A sparse checkout's tracked changes only.
+                            None => Some((fork_point, String::new())),
+                        }
+                    }
+                }
             }
         };
         let Some((from, to)) = range else {
@@ -273,6 +296,16 @@ impl Checkpoints {
         let (patch, truncated) = git_limited(&self.cwd, &args, MAX_PATCH_BYTES).await?;
         diff.patch = patch;
         diff.truncated = truncated;
+        if truncated {
+            // The cut patch misses lines, so git counts them all.
+            for arg in &mut args {
+                if *arg == "--patch" {
+                    *arg = "--numstat";
+                }
+            }
+            let numstat = git(&self.cwd, &args, &[]).await?;
+            diff.totals = Some(numstat_totals(&numstat));
+        }
         Ok(diff)
     }
 
@@ -308,64 +341,6 @@ impl Checkpoints {
         Ok(turns)
     }
 
-    /// t3code's base branch: the branch's `gh-merge-base`, else the remote's default branch,
-    /// else `main` or `master`, the remote's copy first. `None` on the base branch itself.
-    async fn base_branch(&self) -> Option<String> {
-        let cwd = &self.cwd;
-        let branch = git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], &[])
-            .await
-            .ok()?;
-        let branch = branch.trim();
-        let configured = git(
-            cwd,
-            &["config", "--get", &format!("branch.{branch}.gh-merge-base")],
-            &[],
-        )
-        .await
-        .unwrap_or_default();
-        let default_branch = git(cwd, &["symbolic-ref", "refs/remotes/origin/HEAD"], &[])
-            .await
-            .ok()
-            .and_then(|head| {
-                head.trim()
-                    .strip_prefix("refs/remotes/origin/")
-                    .map(str::to_string)
-            });
-        let candidates = [
-            Some(configured.trim().to_string()).filter(|name| !name.is_empty()),
-            default_branch,
-            Some("main".to_string()),
-            Some("master".to_string()),
-        ];
-        for candidate in candidates.into_iter().flatten() {
-            let name = candidate
-                .strip_prefix("origin/")
-                .unwrap_or(&candidate)
-                .to_string();
-            if name.is_empty() || name == branch {
-                continue;
-            }
-            for reference in [
-                format!("refs/remotes/origin/{name}"),
-                format!("refs/heads/{name}"),
-            ] {
-                if git(cwd, &["show-ref", "--verify", "--quiet", &reference], &[])
-                    .await
-                    .is_ok()
-                {
-                    return Some(
-                        reference
-                            .strip_prefix("refs/remotes/")
-                            .or_else(|| reference.strip_prefix("refs/heads/"))
-                            .unwrap_or(&reference)
-                            .to_string(),
-                    );
-                }
-            }
-        }
-        None
-    }
-
     /// Puts the folder back as it was at the scope's first checkpoint, and drops the later ones,
     /// so the restored turns no longer count. t3code's `restoreCheckpoint`: ignored files stay.
     pub(crate) async fn restore(&self, scope: DiffScope) -> Result<()> {
@@ -377,7 +352,10 @@ impl Checkpoints {
             DiffScope::LatestTurn => turns - 1,
             DiffScope::Turn(turn) if turn == turns => turns - 1,
             DiffScope::All => 0,
-            DiffScope::Turn(_) | DiffScope::WorkingTree | DiffScope::Branch => {
+            DiffScope::Turn(_)
+            | DiffScope::WorkingTree
+            | DiffScope::Branch
+            | DiffScope::AgainstBase => {
                 anyhow::bail!("only the latest turn or all of them can be reverted")
             }
         };
@@ -523,6 +501,22 @@ async fn remove_if_present(path: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error).with_context(|| format!("removing {}", path.display())),
     }
+}
+
+/// Lines added and removed in all files of `git diff --numstat` output, whose binary files
+/// count `-`.
+fn numstat_totals(numstat: &str) -> (u32, u32) {
+    numstat.lines().fold((0, 0), |(added, removed), line| {
+        let mut columns = line.split('\t');
+        let mut count = || {
+            columns
+                .next()
+                .and_then(|count| count.parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        let (line_added, line_removed) = (count(), count());
+        (added + line_added, removed + line_removed)
+    })
 }
 
 #[cfg(test)]

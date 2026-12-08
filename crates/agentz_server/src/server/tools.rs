@@ -2970,7 +2970,8 @@ impl Server {
                         DiffScope::All
                         | DiffScope::Turn(_)
                         | DiffScope::WorkingTree
-                        | DiffScope::Branch => "all",
+                        | DiffScope::Branch
+                        | DiffScope::AgainstBase => "all",
                     },
                     "turns": diff.turns,
                     "files": files,

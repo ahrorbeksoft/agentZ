@@ -229,6 +229,12 @@ impl DiffPanel {
         match self.scope {
             DiffScope::WorkingTree => "Working tree".into(),
             DiffScope::Branch => "Branch changes".into(),
+            DiffScope::AgainstBase => {
+                match self.diff.as_ref().and_then(|diff| diff.base_ref.as_ref()) {
+                    Some(base) => format!("Changes vs {base}").into(),
+                    None => "Changes vs base".into(),
+                }
+            }
             DiffScope::LatestTurn | DiffScope::All => "Latest turn".into(),
             DiffScope::Turn(turn) => format!("Turn {turn}").into(),
         }
@@ -479,7 +485,8 @@ impl DiffPanel {
             DiffScope::LatestTurn
             | DiffScope::Turn(_)
             | DiffScope::WorkingTree
-            | DiffScope::Branch => (
+            | DiffScope::Branch
+            | DiffScope::AgainstBase => (
                 "Revert the latest turn?",
                 "Its changes to files are undone, and it no longer counts. The conversation \
                  stays as it is.",
@@ -651,7 +658,10 @@ impl DiffPanel {
         match self.scope {
             DiffScope::LatestTurn => true,
             DiffScope::Turn(turn) => turn == diff.turns,
-            DiffScope::All | DiffScope::WorkingTree | DiffScope::Branch => false,
+            DiffScope::All
+            | DiffScope::WorkingTree
+            | DiffScope::Branch
+            | DiffScope::AgainstBase => false,
         }
     }
 
@@ -668,7 +678,7 @@ impl DiffPanel {
             DiffScope::All if diff.turns == 1 => "1 turn".to_string(),
             DiffScope::All => format!("{} turns", diff.turns),
             DiffScope::WorkingTree => "Uncommitted".to_string(),
-            DiffScope::Branch => match &diff.base_ref {
+            DiffScope::Branch | DiffScope::AgainstBase => match &diff.base_ref {
                 Some(base) => format!("Against {base}"),
                 None => String::new(),
             },
@@ -714,7 +724,7 @@ impl Render for DiffPanel {
                     DiffScope::Turn(turn) => format!("Turn {turn} changed no files.").into(),
                     DiffScope::All => "No changes yet.".into(),
                     DiffScope::WorkingTree => "No uncommitted changes.".into(),
-                    DiffScope::Branch => match &diff.base_ref {
+                    DiffScope::Branch | DiffScope::AgainstBase => match &diff.base_ref {
                         Some(base) => format!("No changes against {base}.").into(),
                         None => "This branch has no base branch to compare with.".into(),
                     },
@@ -1104,6 +1114,8 @@ diff --git a/b.txt b/b.txt
             restore: RestoreAvailability::Available,
             finished_turns: Vec::new(),
             base_ref: None,
+            added: 0,
+            removed: 0,
         };
         let collapsed = HashSet::from_iter(["b.txt".to_string()]);
         let numbers: Vec<(Option<u32>, Option<u32>)> = build_rows(&diff, &collapsed)
@@ -1157,6 +1169,8 @@ deleted file mode 100644
             restore: RestoreAvailability::Available,
             finished_turns: Vec::new(),
             base_ref: None,
+            added: 0,
+            removed: 0,
         };
         let snapshot = projects::ProjectsSnapshot {
             projects: vec![projects::Project {

@@ -10,6 +10,7 @@ mod cloud_requests;
 mod copy_reads;
 mod custom_agents;
 mod favicon_reads;
+mod git_requests;
 #[cfg(unix)]
 mod hand_off;
 mod key_logins;
@@ -833,6 +834,14 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request:
+                    request @ (Request::ListBranches { .. }
+                    | Request::SwitchBranch { .. }
+                    | Request::GitCommit { .. }),
+            } => self.git_request(client, id, request),
+            Input::Request {
+                client,
+                id,
                 request: Request::ListAgentSessions { agent_id, account },
             } => self.list_agent_sessions(client, id, agent_id, account),
             Input::Request {
@@ -1556,6 +1565,9 @@ impl Server {
             Request::ThreadDiff { .. } | Request::RestoreCheckpoint { .. } => {
                 Err(anyhow!("diffs are handled separately"))
             }
+            Request::ListBranches { .. }
+            | Request::SwitchBranch { .. }
+            | Request::GitCommit { .. } => Err(anyhow!("git requests are handled separately")),
             request @ (Request::DrawerTerminals(_)
             | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)
@@ -2920,10 +2932,16 @@ async fn thread_diff(
     restore: RestoreAvailability,
 ) -> Result<ThreadDiff> {
     let diff = checkpoints.diff(scope).await?;
+    let files = agentz_protocol::diff::parse_patch(&diff.patch);
+    let (added, removed) = diff.totals.unwrap_or_else(|| {
+        files.iter().fold((0, 0), |(added, removed), file| {
+            (added + file.additions, removed + file.deletions)
+        })
+    });
     Ok(ThreadDiff {
         status: diff.status,
         turns: diff.turns,
-        files: agentz_protocol::diff::parse_patch(&diff.patch),
+        files,
         truncated: diff.truncated,
         // Only turns can be reverted.
         restore: if scope.is_turns() {
@@ -2933,6 +2951,8 @@ async fn thread_diff(
         },
         finished_turns: diff.finished_turns,
         base_ref: diff.base_ref,
+        added,
+        removed,
     })
 }
 
