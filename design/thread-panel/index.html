@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thread Panel Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="thread-panel" data-title="Thread Panel">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Thread Panel <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>From the user, December 8, 2026: “I am thinking about making this a sidebar and moving most of the things above down here, and it should show even on the new thread view too.” <b>This</b> is the thread’s details card (This Mac, the branch, Commit, Changes vs origin/main, New Subchat, Context); <b>the things above</b> are the header’s buttons: Open ⌄ (the last editor), the card’s toggle, the changes (+192 −0), Terminal and ⋯ (the agent’s options). t3code, the model for the card, already did this: its header keeps only the breadcrumb, and its details panel holds Open in, the environment, the branch, git actions, the changes, lineage and context.</p>
+<p>The mocks share one world: the Claude Agent thread <b>“Move the header into the thread panel”</b> in agentZ on This Mac, on main, 192 lines added, with <code>cargo test</code> running in its terminal, 28k of a 1M context used. Colors are sampled from the user’s screenshot. Where topics meet, mocks show the recommended option of the other topic. A chat (no git) keeps only the machine, its lineage, the agent and Context in whichever panel is picked.</p>`;
+</script>
+<script src="mock-thread-panel.js"></script>
+<script src="topics-panel.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
