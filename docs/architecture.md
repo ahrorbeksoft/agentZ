@@ -2500,6 +2500,17 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   files go back.
 - The diff button shows a dot while the panel is hidden and the thread has changed files.
 - Diffs are parsed on the server (`agentz_protocol::diff`), capped at 10 MB of patch.
+- **Changes vs base** (`DiffScope::AgainstBase`, for the thread inspector's "Changes vs
+  origin/main +N -M"): the folder as it is, untracked files included, against where it left
+  its base (`git::base_ref`), which unlike Branch changes may be the remote copy of the branch
+  checked out (`main` against `origin/main`), then its upstream, then the local default
+  branch. `ThreadDiff::added`/`removed` count every scope's lines, by `git diff --numstat` when
+  the patch was cut short.
+- **Branches and commits** (`git_actions.rs`, `server/git_requests.rs`; t3code's branch
+  selector and Commit menu): `ListBranches` (local branches, the most recently committed to
+  first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
+  before the answer), and `GitCommit` (`git add -A`, commit, and with `push` a `git push`, or
+  `--set-upstream origin HEAD` for a branch not published yet), in the thread's checkout.
 
 ### Worktrees and pastures
 

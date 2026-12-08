@@ -462,6 +462,26 @@ pub enum Request {
         thread_id: ThreadId,
         scope: DiffScope,
     },
+    /// The local branches in the thread's checkout, for t3code's branch selector:
+    /// [`Response::Branches`].
+    ListBranches {
+        thread_id: ThreadId,
+    },
+    /// Checks out `branch` in the thread's checkout, or with `create` makes it from what's
+    /// checked out and checks it out (`git checkout -b`). The thread's branch changes at once.
+    SwitchBranch {
+        thread_id: ThreadId,
+        branch: String,
+        create: bool,
+    },
+    /// Commits all of the thread's checkout's changes, untracked files included, with
+    /// `message`, then with `push` pushes the branch (t3code's "Commit" and "Commit & push"):
+    /// [`Response::GitCommitted`]. Fails when there's nothing to commit.
+    GitCommit {
+        thread_id: ThreadId,
+        message: String,
+        push: bool,
+    },
 
     Prompt {
         connection: ConnectionId,
@@ -1130,6 +1150,20 @@ pub enum Response {
     Tools(serde_json::Value),
     ToolResult(ToolResult),
     ThreadDiff(ThreadDiff),
+    /// Answers [`Request::ListBranches`].
+    Branches {
+        /// `None` when HEAD is detached.
+        current: Option<String>,
+        /// What [`crate::diff::DiffScope::AgainstBase`] compares with, such as `origin/main`.
+        base_ref: Option<String>,
+        /// The local branches, the most recently committed to first.
+        branches: Vec<String>,
+    },
+    /// Answers [`Request::GitCommit`].
+    GitCommitted {
+        sha: String,
+        pushed: bool,
+    },
     ProjectGit(ProjectGit),
     WorkspaceRemoval(WorkspaceRemoval),
     WorkspaceCreated(PathBuf),

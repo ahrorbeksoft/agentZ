@@ -77,3 +77,107 @@ pub(crate) async fn git_limited(cwd: &Path, args: &[&str], limit: usize) -> Resu
         truncated,
     ))
 }
+
+/// Whether the full reference, such as `refs/heads/main`, exists.
+pub(crate) async fn ref_exists(cwd: &Path, reference: &str) -> bool {
+    git(cwd, &["show-ref", "--verify", "--quiet", reference], &[])
+        .await
+        .is_ok()
+}
+
+/// The branch checked out, `None` when HEAD is detached.
+pub(crate) async fn checked_out_branch(cwd: &Path) -> Option<String> {
+    let branch = git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], &[])
+        .await
+        .ok()?;
+    let branch = branch.trim();
+    (!branch.is_empty()).then(|| branch.to_string())
+}
+
+/// The branch's upstream, such as `origin/feature`, if it tracks one.
+pub(crate) async fn upstream(cwd: &Path) -> Option<String> {
+    let upstream = git(
+        cwd,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+        &[],
+    )
+    .await
+    .ok()?;
+    let upstream = upstream.trim();
+    (!upstream.is_empty()).then(|| upstream.to_string())
+}
+
+/// t3code's base branch: the branch's `gh-merge-base`, else the remote's default branch, else
+/// `main` or `master`, the remote's copy first.
+///
+/// Without `include_current` there's none on the base branch itself (or with HEAD detached),
+/// as for [`agentz_protocol::diff::DiffScope::Branch`]. With it (t3code's
+/// `allowRemoteOfCurrent`), the remote's copy of the branch checked out counts, so `main` is
+/// compared with `origin/main`; then the branch's upstream; then the base branch itself when
+/// it's checked out and has no remote copy.
+pub(crate) async fn base_ref(cwd: &Path, include_current: bool) -> Option<String> {
+    let branch = checked_out_branch(cwd).await;
+    if branch.is_none() && !include_current {
+        return None;
+    }
+    let branch = branch.unwrap_or_default();
+    let configured = if branch.is_empty() {
+        String::new()
+    } else {
+        git(
+            cwd,
+            &["config", "--get", &format!("branch.{branch}.gh-merge-base")],
+            &[],
+        )
+        .await
+        .unwrap_or_default()
+    };
+    let default_branch = git(cwd, &["symbolic-ref", "refs/remotes/origin/HEAD"], &[])
+        .await
+        .ok()
+        .and_then(|head| {
+            head.trim()
+                .strip_prefix("refs/remotes/origin/")
+                .map(str::to_string)
+        });
+    let candidates = [
+        Some(configured.trim().to_string()).filter(|name| !name.is_empty()),
+        default_branch,
+        Some("main".to_string()),
+        Some("master".to_string()),
+    ];
+    let mut on_base_branch = false;
+    for candidate in candidates.into_iter().flatten() {
+        let name = candidate
+            .strip_prefix("origin/")
+            .unwrap_or(&candidate)
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let current = name == branch;
+        if current && !include_current {
+            continue;
+        }
+        if ref_exists(cwd, &format!("refs/remotes/origin/{name}")).await {
+            return Some(format!("origin/{name}"));
+        }
+        if current {
+            on_base_branch = true;
+        } else if ref_exists(cwd, &format!("refs/heads/{name}")).await {
+            return Some(name);
+        }
+    }
+    if !include_current {
+        return None;
+    }
+    if let Some(upstream) = upstream(cwd).await {
+        return Some(upstream);
+    }
+    on_base_branch.then_some(branch)
+}

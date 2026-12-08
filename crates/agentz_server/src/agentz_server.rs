@@ -17,6 +17,7 @@ mod directories;
 mod editors;
 mod favicons;
 mod git;
+mod git_actions;
 #[cfg(unix)]
 pub mod handoff;
 mod keep_awake;

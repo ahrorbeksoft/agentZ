@@ -7955,6 +7955,125 @@ fn diff_files(diff: &ThreadDiff) -> Vec<(&str, FileChange, u32, u32)> {
         .collect()
 }
 
+/// The thread inspector's git requests act on the thread's checkout, and a switch shows the
+/// new branch before its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn thread_branches_commits_and_diff_against_the_base() {
+    if child_process::output(tokio::process::Command::new("git").arg("--version"))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let repository = server.project_dir.path();
+    git(repository, &["init", "-q", "-b", "main"]).await;
+    git(repository, &["config", "user.name", "Test"]).await;
+    git(repository, &["config", "user.email", "test@example.com"]).await;
+    git(repository, &["config", "commit.gpgsign", "false"]).await;
+    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
+    git(repository, &["add", "."]).await;
+    git(repository, &["commit", "-q", "-m", "first"]).await;
+
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(repository).await;
+    let thread = client.create_thread_in(project_id).await;
+
+    let Response::Branches {
+        current,
+        base_ref,
+        branches,
+    } = client.ok(Request::ListBranches { thread_id: thread }).await
+    else {
+        panic!("expected branches");
+    };
+    assert_eq!(current.as_deref(), Some("main"));
+    // No remote, so the base is the local default branch.
+    assert_eq!(base_ref.as_deref(), Some("main"));
+    assert_eq!(branches, ["main"]);
+
+    client
+        .ok(Request::SwitchBranch {
+            thread_id: thread,
+            branch: "feature".into(),
+            create: true,
+        })
+        .await;
+    let shown_branch = |client: &TestClient| {
+        let projects = client.projects.as_ref()?;
+        let project = projects
+            .projects
+            .iter()
+            .find(|project| project.id == project_id)?;
+        projects
+            .git_heads
+            .iter()
+            .find(|(folder, _)| *folder == project.path)
+            .map(|(_, head)| head.branch.clone())
+    };
+    assert_eq!(shown_branch(&client).as_deref(), Some("feature"));
+    assert_eq!(
+        git(repository, &["branch", "--show-current"]).await.trim(),
+        "feature"
+    );
+    let error = client
+        .request(Request::SwitchBranch {
+            thread_id: thread,
+            branch: "missing".into(),
+            create: false,
+        })
+        .await
+        .expect_err("no such branch");
+    assert_eq!(error.message, "There's no branch \"missing\".");
+
+    std::fs::write(repository.join("README.md"), "one\ntwo\n").expect("a change");
+    std::fs::write(repository.join("new.txt"), "new\n").expect("a file");
+    let diff = client.thread_diff(thread, DiffScope::AgainstBase).await;
+    assert_eq!(diff.base_ref.as_deref(), Some("main"));
+    assert_eq!((diff.added, diff.removed), (2, 0));
+    assert_eq!(
+        diff_files(&diff),
+        [
+            ("README.md", FileChange::Modified, 1, 0),
+            ("new.txt", FileChange::Added, 1, 0),
+        ]
+    );
+
+    let Response::GitCommitted { sha, pushed } = client
+        .ok(Request::GitCommit {
+            thread_id: thread,
+            message: "Add a line".into(),
+            push: false,
+        })
+        .await
+    else {
+        panic!("expected a commit");
+    };
+    assert!(!pushed);
+    assert_eq!(git(repository, &["rev-parse", "HEAD"]).await.trim(), sha);
+    // Committed, the changes still count against the base.
+    let diff = client.thread_diff(thread, DiffScope::AgainstBase).await;
+    assert_eq!((diff.added, diff.removed), (2, 0));
+    let error = client
+        .request(Request::GitCommit {
+            thread_id: thread,
+            message: "Again".into(),
+            push: false,
+        })
+        .await
+        .expect_err("nothing to commit");
+    assert_eq!(
+        error.message,
+        "Worktree is clean. Make changes before committing."
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn turns_are_checkpointed_for_diffs() {
     if child_process::output(tokio::process::Command::new("git").arg("--version"))

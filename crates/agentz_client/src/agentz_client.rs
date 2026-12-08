@@ -243,6 +243,94 @@ impl Connection {
             }
         }
     }
+
+    /// The local branches in the thread's checkout ([`Request::ListBranches`]): which is
+    /// checked out, what its changes are compared with, and all of them.
+    pub fn list_branches(
+        &self,
+        thread_id: ThreadId,
+    ) -> impl Future<Output = Result<Branches>> + Send + 'static {
+        let response = self.request(Request::ListBranches { thread_id });
+        async move {
+            match response.await? {
+                Response::Branches {
+                    current,
+                    base_ref,
+                    branches,
+                } => Ok(Branches {
+                    current,
+                    base_ref,
+                    branches,
+                }),
+                response => Err(anyhow!(
+                    "unexpected answer to listing branches: {response:?}"
+                )),
+            }
+        }
+    }
+
+    /// Checks out `branch` in the thread's checkout, or with `create` makes it first
+    /// ([`Request::SwitchBranch`]).
+    pub fn switch_branch(
+        &self,
+        thread_id: ThreadId,
+        branch: String,
+        create: bool,
+    ) -> impl Future<Output = Result<()>> + Send + 'static {
+        let response = self.request(Request::SwitchBranch {
+            thread_id,
+            branch,
+            create,
+        });
+        async move {
+            match response.await? {
+                Response::Ok => Ok(()),
+                response => Err(anyhow!(
+                    "unexpected answer to switching branch: {response:?}"
+                )),
+            }
+        }
+    }
+
+    /// Commits all of the thread's checkout's changes, and with `push` pushes them
+    /// ([`Request::GitCommit`]). Answers with the commit.
+    pub fn git_commit(
+        &self,
+        thread_id: ThreadId,
+        message: String,
+        push: bool,
+    ) -> impl Future<Output = Result<GitCommitted>> + Send + 'static {
+        let response = self.request(Request::GitCommit {
+            thread_id,
+            message,
+            push,
+        });
+        async move {
+            match response.await? {
+                Response::GitCommitted { sha, pushed } => Ok(GitCommitted { sha, pushed }),
+                response => Err(anyhow!("unexpected answer to a commit: {response:?}")),
+            }
+        }
+    }
+}
+
+/// [`Connection::list_branches`]'s answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Branches {
+    /// `None` when HEAD is detached.
+    pub current: Option<String>,
+    /// What [`agentz_protocol::diff::DiffScope::AgainstBase`] compares with, such as
+    /// `origin/main`.
+    pub base_ref: Option<String>,
+    /// The local branches, the most recently committed to first.
+    pub branches: Vec<String>,
+}
+
+/// [`Connection::git_commit`]'s answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GitCommitted {
+    pub sha: String,
+    pub pushed: bool,
 }
 
 /// Connects to the server listening on `socket`.
