@@ -159,7 +159,11 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 
 `tooling/bundle-mac.sh` makes `target/bundle/agentZ.app` with the icon
 (`crates/app/resources/app-icon.svg`, rendered to `app-icon.png`, which the script turns into
-`AppIcon.icns`); `--dmg <rust target>` is the published build for one kind of Mac, in a DMG.
+`AppIcon.icns`), from the `release-fast` profile: as optimized, without cross-crate LTO and
+with 16 codegen units, so a change rebuilds quickly, and unstripped (the user's choice of
+December 8, 2026: speed of the app and of the build locally, size only for published builds).
+`--dmg <rust target>` is the published build for one kind of Mac, in a DMG, with `release`
+(thin LTO, one codegen unit) and stripped.
 `tooling/build-remote-servers.sh` builds the servers (the Linux ones cross-built) with the
 `release-server` profile.
 

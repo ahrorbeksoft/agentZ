@@ -6,6 +6,7 @@
 #
 #   tooling/bundle-mac.sh [--debug | --dmg <rust target>]
 #
+# Without arguments it builds the `release-fast` profile: optimized, quick to rebuild, unstripped.
 # --debug bundles the debug builds instead of making release ones. --dmg makes the release
 # that's published for one kind of Mac (aarch64-apple-darwin or x86_64-apple-darwin),
 # target/bundle/agentZ-macos-<arch>.dmg: that Mac's app and server only, since the published
@@ -18,7 +19,7 @@ usage() {
 }
 
 cd "$(dirname "$0")/.."
-profile=release
+profile=release-fast
 target=
 case "${1:-}" in
     --debug) profile=debug ;;
@@ -42,8 +43,8 @@ if [ -n "$target" ]; then
     if [ ! -f "target/remote-servers/agentz-server-$target" ]; then
         tooling/build-remote-servers.sh "$target"
     fi
-elif [ "$profile" = release ]; then
-    cargo build --release -p app -p agentz_server --bin agentz --bin agentz-server
+elif [ "$profile" = release-fast ]; then
+    cargo build --profile release-fast -p app -p agentz_server --bin agentz --bin agentz-server
 else
     cargo build -p app -p agentz_server --bin agentz --bin agentz-server
 fi

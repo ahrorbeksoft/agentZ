@@ -178,7 +178,7 @@ libzstd-dev`.
 
 ```sh
 cargo build                       # the app (target/debug/agentz) and agentz-server
-tooling/bundle-mac.sh             # target/bundle/agentZ.app, a release build
+tooling/bundle-mac.sh             # target/bundle/agentZ.app, optimized and quick to rebuild
 tooling/bundle-linux.sh           # target/bundle/agentZ-linux-<arch>.tar.xz, on Linux
 tooling/build-remote-servers.sh   # servers for SSH machines (Linux ones need zig and cargo-zigbuild)
 ```

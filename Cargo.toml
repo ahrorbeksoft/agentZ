@@ -704,11 +704,15 @@ inherits = "release"
 lto = "fat"
 strip = "symbols"
 
+# The app bundled on this Mac (tooling/bundle-mac.sh without --dmg): fully optimized, but quick
+# to rebuild, as its size doesn't matter there. Without cross-crate LTO and with 16 codegen
+# units per crate, and incremental, a change rebuilds in minutes rather than a quarter of an
+# hour, for a few percent of speed. The published builds keep `release`.
 [profile.release-fast]
 inherits = "release"
-debug = "full"
 lto = false
 codegen-units = 16
+incremental = true
 
 [workspace.lints.cargo]
 # Production-only dependencies appear unused in test-support builds.
