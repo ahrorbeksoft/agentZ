@@ -240,10 +240,17 @@ impl AgentThread {
                 }
             },
             MessageKind::ConfigOptionSet {
+                change,
                 previous,
                 previous_synthetic_yolo,
                 result,
             } => match result {
+                // A later change was made since, which its own answer settles.
+                _ if change != self.config_changes => {
+                    if let Err(error) = result {
+                        log::error!("failed to change an agent setting: {error:?}");
+                    }
+                }
                 Ok(response) => {
                     self.view.state.config_options = response.config_options;
                     self.mode_option_reported();

@@ -206,6 +206,8 @@ enum MessageKind {
     },
     LoggedOut(std::result::Result<(), agent_client_protocol::Error>),
     ConfigOptionSet {
+        /// Which change this answers ([`AgentThread::config_changes`]).
+        change: u64,
         previous: Vec<acp::SessionConfigOption>,
         previous_synthetic_yolo: bool,
         result:
@@ -509,6 +511,9 @@ pub struct AgentThread {
     synthesizes_yolo: bool,
     /// The user chose agentZ's YOLO ([`Self::synthesizes_yolo`]).
     synthetic_yolo: bool,
+    /// Changes to the agent's settings sent so far. The agent's answer to an earlier change
+    /// can arrive after a later one was made, and must not undo it.
+    config_changes: u64,
 }
 
 /// The agent's process id, and whether stopping the thread stops it.
@@ -714,6 +719,7 @@ impl AgentThread {
             steers_with_prompts: false,
             synthesizes_yolo: false,
             synthetic_yolo: false,
+            config_changes: 0,
         };
         (this, inbox)
     }

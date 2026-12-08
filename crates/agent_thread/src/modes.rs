@@ -83,8 +83,11 @@ impl AgentThread {
             sent_value,
         );
         let response = session.connection.send_request(request).block_task();
+        self.config_changes += 1;
+        let change = self.config_changes;
         self.spawn(async move {
             MessageKind::ConfigOptionSet {
+                change,
                 previous,
                 previous_synthetic_yolo,
                 result: response.await,
