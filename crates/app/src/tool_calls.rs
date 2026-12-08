@@ -311,6 +311,7 @@ pub enum OwnTool {
     TaskStatus,
     TaskCancel,
     TaskSend,
+    PendingRequest,
     TerminalList,
     TerminalStart,
     TerminalSend,
@@ -347,6 +348,7 @@ impl OwnTool {
         Self::TaskStatus,
         Self::TaskCancel,
         Self::TaskSend,
+        Self::PendingRequest,
         Self::TerminalList,
         Self::TerminalStart,
         Self::TerminalSend,
@@ -682,6 +684,11 @@ impl OwnTool {
                 thread("taskId", "a subthread", "a subthread"),
                 None,
             ),
+            Self::PendingRequest => (
+                verbs("Answer", "Answering", "Answered"),
+                thread("threadId", "a question", "a question"),
+                None,
+            ),
             Self::TerminalList => (
                 verbs("List terminals", "Listing terminals", "Listed terminals"),
                 None,
@@ -945,6 +952,7 @@ impl OwnTool {
             | Self::WorkspaceBringBack
             | Self::TaskCancel
             | Self::TaskSend
+            | Self::PendingRequest
             | Self::TerminalStart
             | Self::TerminalSend => None,
         }
@@ -1107,6 +1115,7 @@ impl OwnTool {
                 .map(OwnPart::Prose)
                 .into_iter()
                 .collect(),
+            Self::PendingRequest => Vec::new(),
             Self::WorkspaceStatus => {
                 let Some(kind) = text_in(output.get("kind")) else {
                     return Vec::new();
@@ -1288,6 +1297,7 @@ impl OwnTool {
                 "Sent more work to a subthread",
                 "Sent more work to {} subthreads",
             ),
+            Self::PendingRequest => counted("Answered a question", "Answered {} questions"),
             Self::TerminalList => "Listed terminals".to_string(),
             Self::TerminalStart => counted("Started a terminal", "Started {} terminals"),
             Self::TerminalSend => counted("Typed into a terminal", "Typed into {} terminals"),

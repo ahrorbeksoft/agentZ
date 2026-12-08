@@ -12715,7 +12715,9 @@ impl AgentView {
                 HandoffSource::Merge { fork, title } => {
                     Some(self.render_merge_divider(index, *fork, title, cx))
                 }
-                HandoffSource::Fork { .. } | HandoffSource::NewSession => None,
+                HandoffSource::Fork { .. }
+                | HandoffSource::NewSession
+                | HandoffSource::Subchat { .. } => None,
             })
             .collect()
     }

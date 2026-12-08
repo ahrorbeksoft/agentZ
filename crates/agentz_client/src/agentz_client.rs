@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use agentz_protocol::{
     ClientHello, ClientKind, ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request,
-    Response, ServerMessage, ServerWelcome, read_message, write_message,
+    Response, ServerMessage, ServerWelcome, ThreadId, read_message, write_message,
 };
 use anyhow::{Context as _, Result, anyhow, bail};
 use collections::HashMap;
@@ -219,6 +219,29 @@ impl Connection {
             }
         }
         .boxed()
+    }
+
+    /// Opens a subchat beside `thread_id` ([`Request::ForkSubchat`], t3code's side chat): a
+    /// thread linked to it as its parent ([`projects::Thread::subchat`]), so it opens full
+    /// screen under it, with the same lineage as a subthread. `prompt` is sent at once; `draft`
+    /// is left in its composer. Answers with the subchat.
+    pub fn fork_subchat(
+        &self,
+        thread_id: ThreadId,
+        prompt: Option<String>,
+        draft: Option<String>,
+    ) -> impl Future<Output = Result<ThreadId>> + Send + 'static {
+        let response = self.request(Request::ForkSubchat {
+            thread_id,
+            prompt,
+            draft,
+        });
+        async move {
+            match response.await? {
+                Response::ThreadCreated(subchat) => Ok(subchat),
+                response => Err(anyhow!("unexpected answer to a subchat: {response:?}")),
+            }
+        }
     }
 }
 

@@ -149,6 +149,9 @@ pub(crate) struct FollowUp {
     from: ThreadCreator,
     /// The subthread whose end this announces.
     task: Option<ThreadId>,
+    /// The subthread and question this wakes the parent to, which it isn't sent once the
+    /// question was answered or dismissed.
+    question: Option<(ThreadId, u64)>,
 }
 
 struct Client {
@@ -303,6 +306,8 @@ pub(crate) struct Server {
     acp_v2: bool,
     /// Ended tasks whose changes are being read, announced once they're known.
     reading_task_changes: HashSet<ThreadId>,
+    /// The questions of each running task its parent was woken to, or given by a wait.
+    told_questions: HashMap<ThreadId, HashSet<u64>>,
     clients: HashMap<ClientId, Client>,
     // What session subscribers were last sent.
     projects_revision_sent: u64,
@@ -519,6 +524,7 @@ impl Server {
             model_preferences,
             acp_v2,
             reading_task_changes: HashSet::default(),
+            told_questions: HashMap::default(),
             clients: HashMap::default(),
             registry_changed: false,
             changed_connections: HashSet::default(),
@@ -1214,6 +1220,13 @@ impl Server {
             Request::ForkThread { thread_id, entry } => {
                 Ok(Response::ThreadCreated(self.fork_thread(thread_id, entry)?))
             }
+            Request::ForkSubchat {
+                thread_id,
+                prompt,
+                draft,
+            } => Ok(Response::ThreadCreated(
+                self.fork_subchat(thread_id, prompt, draft)?,
+            )),
             Request::MergeBack(thread_id) => {
                 self.merge_back(thread_id)?;
                 Ok(Response::Ok)
@@ -2707,6 +2720,7 @@ impl Server {
         let answers = self.answer_waiting_tool_calls();
         self.send_waiting_prompts();
         self.announce_finished_tasks();
+        self.tell_parents_of_questions();
         // The user's messages before agents'.
         self.send_queued_messages();
         self.send_follow_ups();

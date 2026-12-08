@@ -691,9 +691,9 @@ async fn switches_a_threads_account_between_turns() {
     assert_eq!(handoff.messages, 2);
     assert!(handoff.text.contains("you're taking over agentZ thread"));
     assert!(
-        handoff
-            .text
-            .contains("<message from=\"user\" turn=\"1\">\nbuild the page\n</message>")
+        handoff.text.contains(
+            "<message from=\"user\" turn=\"1\" position=\"0\">\nbuild the page\n</message>"
+        )
     );
     let saved = server
         .data_dir
@@ -755,11 +755,10 @@ async fn switches_a_threads_account_between_turns() {
         .expect("what happened since");
     assert_eq!(handoff.messages, 2);
     assert!(handoff.text.contains("you worked on agentZ thread"));
-    assert!(
-        handoff
-            .text
-            .contains("<message from=\"user\" turn=\"2\">\nnext\n</message>")
-    );
+    // At its place in the thread, for agentz_thread_read.
+    assert!(handoff.text.contains(&format!(
+        "<message from=\"user\" turn=\"2\" position=\"{message}\">\nnext\n</message>"
+    )));
     assert!(!handoff.text.contains("turn=\"1\""));
 
     // Its own account again, with nothing new to tell.
@@ -6320,8 +6319,8 @@ async fn a_roles_task_runs_on_the_users_picks() {
     client
         .ok(Request::SetSubthreadRoles(
             agentz_protocol::subthread_roles::SubthreadRoles {
-                worker: vec![pick("mock")],
-                reviewer: vec![pick("missing")],
+                implementation: vec![pick("mock")],
+                review: vec![pick("missing")],
                 ..Default::default()
             },
         ))
@@ -6331,11 +6330,11 @@ async fn a_roles_task_runs_on_the_users_picks() {
         .tool(parent, "orchestrator_capabilities", json!({}))
         .await;
     assert_eq!(
-        capabilities["roles"]["picks"]["worker"][0]["agentId"],
+        capabilities["roles"]["picks"]["implementation"][0]["agentId"],
         json!("mock"),
         "{capabilities}"
     );
-    assert_eq!(capabilities["roles"]["picks"]["researcher"], json!([]));
+    assert_eq!(capabilities["roles"]["picks"]["research"], json!([]));
 
     let delegated = client
         .tool(
@@ -6357,7 +6356,8 @@ async fn a_roles_task_runs_on_the_users_picks() {
             .task(worker)
             .and_then(|task| task.role.clone())
             .as_deref(),
-        Some("worker")
+        // Asked for by the role's earlier name, which still works.
+        Some("implementation")
     );
 
     let code = client
@@ -6450,7 +6450,7 @@ async fn a_roles_task_takes_the_most_usage_or_the_first_with_some() {
         client
             .ok(Request::SetSubthreadRoles(
                 agentz_protocol::subthread_roles::SubthreadRoles {
-                    worker: vec![agentz_protocol::subthread_roles::RolePick {
+                    implementation: vec![agentz_protocol::subthread_roles::RolePick {
                         agent: AgentId::new("mock"),
                         accounts: Some(chosen.clone()),
                         model: None,
@@ -6529,6 +6529,306 @@ async fn a_parent_runs_a_hundred_subthreads() {
             .and_then(|task| task.outcome.as_ref())
             .is_some_and(|outcome| outcome.end == projects::TaskEnd::Completed)
     }));
+}
+
+/// A project with a ready thread to delegate from.
+async fn delegating_parent(server: &TestServer) -> (TestClient, ThreadId) {
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    client.wait_until_ready(parent).await;
+    (client, parent)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delegate_task_waits_for_its_task_in_wait_mode() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (mut client, parent) = delegating_parent(&server).await;
+
+    // It returns with the task's result, which then counts as delivered.
+    let done = client
+        .tool(
+            parent,
+            "delegate_task",
+            json!({"task": "hello", "title": "Waited", "mode": "wait"}),
+        )
+        .await;
+    let waited = task_id(&done);
+    assert_eq!(done["status"], json!("completed"), "{done}");
+    assert_eq!(done["summary"], json!("Echo: hello"));
+    assert_eq!(done["waitTimedOut"], json!(false));
+    assert_eq!(done["hasPendingQuestion"], json!(false));
+    assert_eq!(done["pendingApproval"], json!(null));
+    assert!(done.get("executedModel").is_some(), "{done}");
+    assert!(client.task(waited).is_some_and(|task| task.delivered));
+
+    // The time running out ends the wait, not the task.
+    let running = client
+        .tool(
+            parent,
+            "delegate_task",
+            json!({"task": "slow", "mode": "wait", "timeoutMs": 100}),
+        )
+        .await;
+    assert_eq!(running["waitTimedOut"], json!(true), "{running}");
+    assert!(
+        matches!(running["status"].as_str(), Some("queued" | "running")),
+        "{running}"
+    );
+    assert!(running["note"].is_string());
+    let slow = task_id(&running);
+    task_notice(&mut client, parent, slow).await;
+
+    let code = client
+        .tool_failure(
+            ToolCaller::Thread(parent),
+            "delegate_task",
+            json!({"task": "hello", "mode": "block"}),
+        )
+        .await;
+    assert_eq!(code, "invalid_request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delegate_task_questions_wake_the_parent_to_answer_them() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (mut client, parent) = delegating_parent(&server).await;
+
+    // A task that asks while its parent is idle wakes it, saying how to answer.
+    let delegated = client
+        .tool(parent, "delegate_task", json!({"task": "question"}))
+        .await;
+    let asking = task_id(&delegated);
+    let label = format!("Delegated task {} is blocked on a question", asking.0);
+    client
+        .wait_until(|client| {
+            client
+                .user_messages(parent)
+                .iter()
+                .any(|message| message.starts_with(&label))
+        })
+        .await;
+    let listed = client
+        .tool(
+            parent,
+            "agentz_pending_request",
+            json!({"action": "list", "threadId": asking.0}),
+        )
+        .await;
+    let request_id = listed["requestIds"][0].as_u64().expect("a question");
+    assert!(
+        client
+            .user_messages(parent)
+            .iter()
+            .any(|message| message.contains(&format!("requestId {request_id}")))
+    );
+    let status = client
+        .tool(parent, "task_status", json!({"taskId": asking.0}))
+        .await;
+    assert_eq!(status["hasPendingQuestion"], json!(true), "{status}");
+    let read = client
+        .tool(
+            parent,
+            "agentz_pending_request",
+            json!({"action": "read", "threadId": asking.0, "requestId": request_id}),
+        )
+        .await;
+    assert_eq!(read["message"], json!("How should I port the icon picker?"));
+    assert_eq!(read["questions"][0]["field"], json!("question_0"), "{read}");
+    assert_eq!(
+        read["questions"][0]["otherField"],
+        json!("question_0_custom")
+    );
+    let code = client
+        .tool_failure(
+            ToolCaller::Thread(parent),
+            "agentz_pending_request",
+            json!({"action": "respond", "threadId": asking.0, "requestId": request_id,
+                   "answers": {"nonsense": "x"}}),
+        )
+        .await;
+    assert_eq!(code, "invalid_request");
+    client
+        .tool(
+            parent,
+            "agentz_pending_request",
+            json!({"action": "respond", "threadId": asking.0, "requestId": request_id,
+                   "answers": {"question_0": "Port it as is"}}),
+        )
+        .await;
+    let notice = task_notice(&mut client, parent, asking).await;
+    assert!(notice.contains("Port it as is"), "{notice}");
+    let code = client
+        .tool_failure(
+            ToolCaller::Thread(parent),
+            "agentz_pending_request",
+            json!({"action": "read", "threadId": asking.0, "requestId": request_id}),
+        )
+        .await;
+    assert_eq!(code, "request_not_found");
+
+    // A wait ends on the question and tells it itself.
+    let waited = client
+        .tool(
+            parent,
+            "delegate_task",
+            json!({"task": "question", "mode": "wait"}),
+        )
+        .await;
+    assert_eq!(waited["hasPendingQuestion"], json!(true), "{waited}");
+    assert_eq!(waited["waitTimedOut"], json!(false));
+    assert_eq!(waited["status"], json!("waiting"));
+    let blocked = task_id(&waited);
+    let listed = client
+        .tool(
+            parent,
+            "agentz_pending_request",
+            json!({"action": "list", "threadId": blocked.0}),
+        )
+        .await;
+    let request_id = listed["requestIds"][0].as_u64().expect("a question");
+    client
+        .tool(
+            parent,
+            "agentz_pending_request",
+            json!({"action": "respond", "threadId": blocked.0, "requestId": request_id,
+                   "answers": {"question_0": "Design round first (Recommended)"}}),
+        )
+        .await;
+    task_notice(&mut client, parent, blocked).await;
+    let woken = format!("Delegated task {} is blocked on a question", blocked.0);
+    assert!(
+        !client
+            .user_messages(parent)
+            .iter()
+            .any(|message| message.starts_with(&woken))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handoff_positions_read_one_item_back() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (mut client, reader) = delegating_parent(&server).await;
+    let project_id = client
+        .project_thread(reader)
+        .map(|thread| thread.project_id)
+        .expect("the reader's project");
+    let thread_id = client.create_thread_in(project_id).await;
+    client.wait_until_ready(thread_id).await;
+    prompt_and_wait(&mut client, thread_id, "hello").await;
+    let read = client
+        .tool(
+            reader,
+            "agentz_thread_read",
+            json!({"threadId": thread_id.0, "position": 1}),
+        )
+        .await;
+    let items = read["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{read}");
+    assert_eq!(items[0]["position"], json!(1));
+    assert_eq!(items[0]["text"], json!("Echo: hello"));
+    let code = client
+        .tool_failure(
+            ToolCaller::Thread(reader),
+            "agentz_thread_read",
+            json!({"threadId": thread_id.0, "position": 99}),
+        )
+        .await;
+    assert_eq!(code, "invalid_request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subchat_opens_beside_a_thread_with_its_conversation() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let source = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(source).await;
+    prompt_and_wait(&mut client, thread_id, "build the page").await;
+    let entries = client.thread(source).entries().to_vec();
+
+    // With a draft, it waits for the user's first message.
+    let Response::ThreadCreated(drafted) = client
+        .ok(Request::ForkSubchat {
+            thread_id,
+            prompt: None,
+            draft: Some("what's left?".into()),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    client.subscribe_thread(ConnectionId::Thread(drafted)).await;
+    let record = client
+        .project_thread(drafted)
+        .cloned()
+        .expect("the subchat");
+    assert_eq!(
+        record.subchat,
+        Some(projects::Subchat {
+            parent: thread_id,
+            entries: entries.len(),
+        })
+    );
+    assert_eq!(record.parent(), Some(thread_id));
+    assert_eq!(record.title, "Subchat");
+    assert!(!record.is_draft);
+    assert_eq!(record.unsent_text.as_deref(), Some("what's left?"));
+    assert!(
+        client
+            .thread(ConnectionId::Thread(drafted))
+            .entries()
+            .is_empty()
+    );
+    let sources: Vec<HandoffSource> = client
+        .thread(ConnectionId::Thread(drafted))
+        .pending_handoffs()
+        .iter()
+        .map(|handoff| handoff.source.clone())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            HandoffSource::Fork { source: thread_id },
+            HandoffSource::Subchat { parent: thread_id },
+        ]
+    );
+
+    // With a prompt, it goes at once, with the conversation, and the thread is as it was.
+    let Response::ThreadCreated(subchat) = client
+        .ok(Request::ForkSubchat {
+            thread_id,
+            prompt: Some("what next?".into()),
+            draft: None,
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let connection = ConnectionId::Thread(subchat);
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working()
+                && agent_text(thread).starts_with("Echo: what next? [with agentz://handoff")
+        })
+        .await;
+    assert!(client.thread(connection).pending_handoffs().is_empty());
+    assert_eq!(client.thread(source).entries(), entries.as_slice());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6972,9 +7272,12 @@ async fn a_tasks_question_shows_in_its_status() {
         .await;
     client
         .wait_until(|client| {
-            client.user_messages(parent).iter().any(|message| {
-                message.starts_with("Delegated task") && message.contains(&child.0.to_string())
-            })
+            // Its end's notice, not the one that woke the parent to its question.
+            let ended = format!("Delegated task {} (", child.0);
+            client
+                .user_messages(parent)
+                .iter()
+                .any(|message| message.starts_with(&ended))
         })
         .await;
     let status = client

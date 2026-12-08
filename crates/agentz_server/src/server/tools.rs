@@ -74,6 +74,14 @@ const END_TURN_NOTE: &str = "This thread is sent a message with each task's resu
      ends, sent into this turn if this agent takes messages mid-turn and otherwise queued until \
      it ends, so end the turn instead of polling, waiting or spawning watchers. Use task_status \
      only when the result is needed mid-turn.";
+/// The longest `delegate_task` waits for its task in wait mode, as t3code's: a timeout ends the
+/// wait, not the task.
+const MAX_TASK_WAIT: Duration = Duration::from_millis(45_000);
+/// What a `delegate_task` in wait mode goes on as once its task has started: a wait for that
+/// task ([`Server::wait_for_task`]). Not a tool agents are offered.
+const TASK_WAIT: &str = "delegate_task (wait)";
+/// Said with a task's result while it still runs, when it was waited for.
+const STILL_RUNNING_NOTE: &str = "The task is still running. Its end wakes this thread with a      message, so don't wait on it or poll it: go on with other work, and end the turn when none      is left.";
 const MAX_TOOL_RESULTS_KEPT: usize = 1_000;
 const DEFAULT_PATCH_CHARS: u64 = 50_000;
 const MAX_PATCH_CHARS: u64 = 1_000_000;
@@ -206,6 +214,13 @@ enum Step {
     Done(Value),
     /// Try again once something changes, for at most this long.
     Wait(Duration),
+    /// Like [`Step::Wait`], trying this call in its place: a delegation in wait mode waits for
+    /// the task it started, rather than starting another.
+    WaitAs {
+        timeout: Duration,
+        name: &'static str,
+        arguments: Value,
+    },
     /// Answer with this work's result, done off the server's task.
     Background(BoxFuture<'static, Result<Value, Failure>>),
     /// Do this work off the server's task, then go on with its result on the server, as when
@@ -249,16 +264,15 @@ impl Server {
     ) {
         let result = match outcome {
             Ok(Step::Wait(timeout)) => {
-                let deadline = Instant::now() + timeout;
-                self.pending_tool_calls.push(PendingToolCall {
-                    client,
-                    id,
-                    caller,
-                    name,
-                    arguments,
-                    deadline,
-                });
-                self.wake_at(deadline);
+                self.wait_to_retry(client, id, caller, name, arguments, timeout);
+                None
+            }
+            Ok(Step::WaitAs {
+                timeout,
+                name,
+                arguments,
+            }) => {
+                self.wait_to_retry(client, id, caller, name.to_string(), arguments, timeout);
                 None
             }
             Ok(Step::Done(value)) => Some(tool_result(Ok(value))),
@@ -276,6 +290,27 @@ impl Server {
         if let Some(result) = result {
             self.send_tool_result(client, id, result);
         }
+    }
+
+    fn wait_to_retry(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        caller: Caller,
+        name: String,
+        arguments: Value,
+        timeout: Duration,
+    ) {
+        let deadline = Instant::now() + timeout;
+        self.pending_tool_calls.push(PendingToolCall {
+            client,
+            id,
+            caller,
+            name,
+            arguments,
+            deadline,
+        });
+        self.wake_at(deadline);
     }
 
     fn send_tool_result(&self, client: ClientId, id: u64, result: ToolResult) {
@@ -315,7 +350,14 @@ impl Server {
             let outcome = self.run_tool(call.caller, &call.name, &call.arguments, timed_out);
             match outcome {
                 Ok(Step::Wait(_)) if !timed_out => self.pending_tool_calls.push(call),
-                Ok(Step::Wait(_)) => answers.push((
+                Ok(Step::WaitAs {
+                    name, arguments, ..
+                }) if !timed_out => self.pending_tool_calls.push(PendingToolCall {
+                    name: name.to_string(),
+                    arguments,
+                    ..call
+                }),
+                Ok(Step::Wait(_) | Step::WaitAs { .. }) => answers.push((
                     call.client,
                     call.id,
                     tool_result(Err(failure("orchestration_error", "timed out"))),
@@ -340,6 +382,24 @@ impl Server {
 
     /// Sends agents' queued messages to threads whose turn has ended.
     pub(super) fn send_follow_ups(&mut self) {
+        // A question answered, dismissed or ended with its task since needs no word.
+        let stale: Vec<(ThreadId, u64)> = self
+            .follow_ups
+            .values()
+            .flatten()
+            .filter_map(|follow_up| follow_up.question)
+            .filter(|(task, question)| !self.question_pending(*task, *question))
+            .collect();
+        if !stale.is_empty() {
+            for queue in self.follow_ups.values_mut() {
+                queue.retain(|follow_up| {
+                    follow_up
+                        .question
+                        .is_none_or(|question| !stale.contains(&question))
+                });
+            }
+            self.follow_ups.retain(|_, queue| !queue.is_empty());
+        }
         let waiting: Vec<ThreadId> = self.follow_ups.keys().copied().collect();
         for thread_id in waiting {
             // The user's message, still being read, goes first.
@@ -745,8 +805,103 @@ impl Server {
                     text: String::new(),
                     from: ThreadCreator::Thread(task),
                     task: Some(task),
+                    question: None,
                 });
         }
+    }
+
+    /// Wakes the parent of each task whose agent asked a question it waits on, as t3code's
+    /// `DelegatedTaskQuestionReactor` does: a message, once the parent's turn has ended, that
+    /// says how to read and answer it (`agentz_pending_request`), unless the question was
+    /// answered or dismissed by then. Each question is told once; a `delegate_task` waiting
+    /// for its task tells it itself.
+    pub(super) fn tell_parents_of_questions(&mut self) {
+        let asking: Vec<(ThreadId, ThreadId, Vec<u64>)> = self
+            .projects
+            .threads()
+            .iter()
+            .filter_map(|thread| {
+                let task = thread.task.as_ref()?;
+                if task.outcome.is_some()
+                    || task.is_agents_own()
+                    || task.parent_machine.is_some()
+                    || task.runs_on.is_some()
+                {
+                    return None;
+                }
+                let questions = self.pending_questions(thread.id);
+                (!questions.is_empty()).then_some((thread.id, task.parent, questions))
+            })
+            .collect();
+        let asking_tasks: Vec<ThreadId> = asking.iter().map(|(task, ..)| *task).collect();
+        self.told_questions
+            .retain(|task, _| asking_tasks.contains(task));
+        for (task, parent, questions) in asking {
+            for question in questions {
+                if !self
+                    .told_questions
+                    .entry(task)
+                    .or_default()
+                    .insert(question)
+                {
+                    continue;
+                }
+                if self.start(parent).is_err() {
+                    continue;
+                }
+                let text = self.question_notice(task, question);
+                self.follow_ups
+                    .entry(parent)
+                    .or_default()
+                    .push_back(FollowUp {
+                        text,
+                        from: ThreadCreator::Thread(task),
+                        task: None,
+                        question: Some((task, question)),
+                    });
+            }
+        }
+    }
+
+    /// What wakes a parent to its task's question, in t3code's words, which a task's end
+    /// notice ("Delegated task 4 (title) [completed…") doesn't begin with.
+    fn question_notice(&self, task: ThreadId, question: u64) -> String {
+        format!(
+            "Delegated task {id} is blocked on a question and can't go on until it's answered. \
+             Read it with agentz_pending_request action read, threadId {id} and requestId \
+             {question}. Answer it with action respond when the answer follows from the task or \
+             the user's instructions; otherwise ask the user, then answer it. If it's no longer \
+             pending, it was answered or dismissed.",
+            id = task.0,
+        )
+    }
+
+    /// The questions the thread's agent waits on the user to answer, oldest first: its forms
+    /// (ACP's form elicitations). A page to open isn't one an agent can answer.
+    fn pending_questions(&self, thread_id: ThreadId) -> Vec<u64> {
+        self.threads
+            .get(&thread_id)
+            .map(|thread| {
+                thread
+                    .elicitations()
+                    .iter()
+                    .filter(|elicitation| {
+                        !elicitation.opened
+                            && matches!(elicitation.request.mode, acp::ElicitationMode::Form(_))
+                    })
+                    .map(|elicitation| elicitation.id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn question_pending(&self, thread_id: ThreadId, question: u64) -> bool {
+        let ended = self
+            .projects
+            .thread(thread_id)
+            .and_then(|thread| thread.task.as_ref())
+            .is_some_and(|task| task.outcome.is_some());
+        !ended && self.pending_questions(thread_id).contains(&question)
     }
 
     fn answer_in_background(
@@ -861,7 +1016,7 @@ impl Server {
         } else {
             CHAT_TOOLS.as_slice()
         };
-        if caller.is_chat() && !allowed.contains(&name) {
+        if caller.is_chat() && !allowed.contains(&name) && name != TASK_WAIT {
             return Err(failure(
                 "capability_denied",
                 format!(
@@ -926,6 +1081,11 @@ impl Server {
                 Ok(Step::Done(self.task_result(task, true)))
             }
             "task_cancel" => self.task_cancel(caller, &arguments),
+            "agentz_pending_request" => self.pending_request(caller, &arguments),
+            TASK_WAIT => {
+                let task = self.task(caller, arguments.thread_id("taskId")?)?;
+                self.wait_for_task(task, timed_out)
+            }
             "agentz_thread_diff" => self.thread_diff_tool(caller, &arguments),
             "agentz_workspace_status" => self.workspace_status(caller),
             "agentz_workspace_list" => self.workspace_list(caller, &arguments),
@@ -1206,6 +1366,11 @@ impl Server {
             Some(view) => return Err(invalid(format!("Unknown view {view}."))),
         };
         let after = arguments.number("afterPosition")?;
+        // One item by its position, as a handoff names what it left out: whatever its kind.
+        let position = arguments
+            .number("position")?
+            .map(|position| position as usize);
+        let activity = activity || position.is_some();
         let limit = arguments
             .number("limit")?
             .unwrap_or(DEFAULT_READ_LIMIT)
@@ -1241,7 +1406,20 @@ impl Server {
                 "The thread's agent stopped.",
             ));
         };
-        let start = after.map_or(0, |after| after as usize + 1);
+        let start = match position {
+            Some(position) => {
+                if position >= agent_thread.entries().len() {
+                    return Err(invalid(format!(
+                        "Thread {} has no item at position {position}: it has {}.",
+                        thread_id.0,
+                        agent_thread.entries().len()
+                    )));
+                }
+                position
+            }
+            None => after.map_or(0, |after| after as usize + 1),
+        };
+        let limit = if position.is_some() { 1 } else { limit };
         let mut items = Vec::new();
         let mut has_more = false;
         for (position, entry) in agent_thread.entries().iter().enumerate().skip(start) {
@@ -1655,14 +1833,186 @@ impl Server {
             return self.delegate_from_elsewhere(caller, arguments);
         }
         let parent = self.delegating_parent(caller)?;
+        // t3code's modes: async returns at once, and wait until the task ends, asks something
+        // or the time is up, which leaves it running.
+        let wait = match arguments.string("mode", 16)? {
+            None | Some("async") => None,
+            Some("wait") => Some(
+                arguments
+                    .number("timeoutMs")?
+                    .map_or(MAX_TASK_WAIT, Duration::from_millis)
+                    .clamp(Duration::from_millis(1), MAX_TASK_WAIT),
+            ),
+            Some(mode) => {
+                return Err(invalid(format!("Unknown mode {mode}. Modes: async, wait.")));
+            }
+        };
         let delegation = Delegation::new(arguments)?;
         let task = self.prepare_delegation(caller, parent, arguments, delegation, None)?;
-        self.delegate(caller, parent, vec![task], |server, mut tasks| {
+        self.delegate(caller, parent, vec![task], move |server, mut tasks| {
             let task = tasks.pop().ok_or_else(|| invalid("task is required."))??;
+            if let Some(timeout) = wait {
+                return Ok(match server.wait_for_task(task, false)? {
+                    Step::Wait(_) => Step::WaitAs {
+                        timeout,
+                        name: TASK_WAIT,
+                        arguments: json!({"taskId": task.0}),
+                    },
+                    step => step,
+                });
+            }
             let mut result = server.task_result(task, false);
             result["note"] = json!(END_TURN_NOTE);
             Ok(Step::Done(result))
         })
+    }
+
+    /// A `delegate_task` in wait mode, after t3code's: done once the task has ended (its
+    /// result then counts as delivered, so the parent isn't sent it again), or its agent asks
+    /// a question or for an approval, which it can't go on without; or once the time is up
+    /// (`waitTimedOut`), which leaves the task running.
+    fn wait_for_task(&mut self, task: ThreadId, timed_out: bool) -> Outcome {
+        let ended = self
+            .projects
+            .thread(task)
+            .and_then(|thread| thread.task.as_ref())
+            .is_some_and(|task| task.outcome.is_some())
+            && !self.reading_task_changes.contains(&task);
+        let questions = self.pending_questions(task);
+        let asks_approval = self
+            .threads
+            .get(&task)
+            .is_some_and(|thread| !thread.state.permission_requests.is_empty())
+            || self.task_thread_status(task) == "waiting_for_approval";
+        let blocked = !ended && (!questions.is_empty() || asks_approval);
+        if !ended && !blocked && !timed_out {
+            return Ok(Step::Wait(MAX_TASK_WAIT));
+        }
+        // The wait tells its questions itself.
+        self.told_questions
+            .entry(task)
+            .or_default()
+            .extend(questions);
+        let mut result = self.task_result(task, ended);
+        result["waitTimedOut"] = json!(!ended && !blocked);
+        if !ended {
+            result["note"] = json!(STILL_RUNNING_NOTE);
+        }
+        Ok(Step::Done(result))
+    }
+
+    /// `agentz_pending_request`, t3code's `t3_pending_request`: the questions a thread's agent
+    /// waits on the user to answer (its forms), listed, read and answered. A permission request
+    /// is the user's to answer, and isn't listed.
+    fn pending_request(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
+        let thread_id = match arguments.thread_id("threadId")? {
+            Some(thread_id) => self.target(caller, Some(thread_id))?,
+            None => caller
+                .thread_id
+                .ok_or_else(|| invalid("threadId is required."))?,
+        };
+        let action = arguments
+            .string("action", 16)?
+            .ok_or_else(|| invalid("action is required."))?;
+        let questions = self.pending_questions(thread_id);
+        if action == "list" {
+            return Ok(Step::Done(json!({
+                "threadId": thread_id.0,
+                "requestIds": questions,
+            })));
+        }
+        let request_id = arguments
+            .number("requestId")?
+            .ok_or_else(|| invalid("requestId is required."))?;
+        let not_pending = || {
+            failure(
+                "request_not_found",
+                format!(
+                    "Thread {} has no pending question {request_id}: it was answered or \
+                     dismissed.",
+                    thread_id.0
+                ),
+            )
+        };
+        if !questions.contains(&request_id) {
+            return Err(not_pending());
+        }
+        let elicitation = self
+            .threads
+            .get(&thread_id)
+            .and_then(|thread| {
+                thread
+                    .elicitations()
+                    .iter()
+                    .find(|elicitation| elicitation.id == request_id)
+            })
+            .cloned()
+            .ok_or_else(not_pending)?;
+        let acp::ElicitationMode::Form(form) = &elicitation.request.mode else {
+            return Err(not_pending());
+        };
+        match action {
+            "read" => {
+                let schema = &form.requested_schema;
+                let questions: Vec<Value> = agentz_protocol::thread::form_questions(schema)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|question| {
+                        json!({
+                            "field": question.field,
+                            "title": agentz_protocol::thread::property_title(schema, question.field),
+                            "otherField": question.other,
+                        })
+                    })
+                    .collect();
+                Ok(Step::Done(json!({
+                    "threadId": thread_id.0,
+                    "requestId": request_id,
+                    "message": elicitation.request.message,
+                    "questions": questions,
+                    "schema": schema,
+                    "note": "Answer with action respond and answers: an object of the schema's \
+                         fields, each a string (a choice's value), a list of them for a field \
+                         that takes several, a number or a boolean. A question's otherField \
+                         takes an answer of your own.",
+                })))
+            }
+            "respond" => {
+                let answers = arguments
+                    .0
+                    .get("answers")
+                    .cloned()
+                    .ok_or_else(|| invalid("answers is required."))?;
+                let content: std::collections::BTreeMap<String, acp::ElicitationContentValue> =
+                    serde_json::from_value(answers).map_err(|error| {
+                        invalid(format!(
+                            "answers must be an object of strings, lists of strings, numbers \
+                             and booleans: {error}"
+                        ))
+                    })?;
+                if let Some(field) = content
+                    .keys()
+                    .find(|field| !form.requested_schema.properties.contains_key(*field))
+                {
+                    return Err(invalid(format!("The question has no field {field}.")));
+                }
+                let action = acp::ElicitationAction::Accept(
+                    acp::ElicitationAcceptAction::new().content(content),
+                );
+                self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+                    thread.respond_to_elicitation(request_id, action)
+                })
+                .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
+                Ok(Step::Done(json!({
+                    "threadId": thread_id.0,
+                    "requestId": request_id,
+                    "answered": true,
+                })))
+            }
+            action => Err(invalid(format!(
+                "Unknown action {action}. Actions: list, read, respond."
+            ))),
+        }
     }
 
     /// Several tasks started together, each with the shared `instructions` after its own
@@ -2040,6 +2390,7 @@ impl Server {
             text: message,
             from,
             task: None,
+            question: None,
         };
         // It goes after the task's own prompt, once the task starts.
         if delegated.is_queued() {
@@ -2235,8 +2586,29 @@ impl Server {
             return json!({"taskId": task.0});
         };
         // Only a running task's question: an ended task's thread may ask in a later turn.
-        let has_pending_question =
-            delegated.outcome.is_none() && thread_status == "waiting_for_input";
+        let has_pending_question = delegated.outcome.is_none()
+            && (!self.pending_questions(task).is_empty() || thread_status == "waiting_for_input");
+        let running = self.threads.get(&task);
+        // The oldest, as t3code reports it. It grants no approval rights.
+        let pending_approval = running
+            .and_then(|thread| thread.state.permission_requests.first())
+            .filter(|_| delegated.outcome.is_none())
+            .map(|request| {
+                json!({
+                    "requestId": request.tool_call_id,
+                    "kind": "permission",
+                    "title": request.title,
+                })
+            });
+        // What the agent last answered with, which may not be the model asked for.
+        let executed_model = running.and_then(|thread| {
+            thread
+                .state
+                .finished_turns
+                .iter()
+                .rev()
+                .find_map(|turn| turn.model.clone())
+        });
         let has_pending_tasks = self.projects.subthreads(task).iter().any(|thread| {
             thread
                 .task
@@ -2264,7 +2636,10 @@ impl Server {
             "model": thread.model,
             "summary": delegated.outcome.as_ref().and_then(|outcome| outcome.summary.clone()),
             "endedAt": delegated.outcome.as_ref().map(|outcome| timestamp(outcome.ended_at)),
+            "executedModel": executed_model,
             "hasPendingQuestion": has_pending_question,
+            "pendingApproval": pending_approval,
+            "waitTimedOut": false,
             "canDelegate": delegated.can_delegate,
             "changes": delegated.changes.map(|changes| json!({
                 "files": changes.files,
@@ -2405,6 +2780,7 @@ impl Server {
                     text: message,
                     from,
                     task: None,
+                    question: None,
                 });
             self.update_thread(ConnectionId::Thread(thread_id), |thread| thread.cancel())
                 .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
@@ -2417,6 +2793,7 @@ impl Server {
                     text: message,
                     from,
                     task: None,
+                    question: None,
                 });
             "queued"
         };
@@ -2784,7 +3161,7 @@ struct LaunchSpec {
 /// What a delegation asks besides the task's thread: the task's role, whether it may
 /// delegate in turn, and its idempotency key.
 struct Delegation {
-    /// `None` when the parent gave none, which is [`TaskRole::Other`].
+    /// `None` when the parent gave none, which is [`TaskRole::General`].
     role: Option<TaskRole>,
     can_delegate: bool,
     client_request_id: Option<String>,
@@ -3136,7 +3513,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         let mut properties = json!({
             "task": {"type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "A self-contained task for one delegated child agent."},
             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
-            "role": {"type": "string", "enum": ["researcher", "reviewer", "worker", "other"], "description": "The kind of work: researcher (finds things out), reviewer (checks work), worker (does it), or other. Defaults to other. A role the user picked agents for (roles in orchestrator_capabilities) runs on those picks, with an account chosen for the user; leave agentId, account and model out then, unless the user asked for another agent."},
+            "role": {"type": "string", "enum": ["implementation", "research", "review", "design", "test", "general"], "description": "The kind of work: implementation (builds or changes it), research (finds things out), review (checks work), design (plans or designs it), test (tests it), or general. Defaults to general. A role the user picked agents for (roles in orchestrator_capabilities) runs on those picks, with an account chosen for the user; leave agentId, account and model out then, unless the user asked for another agent."},
             "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to the user's picks for the role, else this thread's agent."},
             "account": account,
             "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises. Defaults to the user's picks for the role, else this thread's model for the same agent, or the agent's default."},
@@ -3154,6 +3531,9 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         }
         properties
     };
+    let mut delegate_task_properties = delegated_task_properties(true);
+    delegate_task_properties["mode"] = json!({"type": "string", "enum": ["async", "wait"], "description": "async (the default) returns at once. wait only if this turn needs the result: it returns once the task ends, asks a question or an approval, or timeoutMs is up."});
+    delegate_task_properties["timeoutMs"] = json!({"type": "integer", "minimum": 1, "maximum": MAX_TASK_WAIT.as_millis() as u64, "description": "Mode wait only. At most 45000 (the default). A timeout doesn't cancel the task."});
     let mut launch_with_request_id = launch.clone();
     launch_with_request_id["properties"]["clientRequestId"] = client_request_id.clone();
     let mut tools = json!([
@@ -3184,13 +3564,14 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "agentz_thread_read",
             "title": "Read an agentZ thread",
-            "description": "Read a thread's state and a paginated timeline, from a thread in the calling project. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true. Long item text is cut at maxCharsPerItem and marked textTruncated.",
+            "description": "Read a thread's state and a paginated timeline, from a thread in the calling project. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true. position reads the one item there, whatever its kind, as a context handoff names the items it left out. Long item text is cut at maxCharsPerItem and marked textTruncated.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "threadId": thread_id,
                     "view": {"type": "string", "enum": ["messages", "activity"]},
                     "afterPosition": {"type": "integer", "minimum": 0, "description": "Return items after this position."},
+                    "position": {"type": "integer", "minimum": 0, "description": "Return only the item at this position."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                     "maxCharsPerItem": {"type": "integer", "minimum": 1, "maximum": MAX_CHARS_PER_ITEM},
                 },
@@ -3321,10 +3702,10 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "delegate_task",
             "title": "Delegate a child task",
-            "description": "Delegate one task to an agentZ-owned child agent (a subagent) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. Give each task its role (researcher, reviewer, worker or other): the user picks the agents and models each role runs on (roles in orchestrator_capabilities), and a role with picks runs on them, so name an agent or model only for a role without picks, or when the user asked for other agents. Prefer your own native subagent tools for same-agent work when they support the chosen model; use this for other agents or models, or for explicitly agentZ-owned child tasks. For several tasks at once, use delegate_tasks. Without picks for its role, the agent and model inherit from this thread unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. It returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel.",
+            "description": "Delegate one task to an agentZ-owned child agent (a subagent) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. Give each task its role (implementation, research, review, design, test or general): the user picks the agents and models each role runs on (roles in orchestrator_capabilities), and a role with picks runs on them, so name an agent or model only for a role without picks, or when the user asked for other agents. Prefer your own native subagent tools for same-agent work when they support the chosen model; use this for other agents or models, or for explicitly agentZ-owned child tasks. For several tasks at once, use delegate_tasks. Without picks for its role, the agent and model inherit from this thread unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. By default (mode async) it returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. mode wait is only for when this turn needs the result: it returns once the task ends, asks a question (hasPendingQuestion; read and answer it with agentz_pending_request on childThreadId, or the user does) or asks for an approval (pendingApproval, which only the user gives), or after timeoutMs (at most 45000) with waitTimedOut, which leaves the task running. A question also wakes this thread with a message once its turn ends. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel.",
             "inputSchema": {
                 "type": "object",
-                "properties": delegated_task_properties(true),
+                "properties": delegate_task_properties,
                 "required": ["task"],
                 "additionalProperties": false,
             },
@@ -3423,7 +3804,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "task_status",
             "title": "Get delegated task status",
-            "description": "Read a task this thread delegated. status is queued, running, waiting (for the user's approval, input or login), completed, failed, cancelled or interrupted. workState tells working, waiting_to_start (queued until this thread runs fewer tasks), waiting_for_children (its turn ended but its own tasks are still running) and result_available apart. summary is the task's result once it has ended: the child's last message, or the error; changes counts the files its thread changed. Reading an ended task's result means this thread isn't sent a message about it.",
+            "description": "Read a task this thread delegated. status is queued, running, waiting (for the user's approval, input or login), completed, failed, cancelled or interrupted. workState tells working, waiting_to_start (queued until this thread runs fewer tasks), waiting_for_children (its turn ended but its own tasks are still running) and result_available apart. summary is the task's result once it has ended: the child's last message, or the error; changes counts the files its thread changed. hasPendingQuestion says its agent waits on an answer (agentz_pending_request reads and answers it, on childThreadId), and pendingApproval names the oldest approval it waits on, which only the user gives. executedModel is the model its agent last answered with, which can differ from model. Reading an ended task's result means this thread isn't sent a message about it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"taskId": {"type": "integer", "description": "The taskId from delegate_task."}},
@@ -3460,6 +3841,23 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
                     "clientRequestId": client_request_id,
                 },
                 "required": ["taskId", "message"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
+        },
+        {
+            "name": "agentz_pending_request",
+            "title": "Answer a pending question",
+            "description": "The questions a thread's agent waits on the user to answer, such as a delegated task's: list gives their requestIds, read one by requestId with its message, questions and schema, and respond answers it with answers. Omit threadId for this thread. Answer a task's question when the answer follows from the task or the user's instructions; otherwise ask the user first. Permission requests aren't listed: only the user answers them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "read", "respond"]},
+                    "threadId": thread_id,
+                    "requestId": {"type": "integer", "minimum": 0},
+                    "answers": {"type": "object", "description": "With respond: the schema's fields, each a string (a choice's value), a list of them, a number or a boolean.", "additionalProperties": true},
+                },
+                "required": ["action"],
                 "additionalProperties": false,
             },
             "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
