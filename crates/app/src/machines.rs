@@ -1777,15 +1777,26 @@ impl Machines {
     }
 
     /// Archived top-level threads of the visible projects, and chats while the scope shows them,
-    /// most recently archived first.
+    /// most recently archived first, with the subchats archived among them, which search finds
+    /// though the Archived shelf doesn't list them.
     pub fn archived_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
-        self.archived_page(usize::MAX, cx).1
+        self.archived(usize::MAX, true, cx).1
     }
 
-    /// How many threads are archived, and the `limit` most recently archived of them. The list
-    /// draws a page of them, and only while it's open, so the rest aren't cloned on every
-    /// frame.
+    /// How many threads the Archived shelf has, and the `limit` most recently archived of them.
+    /// The list draws a page of them, and only while it's open, so the rest aren't cloned on
+    /// every frame. Subthreads and subchats aren't among them: they open from their parent's
+    /// lineage, as they do unarchived.
     pub fn archived_page(&self, limit: usize, cx: &App) -> (usize, Vec<(MachineId, Thread)>) {
+        self.archived(limit, false, cx)
+    }
+
+    fn archived(
+        &self,
+        limit: usize,
+        with_subchats: bool,
+        cx: &App,
+    ) -> (usize, Vec<(MachineId, Thread)>) {
         let scope = self.scope(cx);
         let groups = self.groups_in(&scope, cx);
         let shows_chats = Self::shows_chats(&scope, cx);
@@ -1802,6 +1813,7 @@ impl Machines {
                     .filter(|thread| {
                         thread.archived_at.is_some()
                             && thread.task.is_none()
+                            && (with_subchats || !thread.is_subchat())
                             && if thread.is_chat() {
                                 shows_chats
                             } else {

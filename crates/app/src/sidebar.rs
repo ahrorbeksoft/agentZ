@@ -5074,6 +5074,42 @@ mod view_tests {
         }
     }
 
+    /// Archived subthreads and subchats stay off the Archived shelf and out of its count, as
+    /// they're off the list unarchived; search still finds an archived subchat.
+    #[gpui::test]
+    fn archived_subthreads_and_subchats_arent_on_the_archived_shelf(cx: &mut TestAppContext) {
+        let (sidebar, store, cx) = new_sidebar(cx);
+        let archive = |mut thread: Thread, seconds: u64| {
+            thread.archived_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+            thread
+        };
+        show(
+            &store,
+            vec![
+                archive(thread(1, false, None), 10),
+                archive(subthread(2, Some(projects::TaskEnd::Completed)), 20),
+                archive(subchat(3), 30),
+                archive(thread(4, false, None), 40),
+            ],
+            cx,
+        );
+        cx.update(|_, cx| {
+            let machines = Machines::global(cx).read(cx);
+            let ids = |page: Vec<(MachineId, Thread)>| -> Vec<u64> {
+                page.into_iter().map(|(_, thread)| thread.id.0).collect()
+            };
+            let (count, page) = machines.archived_page(usize::MAX, cx);
+            assert_eq!((count, ids(page)), (2, vec![4, 1]));
+        });
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar
+                .search
+                .update(cx, |search, cx| search.set_text("Thread 3", cx))
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("search-result-3").is_some());
+    }
+
     /// With a subthread or a subchat open, its parent's card is the one marked, and the open
     /// card keeps its count of subthreads once they're done.
     #[gpui::test]

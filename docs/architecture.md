@@ -56,8 +56,7 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   counts because agents work after their turns (Claude Agent's background tasks); ACP has no
   other sign of it, so work that stays silent that long is stopped. Opening the thread again
   starts it and loads its session. Each agent runs in its own process group, killed whole, so
-  what it started stops with it (Zed's `util::process::Child`): Factory Droid's `acp-daemon`
-  runs a worker per session.
+  what it started stops with it (Zed's `util::process::Child`).
 - **Keeping the machine awake** (`keep_awake.rs`, `Server::keep_awake`, Zed's
   `prevent_idle_sleep`): while any of the machine's agents works (a turn that isn't waiting on
   a permission or an answer, a command an agent started, or an agent CLI
@@ -213,7 +212,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `agents/registry/` | server | Registry cache, icons, installed agents |
 | `agents/custom.json` | server | Custom agents, run from a command (Settings › Agents › Add Custom Agent; the mock agent for tests), with how each keeps accounts, if it can |
 | `accounts/<agent id>/<account id>/` | server | An agentZ account's home: the agent's login, sessions and own settings files |
-| `accounts/<agent id>/reader/` | server | Where the agent's reader runs its terminal UI (Droid's), with the settings it runs with |
+| `accounts/<agent id>/reader/` | server | Where the agent's reader runs, with the settings it runs with |
 | `skills/<name>/` | server | agentZ's skills (Settings › Skills), each linked into every account's skills folder |
 | `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu) |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
@@ -577,15 +576,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`AgentPanel::dialog`) and draws it, and the dialog's release tells the page it closed. A
   confirmation it asks for (Remove Account…, Use Reset) shows in its place and gives it back
   (`Shell::dismiss_modal`). The dialog closes with its account, or once one account is left.
-  An account with pools of limits (`AccountStatus::pool`, `other_pools`: Droid's Standard and
-  Droid Core) has Zed's `ToggleButtonGroup` over its bars, a tab per pool as in Droid's
-  `/limits`, and Extra usage with its balance when the login can change Droid's choice; the
-  tab is kept per card (`AgentPanel::limit_tabs`). Under them, Droid's own "When a limit is
-  reached" (`SettingsPage::render_overage`, `Overage`, accounts topic 8), saved on Factory's
-  server: Switch to Droid Core (`Request::SwitchToDroidCore`) or Use extra usage, which opens
-  Factory's page (`AccountSupport::extra_usage_page`), as Droid's own does, since Droid never
-  saves it; read-only ("…, set by your organization") when the login can't change it.
-  agentZ's own Stop or Continue at reset is then titled "When <agent> stops at a limit".
+  An account with pools of limits (`AccountStatus::pool`, `other_pools`: Antigravity's) has
+  Zed's `ToggleButtonGroup` over its bars, a tab per pool; the tab is kept per card
+  (`AgentPanel::limit_tabs`).
   An account with limit resets (`AccountStatus::limit_resets`, Codex's; t3code's
   `ResetCredits`, accounts topic 9) has a line under its bars, "1 limit reset available ·
   expires in 27d 23h" (`usage_limits::render_limit_resets`), whose Use Reset asks first
@@ -684,7 +677,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from today, two weeks a day a cell (Weekly) or three days six hours a cell (5-hour, only
   windows five hours long). A row with each agent's icon and name, then a lane per account in
   the tables' order: its avatar, name, plan and the drawn window, which is its longest window
-  that fits (`lane_window`; Droid's Monthly is left to the table). The current window is a bar
+  that fits (`lane_window`; a longer one, such as a monthly window, is left to the table). The current window is a bar
   from when it opened to its reset, filled from the left with what's used and colored by pace
   (`usage_limits::pace`), labeled "13% left · resets in 2d 18h" (above it when it's too
   narrow); the ones to come follow it back to back, dashed, in the accent. A vertical line is
@@ -734,7 +727,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   ignore ACP's servers (`IGNORES_MCP_SERVERS`: Cline, Cortex Code, the pi and Autohand
   adapters) get none. What each agent announced is kept in its own settings
   (`AgentSettings::mcp_capabilities`) when a thread or login session starts it, so the page
-  can say "Not given to Factory Droid, which takes local servers only." for remote servers.
+  can say "Not given to Cursor, which takes local servers only." for remote servers.
   With more than one machine, a machine picker with Shared (above) sits in the header.
 - **The accounts menu on skills and MCP servers** (`settings_page/accounts_menu.rs`; accounts
   topic 20): a menu on each skill's and server's row, "Every account" or "2 of 5", listing
@@ -888,7 +881,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   journey; others stay code.
 - **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{restore_transcript,
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
-  of a long session when it loads (Factory Droid about the last 100 messages), so the server keeps
+  of a long session when it loads, so the server keeps
   each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
   its agent stops, and before the server exits or hands off. A thread starts from it, and while
   its session loads the replayed messages, tool calls and plan are dropped. The session opens
@@ -1229,18 +1222,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   until then. Claude takes it in once the turn ends, and one cancelled before goes after the
   turn. A handoff carries the translator's state with the wire.
   `mock_agent.py` speaks v2 with `MOCK_ACP_V2`.
-- **Stop** (`AgentThread::{cancel, end_unanswered_turn, restart_stopped_agent}`; Zed's
-  `cancel_inner` ends the turn at once): Stop sends `session/cancel` and the turn ends when the
-  agent answers its prompt as cancelled. One that hasn't answered 5 seconds later
-  (`STOP_TIMEOUT`) ends as stopped all the same, its running tool calls Stopped, and the agent
-  restarts with its session (Reload Agent), since Factory Droid refuses a prompt while it
-  still has one. Stopping work of the agent's own (no prompt in flight, so Droid's `cancel`
-  does nothing) ends it as stopped at once, and if the agent still sends updates 5 seconds
-  later, it restarts the same way; new work of its own is ignored meanwhile. Droid never answers a prompt whose
-  session it closed meanwhile: it closes one after 30 minutes without activity, even while
-  the turn waits on the user's answer, so agentZ starts it with the longest wait it takes
-  (`OVERRIDE_DROID_SESSION_TIMEOUT_MS`, from `AgentDescription::variables`, which every
-  account's agent gets), and stops idle agents itself (Agent lifetimes).
+- **Stop** (`AgentThread::cancel`; Zed's `cancel_inner`): Stop sends `session/cancel` and the
+  turn ends when the agent answers its prompt as cancelled. Stopping work of the agent's own
+  (no prompt in flight) ends it as stopped at once, and the agent reports what it does next.
 - **Images** (`attachment_image.rs`, `server/attachment_requests.rs`; t3code's attachments and
   `ExpandedImageDialog`): every image in a thread is kept by its server, so every client sees
   it. Clients fetch one by id (`Request::Attachment`), as a 640-pixel PNG thumbnail (made once
@@ -1258,9 +1242,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   starts closed as any row and opens to the image at most 384 px wide and tall, in a thin
   border; its
   row is measured again once the image loads (`remeasure_loaded_images`), since its
-  height is known only then. A finished read of an image file that gave back only text
-  (Factory Droid's say "[Image: image/png]") keeps the file it read as the read's image
-  (`AgentThread::keep_read_image`). Markdown images in messages, thoughts and tool output
+  height is known only then. Under a turn's work group line ("Worked for 7m 0s ›"), folded or
+  not, the images its tools viewed show in a row (`AgentView::render_viewed_images`,
+  `viewed_work_images`; t3code's `ViewedImagesTimelineRow` and `workEntriesViewedImages`):
+  each distinct image once, in viewing order, those tools gave back and the image files
+  (`png`, `jpg`, `webp`, `svg`, …) a read or another tool's locations name, fetched from the
+  thread's machine (`FileImage`). Failed and stopped tools viewed nothing, and an image only a
+  running read opens is a placeholder until it's done. Each is at most 160 px high, and a
+  click opens the viewer with arrows through the row's images. Markdown images in messages, thoughts and tool output
   load as t3code's `classifyMarkdownImageSource` sorts them (`classify_markdown_image`):
   `http(s)` from the web, `agentz://attachment/` links from the store, and any other path
   (absolute, `~`, `file://`, or relative to the folder the thread works in) from the thread's
@@ -1473,11 +1462,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   16:10" waits for the reset (below), and once the thread waits, the body says
   so and Don't Continue cancels it. Usage ↗ opens the agent's usage page. Closed, it stays
   closed until the next turn. For an account with pools, the title names the pool ("… limit
-  on standard models"), and where the login can change Droid's choice, the body ends "<agent>
-  can keep going:" with Droid's ways on (accounts topic 8): Switch to Droid Core (unless it's
-  chosen already or Droid Core's pool is used up too), which saves it, then sends the
-  thread's last message again, as Copy Message copies it; and Use Extra Usage · <balance>
-  left, which opens Factory's page. An account with limit resets gets Use Reset, which asks
+  on standard models"). An account with limit resets gets Use Reset, which asks
   as the card's does, then sends the last message again too.
 - **Continue at reset** (`server/limit_waits.rs`, `Thread::continues_at`,
   `Request::ContinueAtReset`, `AtLimit`, `SettingsPage::render_at_limit`; t3code's "Resume
@@ -1493,7 +1478,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the wait, as Don't Continue does, but not one the agent starts by itself (Claude Agent's
   after a background task ends, which stops at once at the limit, with the limit only in its
   text); an archived thread doesn't continue, and a subthread
-  never waits. On Droid this only happens when Droid itself stops at its limit.
+  never waits.
 - **The usage gauge** (`AgentView::render_usage_gauge`, `usage_limits::UsagePopover`;
   t3code's `ComposerUsageLimits`, accounts topic 16, usage round topic 3): beside the agent in
   a started thread's composer card, what's left of one of its account's windows ("62%", leaving out
@@ -1704,25 +1689,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   read only after a login or a turn and on demand: not as an app opens, every 5 minutes or at
   a reset (`Server::polls_usage`). A read that fails, or finds the
   account logged out, keeps the last numbers; one that fails also says why on an agentZ
-  account (`Account::read_error`), cleared as the next read starts. Droid's reader (`Reader::DroidTerminal`,
-  `accounts/droid.rs`) runs its terminal UI in a terminal nobody sees
-  (`accounts/hidden_terminal.rs`), in `accounts/<agent id>/reader/`, and runs `/status` and
-  `/limits` there. Droid is translated, so only its symbols, numbers, emails and ids are read
-  (`🔐`, `%`, `↻`, the bars); the screens it's tested on are in `accounts/droid_screens/`, and
-  a fake Droid in its tests shows them in turn. It answers the folder trust question for that
-  folder only, sends Esc and never Enter in `/limits` (Enter there changes the limit choice),
-  except for Switch to Droid Core (`droid::switch_to_droid_core`), which presses it on that
-  row only once the cursor is there, and waits for Droid's note about it. `/limits` is read
-  on two tabs: Standard's, then Tab for Droid Core's; then ↓ moves the cursor, which hides
-  the mark of its row, to the second row ("Enable Extra Usage", only for a login that can
-  change the choice; it stays put while extra usage can't be turned on), so the first row's
-  `●` shows whether Droid Core is chosen. Factory's API reader takes the same from
-  `/api/billing/limits` and switches by `set-overage-preference`, as Droid does. A read and a
-  switch of one account never run at once (`Server::account_locks`). It
-  runs with `--settings` turning cloud session sync off, and resumes (`--resume`) the one
-  session a past read opened in that folder: Droid opens a session each time it starts and
-  keeps it in its own session indexes even once its files are deleted. A read removes any
-  other session opened in that folder, and a read that fails removes the one it resumed.
+  account (`Account::read_error`), cleared as the next read starts.
   Claude Agent's description (`accounts/claude.rs`) moves its home with `CLAUDE_CONFIG_DIR`
   (its keychain entry is named after that folder), and runs Claude Code through the
   adapter's `--cli`, after the adapter's own script (`StatusCommand::after_agent_args`): its
@@ -1792,30 +1759,28 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   its terminal UI, and its `status` renews an expired login itself, in a home a session may
   be using. Its key login is "Use QODER_PERSONAL_ACCESS_TOKEN", which refuses a wrong token at
   `authenticate`. Its answers in a new home are in `accounts/qoder_reads/`. No
-  agent's terminal UI is read but Droid's (the user's rule). An
+  agent's terminal UI is read (the user's rule). An
   agentZ account's agent runs in the account's folder, `accounts/<agent id>/<account id>/`,
   so every account is a process of its own with its own login and sessions: its threads,
   login sessions (`OpenLoginSession`) and session listing and import (`ListAgentSessions`,
   `ImportAgentSessions`) all take the account. Only
   agents with a description (`accounts/descriptions.rs`, one file per agent, such as
-  `accounts/droid.rs`, `accounts/claude.rs`, `accounts/codex.rs`, `accounts/devin.rs`,
+  `accounts/claude.rs`, `accounts/codex.rs`, `accounts/devin.rs`,
   `accounts/grok.rs`, `accounts/antigravity.rs` and `accounts/qoder.rs`; a custom agent's `accounts` in `agents/custom.json`) can have more
   accounts. It names the variables that move the agent's home there, the folders among those
   that hold other programs' files too (linked from the user's), the entries every account
   shares with the External account's home (linked to them), the switches that keep
   its login in a file rather than a shared keychain entry, the files a new account's folder
-  starts with (`AgentDescription::start_home`, at `AddAccount`: Droid's
-  `.factory/settings.json` with cloud session sync off), the variables that log it in, its
+  starts with (`AgentDescription::start_home`, at `AddAccount`), the variables that log it in, its
   login check and its reader, and its key login: a method that reads a key from a variable
-  (Droid's "Factory API Key"). On an agentZ account that method asks for the key
+  (Antigravity's "Gemini API key", `GEMINI_API_KEY`). On an agentZ account that method asks for the key
   (`AgentThread::set_key_method` marks it `LoginInput::ApiKey`), and logging in with it, or
   with another method that the key would override, restarts the agent with the key (or
-  without it), then logs in (`server/key_logins.rs`, `AgentThread::restart_with`). Droid
-  takes any key and opens sessions with it, so an entered key is first checked with the key
+  without it), then logs in (`server/key_logins.rs`, `AgentThread::restart_with`). An agent
+  may take any key and open sessions with it, so an entered key is first checked with the key
   login's reader, and a refused one fails the login request. The key is kept in
   `agentz-api-key` in the account's folder (mode 0600) once that login works, and Log Out
-  forgets it. Such an account (`Account::logs_in_with_key`) has its key login's reader:
-  Droid's calls Factory's billing API with the key.
+  forgets it. Such an account (`Account::logs_in_with_key`) has its key login's reader.
   `Server::agent_command` builds the account's environment from the server's without those
   login variables (`AgentCommand::env_remove`; a terminal login runs through `env -u`), then
   the account's Environment, where a login variable set on purpose stays, then the home

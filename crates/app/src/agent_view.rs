@@ -291,6 +291,15 @@ const MESSAGE_IMAGE_SIZE: gpui::Size<Pixels> = gpui::Size {
     width: px(100.),
     height: px(75.),
 };
+/// The most an image the agent viewed takes under its work group's line, t3code's 10rem high.
+const VIEWED_IMAGE_SIZE: gpui::Size<Pixels> = gpui::Size {
+    width: px(480.),
+    height: px(160.),
+};
+/// The extensions of the image files a tool can open, which then show as viewed.
+const IMAGE_FILE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico", "tiff", "avif",
+];
 /// The most an image in a message's markdown takes, t3code's 30rem.
 const MARKDOWN_IMAGE_SIZE: gpui::Size<Pixels> = gpui::Size {
     width: px(480.),
@@ -414,6 +423,8 @@ enum ImagePlace {
     Tool(usize),
     /// An image in one of the entry's markdowns, by where it starts in it.
     Markdown { part: usize, offset: usize },
+    /// An image the turn's work viewed, under its work group's line, by its place there.
+    Viewed(usize),
 }
 /// The [`MarkdownKey`] part holding a tool call's raw input.
 const RAW_INPUT_PART: usize = usize::MAX;
@@ -3828,7 +3839,7 @@ impl AgentView {
             let header = group
                 .as_ref()
                 .filter(|group| group.header == entry_index)
-                .map(|group| self.render_work_run_header(group, is_open, cx));
+                .map(|group| self.render_work_run_header(group, is_open, window, cx));
             let is_hidden = !is_open && group.is_some_and(|group| group.hides(entry_index));
             let element = (!is_hidden)
                 .then(|| self.render_entry(entry_index, &entry, index == entry_count, window, cx));
@@ -6768,8 +6779,10 @@ impl AgentView {
         &self,
         group: &WorkGroup,
         is_open: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let viewed_images = self.render_viewed_images(group, window, cx);
         let colors = cx.theme().colors();
         let muted = colors.text_muted;
         let thread = self.thread.read(cx);
@@ -6887,7 +6900,120 @@ impl AgentView {
                         )
                     }),
             )
+            .children(viewed_images)
             .into_any_element()
+    }
+
+    /// t3code's viewed images under a work group's line: the distinct images the turn's tools
+    /// opened, in the order they did, shown even while the group is folded. A click opens one
+    /// in the viewer, with the others to go through.
+    fn render_viewed_images(
+        &self,
+        group: &WorkGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let images = viewed_work_images(&self.thread.read(cx).entries()[group.region.clone()]);
+        if images.is_empty() {
+            return None;
+        }
+        let machine = self.client.read(cx).machine();
+        let thread_id = self.thread_id;
+        let source = |image: &WorkImage, thumbnail: bool| match &image.source {
+            WorkImageSource::Attachment(id) => {
+                let image = AttachmentImage {
+                    machine,
+                    thread_id,
+                    id: id.clone(),
+                };
+                if thumbnail {
+                    image.thumbnail()
+                } else {
+                    image.original()
+                }
+            }
+            WorkImageSource::File(path) => FileImage {
+                machine,
+                thread_id,
+                path: path.clone(),
+            }
+            .original(),
+        };
+        // The viewer goes through those already opened.
+        let viewed: Vec<ViewedImage> = images
+            .iter()
+            .filter(|image| !image.pending)
+            .map(|image| ViewedImage {
+                source: source(image, false),
+                name: image.name.clone(),
+            })
+            .collect();
+        let colors = cx.theme().colors();
+        let (border, background) = (colors.border_variant, colors.element_background);
+        let header = group.header;
+        let mut viewer_index = 0;
+        let mut thumbnails = Vec::with_capacity(images.len());
+        for (index, image) in images.iter().enumerate() {
+            let name = format!("viewed-image-{header}-{index}");
+            let frame = div()
+                .id(SharedString::from(name.clone()))
+                .debug_selector(move || name)
+                .flex_none()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .overflow_hidden();
+            if image.pending {
+                // A running tool is still opening it, so its file may not be there yet.
+                thumbnails.push(
+                    frame
+                        .size(px(64.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(background)
+                        .child(
+                            Icon::new(IconName::Image)
+                                .size(IconSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .into_any_element(),
+                );
+                continue;
+            }
+            let thumbnail = source(image, true);
+            if is_loading(&thumbnail, window, cx) {
+                self.loading_images
+                    .borrow_mut()
+                    .insert((header, ImagePlace::Viewed(index)), thumbnail.clone());
+            }
+            let viewed = viewed.clone();
+            let shown = viewer_index;
+            viewer_index += 1;
+            thumbnails.push(
+                frame
+                    .cursor_zoom_in()
+                    .child(
+                        FittedImage::new(thumbnail, VIEWED_IMAGE_SIZE)
+                            .map_image(|image| image.rounded(px(5.))),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.view_images(viewed.clone(), shown, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        Some(
+            h_flex()
+                .debug_selector(move || format!("viewed-images-{header}"))
+                .flex_wrap()
+                .items_start()
+                .gap_2()
+                .pt_1()
+                .px_0p5()
+                .children(thumbnails)
+                .into_any_element(),
+        )
     }
 
     /// Whether the agent's message at `index` is the last of a finished turn: its reply, which
@@ -16891,6 +17017,104 @@ fn is_work(entry: &Entry) -> bool {
     }
 }
 
+/// Where an image a turn's work viewed is: kept for the thread, or a file on its machine.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum WorkImageSource {
+    Attachment(AttachmentId),
+    /// As the tool named it: absolute, or in the folder the thread works in.
+    File(String),
+}
+
+/// An image a turn's work viewed (t3code's `ViewedImage`).
+#[derive(Clone, Debug, PartialEq)]
+struct WorkImage {
+    source: WorkImageSource,
+    name: SharedString,
+    /// Only tools still running opened it, so its file may not be there yet.
+    pending: bool,
+}
+
+fn is_image_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_FILE_EXTENSIONS
+                .iter()
+                .any(|image| extension.eq_ignore_ascii_case(image))
+        })
+}
+
+/// The image files a tool call opened: those a read names, or those another tool points to.
+/// One that changes files only wrote them.
+fn viewed_image_files(tool_call: &ToolCall) -> Vec<PathBuf> {
+    let changes_files = matches!(
+        tool_call.kind,
+        acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move
+    ) || !tool_call.diffs.is_empty();
+    if changes_files {
+        return Vec::new();
+    }
+    let read = matches!(tool_call.kind, acp::ToolKind::Read)
+        .then(|| tool_calls::file_path(tool_call))
+        .flatten();
+    read.into_iter()
+        .chain(tool_call.locations.iter().cloned())
+        .filter(|path| is_image_file(path))
+        .collect()
+}
+
+/// The distinct images a turn's work viewed, in the order it did, as t3code's
+/// `workEntriesViewedImages`: those its tools gave back, and the image files they read. A
+/// failed or stopped tool viewed nothing.
+fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
+    let mut images: Vec<WorkImage> = Vec::new();
+    let mut add = |source: WorkImageSource, name: SharedString, pending: bool| match images
+        .iter_mut()
+        .find(|image| image.source == source)
+    {
+        Some(image) => image.pending &= pending,
+        None => images.push(WorkImage {
+            source,
+            name,
+            pending,
+        }),
+    };
+    let file_name = |path: &Path| -> Option<SharedString> {
+        Some(path.file_name()?.to_string_lossy().into_owned().into())
+    };
+    for entry in entries {
+        let Entry::ToolCall(tool_call) = entry else {
+            continue;
+        };
+        if !is_work(entry)
+            || tool_call.stopped
+            || matches!(tool_call.status, acp::ToolCallStatus::Failed)
+        {
+            continue;
+        }
+        // A read of an image gives it back, which is then the image it viewed.
+        if !tool_call.images.is_empty() {
+            let name = tool_calls::file_path(tool_call)
+                .as_deref()
+                .and_then(file_name)
+                .unwrap_or_else(|| "Image".into());
+            for id in &tool_call.images {
+                add(WorkImageSource::Attachment(id.clone()), name.clone(), false);
+            }
+            continue;
+        }
+        for path in viewed_image_files(tool_call) {
+            let name = file_name(&path).unwrap_or_else(|| "Image".into());
+            add(
+                WorkImageSource::File(path.to_string_lossy().into_owned()),
+                name,
+                tool_call.is_running(),
+            );
+        }
+    }
+    images
+}
+
 /// A turn's work group (t3code's `Worked for` fold): everything the turn did before its reply,
 /// folded under one line over the reply.
 #[derive(Clone, Debug, PartialEq)]
@@ -23028,6 +23252,148 @@ mod tests {
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("tool-image-1-0").is_none());
+    }
+
+    /// A tool call with these fields, for the images a turn viewed.
+    fn viewed_tool_call(
+        id: &str,
+        kind: acp::ToolKind,
+        status: acp::ToolCallStatus,
+        locations: &[&str],
+        images: Vec<AttachmentId>,
+    ) -> Entry {
+        Entry::ToolCall(ToolCall {
+            locations: locations.iter().map(PathBuf::from).collect(),
+            images,
+            ..ToolCall::new(acp::ToolCallId::new(id), id.into(), kind, status)
+        })
+    }
+
+    /// t3code's `workEntriesViewedImages`: the images given back and the image files read,
+    /// each once, in the order they were viewed; nothing from a failed tool, from files that
+    /// aren't images, or from an edit; and those only a running read opens are pending.
+    #[test]
+    fn viewed_images_are_the_distinct_images_a_turn_opened() {
+        use acp::{ToolCallStatus::*, ToolKind::*};
+        let entries = vec![
+            viewed_tool_call("shot", Other, Completed, &[], vec![image_id()]),
+            viewed_tool_call("read", Read, Completed, &["/tmp/demo/Cart.PNG"], Vec::new()),
+            viewed_tool_call(
+                "again",
+                Read,
+                Completed,
+                &["/tmp/demo/Cart.PNG"],
+                Vec::new(),
+            ),
+            viewed_tool_call("code", Read, Completed, &["/tmp/demo/total.ts"], Vec::new()),
+            viewed_tool_call("failed", Read, Failed, &["/tmp/demo/gone.png"], Vec::new()),
+            viewed_tool_call("edit", Edit, Completed, &["/tmp/demo/logo.svg"], Vec::new()),
+            viewed_tool_call("same", Other, Completed, &[], vec![image_id()]),
+            viewed_tool_call(
+                "open",
+                Read,
+                InProgress,
+                &["/tmp/demo/next.webp"],
+                Vec::new(),
+            ),
+        ];
+        let images: Vec<(WorkImageSource, String, bool)> = viewed_work_images(&entries)
+            .into_iter()
+            .map(|image| (image.source, image.name.to_string(), image.pending))
+            .collect();
+        assert_eq!(
+            images,
+            vec![
+                (
+                    WorkImageSource::Attachment(image_id()),
+                    "Image".into(),
+                    false
+                ),
+                (
+                    WorkImageSource::File("/tmp/demo/Cart.PNG".into()),
+                    "Cart.PNG".into(),
+                    false
+                ),
+                (
+                    WorkImageSource::File("/tmp/demo/next.webp".into()),
+                    "next.webp".into(),
+                    true
+                ),
+            ]
+        );
+    }
+
+    /// The images a turn viewed show under its folded "Worked for" line, each once, in the
+    /// order they were viewed; a click opens one in the viewer, with arrows to the others.
+    #[gpui::test]
+    fn viewed_images_show_under_a_folded_work_group(cx: &mut TestAppContext) {
+        use acp::{ToolCallStatus::*, ToolKind::*};
+        let (view, cx) = open(2, false, cx);
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        let client = view.read_with(cx, |view, _| view.client.clone());
+        // Every image is there, and the files asked for are kept.
+        let files: Rc<RefCell<Vec<String>>> = Rc::default();
+        client.update(cx, |client, _| {
+            let files = files.clone();
+            client.answer_for_test(move |request| {
+                match request {
+                    Request::ImageFile { path, .. } => files.borrow_mut().push(path.clone()),
+                    Request::Attachment { .. } => {}
+                    _ => return None,
+                }
+                Some(Response::AttachmentData(
+                    agentz_protocol::attachments::AttachmentData {
+                        mime_type: "image/png".into(),
+                        data: TINY_PNG.into(),
+                    },
+                ))
+            })
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Check the cart page".into()),
+                    viewed_tool_call("shot", Other, Completed, &[], vec![image_id()]),
+                    viewed_tool_call("read", Read, Completed, &["shots/cart.png"], Vec::new()),
+                    viewed_tool_call("again", Read, Completed, &["shots/cart.png"], Vec::new()),
+                    viewed_tool_call("code", Read, Completed, &["src/total.ts"], Vec::new()),
+                    Entry::AgentMessage("The cart looks right.".into()),
+                ],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let line = cx
+            .debug_bounds("work-run-1")
+            .expect("the work group's line");
+        assert!(
+            cx.debug_bounds("tool-call-row-1").is_none(),
+            "the group is folded"
+        );
+        let first = cx
+            .debug_bounds("viewed-image-1-0")
+            .expect("the image given back");
+        let second = cx
+            .debug_bounds("viewed-image-1-1")
+            .expect("the image file read");
+        assert!(cx.debug_bounds("viewed-image-1-2").is_none(), "each once");
+        assert!(first.top() >= line.bottom(), "under the line");
+        assert!(second.left() > first.left(), "in the order viewed");
+        assert_eq!(
+            *files.borrow(),
+            vec!["shots/cart.png".to_string()],
+            "the file is fetched once, from the thread's machine"
+        );
+
+        cx.simulate_click(second.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("image-viewer").is_some());
+        assert_eq!(
+            viewer_caption(&view, cx).as_deref(),
+            Some("cart.png · 2 of 2")
+        );
+        cx.simulate_keystrokes("left");
+        assert_eq!(viewer_caption(&view, cx).as_deref(), Some("Image · 1 of 2"));
     }
 
     /// An image the agent's markdown names by its path loads from the thread's machine, as
