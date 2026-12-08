@@ -1,0 +1,428 @@
+//! The modals and overlays over the shell (New Thread, Add Project, machines, confirmations,
+//! accounts, worktrees, the shortcut sheet, command palette, Go To, Save Layout, custom snooze),
+//! and giving focus back when they close.
+
+use std::path::PathBuf;
+
+use agentz_protocol::layout::Node;
+use gpui::{
+    Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable as _, PathPromptOptions,
+    Window,
+};
+use ui::prelude::*;
+
+use super::{MainView, Overlay, OverlayKind, Shell, reveal_project};
+use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
+use crate::app_settings::MachineProfile;
+use crate::command_palette::CommandPalette;
+use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::go_to_picker::{GoToPicker, thread_places};
+use crate::machine_modal::MachineModal;
+use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
+use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
+use crate::settings_page::{AccountDialog, NewCloudMachine};
+use crate::shortcut_sheet::ShortcutSheet;
+use crate::snooze::CustomSnoozeModal;
+use crate::worktree_modal::{WorktreeModal, WorktreeModalEvent, WorktreeModalMode};
+use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
+
+impl Shell {
+    pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A confirmation over the account dialog or a New Machine dialog gives it back.
+        if let Some((dialog, _)) = &self.account_dialog
+            && self.confirm_dialog.take().is_some()
+        {
+            window.focus(&dialog.focus_handle(cx), cx);
+            cx.notify();
+            return;
+        }
+        if let Some((dialog, _)) = &self.cloud_machine_dialog
+            && self.confirm_dialog.take().is_some()
+        {
+            window.focus(&dialog.focus_handle(cx), cx);
+            cx.notify();
+            return;
+        }
+        let had_account_dialog = self.account_dialog.take().is_some();
+        let had_new_thread_modal = self.new_thread_modal.take().is_some();
+        let had_add_project_modal = self.add_project_modal.take().is_some();
+        let had_worktree_modal = self.worktree_modal.take().is_some();
+        let had_machine_modal = self.machine_modal.take().is_some();
+        let had_cloud_machine_dialog = self.cloud_machine_dialog.take().is_some();
+        let had_confirm_dialog = self.confirm_dialog.take().is_some();
+        let overlay = self.overlay.take();
+        if let Some(focus) = overlay
+            .as_ref()
+            .and_then(|overlay| overlay.previous_focus.clone())
+        {
+            window.focus(&focus, cx);
+            cx.notify();
+        } else if had_new_thread_modal
+            || had_add_project_modal
+            || had_worktree_modal
+            || had_machine_modal
+            || had_cloud_machine_dialog
+            || had_confirm_dialog
+            || had_account_dialog
+            || overlay.is_some()
+        {
+            self.focus_main(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Whether an overlay of `kind` may open. Its key closes it when it's open, and it takes
+    /// another overlay's place, focus given back first, as Zed's modals replace each other.
+    fn make_room_for(
+        &mut self,
+        kind: OverlayKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Another modal shows first, so the overlay would take its focus unseen.
+        if self.new_thread_modal.is_some()
+            || self.add_project_modal.is_some()
+            || self.worktree_modal.is_some()
+            || self.machine_modal.is_some()
+            || self.cloud_machine_dialog.is_some()
+            || self.confirm_dialog.is_some()
+            || self.account_dialog.is_some()
+        {
+            return false;
+        }
+        match self.overlay_kind() {
+            Some(open) => {
+                self.dismiss_modal(window, cx);
+                open != kind
+            }
+            None => true,
+        }
+    }
+
+    fn open_overlay<V: Render + EventEmitter<DismissEvent>>(
+        &mut self,
+        kind: OverlayKind,
+        view: Entity<V>,
+        previous_focus: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription =
+            cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.overlay = Some(Overlay {
+            kind,
+            view: view.into(),
+            previous_focus,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// A dialog the settings page made, which gives focus back to the page as it closes.
+    pub(super) fn open_settings_overlay<V: Render + EventEmitter<DismissEvent>>(
+        &mut self,
+        kind: OverlayKind,
+        view: Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(kind, window, cx) {
+            return;
+        }
+        let previous_focus = self
+            .settings_page
+            .as_ref()
+            .map(|(page, _)| page.focus_handle(cx));
+        self.open_overlay(kind, view, previous_focus, window, cx);
+    }
+
+    pub(super) fn overlay_kind(&self) -> Option<OverlayKind> {
+        self.overlay.as_ref().map(|overlay| overlay.kind)
+    }
+
+    /// Opens the shortcut sheet for what's focused, or closes it.
+    pub(super) fn toggle_shortcuts(
+        &mut self,
+        _: &ShowShortcuts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::ShortcutSheet, window, cx) {
+            return;
+        }
+        let context_stack = window.context_stack();
+        let previous_focus = window.focused(cx);
+        let sheet = cx.new(|cx| ShortcutSheet::new(context_stack, window, cx));
+        self.open_overlay(
+            OverlayKind::ShortcutSheet,
+            sheet,
+            previous_focus,
+            window,
+            cx,
+        );
+    }
+
+    /// Opens the command palette for what's focused, or closes it.
+    pub(super) fn toggle_command_palette(
+        &mut self,
+        _: &ToggleCommandPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::CommandPalette, window, cx) {
+            return;
+        }
+        let Some(previous_focus) = window.focused(cx) else {
+            return;
+        };
+        let palette = {
+            let previous_focus = previous_focus.clone();
+            cx.new(|cx| CommandPalette::new(previous_focus, window, cx))
+        };
+        self.open_overlay(
+            OverlayKind::CommandPalette,
+            palette,
+            Some(previous_focus),
+            window,
+            cx,
+        );
+    }
+
+    /// Opens Go To, the view on screen's places first, or closes it.
+    pub(super) fn toggle_go_to(&mut self, _: &GoTo, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.make_room_for(OverlayKind::GoTo, window, cx) {
+            return;
+        }
+        let workspaces = self.spaces_view.read(cx).places(cx);
+        let threads = thread_places(cx);
+        let places = match self.view {
+            MainView::Workspaces => workspaces.into_iter().chain(threads).collect(),
+            MainView::Agents => threads.into_iter().chain(workspaces).collect(),
+        };
+        let previous_focus = window.focused(cx);
+        let shell = cx.entity().downgrade();
+        let picker = cx.new(|cx| {
+            GoToPicker::new(
+                places,
+                move |place, window, cx| {
+                    shell
+                        .update(cx, |shell, cx| shell.go_to(place, window, cx))
+                        .ok();
+                },
+                window,
+                cx,
+            )
+        });
+        self.open_overlay(OverlayKind::GoTo, picker, previous_focus, window, cx);
+    }
+
+    pub(super) fn open_save_layout(
+        &mut self,
+        root: Node,
+        panes: Vec<LayoutPane>,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::SaveLayout, window, cx) {
+            return;
+        }
+        let modal = cx.new(|cx| SaveLayoutModal::new(root, panes, name, window, cx));
+        // From the tab's menu, what has focus is the menu, which is gone once it closes; the
+        // tab's pane gets it back instead.
+        self.open_overlay(OverlayKind::SaveLayout, modal, None, window, cx);
+    }
+
+    /// Custom… from a snooze menu: how long the thread should be away.
+    pub(super) fn open_custom_snooze(
+        &mut self,
+        thread: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::CustomSnooze, window, cx) {
+            return;
+        }
+        let modal = cx.new(|cx| CustomSnoozeModal::new(thread, window, cx));
+        // What has focus is the menu, which is gone once it closes.
+        self.open_overlay(OverlayKind::CustomSnooze, modal, None, window, cx);
+    }
+
+    /// With other machines, asks which machine the project is on first.
+    pub(super) fn open_folder(
+        &mut self,
+        _: &OpenFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.machines.read(cx).has_remotes() {
+            self.open_add_project_modal(None, window, cx);
+        } else {
+            self.pick_local_folders(cx);
+        }
+    }
+
+    fn open_add_project_modal(
+        &mut self,
+        machine: Option<MachineId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modal = cx.new(|cx| AddProjectModal::new(machine, window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            }),
+            cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
+                AddProjectModalEvent::ProjectAdded(project) => {
+                    this.dismiss_modal(window, cx);
+                    reveal_project(&this.machines, *project, cx);
+                }
+                AddProjectModalEvent::ChooseLocalFolder => {
+                    this.dismiss_modal(window, cx);
+                    this.pick_local_folders(cx);
+                }
+            }),
+        ];
+        self.add_project_modal = Some((modal, subscriptions));
+        cx.notify();
+    }
+
+    pub(super) fn open_machine_modal(
+        &mut self,
+        profile: Option<&MachineProfile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
+        let subscription =
+            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.machine_modal = Some((modal, subscription));
+        cx.notify();
+    }
+
+    pub(super) fn open_cloud_machine_dialog(
+        &mut self,
+        dialog: Entity<NewCloudMachine>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.cloud_machine_dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    pub(super) fn open_confirm_dialog(
+        &mut self,
+        request: ConfirmRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dialog = cx.new(|cx| ConfirmDialog::new(request, window, cx));
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.confirm_dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    /// The settings page's account dialog, which the page focuses as it opens it.
+    pub(super) fn open_account_dialog(
+        &mut self,
+        dialog: Entity<AccountDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.account_dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    pub(super) fn open_worktree_modal(
+        &mut self,
+        machine: MachineId,
+        folder: PathBuf,
+        name: SharedString,
+        mode: WorktreeModalMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modal = cx.new(|cx| WorktreeModal::new(machine, folder, name, mode, window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            }),
+            cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
+                WorktreeModalEvent::Open { machine, folder } => {
+                    this.dismiss_modal(window, cx);
+                    this.spaces_view.update(cx, |view, cx| {
+                        view.open_space_at(*machine, folder.clone(), window, cx)
+                    });
+                }
+            }),
+        ];
+        self.worktree_modal = Some((modal, subscriptions));
+        cx.notify();
+    }
+
+    fn pick_local_folders(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Open".into()),
+        });
+        // The folder picker shows this Mac's folders.
+        let machines = self.machines.clone();
+        let store = Machines::local(cx).read(cx).projects().clone();
+        cx.spawn(async move |_, cx| {
+            let paths = match paths.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    log::error!("failed to pick folders: {error:#}");
+                    return;
+                }
+            };
+            let mut last_added = None;
+            for path in paths {
+                let added = store.update(cx, |store, cx| store.add_project(path, cx));
+                match added.await {
+                    Ok(id) => last_added = Some(id),
+                    Err(error) => log::error!("failed to add the project: {error:#}"),
+                }
+            }
+            if let Some(project) = last_added {
+                cx.update(|cx| {
+                    let project = ProjectKey {
+                        machine: MachineId::Local,
+                        project,
+                    };
+                    reveal_project(&machines, project, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_project_switcher(
+        &mut self,
+        _: &ToggleProjectSwitcher,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.switcher_handle.toggle(window, cx);
+    }
+}
