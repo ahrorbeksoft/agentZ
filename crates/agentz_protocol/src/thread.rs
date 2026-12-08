@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use gpui_shared_string::SharedString;
 use serde::{Deserialize, Serialize};
 
@@ -144,13 +144,13 @@ pub struct ToolCall {
     /// form it asked them to fill in.
     #[serde(default)]
     pub answer: Option<ToolAnswer>,
-    /// The agent's own name for the tool, which its title may not say: Claude Agent's
-    /// `_meta.claudeCode.toolName` ("Grep", "TodoWrite").
-    #[serde(default)]
-    pub tool_name: Option<String>,
     /// It was still running when the turn was stopped.
     #[serde(default)]
     pub stopped: bool,
+    /// The agent lets the client cancel it while it runs (ACP v2's `tool_call/cancel`, or
+    /// `terminal/cancel` for its terminal).
+    #[serde(default)]
+    pub can_cancel: bool,
     /// The change of mode it made once the user approved it, as a plan's approval leaves plan
     /// mode.
     #[serde(default)]
@@ -230,9 +230,9 @@ impl ToolCall {
             duration: None,
             subthread: None,
             answer: None,
-            tool_name: None,
             stopped: false,
             mode_switch: None,
+            can_cancel: false,
         }
     }
 
@@ -362,37 +362,21 @@ pub struct PlanItem {
     pub status: acp::PlanEntryStatus,
 }
 
-/// Work the agent left running after its turn, such as a command it sent to the background,
-/// as Claude Agent reports it through JetBrains AIR's async tasks. It's shown until it ends.
+/// A plan the agent keeps by id (ACP's `plan_update`, until its `plan_removed`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BackgroundTask {
-    /// The agent's id for it.
-    pub id: SharedString,
-    /// What the agent calls it: a background command's description.
-    pub name: SharedString,
-    /// What kind of work it is: "shell", "workflow", "monitor" or "task".
-    pub kind: SharedString,
-    /// The tool call that started it.
-    pub tool_call_id: Option<acp::ToolCallId>,
-    /// Where its output goes, on the agent's machine.
-    pub output_file: Option<PathBuf>,
-    /// What it last said of its progress.
-    pub progress: Option<SharedString>,
-    pub paused: bool,
-    pub can_stop: bool,
-    /// Asked to stop, and not answered yet.
-    pub stopping: bool,
-    pub started_at: SystemTime,
+pub struct KeyedPlan {
+    pub id: String,
+    pub content: PlanContent,
 }
 
-impl BackgroundTask {
-    /// Whether the agent's turn waits for it, as t3code's `backgroundWorkHoldsCompletion`
-    /// decides: a command (a dev server, a watcher) doesn't, as the agent is done and may leave
-    /// it running for hours. Workflows, monitors and kinds agentZ doesn't know do, as the agent
-    /// goes on with what they bring.
-    pub fn holds_turn(&self) -> bool {
-        self.kind.as_ref() != "shell"
-    }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PlanContent {
+    Items(Vec<PlanItem>),
+    /// A plan in Markdown, which the agent may keep in a file too.
+    Markdown {
+        content: String,
+        path: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -697,7 +681,11 @@ pub struct SessionDefaults {
 pub struct ThreadState {
     pub agent_name: SharedString,
     pub status: ConnectionStatus,
+    /// The plan shown: the items of the agent's plan (ACP's `plan`), or of the plan by id it
+    /// changed last ([`Self::plans`]).
     pub plan: Vec<PlanItem>,
+    /// The agent's plans by id, the one it changed last at the end.
+    pub plans: Vec<KeyedPlan>,
     /// Settings the agent exposes for this session (model, effort, mode, …).
     pub config_options: Vec<acp::SessionConfigOption>,
     /// Session modes from agents that predate config options.
@@ -709,8 +697,8 @@ pub struct ThreadState {
     pub lost_history: Option<LostHistory>,
     pub permission_requests: Vec<PermissionRequest>,
     pub capabilities: acp::AgentCapabilities,
-    /// Whether the agent takes messages into a running turn: the `_session/steering`
-    /// extension, which Claude Agent and Codex advertise in `initialize`'s `_meta`.
+    /// Whether the agent takes messages into a running turn: on ACP v2, a prompt sent while
+    /// one runs, which the agent takes in when it's ready.
     pub supports_steering: bool,
     pub auth_methods: Vec<acp::AuthMethod>,
     pub auth_error: Option<SharedString>,
@@ -799,9 +787,6 @@ pub struct ThreadState {
     /// The queue shows them as steering until they show in the thread.
     #[serde(default)]
     pub steering_messages: Vec<QueuedMessage>,
-    /// What the agent left running in the background, oldest first.
-    #[serde(default)]
-    pub background_tasks: Vec<BackgroundTask>,
     /// The thread's worktree or pasture being made, holding its first message until the agent
     /// starts there.
     #[serde(default)]

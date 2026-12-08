@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{
     AccountChange, AccountChoice, AccountId, AgentAccounts, AtLimit, DuplicateLogin,
     SettingsSource, SharedAccountSection,
@@ -1187,8 +1187,8 @@ async fn stops_the_agent_of_an_archived_thread_left_idle() {
 }
 
 /// An agent that goes on sending after its turn, as Claude Agent does once a background task
-/// ends, works on its own: it stops once that ends with its result and it has been quiet for as
-/// long as its thread allows.
+/// ends, keeps running while it sends: it stops once it has been quiet for as long as its
+/// thread allows.
 #[tokio::test(flavor = "multi_thread")]
 async fn keeps_an_agent_that_works_after_its_turn() {
     let Some(mut command) = mock_agent() else {
@@ -1221,7 +1221,7 @@ async fn keeps_an_agent_that_works_after_its_turn() {
     client
         .wait_until(|client| {
             let thread = client.thread(connection);
-            thread.is_working() && agent_text(thread).contains("Working in the background.")
+            agent_text(thread).contains("Working in the background.")
         })
         .await;
     // Archived, so 3 seconds without work would stop it.
@@ -1236,158 +1236,6 @@ async fn keeps_an_agent_that_works_after_its_turn() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(closed.exists(), "the agent kept running once it went quiet");
-}
-
-/// An agent with a command running in the background isn't idle, however quiet it is. Once the
-/// command is stopped, it is.
-#[tokio::test(flavor = "multi_thread")]
-async fn keeps_an_agent_with_a_background_task() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    let dir = tempfile::tempdir().expect("temp dir");
-    let closed = dir.path().join("closed");
-    command.env.insert(
-        "MOCK_CLOSED_FILE".into(),
-        closed.to_string_lossy().into_owned(),
-    );
-    let Some(server) = TestServer::start_with_agent(
-        tempfile::tempdir().expect("temp dir"),
-        tempfile::tempdir().expect("temp dir"),
-        command,
-    ) else {
-        return;
-    };
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    let thread_id = client.create_thread(&server).await;
-    let connection = ConnectionId::Thread(thread_id);
-    client.subscribe_thread(connection).await;
-    client
-        .ok(Request::Prompt {
-            connection,
-            prompt: PromptPart::text("background-task 60"),
-        })
-        .await;
-    client
-        .wait_until(|client| !client.thread(connection).state.background_tasks.is_empty())
-        .await;
-    // Archived, so 3 seconds without work would stop it.
-    client.ok(Request::ArchiveThread(thread_id)).await;
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert!(!closed.exists(), "the agent stopped with a task running");
-
-    client
-        .ok(Request::StopBackgroundTask {
-            connection,
-            task_id: "task-1".into(),
-        })
-        .await;
-    client
-        .wait_until(|client| client.thread(connection).state.background_tasks.is_empty())
-        .await;
-    client.ok(Request::UnsubscribeThread(connection)).await;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !closed.exists() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(
-        closed.exists(),
-        "the agent kept running once its task stopped"
-    );
-}
-
-/// A turn that leaves work in the background that the agent goes on with (a monitor) doesn't
-/// complete its thread: the thread goes on working, and completes once the agent's work with
-/// the task's result has ended.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thread_with_a_background_task_completes_after_it() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    let thread_id = client.create_thread(&server).await;
-    let connection = ConnectionId::Thread(thread_id);
-    client.subscribe_thread(connection).await;
-    let snapshot = |client: &TestClient| client.projects.clone().expect("projects");
-    let is_waiting =
-        move |client: &TestClient| snapshot(client).waiting_threads.contains(&thread_id);
-    let completed_at = move |client: &TestClient| {
-        snapshot(client)
-            .threads
-            .iter()
-            .find(|thread| thread.id == thread_id)
-            .and_then(|thread| thread.completed_at)
-    };
-    client
-        .ok(Request::Prompt {
-            connection,
-            prompt: PromptPart::text("background-task 2 monitor"),
-        })
-        .await;
-    client
-        .wait_until(|client| !client.thread(connection).state.background_tasks.is_empty())
-        .await;
-    client.wait_until(is_waiting).await;
-    assert!(client.thread(connection).is_working());
-    assert_eq!(completed_at(&client), None);
-
-    // The command ends, and the agent goes on with its result.
-    client
-        .wait_until(|client| client.thread(connection).state.background_tasks.is_empty())
-        .await;
-    assert_eq!(completed_at(&client), None);
-    client
-        .wait_until(move |client| {
-            !client.thread(connection).is_working()
-                && !is_waiting(client)
-                && completed_at(client).is_some()
-        })
-        .await;
-}
-
-/// A command left running in the background (a dev server) doesn't hold its thread: it
-/// completes with its turn while the command shows.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thread_with_a_command_left_running_completes_with_its_turn() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    let thread_id = client.create_thread(&server).await;
-    let connection = ConnectionId::Thread(thread_id);
-    client.subscribe_thread(connection).await;
-    client
-        .ok(Request::Prompt {
-            connection,
-            prompt: PromptPart::text("background-task 60"),
-        })
-        .await;
-    client
-        .wait_until(|client| {
-            let thread = client.thread(connection);
-            !thread.is_working()
-                && !thread.state.background_tasks.is_empty()
-                && client
-                    .projects
-                    .as_ref()
-                    .and_then(|projects| {
-                        projects
-                            .threads
-                            .iter()
-                            .find(|thread| thread.id == thread_id)
-                    })
-                    .is_some_and(|thread| thread.completed_at.is_some())
-        })
-        .await;
-    assert!(
-        !client
-            .projects
-            .as_ref()
-            .is_some_and(|projects| projects.waiting_threads.contains(&thread_id))
-    );
 }
 
 /// A new thread is a draft until its first message, as in t3code: one left with nothing typed
@@ -4463,7 +4311,6 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
             let thread = client.thread(connection);
             thread.turn_error().is_some()
                 && !thread.is_working()
-                && !thread.state.background_tasks.is_empty()
                 && client
                     .accounts("mock")
                     .status(Some(work))
@@ -10552,116 +10399,11 @@ async fn steering_a_queued_message_ends_the_turn_for_it() {
     assert!(!client.thread(connection).state.steering_queued);
 }
 
-/// An agent that takes messages into its turn gets a steered message at once.
-#[tokio::test(flavor = "multi_thread")]
-async fn steering_sends_a_queued_message_into_the_turn() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    command.env.insert("MOCK_STEERING".into(), "1".into());
-    let Some(server) = TestServer::start_with_agent(
-        tempfile::tempdir().expect("temp dir"),
-        tempfile::tempdir().expect("temp dir"),
-        command,
-    ) else {
-        return;
-    };
-    let mut client = server.connect().await;
-    let project_id = client.add_project(server.project_dir.path()).await;
-    let thread_id = client.create_thread_in(project_id).await;
-    let connection = ConnectionId::Thread(thread_id);
-    client.wait_until_ready(thread_id).await;
-    client.start_waiting_turn(thread_id).await;
-    client.queue(thread_id, "also this").await;
-    client
-        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
-        .await;
-    let id = client.thread(connection).state.queued_messages[0].id;
-    client
-        .ok(Request::SteerQueuedMessage { connection, id })
-        .await;
-    client
-        .wait_until(|client| client.queued_texts(thread_id).is_empty())
-        .await;
-    client.answer_permission(thread_id).await;
-    client
-        .wait_until(|client| {
-            !client.thread(connection).is_working()
-                && agent_text(client.thread(connection)).ends_with("(steered: also this)")
-        })
-        .await;
-    assert!(client.thread(connection).state.steering_messages.is_empty());
-}
-
-/// A task that ends while its parent's turn runs is told to the parent in that turn, when its
-/// agent steers its turn by itself, so it goes on with the result rather than waiting for the
-/// turn to end. The notice is marked as one, as when it starts a turn.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_tasks_result_steers_its_parents_running_turn() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    command.env.insert("MOCK_STEERING".into(), "1".into());
-    let Some(server) = TestServer::start_with_agent(
-        tempfile::tempdir().expect("temp dir"),
-        tempfile::tempdir().expect("temp dir"),
-        command,
-    ) else {
-        return;
-    };
-    let mut client = server.connect().await;
-    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
-        panic!("expected a session snapshot");
-    };
-    client.projects = Some(session.projects);
-    let project_id = client.add_project(server.project_dir.path()).await;
-    let parent = client.create_thread_in(project_id).await;
-    let connection = ConnectionId::Thread(parent);
-    client.wait_until_ready(parent).await;
-    client.start_waiting_turn(parent).await;
-    let delegated = client
-        .tool(
-            parent,
-            "delegate_task",
-            json!({"task": "hello", "title": "Helper"}),
-        )
-        .await;
-    let helper = task_id(&delegated);
-    let notice = task_notice(&mut client, parent, helper).await;
-    assert!(
-        client.thread(connection).is_working(),
-        "the turn still runs"
-    );
-    client
-        .wait_until(|client| client.task(helper).is_some_and(|task| task.delivered))
-        .await;
-
-    client.answer_permission(parent).await;
-    client
-        .wait_until(|client| !client.thread(connection).is_working())
-        .await;
-    let view = client.thread(connection);
-    assert!(
-        agent_text(view).ends_with(&format!("(steered: {notice})")),
-        "{}",
-        agent_text(view)
-    );
-    let notice_index = view
-        .entries()
-        .iter()
-        .position(|entry| matches!(entry, Entry::UserMessage(text) if *text == notice))
-        .expect("the notice's entry");
-    assert!(view.is_task_notice(notice_index));
-    assert_eq!(view.announced_tasks(notice_index), [helper]);
-    assert_eq!(view.state.finished_turns.len(), 1, "it went into the turn");
-}
-
-/// A server with a parent thread in a "permission" turn, which waits for its answer, whose
-/// agent refuses to take messages into its turn (`MOCK_STEERING=refuse`).
-async fn parent_refusing_steering(
-    mut command: AgentCommand,
+/// A server with a parent thread in a "permission" turn, which waits for its answer: its agent
+/// (on ACP v1) takes messages only between turns.
+async fn parent_in_a_waiting_turn(
+    command: AgentCommand,
 ) -> Option<(TestServer, TestClient, ThreadId)> {
-    command.env.insert("MOCK_STEERING".into(), "refuse".into());
     let server = TestServer::start_with_agent(
         tempfile::tempdir().expect("temp dir"),
         tempfile::tempdir().expect("temp dir"),
@@ -10718,7 +10460,7 @@ async fn a_tasks_result_waiting_for_its_parents_turn_is_told_after_a_restart() {
             .to_string_lossy()
             .into_owned(),
     );
-    let Some((server, mut client, parent)) = parent_refusing_steering(command.clone()).await else {
+    let Some((server, mut client, parent)) = parent_in_a_waiting_turn(command.clone()).await else {
         return;
     };
     let helper = delegate_and_end(&mut client, parent, "hello").await;
@@ -10736,7 +10478,6 @@ async fn a_tasks_result_waiting_for_its_parents_turn_is_told_after_a_restart() {
         .expect("the server stops");
     drop(client);
 
-    command.env.insert("MOCK_STEERING".into(), "refuse".into());
     let Some(server) = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
     else {
         return;
@@ -10761,7 +10502,7 @@ async fn a_result_read_while_it_waits_for_the_turn_is_not_told_again() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let Some((_server, mut client, parent)) = parent_refusing_steering(command).await else {
+    let Some((_server, mut client, parent)) = parent_in_a_waiting_turn(command).await else {
         return;
     };
     let connection = ConnectionId::Thread(parent);
@@ -10788,7 +10529,7 @@ async fn more_work_for_a_task_replaces_its_result_waiting_for_the_turn() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let Some((_server, mut client, parent)) = parent_refusing_steering(command).await else {
+    let Some((_server, mut client, parent)) = parent_in_a_waiting_turn(command).await else {
         return;
     };
     let connection = ConnectionId::Thread(parent);
@@ -10824,13 +10565,14 @@ async fn more_work_for_a_task_replaces_its_result_waiting_for_the_turn() {
 }
 
 /// A steered message the agent doesn't take in yet shows as steering, out of the queue, until
-/// it shows in the thread: here once the turn ends, as the mock refuses "refuse".
+/// it shows in the thread: on ACP v2 it's a prompt the agent takes in once the turn ends, as
+/// the mock does, as Claude Agent does.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_steered_message_shows_as_steering_until_it_goes() {
     let Some(mut command) = mock_agent() else {
         return;
     };
-    command.env.insert("MOCK_STEERING".into(), "1".into());
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
     let Some(server) = TestServer::start_with_agent(
         tempfile::tempdir().expect("temp dir"),
         tempfile::tempdir().expect("temp dir"),
@@ -10839,12 +10581,13 @@ async fn a_steered_message_shows_as_steering_until_it_goes() {
         return;
     };
     let mut client = server.connect().await;
+    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);
     client.wait_until_ready(thread_id).await;
     client.start_waiting_turn(thread_id).await;
-    client.queue(thread_id, "refuse").await;
+    client.queue(thread_id, "later").await;
     client
         .wait_until(|client| client.queued_texts(thread_id).len() == 1)
         .await;
@@ -10859,7 +10602,7 @@ async fn a_steered_message_shows_as_steering_until_it_goes() {
         state.steering_messages,
         [QueuedMessage {
             id,
-            prompt: PromptPart::text("refuse"),
+            prompt: PromptPart::text("later"),
         }]
     );
     let shown_until = tokio::time::timeout(
@@ -10873,7 +10616,7 @@ async fn a_steered_message_shows_as_steering_until_it_goes() {
     client.answer_permission(thread_id).await;
     client
         .wait_until(|client| {
-            client.user_messages(thread_id) == ["permission", "refuse"]
+            client.user_messages(thread_id) == ["permission", "later"]
                 && !client.thread(connection).is_working()
         })
         .await;

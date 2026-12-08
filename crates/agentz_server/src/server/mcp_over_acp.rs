@@ -7,9 +7,9 @@
 
 use std::sync::atomic::Ordering;
 
-use agent_client_protocol::Responder;
 use agent_client_protocol::mcp_server::MCP_SERVER_UNAVAILABLE;
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::Responder;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::{Response, ServerMessage, ToolCaller};
 use futures::StreamExt as _;
 use futures::channel::mpsc;

@@ -23,11 +23,23 @@ pub(crate) const PROMPT_TAKEN_NOTIFICATION: &str = "_agentz/prompt_taken";
 /// The error by which an agent refuses the protocol version asked for.
 pub(crate) const UNSUPPORTED_VERSION: i32 = -32022;
 
+/// Marks the error the SDK gets in place of a v2 `initialize` reply that couldn't be read, so
+/// the agent is started again on v1 (Zed's `InvalidInitializeResponse`).
+pub(crate) const INVALID_V2_INITIALIZE: &str = "agentzInvalidV2Initialize";
+
 /// How many tool calls' content is kept, which v2's content chunks and terminal output add to.
 const TOOL_CALLS_KEPT: usize = 64;
 /// How many terminals' output is kept, and how much of each, from its end.
 const TERMINALS_KEPT: usize = 32;
 const TERMINAL_OUTPUT_KEPT: usize = 64 * 1024;
+
+/// Marks a tool call in v1's `_meta` that the agent lets the client cancel, by itself or by its
+/// terminal; [`CANCEL_TOOL_CALL`] cancels it.
+pub(crate) const CANCELABLE_META: &str = "agentz/cancelable";
+
+/// v2's request to cancel a tool call, which the thread sends for one marked
+/// [`CANCELABLE_META`]. One that's cancelable by its terminal goes as `terminal/cancel`.
+pub(crate) const CANCEL_TOOL_CALL: &str = "tool_call/cancel";
 
 /// What a request's answer is, once v1's answer to its prompt was given at the turn's end.
 const ANSWERED_PROMPT: &str = "agentz/answered";
@@ -72,6 +84,11 @@ pub struct Translator {
     terminals: VecDeque<TerminalOutput>,
     /// Counts the tool calls made up for permission requests that have none.
     next_tool_call: u64,
+    /// The tool calls the agent lets the client cancel (`tool_call/cancel`), by session and id,
+    /// oldest first.
+    cancelable_tool_calls: VecDeque<(String, String)>,
+    /// The terminals the agent lets the client cancel (`terminal/cancel`), oldest first.
+    cancelable_terminals: VecDeque<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -238,6 +255,21 @@ impl Translator {
                 }
                 method
             }
+            CANCEL_TOOL_CALL => {
+                let tool_call = string(params.get("toolCallId")).unwrap_or_default();
+                let Some((v2_method, v2_params)) =
+                    self.cancel_request(session.unwrap_or_default(), &tool_call)
+                else {
+                    return Err(id.map(|id| {
+                        error_line(
+                            id,
+                            json!({"code": -32602, "message": "The agent can't cancel this tool call"}),
+                        )
+                    }));
+                };
+                *params = v2_params;
+                v2_method
+            }
             // The mode is a config option in v2.
             "session/set_mode" => {
                 return Err(id.map(|id| {
@@ -336,18 +368,37 @@ impl Translator {
 
     /// The agent answered `initialize`: v2 goes on translated, anything else as it is.
     fn initialized(&mut self, mut message: Map<String, Value>, line: String) -> Vec<String> {
-        let version = message
-            .get("result")
-            .and_then(|result| result.get("protocolVersion"))
-            .and_then(Value::as_u64);
-        if version != Some(2) {
+        let Some(result) = message.get_mut("result") else {
+            // The agent's error, such as its refusal of v2, is for the SDK to read.
+            self.version = Version::V1;
+            return vec![line];
+        };
+        let version = result.get("protocolVersion").and_then(Value::as_u64);
+        if version == Some(1) {
             self.version = Version::V1;
             return vec![line];
         }
-        self.version = Version::V2;
-        if let Some(result) = message.get_mut("result") {
-            *result = v1_initialize(result.take());
+        // A reply that says v2 but isn't one (Antigravity 1.5.2 answers v1's shape with
+        // version 2), or that names no version it could speak, is retried on v1, as Zed does.
+        let is_v2 = version == Some(2)
+            && serde_json::from_value::<agent_client_protocol::v2::schema::InitializeResponse>(
+                result.clone(),
+            )
+            .is_ok();
+        if !is_v2 {
+            self.version = Version::V1;
+            let id = message.get("id").cloned().unwrap_or(Value::Null);
+            return vec![error_line(
+                &id,
+                json!({
+                    "code": -32700,
+                    "message": "agentZ couldn't read the agent's ACP v2 initialize reply",
+                    "data": {INVALID_V2_INITIALIZE: true},
+                }),
+            )];
         }
+        self.version = Version::V2;
+        *result = v1_initialize(result.take());
         vec![Value::Object(message).to_string()]
     }
 
@@ -393,6 +444,12 @@ impl Translator {
             }
             "agent_message" => message_chunks(&update, "agent_message_chunk"),
             "agent_thought" => message_chunks(&update, "agent_thought_chunk"),
+            // The session's history is over: what follows is live. As it is, for the thread to
+            // read, as v1 has no such marker.
+            "replay_complete" => {
+                self.end_replay(Some(&session));
+                return vec![update_line(&session, Value::Object(update), meta)];
+            }
             // As it is, for the thread to read: v1 has no state for a session.
             "state_update" => {
                 let answers = if update.get("state").and_then(Value::as_str) == Some("idle") {
@@ -412,8 +469,8 @@ impl Translator {
             "terminal_update" | "terminal_output_chunk" => {
                 self.terminal_update(&session, &kind, &update)
             }
-            "plan_update" => vec![v1_plan(update)],
-            "plan_removed" => vec![json!({"sessionUpdate": "plan", "entries": []})],
+            // v1 has the same plans by id.
+            "plan_update" | "plan_removed" => vec![Value::Object(update)],
             "available_commands_update" => {
                 if let Some(Value::Array(commands)) = update.remove("availableCommands") {
                     update.insert("availableCommands".into(), v1_commands(commands).into());
@@ -480,6 +537,19 @@ impl Translator {
     fn v1_tool_call_update(&mut self, session: &str, mut update: Map<String, Value>) -> Value {
         let id = string(update.get("toolCallId")).unwrap_or_default();
         let content = update.remove("content");
+        if let Some(capabilities) = update.remove("capabilities") {
+            let key = (session.to_string(), id.clone());
+            self.cancelable_tool_calls.retain(|known| *known != key);
+            if capabilities
+                .get("cancel")
+                .is_some_and(|cancel| !cancel.is_null())
+            {
+                self.cancelable_tool_calls.push_back(key);
+                while self.cancelable_tool_calls.len() > TOOL_CALLS_KEPT {
+                    self.cancelable_tool_calls.pop_front();
+                }
+            }
+        }
         let mut fields = v1_tool_call_fields(update);
         match content {
             Some(Value::Array(content)) => {
@@ -492,8 +562,52 @@ impl Translator {
             }
             _ => {}
         }
+        self.mark_cancelable(session, &id, &mut fields);
         fields.insert("sessionUpdate".into(), "tool_call_update".into());
         Value::Object(fields)
+    }
+
+    /// Says in the tool call's `_meta` whether the client can cancel it, by itself or by its
+    /// terminal ([`CANCELABLE_META`]).
+    fn mark_cancelable(&self, session: &str, id: &str, fields: &mut Map<String, Value>) {
+        let cancelable = self.cancel_request(session, id).is_some();
+        let meta = fields.entry("_meta").or_insert_with(|| json!({}));
+        if let Some(meta) = meta.as_object_mut() {
+            meta.insert(CANCELABLE_META.into(), cancelable.into());
+        }
+    }
+
+    /// How the agent cancels the tool call, if it lets the client: `tool_call/cancel` itself,
+    /// or `terminal/cancel` for its terminal.
+    fn cancel_request(&self, session: &str, id: &str) -> Option<(&'static str, Value)> {
+        if self
+            .cancelable_tool_calls
+            .iter()
+            .any(|(known_session, known_id)| known_session == session && known_id == id)
+        {
+            return Some((
+                CANCEL_TOOL_CALL,
+                json!({"sessionId": session, "toolCallId": id}),
+            ));
+        }
+        let call = self
+            .tool_calls
+            .iter()
+            .find(|call| call.session == session && call.id == id)?;
+        call.content.iter().find_map(|item| {
+            let terminal = item
+                .get("terminalId")
+                .and_then(Value::as_str)
+                .filter(|terminal| {
+                    self.cancelable_terminals
+                        .iter()
+                        .any(|known| known == terminal)
+                })?;
+            Some((
+                "terminal/cancel",
+                json!({"sessionId": session, "terminalId": terminal}),
+            ))
+        })
     }
 
     fn tool_call_content_chunk(
@@ -588,6 +702,18 @@ impl Translator {
             id: id.clone(),
             text: String::new(),
         });
+        if let Some(capabilities) = update.get("capabilities") {
+            self.cancelable_terminals.retain(|known| *known != id);
+            if capabilities
+                .get("cancel")
+                .is_some_and(|cancel| !cancel.is_null())
+            {
+                self.cancelable_terminals.push_back(id.clone());
+                while self.cancelable_terminals.len() > TERMINALS_KEPT {
+                    self.cancelable_terminals.pop_front();
+                }
+            }
+        }
         let appends = kind == "terminal_output_chunk";
         let data = if appends {
             update.get("data")
@@ -599,6 +725,11 @@ impl Translator {
                 terminal.text.push_str(&text);
             } else {
                 terminal.text = text;
+            }
+            // A terminal's lines end in CRLF, which shows as text in a tool call. Normalized
+            // over the whole output, as a chunk can end between the two, as Zed does.
+            if terminal.text.contains("\r\n") {
+                terminal.text = terminal.text.replace("\r\n", "\n");
             }
             keep_end(&mut terminal.text, TERMINAL_OUTPUT_KEPT);
         }
@@ -616,11 +747,12 @@ impl Translator {
                     })
             })
             .map(|call| {
-                json!({
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": call.id,
-                    "content": self.v1_content(&call.content),
-                })
+                let mut fields = Map::new();
+                fields.insert("toolCallId".into(), call.id.clone().into());
+                fields.insert("content".into(), self.v1_content(&call.content));
+                self.mark_cancelable(session, &call.id, &mut fields);
+                fields.insert("sessionUpdate".into(), "tool_call_update".into());
+                Value::Object(fields)
             })
             .collect()
     }
@@ -754,6 +886,10 @@ fn v1_initialize(result: Value) -> Value {
         "additionalDirectories",
         "systemPrompt",
         "fork",
+        "archive",
+        "status",
+        "options",
+        "title",
         "_meta",
     ] {
         if let Some(value) = session.get(key).filter(|value| !value.is_null()) {
@@ -776,6 +912,12 @@ fn v1_initialize(result: Value) -> Value {
         // A v2 agent with logins logs out with `auth/logout`.
         "auth": if auth_methods.is_empty() { json!({}) } else { json!({"logout": {}}) },
     });
+    if let Some(status) = result
+        .pointer("/capabilities/auth/status")
+        .filter(|status| !status.is_null())
+    {
+        agent_capabilities["auth"]["status"] = status.clone();
+    }
     for (key, pointer) in [
         ("providers", "/capabilities/providers"),
         ("_meta", "/capabilities/_meta"),
@@ -875,26 +1017,6 @@ fn v2_mcp_servers(params: &mut Map<String, Value>) {
     }
 }
 
-/// v1's plan is a list of items, which v2's plans of items replace whole.
-fn v1_plan(update: Map<String, Value>) -> Value {
-    let plan = update.get("plan");
-    if plan
-        .and_then(|plan| plan.get("type"))
-        .and_then(Value::as_str)
-        != Some("items")
-    {
-        return Value::Object(update);
-    }
-    let mut v1 = json!({
-        "sessionUpdate": "plan",
-        "entries": plan.and_then(|plan| plan.get("entries")).cloned().unwrap_or_else(|| json!([])),
-    });
-    if let Some(meta) = update.get("_meta").filter(|meta| !meta.is_null()) {
-        v1["_meta"] = meta.clone();
-    }
-    v1
-}
-
 /// v1's chunks for a whole message, which v2 sends as it replays one (empty first, to clear
 /// it). v1 can't clear a message, so an empty one has none.
 fn message_chunks(update: &Map<String, Value>, kind: &str) -> Vec<Value> {
@@ -972,17 +1094,8 @@ fn v1_tool_call_fields(fields: Map<String, Value>) -> Map<String, Value> {
             Some((key, value))
         })
         .collect();
-    if let Some(Value::String(name)) = fields.remove("name") {
-        let meta = fields.entry("_meta").or_insert_with(|| json!({}));
-        if let Some(meta) = meta.as_object_mut()
-            && let Some(claude) = meta
-                .entry("claudeCode")
-                .or_insert_with(|| json!({}))
-                .as_object_mut()
-        {
-            claude.entry("toolName").or_insert(Value::String(name));
-        }
-    }
+    // v1 has no tool name, and the thread shows the title.
+    fields.remove("name");
     fields
 }
 
@@ -1281,7 +1394,7 @@ mod tests {
                  "args": ["--login"], "env": {"A": "1"}},
             ])
         );
-        let parsed: agent_client_protocol::schema::v1::InitializeResponse =
+        let parsed: agent_client_protocol::v1::schema::InitializeResponse =
             serde_json::from_value(answer.clone()).expect("v1's InitializeResponse");
         assert!(parsed.agent_capabilities.load_session);
     }
@@ -1465,6 +1578,14 @@ mod tests {
             "user_message_chunk"
         );
         assert_eq!(replayed[0]["params"]["update"]["content"]["text"], "hello");
+        // The replay's end goes to the thread as it is, and what follows is live.
+        let complete =
+            parse(&translator.incoming(update("s", json!({"sessionUpdate": "replay_complete"}))));
+        assert_eq!(
+            complete[0]["params"]["update"]["sessionUpdate"],
+            "replay_complete"
+        );
+        assert!(translator.replaying.is_empty());
         let answer = parse(&translator.incoming(line(
             json!({"jsonrpc": "2.0", "id": 2, "result": {
                 "configOptions": [{"configId": "mode", "name": "Mode", "type": "select",
@@ -1527,7 +1648,7 @@ mod tests {
         assert_eq!(tool_call["title"], "Run ls?");
         assert_eq!(tool_call["kind"], "execute");
         assert_eq!(tool_call["rawInput"]["command"], "ls");
-        let parsed: agent_client_protocol::schema::v1::RequestPermissionRequest =
+        let parsed: agent_client_protocol::v1::schema::RequestPermissionRequest =
             serde_json::from_value(request[0]["params"].clone()).expect("v1's request");
         assert_eq!(
             parsed.tool_call.tool_call_id.0.as_ref(),
@@ -1547,7 +1668,7 @@ mod tests {
         )));
         let reported = &reported[0]["params"]["update"];
         assert_eq!(reported["status"], "failed");
-        assert_eq!(reported["_meta"]["claudeCode"]["toolName"], "Bash");
+        assert!(reported.get("name").is_none());
         assert!(reported.get("rawInput").is_none());
         assert_eq!(reported["content"], json!([]));
         let output = base64::engine::general_purpose::STANDARD.encode("one\n");
@@ -1571,6 +1692,23 @@ mod tests {
             shown[0]["params"]["update"]["content"][0]["content"]["text"],
             "```console\none\ntwo\n```"
         );
+        // CRLF reads as one line end, even split between two chunks.
+        for part in ["three\r", "\nfour\r\n"] {
+            let data = base64::engine::general_purpose::STANDARD.encode(part);
+            translator.incoming(update(
+                "s",
+                json!({
+                "sessionUpdate": "terminal_output_chunk", "terminalId": "t1", "data": data}),
+            ));
+        }
+        let terminal = translator
+            .terminals
+            .iter()
+            .find(|terminal| terminal.id == "t1");
+        assert_eq!(
+            terminal.map(|terminal| terminal.text.as_str()),
+            Some("one\ntwo\nthree\nfour\n")
+        );
         let chunk = parse(&translator.incoming(update(
             "s",
             json!({
@@ -1590,8 +1728,68 @@ mod tests {
             "plan": {"type": "items", "planId": "plan", "entries": [
                 {"content": "a", "priority": "high", "status": "pending"}]}}),
         )));
-        assert_eq!(plan[0]["params"]["update"]["sessionUpdate"], "plan");
-        assert_eq!(plan[0]["params"]["update"]["entries"][0]["content"], "a");
+        assert_eq!(plan[0]["params"]["update"]["sessionUpdate"], "plan_update");
+        assert_eq!(
+            plan[0]["params"]["update"]["plan"]["entries"][0]["content"],
+            "a"
+        );
+    }
+
+    /// A tool call the agent lets the client cancel is marked so, and its cancel goes as
+    /// `tool_call/cancel`, or as `terminal/cancel` when it's its terminal the agent cancels.
+    #[test]
+    fn cancels_tool_calls_and_terminals_the_agent_lets_cancel() {
+        let mut translator = on_v2();
+        let watcher = parse(&translator.incoming(update(
+            "s",
+            json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "watch", "title": "Watch",
+            "status": "in_progress", "capabilities": {"cancel": {}}}),
+        )));
+        assert_eq!(
+            watcher[0]["params"]["update"]["_meta"][CANCELABLE_META],
+            true
+        );
+        assert!(watcher[0]["params"]["update"].get("capabilities").is_none());
+        let cancel = |translator: &mut Translator, id: u64, tool_call: &str| {
+            translator.outgoing(line(json!({
+                "jsonrpc": "2.0", "id": id, "method": CANCEL_TOOL_CALL,
+                "params": {"sessionId": "s", "toolCallId": tool_call}})))
+        };
+        let sent = cancel(&mut translator, 7, "watch");
+        let sent = &parse(&sent.to_agent)[0];
+        assert_eq!(sent["method"], CANCEL_TOOL_CALL);
+        assert_eq!(sent["params"]["toolCallId"], "watch");
+
+        let server = parse(&translator.incoming(update(
+            "s",
+            json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "dev", "title": "npm run dev",
+            "status": "in_progress", "content": [{"type": "terminal", "terminalId": "t9"}]}),
+        )));
+        assert_eq!(
+            server[0]["params"]["update"]["_meta"][CANCELABLE_META],
+            false
+        );
+        let marked = parse(&translator.incoming(update(
+            "s",
+            json!({
+            "sessionUpdate": "terminal_update", "terminalId": "t9",
+            "capabilities": {"cancel": {}}}),
+        )));
+        assert_eq!(
+            marked[0]["params"]["update"]["_meta"][CANCELABLE_META],
+            true
+        );
+        let sent = cancel(&mut translator, 8, "dev");
+        let sent = &parse(&sent.to_agent)[0];
+        assert_eq!(sent["method"], "terminal/cancel");
+        assert_eq!(sent["params"]["terminalId"], "t9");
+
+        // One it can't cancel is answered at once.
+        let refused = cancel(&mut translator, 9, "other");
+        assert!(refused.to_agent.is_empty());
+        assert_eq!(parse(&refused.to_sdk)[0]["error"]["code"], -32602);
     }
 
     #[test]

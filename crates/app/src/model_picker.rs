@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::{self, ModelPreferences};
@@ -70,21 +70,35 @@ pub(crate) fn model_and_effort(
     )
 }
 
-/// Whether a setting goes with the model, in its menu: ACP's `model_config` category.
+/// Whether a setting goes with the model, in its menu: ACP's `model_config` and `speed`
+/// categories.
 pub(crate) fn is_model_setting(option: &acp::SessionConfigOption) -> bool {
-    option.category == Some(acp::SessionConfigOptionCategory::ModelConfig)
-        && matches!(
-            option.kind,
-            acp::SessionConfigKind::Select(_) | acp::SessionConfigKind::Boolean(_)
+    matches!(
+        option.category,
+        Some(
+            acp::SessionConfigOptionCategory::ModelConfig | acp::SessionConfigOptionCategory::Speed
         )
+    ) && matches!(
+        option.kind,
+        acp::SessionConfigKind::Select(_) | acp::SessionConfigKind::Boolean(_)
+    )
 }
 
 /// Whether a setting is Fast mode, which Claude Agent and Codex name so, and which the model's
 /// chip and menu mark with a bolt.
 pub(crate) fn is_fast_mode(option: &acp::SessionConfigOption) -> bool {
-    is_model_setting(option)
-        && matches!(option.kind, acp::SessionConfigKind::Boolean(_))
-        && option.name.to_lowercase().starts_with("fast")
+    if !matches!(option.kind, acp::SessionConfigKind::Boolean(_)) {
+        return false;
+    }
+    match option.category {
+        // ACP's category for it, as Zed's toolbar reads it.
+        Some(acp::SessionConfigOptionCategory::Speed) => true,
+        // Agents from before it name the model setting so.
+        Some(acp::SessionConfigOptionCategory::ModelConfig) => {
+            option.name.to_lowercase().starts_with("fast")
+        }
+        _ => false,
+    }
 }
 
 /// Whether an agent's setting is left out of the composer and its defaults. Claude Agent's

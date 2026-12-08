@@ -141,7 +141,7 @@ impl Server {
 
 /// An agent's listing, with each session's folder made canonical.
 enum Listing {
-    Listed(Vec<(PathBuf, agent_client_protocol::schema::v1::SessionInfo)>),
+    Listed(Vec<(PathBuf, agent_client_protocol::v1::schema::SessionInfo)>),
     Unsupported,
     LoggedOut,
 }

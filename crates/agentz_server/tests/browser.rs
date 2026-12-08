@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, ThreadView};
 use agentz_protocol::{ClientKind, ConnectionId, Event, Request, Response};

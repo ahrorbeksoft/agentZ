@@ -12,23 +12,17 @@ MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those i
 once, then goes on streaming a "." every half second for six seconds, as Claude Agent's
 background tasks report after the turn, and ends that with a usage update with its cost, as
 Claude Agent ends each result. "background-task [seconds]" runs a command in the background
-for a second (or the seconds given) and ends its turn; to a client that takes JetBrains AIR's
-async tasks (`_meta.jetbrains.air.capabilities` has "asyncTasks"), it reports the task as
-Claude Agent does, and stops it on `_session/async_task/stop`, noting the stop in the
-conversation. Once the command is done, it says so a word at a time with no prompt, as Claude
-Agent goes on when a background task ends, and ends with a usage update with its cost.
-"background-task [seconds] monitor" (or "workflow") reports the task as that kind of work
-instead of a command ("shell"). "background-task [seconds] limit" uses the account's limit up
-as its turn ends, which fails with "Usage limit reached", the command still running. "subagents [seconds]" runs two subagents at once, as Claude Agent does: to a client that takes
-its native subagent sessions (`_meta.jetbrains.air.capabilities` has "nativeSubagentSessions"),
-it announces each (`subagent_spawned`), sends their searches, reads and reports in their own
-sessions, a step every 0.2 seconds (or the seconds given), and ends each with
-`subagent_state_update`; to other clients that take ACP's subagent sessions
+for a second (or the seconds given) and ends its turn. Once the command is done, it says so a
+word at a time with no prompt, as Claude Agent goes on when a background task ends (reporting
+that it runs, then `idle`, on ACP v2), and ends with a usage update with its cost.
+"background-task [seconds] limit" uses the account's limit up as its turn ends, which fails
+with "Usage limit reached", the command still running. "subagents [seconds]" runs two
+subagents at once, as Claude Agent does: to clients that take ACP's subagent sessions
 (`clientCapabilities.subagents`) it runs them in those (`subagent_update`, with each prompt a
-`session_message`); to others, each is one completed call with its report. "subagents
-permission" has the first ask for permission in its session first, "subagents standard" uses
-ACP's sessions with any client that takes them, as an agent that doesn't know AIR does, and
-"subagents standard resume" then sends the first another message, which sets it working again.
+`session_message`), sending their searches, reads and reports in their own sessions, a step
+every 0.2 seconds (or the seconds given); to others, each is one completed call with its
+report. "subagents permission" has the first ask for permission in its session first, and
+"subagents resume" then sends the first another message, which sets it working again.
 "subagent-stop" runs one in ACP's sessions that searches until `session/cancel` stops it.
 A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
@@ -64,7 +58,7 @@ logins, as real agents offer them:
 - "mock-api-key" takes `_meta["api-key"]["apiKey"]`, as Codex's does.
 - "mock-gateway" (to clients that set `auth._meta.gateway`) takes `_meta["gateway"]`
   with a `baseUrl`, as Claude Agent's does.
-Every login and logout is reported with `_auth/status_update`, as Claude Agent and Codex do.
+It answers ACP's `auth/status`, and reports every login and logout with `auth/status_update`.
 
 MOCK_HOME is its home, as CLAUDE_CONFIG_DIR is Claude's: with it set, the login
 MOCK_LOGIN_FILE asks for is the file `login` there instead. MOCK_API_KEY logs it in whatever
@@ -113,12 +107,6 @@ With MOCK_MCP_HTTP set, it announces that it takes HTTP MCP
 servers. A prompt of "mcp-servers" replies "MCP servers: <names>", with "(http)" after the
 HTTP ones and "(acp)" after those on the ACP connection, or "MCP servers: none".
 
-With MOCK_STEERING set, it takes messages into a running turn (`_session/steering`), as Claude
-Agent and Codex do: one sent while a "permission" turn waits for its answer joins that turn,
-whose reply ends " (steered: <text>)". With no turn running it answers `promptRequired`, as
-Claude Agent does when asked to, and it refuses a message of "refuse" (with MOCK_STEERING=refuse,
-every message, as an agent whose steering fails).
-
 With MOCK_CHILD_PID_FILE set, it starts a long `sleep` as an agent starts a worker for each
 session, and writes its process id to that file.
 
@@ -144,7 +132,8 @@ real-looking prompt.
 
 With MOCK_ACP_V2 set, it speaks ACP v2 to a client that asks for it in `initialize`, as Claude
 Agent's v2 surface does (with CLAUDE_AGENT_ACP_EXPERIMENTAL_V2): `auth/login` and
-`auth/logout`, `session/resume` with `replayFrom` for a load (replaying whole user messages),
+`auth/logout`, `session/resume` with `replayFrom` for a load (replaying whole user messages,
+then `replay_complete`),
 config options by `configId`, a prompt answered with its message id as it's taken in (after its
 `user_message`, and followed by `running`) and its turn ended by an `idle` `state_update`,
 tool calls as `tool_call_update`s, plans as `plan_update`s and permission requests about their
@@ -152,7 +141,9 @@ tool calls as `tool_call_update`s, plans as `plan_update`s and permission reques
 as v2 asks of a resume (and Claude Agent does), so before the client knows a new session's id.
 A prompt sent while a turn runs waits for it to end, as Claude Agent queues one, and
 a cancel ends it with -32800. Its work once a background task ended is `running` until its
-`idle`. With MOCK_ACP_V2=reject, it refuses v2 with -32022, as an agent of v1 only does.
+`idle`. With MOCK_ACP_V2=reject, it refuses v2 with -32022, as an agent of v1 only does, and
+with MOCK_ACP_V2=mislabeled it answers v2's `initialize` with v1's answer labeled version 2,
+as Antigravity 1.5.2 does.
 """
 import json
 import os
@@ -343,8 +334,6 @@ next_request_id = 1000
 pending = {}
 # The "running" prompt, which ends only when it's cancelled.
 running_turn = None
-# Messages steered into the turn in progress.
-steered = []
 mcp_servers = []
 session_cwd = os.getcwd()
 settings = {"model": "sonnet", "effort": "medium", "mode": "default", "fast": False}
@@ -352,12 +341,6 @@ settings = {"model": "sonnet", "effort": "medium", "mode": "default", "fast": Fa
 logged_out = False
 # Set once a "network-error" prompt has failed, so it goes through when sent again.
 network_failed = False
-# Whether the client takes JetBrains AIR's async tasks, which Claude Agent reports its
-# background work with.
-async_tasks = False
-# Whether the client takes Claude Agent's native subagent sessions, in which it runs each
-# subagent.
-native_subagents = False
 # Whether the client takes ACP's subagent sessions (`clientCapabilities.subagents`).
 standard_subagents = False
 # Whether the client takes ACP's notices and compaction updates (`clientCapabilities.session`).
@@ -451,13 +434,15 @@ def v2_initialize(result):
     mcp = capabilities.get("mcpCapabilities") or {}
     session = {"prompt": {key: {} for key in ("image", "embeddedContext") if prompt.get(key)},
                "mcp": {"stdio": {}, **{key: {} for key in ("http", "acp") if mcp.get(key)}}}
-    if "fork" in (capabilities.get("sessionCapabilities") or {}):
-        session["fork"] = {}
+    for key in ("fork", "title"):
+        if key in (capabilities.get("sessionCapabilities") or {}):
+            session[key] = {}
     methods = [{"type": method.get("type", "agent"), "methodId": method["id"],
                 **{key: value for key, value in method.items() if key not in ("id", "type")}}
                for method in result["authMethods"]]
     return {"protocolVersion": 2, "info": result["agentInfo"],
-            "capabilities": {"session": session, "_meta": result.get("_meta") or {}},
+            "capabilities": {"session": session, "auth": {"status": {}},
+                             "_meta": result.get("_meta") or {}},
             "authMethods": methods}
 
 
@@ -609,9 +594,6 @@ def run_background_task(session_id, task_id, seconds, stop):
     if stop.wait(seconds):
         return
     background_tasks.pop(task_id, None)
-    if async_tasks:
-        send_task_update(session_id, {"sessionUpdate": "async_task_state_update",
-                                      "asyncTaskId": task_id, "state": "completed"})
     send_state(session_id, "running")
     for word in ["The", " command", " finished."]:
         update(session_id, text_chunk("agent_message_chunk", word))
@@ -652,8 +634,11 @@ def record(payload):
     if HISTORY_PATH:
         history = load_history()
         history.append(payload)
-        with open(HISTORY_PATH, "w") as file:
+        # Whole or not at all: another mock (a task's agent) may read it meanwhile.
+        written = f"{HISTORY_PATH}.{os.getpid()}"
+        with open(written, "w") as file:
             json.dump(history, file)
+        os.replace(written, HISTORY_PATH)
 
 
 def update(session_id, payload):
@@ -676,9 +661,6 @@ def finish_prompt(request_id, session_id, prompt_text, chosen=None):
                         "title": "Read README.md", "kind": "read", "status": "completed"})
     if chosen is not None:
         update(session_id, text_chunk("agent_message_chunk", f" (chose {chosen})"))
-    for text in steered:
-        update(session_id, text_chunk("agent_message_chunk", f" (steered: {text})"))
-    steered.clear()
     if USAGE_FILE:
         with open(USAGE_FILE, "w") as file:
             file.write(str(min(used_percent() + 10, 100)))
@@ -804,57 +786,21 @@ def start_stoppable_subagent(request_id, session_id):
     stoppable_subagent = (child, session_id, request_id)
 
 
-def run_subagents(request_id, session_id, pause, asks_permission, standard=False,
-                  resumes=False):
-    """Two subagents at once, as Claude Agent runs them: in AIR's draft of subagent sessions to
-    a client that takes it, in ACP's to other clients that take those (or to any that does, for
-    "standard", as an agent that doesn't know AIR does), and as tool calls to the rest."""
-    if standard_subagents and (standard or not native_subagents):
+def run_subagents(request_id, session_id, pause, asks_permission, resumes=False):
+    """Two subagents at once, as Claude Agent runs them: in ACP's subagent sessions to a client
+    that takes those, and as tool calls to the rest."""
+    if standard_subagents:
         run_standard_subagents(request_id, session_id, pause, asks_permission, resumes)
         return
-    if not native_subagents:
-        for index, subagent in enumerate(SUBAGENTS):
-            update(session_id, {"sessionUpdate": "tool_call",
-                                "toolCallId": f"agent-{request_id}-{index}",
-                                "title": subagent["name"], "kind": "think", "status": "completed",
-                                "rawInput": {"description": subagent["name"],
-                                             "prompt": subagent["prompt"],
-                                             "subagent_type": "Explore"},
-                                "content": [{"type": "content", "content": {
-                                    "type": "text", "text": subagent["report"]}}]})
-    else:
-        sessions = [f"subagent-{request_id}-{index}" for index in range(len(SUBAGENTS))]
-        for subagent, child in zip(SUBAGENTS, sessions):
-            send_task_update(session_id, {"sessionUpdate": "subagent_spawned",
-                                          "subagentSessionId": child, "name": subagent["name"],
-                                          "task": subagent["prompt"],
-                                          "prompt": subagent["prompt"], "capabilities": {}})
-        if asks_permission:
-            client_request("session/request_permission", {
-                "sessionId": sessions[0],
-                "toolCall": {"toolCallId": f"{sessions[0]}-edit", "title": "Edit .env",
-                             "kind": "edit", "status": "pending"},
-                "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
-                            {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]})
-            send_task_update(sessions[0], {"sessionUpdate": "tool_call_update",
-                                           "toolCallId": f"{sessions[0]}-edit",
-                                           "status": "completed"})
-        # Their steps interleave, as two subagents' at once do.
-        for step in range(max(len(subagent["steps"]) for subagent in SUBAGENTS)):
-            for subagent, child in zip(SUBAGENTS, sessions):
-                if step >= len(subagent["steps"]):
-                    continue
-                call_id = f"{child}-step-{step}"
-                send_task_update(child, {"sessionUpdate": "tool_call", "toolCallId": call_id,
-                                         "status": "in_progress", **subagent["steps"][step]})
-                time.sleep(pause)
-                send_task_update(child, {"sessionUpdate": "tool_call_update",
-                                         "toolCallId": call_id, "status": "completed"})
-        for subagent, child in zip(SUBAGENTS, sessions):
-            send_task_update(child, text_chunk("agent_message_chunk", subagent["report"]))
-            send_task_update(session_id, {"sessionUpdate": "subagent_state_update",
-                                          "subagentSessionId": child, "state": "completed"})
-            time.sleep(pause)
+    for index, subagent in enumerate(SUBAGENTS):
+        update(session_id, {"sessionUpdate": "tool_call",
+                            "toolCallId": f"agent-{request_id}-{index}",
+                            "title": subagent["name"], "kind": "think", "status": "completed",
+                            "rawInput": {"description": subagent["name"],
+                                         "prompt": subagent["prompt"],
+                                         "subagent_type": "Explore"},
+                            "content": [{"type": "content", "content": {
+                                "type": "text", "text": subagent["report"]}}]})
     update(session_id, text_chunk("agent_message_chunk", "Both subagents are done."))
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
 
@@ -870,13 +816,16 @@ def log_in():
         open(LOGIN_FILE, "w").close()
 
 
-def send_auth_status():
+def auth_status():
+    """ACP's `auth/status` answer, which `auth/status_update` reports too."""
     if logged_in():
-        status = {"kind": "account", "label": "Mock Pro",
-                  "account": {"email": email(), "plan": "Pro"}}
-    else:
-        status = {"kind": "none"}
-    send({"jsonrpc": "2.0", "method": "_auth/status_update", "params": {"authStatus": status}})
+        return {"state": "authenticated",
+                "accounts": [{"label": "Mock Pro", "email": email(), "active": True}]}
+    return {"state": "unauthenticated"}
+
+
+def send_auth_status():
+    send({"jsonrpc": "2.0", "method": "auth/status_update", "params": auth_status()})
 
 
 def browser_open_login():
@@ -1141,14 +1090,18 @@ for message in incoming():
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32022, "message": "Unsupported protocol version",
                         "data": {"requested": 2, "supported": [1]}}})
+    elif (method == "initialize" and ACP_V2 == "mislabeled"
+          and message["params"].get("protocolVersion") == 2):
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "result": {"protocolVersion": 2,
+                         "agentInfo": {"name": "mock-agent", "version": "1.2.3"},
+                         "agentCapabilities": {"loadSession": True}, "authMethods": []}})
     elif method == "initialize":
-        v2 = bool(ACP_V2) and message["params"].get("protocolVersion") == 2
+        v2 = (bool(ACP_V2) and ACP_V2 != "mislabeled"
+              and message["params"].get("protocolVersion") == 2)
         auth_methods = [{"id": "mock-login", "name": "Log In",
                          "description": "Log in to the mock agent"}]
         capabilities = message["params"].get("clientCapabilities", {})
-        air = ((capabilities.get("_meta") or {}).get("jetbrains") or {}).get("air") or {}
-        async_tasks = "asyncTasks" in (air.get("capabilities") or [])
-        native_subagents = "nativeSubagentSessions" in (air.get("capabilities") or [])
         standard_subagents = capabilities.get("subagents") is not None
         session_capabilities = capabilities.get("session") or {}
         takes_notices = session_capabilities.get("notices") is not None
@@ -1177,8 +1130,6 @@ for message in incoming():
             session_capabilities["resume"] = {}
         send({"jsonrpc": "2.0", "id": message["id"],
               "result": {"protocolVersion": 1,
-                         "_meta": ({"steering": {"supported": True}}
-                                   if os.environ.get("MOCK_STEERING") else {}),
                          "agentInfo": {"name": "mock-agent", "title": "Mock Agent",
                                        "version": "1.2.3"},
                          "agentCapabilities": {
@@ -1188,7 +1139,7 @@ for message in incoming():
                                                     "image": bool(os.environ.get("MOCK_IMAGES"))},
                              "mcpCapabilities": {"http": bool(os.environ.get("MOCK_MCP_HTTP")),
                                                  "acp": bool(os.environ.get("MOCK_MCP_ACP"))},
-                             "auth": {"logout": {}}},
+                             "auth": {"logout": {}, "status": {}}},
                          "authMethods": auth_methods}})
         send_auth_status()
     elif method == "authenticate":
@@ -1230,6 +1181,10 @@ for message in incoming():
         for payload in load_history(session_id):
             send({"jsonrpc": "2.0", "method": "session/update",
                   "params": {"sessionId": session_id, "update": payload}})
+        if v2:
+            # v2 marks where a resumed session's history ends and what's live begins.
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session_id, "update": {"sessionUpdate": "replay_complete"}}})
         send_state(session_id, "idle")
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": config_options()}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME") == "fail":
@@ -1258,32 +1213,8 @@ for message in incoming():
             with open(CLOSED_FILE, "a") as file:
                 file.write(message["params"]["sessionId"] + "\n")
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
-    elif method == "_session/steering":
-        text = "".join(block.get("text", "") for block in message["params"]["prompt"]
-                       if block.get("type", "text") == "text")
-        if text == "refuse" or os.environ.get("MOCK_STEERING") == "refuse":
-            send({"jsonrpc": "2.0", "id": message["id"],
-                  "error": {"code": -32603, "message": "Internal error"}})
-        elif pending:
-            steered.append(text)
-            record(text_chunk("user_message_chunk", text))
-            send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": "injected"}})
-        else:
-            send({"jsonrpc": "2.0", "id": message["id"],
-                  "result": {"outcome": "promptRequired", "reason": "noRunningTurn"}})
-    elif method == "_session/async_task/stop":
-        params = message["params"]
-        task = background_tasks.pop(params["asyncTaskId"], None)
-        if task:
-            stop, name = task
-            stop.set()
-            send_task_update(params["sessionId"], {"sessionUpdate": "async_task_state_update",
-                                                   "asyncTaskId": params["asyncTaskId"],
-                                                   "state": "stopped"})
-            # As Claude Agent notes it for clients that don't take notices.
-            update(params["sessionId"], text_chunk("agent_message_chunk",
-                                                   f"**Task stopped by user:** {name}."))
-        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopped": task is not None}})
+    elif method == "auth/status":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": auth_status()})
     elif method == "session/cancel":
         if (stoppable_subagent is not None
                 and message["params"]["sessionId"] == stoppable_subagent[0]):
@@ -1467,9 +1398,6 @@ for message in incoming():
             seconds = float(words[1]) if len(words) > 1 else 1
             # "limit" uses the account up as the turn ends, with the command still running.
             runs_into_limit = words[-1] == "limit"
-            # Claude Agent's other kinds of background work, which it goes on with.
-            task_type = next((word for word in words[2:] if word in ("monitor", "workflow")),
-                             "shell")
             background_task_count += 1
             task_id = f"task-{background_task_count}"
             tool_call_id = f"bash-{background_task_count}"
@@ -1484,12 +1412,6 @@ for message in incoming():
                                     "text": f"Command running in background with ID: {task_id}"}}]})
             stop = threading.Event()
             background_tasks[task_id] = (stop, name)
-            if async_tasks:
-                send_task_update(session_id, {
-                    "sessionUpdate": "async_task_spawned", "asyncTaskId": task_id, "name": name,
-                    "taskType": task_type, "description": name, "showInTranscript": True,
-                    "canStop": True, "toolCallId": tool_call_id,
-                    "outputFilePath": f"/tmp/mock-tasks/{task_id}.output"})
             update(session_id, text_chunk("agent_message_chunk", "Started in the background."))
             if runs_into_limit and USAGE_FILE:
                 with open(USAGE_FILE, "w") as file:
@@ -1506,7 +1428,7 @@ for message in incoming():
             numbers = [word for word in words if word not in flags]
             pause = float(numbers[0]) if numbers else 0.2
             run_subagents(message["id"], params["sessionId"], pause, "permission" in words,
-                          standard="standard" in words, resumes="resume" in words)
+                          resumes="resume" in words)
         elif prompt_text == "subagent-stop":
             start_stoppable_subagent(message["id"], params["sessionId"])
         elif prompt_text == "notice" and takes_notices:

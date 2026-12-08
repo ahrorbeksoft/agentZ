@@ -35,7 +35,7 @@ pub mod workspace;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use anyhow::{Context as _, Result};
 /// Threads are named by it throughout the protocol, so clients that don't otherwise use
 /// `projects` can too.
@@ -541,10 +541,11 @@ pub enum Request {
         tool_call_id: acp::ToolCallId,
         option_id: acp::PermissionOptionId,
     },
-    /// Stops work the agent left running ([`thread::ThreadState::background_tasks`]).
-    StopBackgroundTask {
+    /// Cancels a tool call the agent lets the client cancel
+    /// ([`thread::ToolCall::can_cancel`]), without stopping the turn.
+    CancelToolCall {
         connection: ConnectionId,
-        task_id: String,
+        tool_call_id: acp::ToolCallId,
     },
     SetConfigOption {
         connection: ConnectionId,

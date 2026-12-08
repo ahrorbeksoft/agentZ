@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{
     AccountChoice, AccountId, AccountStatus, AgentAccounts, LimitWindow, used_up_window,
 };
@@ -77,9 +77,6 @@ use crate::attachment_image::{
     message_images, message_pieces, render_hover_preview, web_image, with_image_names,
     without_image_links,
 };
-use crate::background_tasks::{
-    BackgroundTasksPopover, background_tasks_count, render_background_task_rows,
-};
 use crate::branch_picker::{BranchPicker, FetchOrigin};
 use crate::cloud_machines::state_label;
 use crate::confirm_dialog::ConfirmRequest;
@@ -116,9 +113,8 @@ use crate::thread_find::{
     find_query, merge_ranges,
 };
 use crate::tool_calls::{
-    self, ActionLabel, AgentAction, CallState, Grep, GrepFile, LabelPart, OwnPart, OwnResult,
-    OwnTool, Sentence, SpanStyle, SubagentCall, SubjectStyle, ThreadLine, ThreadState,
-    ToolCallKind, WebHit,
+    self, ActionLabel, CallState, LabelPart, OwnPart, OwnResult, OwnTool, Sentence, SpanStyle,
+    SubjectStyle, ThreadLine, ThreadState, ToolCallKind,
 };
 use crate::usage_limits::{
     LOW_PERCENT, LimitResetAction, UsagePopover, left_label, reset_phrase, shown_window,
@@ -512,9 +508,6 @@ const COMPOSER_MAX_LINES: usize = 8;
 /// How long typing pauses before what's typed is kept on the server.
 const UNSENT_TEXT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// The most rows a section of the bar above the composer lists before it scrolls.
-const MAX_SECTION_ROWS_SHOWN: usize = 6;
-
 /// The lines a subthread's task, and each later message from its parent, folds to
 /// (`design/subthreads-machines/decisions.md`, topic 6): agents fill them with the same rules
 /// every time, which buried the task itself.
@@ -668,7 +661,6 @@ pub struct AgentView {
     /// The turn completion each subthread's changes were last asked for at.
     subthread_changes_asked_for: HashMap<ThreadId, Option<SystemTime>>,
     _subthread_change_loads: HashMap<ThreadId, Task<()>>,
-    background_tasks_expanded: bool,
     /// Subthreads at any depth waiting for a permission answer, which is given here (t3code).
     blocked_subthreads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
     /// The subthreads whose cards show their steps, the agent's own subagents' and those
@@ -828,17 +820,13 @@ impl AgentView {
                 }
             },
         ));
-        // Keeps the elapsed-time labels ticking while the agent works, its background tasks
-        // run, or its subthreads do.
+        // Keeps the elapsed-time labels ticking while the agent works, or its subthreads do.
         let elapsed_refresh = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let still_open = this.update(cx, |this, cx| {
                     let thread = this.thread.read(cx);
-                    if thread.is_working()
-                        || !thread.state.background_tasks.is_empty()
-                        || this.subthreads_at_work(cx).is_some()
-                    {
+                    if thread.is_working() || this.subthreads_at_work(cx).is_some() {
                         cx.notify();
                     }
                 });
@@ -913,7 +901,6 @@ impl AgentView {
             subthread_changes: HashMap::default(),
             subthread_changes_asked_for: HashMap::default(),
             _subthread_change_loads: HashMap::default(),
-            background_tasks_expanded: true,
             blocked_subthreads: HashMap::default(),
             subagent_threads: HashMap::default(),
             delegated_subthreads: BTreeMap::new(),
@@ -1277,64 +1264,6 @@ impl AgentView {
             request.await.log_err();
         })
         .detach();
-    }
-
-    /// What the agent left running after its turn, such as commands it sent to the background:
-    /// each with how long it has run, and Stop. While the Working row shows, they're in the
-    /// popover of its count instead.
-    fn render_background_tasks_section(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let tasks = self.thread.read(cx).state.background_tasks.clone();
-        if tasks.is_empty() || self.working_since(cx).is_some() {
-            return None;
-        }
-        let colors = cx.theme().colors();
-        let count = tasks.len();
-        let expanded = self.background_tasks_expanded;
-        let title = if count == 1 {
-            "1 Background Task".to_string()
-        } else {
-            format!("{count} Background Tasks")
-        };
-        let summary = h_flex()
-            .id("background-tasks-summary")
-            .p_1()
-            .w_full()
-            .gap_1()
-            .cursor_pointer()
-            .when(expanded, |this| {
-                this.border_b_1().border_color(colors.border)
-            })
-            .child(Disclosure::new("background-tasks-disclosure", expanded))
-            .child(Label::new(title).size(LabelSize::Small).color(Color::Muted))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.background_tasks_expanded = !this.background_tasks_expanded;
-                cx.notify();
-            }));
-
-        let rows = render_background_task_rows(&self.thread, &tasks, cx);
-        Some(
-            v_flex()
-                .child(summary)
-                .when(expanded, |this| {
-                    this.child(with_scrollbar(
-                        v_flex()
-                            .id("background-task-rows")
-                            .max_h(rems_from_px(31. * MAX_SECTION_ROWS_SHOWN as f32))
-                            .overflow_y_scroll()
-                            .children(rows),
-                        div(),
-                        "background-task-rows".into(),
-                        ScrollAxes::Vertical,
-                        window,
-                        cx,
-                    ))
-                })
-                .into_any_element(),
-        )
     }
 
     /// The permission requests of subthreads, answered here for them.
@@ -1940,8 +1869,8 @@ impl AgentView {
                     self.sync_markdown((index, 0), text, cx);
                 }
                 Entry::ToolCall(tool_call) => {
-                    // A subagent's text is its report, a plan to approve is the plan, and a
-                    // fetch's and findings' are notes, all written in markdown.
+                    // A subagent's text is its report and a plan to approve is the plan, both
+                    // written in markdown.
                     let kind = ToolCallKind::of(tool_call);
                     let subthreads = kind.delegated_subthreads();
                     if !subthreads.is_empty() {
@@ -1952,12 +1881,8 @@ impl AgentView {
                                 .remeasure_items(batch.start + 1..batch.end + 1);
                         }
                     }
-                    let is_markdown = is_plan(tool_call)
-                        || matches!(kind, ToolCallKind::Subagent(_))
-                        || matches!(
-                            tool_call_action(tool_call, &kind, false),
-                            AgentAction::Fetch { .. } | AgentAction::Findings { .. }
-                        );
+                    let is_markdown =
+                        is_plan(tool_call) || matches!(kind, ToolCallKind::Subagent(_));
                     for (part, text) in tool_call.text.iter().enumerate() {
                         let text = if is_markdown {
                             Cow::Borrowed(text.as_str())
@@ -2433,20 +2358,13 @@ impl AgentView {
             || self.is_asking_questions(tool_call, cx)
             || (!needs_confirmation
                 && (self.delegated_subthreads.contains_key(&index)
-                    || tool_calls::published_artifact(tool_call).is_some()
-                    || tool_calls::is_hidden(tool_call)))
+                    || tool_calls::published_artifact(tool_call).is_some()))
         {
             return None;
         }
         let tool_call = named_tool_call(tool_call, needs_confirmation);
-        let names_questions = tool_call
-            .answer
-            .as_ref()
-            .and_then(ToolAnswer::asked)
-            .is_some();
         let (kind, sentence) = self.tool_call_kind(&tool_call, cx);
-        let action = tool_call_action(&tool_call, &kind, names_questions);
-        Some(self.tool_call_line(&tool_call, &kind, sentence.as_ref(), &action, cx))
+        Some(self.tool_call_line(&tool_call, &kind, sentence.as_ref(), cx))
     }
 
     /// Zed's thread search bar: a strip under the header with the query and its options, ‹ ›,
@@ -6666,7 +6584,6 @@ impl AgentView {
                             tool_call.status,
                             acp::ToolCallStatus::InProgress | acp::ToolCallStatus::Pending
                         ) && !is_asking(index)
-                            && !tool_calls::is_hidden(tool_call)
                     }
                     Entry::AgentThought(_) => index == last,
                     _ => false,
@@ -7156,9 +7073,6 @@ impl AgentView {
         {
             return card;
         }
-        if live_run.is_none() && tool_calls::is_hidden(tool_call) && !needs_confirmation {
-            return div().into_any_element();
-        }
         let is_running = tool_call.is_running();
         let denied = !is_running && tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
         let is_plan = is_plan(tool_call);
@@ -7174,17 +7088,11 @@ impl AgentView {
         let failed = did_fail(tool_call);
         let is_execute = matches!(tool_call.kind, acp::ToolKind::Execute);
         let (kind, sentence) = self.tool_call_kind(tool_call, cx);
-        let action = tool_call_action(tool_call, &kind, names_questions);
-        let has_content = match &kind {
-            ToolCallKind::ToolSearch(_) => false,
-            _ => {
-                !tool_call.text.is_empty()
-                    || !tool_call.diffs.is_empty()
-                    || !tool_call.terminals.is_empty()
-                    || !tool_call.images.is_empty()
-                    || tool_call.raw_input.is_some()
-            }
-        };
+        let has_content = !tool_call.text.is_empty()
+            || !tool_call.diffs.is_empty()
+            || !tool_call.terminals.is_empty()
+            || !tool_call.images.is_empty()
+            || tool_call.raw_input.is_some();
         let is_live = live_run.is_some();
         let is_openable = is_live || (has_content && !needs_confirmation);
         let is_open =
@@ -7209,7 +7117,7 @@ impl AgentView {
         let exited_badly = exit_code.is_some_and(|code| code != 0);
 
         let output = if is_open && has_content && !is_plan {
-            self.render_tool_output(index, tool_call, &kind, &action, window, cx)
+            self.render_tool_output(index, tool_call, &kind, window, cx)
         } else {
             Vec::new()
         };
@@ -7247,23 +7155,7 @@ impl AgentView {
             }
             _ => None,
         };
-        // A new file only adds lines and a deleted one only removes them.
-        let stat = match &action {
-            AgentAction::Created { .. } if added > 0 => Some(
-                Label::new(format!("+{added}"))
-                    .size(LabelSize::Small)
-                    .color(Color::Created)
-                    .into_any_element(),
-            ),
-            AgentAction::Deleted { .. } if added == 0 && removed > 0 => Some(
-                Label::new(format!("−{removed}"))
-                    .size(LabelSize::Small)
-                    .color(Color::Deleted)
-                    .into_any_element(),
-            ),
-            _ if added + removed > 0 => Some(diff_stat(added, removed).into_any_element()),
-            _ => None,
-        };
+        let stat = (added + removed > 0).then(|| diff_stat(added, removed).into_any_element());
         // An opened command's header says its exit code in place of "Failed".
         let status = if is_running {
             None
@@ -7282,7 +7174,7 @@ impl AgentView {
             Vec::new()
         };
         let diff_open = is_open
-            .then(|| single_diff_in_row(tool_call, &kind, &action))
+            .then(|| single_diff_in_row(tool_call, &kind))
             .flatten()
             .map(|diff| diff.path.clone());
         let colors = cx.theme().colors();
@@ -7309,7 +7201,7 @@ impl AgentView {
                             .size(IconSize::Small)
                             .color(Color::Custom(work_row_color(cx)))
                     } else {
-                        tool_call_icon(tool_call, &kind, &action, cx)
+                        tool_call_icon(tool_call, &kind, cx)
                     }),
             )
             .child(self.render_tool_call_label(
@@ -7317,7 +7209,6 @@ impl AgentView {
                 tool_call,
                 &kind,
                 sentence.as_ref(),
-                &action,
                 cx,
             ))
             .children(stat.map(|stat| div().flex_none().child(stat)))
@@ -7501,92 +7392,12 @@ impl AgentView {
         index: usize,
         tool_call: &ToolCall,
         kind: &ToolCallKind,
-        action: &AgentAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let prose_border = cx.theme().colors().border;
         let is_execute = matches!(tool_call.kind, acp::ToolKind::Execute);
         let is_edit = matches!(tool_call.kind, acp::ToolKind::Edit) || !tool_call.diffs.is_empty();
         let folder = self.store.read(cx).thread_folder(self.thread_id);
-        let text = || tool_calls::output_text(tool_call);
-        let key = |part: &str| format!("tool-{part}-{}", tool_call.id);
-        // A view of what it read, made or found, when its output reads as one.
-        let view = match action {
-            AgentAction::Read { .. } if tool_call.images.is_empty() => {
-                tool_calls::read_file_lines(tool_call).map(|(start, lines)| {
-                    render_file_lines(
-                        index,
-                        lines.iter().map(String::as_str),
-                        start,
-                        false,
-                        key("file"),
-                        window,
-                        cx,
-                    )
-                })
-            }
-            AgentAction::Created { .. } => tool_call.diffs.first().map(|diff| {
-                render_file_lines(
-                    index,
-                    diff.new_text.lines(),
-                    diff.start_line.unwrap_or(1),
-                    false,
-                    key("file"),
-                    window,
-                    cx,
-                )
-            }),
-            AgentAction::Deleted { .. } => tool_call
-                .diffs
-                .first()
-                .and_then(|diff| diff.old_text.as_deref())
-                .map(|old_text| {
-                    render_file_lines(index, old_text.lines(), 1, true, key("file"), window, cx)
-                }),
-            AgentAction::Grep(grep) => text()
-                .and_then(|text| tool_calls::grep_files(&text, grep.path.as_deref()))
-                .filter(|files| !files.is_empty())
-                .map(|files| {
-                    render_found_files(
-                        index,
-                        &files,
-                        Some(grep),
-                        folder.as_deref(),
-                        &key("matches"),
-                        window,
-                        cx,
-                    )
-                }),
-            AgentAction::Glob(_) => text()
-                .map(|text| tool_calls::glob_paths(&text))
-                .filter(|paths| !paths.is_empty())
-                .map(|paths| {
-                    let files: Vec<GrepFile> = paths
-                        .into_iter()
-                        .map(|path| GrepFile {
-                            path,
-                            lines: Vec::new(),
-                            count: None,
-                        })
-                        .collect();
-                    render_found_files(
-                        index,
-                        &files,
-                        None,
-                        folder.as_deref(),
-                        &key("matches"),
-                        window,
-                        cx,
-                    )
-                }),
-            AgentAction::WebSearch { .. } => text()
-                .map(|text| tool_calls::web_hits(&text))
-                .filter(|hits| !hits.is_empty())
-                .map(|hits| render_web_hits(index, &hits, cx)),
-            _ => None,
-        };
-
         // agentZ's own tools say what came back in words; one that failed says why, as printed.
         let own_view = match kind {
             ToolCallKind::Own {
@@ -7600,15 +7411,14 @@ impl AgentView {
         };
 
         let mut output = Vec::new();
-        match (own_view, view) {
-            (Some(parts), _) => {
+        match own_view {
+            Some(parts) => {
                 if !parts.is_empty() {
                     output.push(self.render_own_view(index, parts, folder.as_deref(), cx));
                 }
             }
-            (None, Some(view)) => output.push(view),
-            (None, None) => {
-                let with_header = single_diff_in_row(tool_call, kind, action).is_none();
+            None => {
+                let with_header = single_diff_in_row(tool_call, kind).is_none();
                 for (diff_index, diff) in tool_call.diffs.iter().enumerate() {
                     output.push(self.render_file_diff(
                         diff,
@@ -7630,33 +7440,14 @@ impl AgentView {
                         );
                     }
                 }
-                // A page's notes and findings are prose, set off by a line on their left.
-                let is_prose = matches!(
-                    action,
-                    AgentAction::Fetch { .. } | AgentAction::Findings { .. }
-                );
                 for part in 0..tool_call.text.len() {
-                    let element = if is_prose {
-                        self.markdown((index, part + 1), prose_style(window, cx), cx)
-                            .map(|markdown| {
-                                div()
-                                    .debug_selector(move || format!("tool-call-prose-{index}"))
-                                    .mx(px(10.))
-                                    .my(px(6.))
-                                    .pl(px(12.))
-                                    .border_l_1()
-                                    .border_color(prose_border)
-                                    .child(markdown)
-                                    .into_any_element()
-                            })
-                    } else {
-                        self.markdown(
+                    let element = self
+                        .markdown(
                             (index, part + 1),
                             card_output_style(is_execute, window, cx),
                             cx,
                         )
-                        .map(|markdown| div().text_xs().child(markdown).into_any_element())
-                    };
+                        .map(|markdown| div().text_xs().child(markdown).into_any_element());
                     output.extend(element);
                 }
             }
@@ -7671,11 +7462,8 @@ impl AgentView {
             );
         }
         // As in Zed, a tool call with an image shows only the image.
-        let shows_input = !is_execute
-            && !is_edit
-            && tool_call.images.is_empty()
-            && tool_call.raw_input.is_some()
-            && !matches!(kind, ToolCallKind::ToolSearch(_));
+        let shows_input =
+            !is_execute && !is_edit && tool_call.images.is_empty() && tool_call.raw_input.is_some();
         if shows_input {
             output.push(
                 div()
@@ -8081,11 +7869,10 @@ impl AgentView {
         )
     }
 
-    /// One of the agent's own subagents (`design/agent-subagents/decisions.md`): a row with the
-    /// bot, what it's doing in the brighter gray, its type as a tag, and a spinner, or how long
-    /// it ran and a check. Claude Agent's work in subthreads: the row ends in Open, shows the
-    /// step the subagent is on while it runs, and opens to its last steps and its report, as
-    /// Zed's subagent cards do. Others open to their task and their report.
+    /// One of the agent's own subagents (`design/agent-subagents/decisions.md`), which works in
+    /// a subthread: a row with the bot, what it's doing in the brighter gray, Open, and a
+    /// spinner, or how long it ran and a check. It shows the step the subagent is on while it
+    /// runs, and opens to its last steps and its report, as Zed's subagent cards do.
     fn render_subagent(
         &self,
         index: usize,
@@ -8099,21 +7886,13 @@ impl AgentView {
         let colors = cx.theme().colors();
         let is_running = tool_call.is_running();
         let subthread = subagent.subthread;
-        let end = subthread.and_then(|thread_id| {
-            Some(
-                self.store
-                    .read(cx)
-                    .thread(thread_id)?
-                    .task
-                    .as_ref()?
-                    .outcome
-                    .as_ref()?
-                    .end,
-            )
-        });
+        let end = self
+            .store
+            .read(cx)
+            .thread(subthread)
+            .and_then(|thread| Some(thread.task.as_ref()?.outcome.as_ref()?.end));
         let is_stopped = matches!(end, Some(TaskEnd::Cancelled | TaskEnd::Interrupted));
         let failed = !is_stopped && matches!(tool_call.status, acp::ToolCallStatus::Failed);
-        let is_in_background = subagent.in_background && !is_running && !failed;
         // A native subagent's step asks at the end of the thread, and its row says it waits.
         let is_waiting = self
             .thread
@@ -8125,18 +7904,12 @@ impl AgentView {
             .read(cx)
             .permission_request(&tool_call.id)
             .map(|request| (request.tool_call_id.clone(), request.title.clone()));
-        // A subthread's opens to its steps, which are only known once it's followed.
-        let has_content = subthread.is_some()
-            || subagent.prompt.is_some()
-            || !tool_call.text.is_empty()
-            || tool_call.raw_input.is_some();
-        let is_openable = has_content && request.is_none();
+        // It opens to its steps, which are only known once it's followed.
+        let is_openable = request.is_none();
         let is_open = is_openable && self.toggled_tool_calls.contains(&tool_call.id);
-        let steps = subthread
-            .map(|thread_id| self.subagent_steps(thread_id, cx))
-            .unwrap_or_default();
-        // At work in a subthread, it's Zed's card; once it ends, the row again.
-        if let Some(subthread) = subthread.filter(|_| is_running) {
+        let steps = self.subagent_steps(subthread, cx);
+        // At work, it's Zed's card; once it ends, the row again.
+        if is_running {
             let question = request.and_then(|(tool_call_id, title)| {
                 let card = self.render_permission_card(index, &tool_call_id, &title, None, cx)?;
                 Some(card.my_1().into_any_element())
@@ -8144,7 +7917,7 @@ impl AgentView {
             let card = SubthreadCard {
                 subthread,
                 title: one_line(&subagent.description),
-                meta: subagent.kind.clone(),
+                meta: None,
                 can_stop: self
                     .store
                     .read(cx)
@@ -8206,11 +7979,6 @@ impl AgentView {
                             .text_color(colors.text_muted)
                             .child(one_line(&subagent.description)),
                     )
-                    .children(subagent.kind.clone().map(|kind| {
-                        div()
-                            .debug_selector(move || format!("subagent-type-{index}"))
-                            .child(subagent_tag(kind, cx))
-                    }))
                     .when(is_waiting, |this| {
                         let warning = cx.theme().status().warning;
                         this.child(
@@ -8226,7 +7994,8 @@ impl AgentView {
                         )
                     }),
             )
-            .when_some(subthread, |this, thread_id| {
+            .map(|this| {
+                let thread_id = subthread;
                 this.child(
                     div()
                         .flex_none()
@@ -8256,18 +8025,7 @@ impl AgentView {
                         .with_rotate_animation(2),
                 )
             })
-            // Sent to the background, it ended as it started: it says so instead.
-            .when(is_in_background, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(move || format!("subagent-background-{index}"))
-                        .text_size(rems_from_px(12_f32))
-                        .text_color(colors.text_placeholder)
-                        .child("In the background"),
-                )
-            })
-            .when(!is_running && !is_in_background, |this| {
+            .when(!is_running, |this| {
                 this.children(duration.map(|duration| {
                     div()
                         .flex_none()
@@ -8311,16 +8069,12 @@ impl AgentView {
             let card = self.render_permission_card(index, &tool_call_id, &title, None, cx)?;
             Some(card.ml(px(30.)).my_1().into_any_element())
         });
-        let details = match subthread {
-            _ if permission.is_some() => permission,
-            Some(thread_id) if is_open => {
-                Some(self.render_subagent_preview(index, tool_call, thread_id, &steps, window, cx))
-            }
-            Some(_) => None,
-            None if is_open => {
-                Some(self.render_subagent_task(index, tool_call, &subagent, window, cx))
-            }
-            None => None,
+        let details = if permission.is_some() {
+            permission
+        } else if is_open {
+            Some(self.render_subagent_preview(index, tool_call, subthread, &steps, window, cx))
+        } else {
+            None
         };
         v_flex()
             .mx_5()
@@ -8465,7 +8219,7 @@ impl AgentView {
                     .entries()
                     .iter()
                     .filter_map(|entry| match entry {
-                        Entry::ToolCall(step) if !tool_calls::is_hidden(step) => Some(step.clone()),
+                        Entry::ToolCall(step) => Some(step.clone()),
                         _ => None,
                     })
                     .collect()
@@ -9371,7 +9125,6 @@ impl AgentView {
     /// A subagent's step in its card: the step's own row, as the subthread shows it.
     fn render_subagent_step(&self, step: &ToolCall, cx: &App) -> AnyElement {
         let (kind, sentence) = self.tool_call_kind(step, cx);
-        let action = tool_call_action(step, &kind, false);
         let is_running = step.is_running();
         h_flex()
             .min_h(px(24.))
@@ -9382,9 +9135,9 @@ impl AgentView {
                     .w(px(24.))
                     .flex_none()
                     .justify_center()
-                    .child(tool_call_icon(step, &kind, &action, cx)),
+                    .child(tool_call_icon(step, &kind, cx)),
             )
-            .child(self.render_tool_call_label(None, step, &kind, sentence.as_ref(), &action, cx))
+            .child(self.render_tool_call_label(None, step, &kind, sentence.as_ref(), cx))
             .when(is_running, |this| {
                 this.child(
                     Icon::new(IconName::LoadCircle)
@@ -9394,116 +9147,6 @@ impl AgentView {
                 )
             })
             .into_any_element()
-    }
-
-    /// An opened subagent that reports no steps (Claude Agent's Task): its report, then "Task", a
-    /// line that opens its options as tags and its prompt as text, as "Input" opens JSON. One
-    /// sent to the background came back with only the agent's notice that it was, and one
-    /// still at work with nothing yet, so they open to their task.
-    fn render_subagent_task(
-        &self,
-        index: usize,
-        tool_call: &ToolCall,
-        subagent: &SubagentCall,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
-        let report: Vec<AnyElement> = (0..tool_call.text.len())
-            .filter(|_| !subagent.in_background)
-            .filter_map(|part| self.markdown((index, part + 1), style.clone(), cx))
-            .map(IntoElement::into_any_element)
-            .collect();
-        let has_report = !report.is_empty();
-        let is_task_open = !has_report || self.expanded_tool_inputs.contains(&tool_call.id);
-        let task = subagent.prompt.clone().map(|prompt| {
-            v_flex()
-                .debug_selector(move || format!("subagent-task-{index}"))
-                .gap_1()
-                .when(!subagent.options.is_empty(), |this| {
-                    this.child(
-                        h_flex().gap_2().children(
-                            subagent
-                                .options
-                                .iter()
-                                .map(|option| subagent_tag(option.clone(), cx)),
-                        ),
-                    )
-                })
-                .child(
-                    div()
-                        .text_size(rems_from_px(13_f32))
-                        .line_height(rems_from_px(20_f32))
-                        .text_color(colors.text_muted)
-                        .child(prompt),
-                )
-        });
-        let report = has_report.then(|| {
-            div()
-                .debug_selector(move || format!("subagent-report-{index}"))
-                .text_ui(cx)
-                .children(report)
-        });
-        let task_line = (has_report && task.is_some()).then(|| {
-            let toggle = {
-                let tool_call_id = tool_call.id.clone();
-                cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                    if !this.expanded_tool_inputs.remove(&tool_call_id) {
-                        this.expanded_tool_inputs.insert(tool_call_id.clone());
-                    }
-                    cx.notify();
-                })
-            };
-            h_flex().child(
-                h_flex()
-                    .id(("subagent-task-toggle", index))
-                    .debug_selector(move || format!("subagent-task-toggle-{index}"))
-                    .h(px(20.))
-                    .px_0p5()
-                    .gap_1()
-                    .rounded_xs()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.element_hover))
-                    .on_click(toggle)
-                    .child(
-                        Label::new("Task")
-                            .size(LabelSize::Small)
-                            .color(Color::Placeholder),
-                    )
-                    .child(
-                        Icon::new(if is_task_open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    ),
-            )
-        });
-        // Without a prompt to show, what it was given is its input.
-        let input = (task.is_none() && tool_call.raw_input.is_some())
-            .then(|| self.render_tool_input(index, &tool_call.id, window, cx));
-        with_scrollbar(
-            v_flex()
-                .id(("tool-call-output", index))
-                .debug_selector(|| format!("tool-call-output-{index}"))
-                .max_h(rems(24.))
-                .overflow_y_scroll()
-                .py_1()
-                .gap_2()
-                .children(report)
-                .children(task_line)
-                .children(task.filter(|_| is_task_open))
-                .children(input),
-            div().ml(px(30.)),
-            format!("tool-call-output-{}", tool_call.id),
-            ScrollAxes::Vertical,
-            window,
-            cx,
-        )
-        .into_any_element()
     }
 
     /// What the tool call is, and for one of agentZ's tools, what it did, naming the threads it
@@ -9600,11 +9243,9 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// What the tool call did, in the same words for every agent: "Ran" and the command in the
-    /// code font, "Edited" and the file, the agent's own tools by what they did ("Searched for
-    /// roundTotal in src", `tool_calls::AgentAction`); agentZ's own tools as what they did
-    /// ("Started a subthread:" and its title), a ToolSearch as the tools it loaded, another MCP
-    /// tool in words with what it acted on and its server; otherwise the agent's own title.
+    /// What the tool call did: "Ran" and the command in the code font, "Edited" and the file,
+    /// agentZ's own tools as what they did ("Started a subthread:" and its title); otherwise
+    /// the agent's own ACP title, as Zed shows it.
     /// Paths in the thread's folder read relative to it. Find's matches in the line of the
     /// conversation's `entry` are painted in it.
     fn render_tool_call_label(
@@ -9613,7 +9254,6 @@ impl AgentView {
         tool_call: &ToolCall,
         kind: &ToolCallKind,
         sentence: Option<&Sentence>,
-        action: &AgentAction,
         cx: &App,
     ) -> AnyElement {
         // One dim gray for the whole row, so rows read apart from the agent's messages; the
@@ -9624,7 +9264,7 @@ impl AgentView {
             .gap_1()
             .text_size(rems_from_px(13_f32))
             .text_color(work_row_color(cx));
-        let line = self.tool_call_line(tool_call, kind, sentence, action, cx);
+        let line = self.tool_call_line(tool_call, kind, sentence, cx);
         let find = entry.and(self.find.as_ref());
         let found = |piece: usize| match (entry, find) {
             (Some(entry), Some(find)) => find.found_in(&FindTarget::Title { entry, piece }),
@@ -9667,10 +9307,8 @@ impl AgentView {
         tool_call: &ToolCall,
         kind: &ToolCallKind,
         sentence: Option<&Sentence>,
-        action: &AgentAction,
         cx: &App,
     ) -> ActionLabel {
-        let state = CallState::of_call(tool_call);
         let folder = self.store.read(cx).thread_folder(self.thread_id);
         let line = match (kind, sentence) {
             (ToolCallKind::Own { .. }, Some(sentence)) => {
@@ -9701,76 +9339,55 @@ impl AgentView {
                     detail: None,
                 }
             }
-            (ToolCallKind::ToolSearch(search), _) => ActionLabel {
-                parts: vec![LabelPart::Name(one_line(&search.label(state)))],
-                detail: search.server(),
-            },
-            (ToolCallKind::Mcp(name), _) => {
-                let subject = tool_calls::mcp_subject(tool_call);
-                let words = one_line(&name.words());
-                let mut parts = vec![match subject {
-                    // Its words keep their width beside what it acted on.
-                    Some(_) => LabelPart::Words(words),
-                    None => LabelPart::Name(words),
-                }];
-                parts.extend(subject.map(|subject| LabelPart::Title(one_line(&subject))));
+            _ => {
+                let folder = folder.map(|folder| format!("{}/", folder.display()));
+                let relative = |text: &str| -> String {
+                    match &folder {
+                        Some(folder) => text.replace(folder.as_str(), ""),
+                        None => text.to_string(),
+                    }
+                };
+                let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
+                let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
+                    let verb = if tool_call.is_running() {
+                        "Running"
+                    } else if denied {
+                        "Run"
+                    } else {
+                        "Ran"
+                    };
+                    (Some(verb), Some(command_text(tool_call)))
+                } else if let [diff] = tool_call.diffs.as_slice() {
+                    (
+                        Some(if denied { "Edit" } else { "Edited" }),
+                        Some(relative(&diff.path.display().to_string())),
+                    )
+                } else if tool_call.diffs.len() > 1 {
+                    (
+                        None,
+                        Some(format!(
+                            "{} {} files",
+                            if denied { "Edit" } else { "Edited" },
+                            tool_call.diffs.len()
+                        )),
+                    )
+                } else {
+                    (None, Some(relative(&tool_call.title)))
+                };
+                let subject = one_line(&subject.unwrap_or_default());
+                let mut parts: Vec<LabelPart> = verb
+                    .map(|verb| LabelPart::Words(verb.to_string()))
+                    .into_iter()
+                    .collect();
+                parts.push(match verb {
+                    Some(_) => LabelPart::Code(subject),
+                    None => LabelPart::Name(subject),
+                });
                 ActionLabel {
                     parts,
-                    detail: Some(name.server.clone()),
+                    detail: None,
                 }
             }
-            _ => match action.label(tool_call, state, folder.as_deref()) {
-                Some(action_label) => action_label,
-                None => {
-                    let folder = folder.map(|folder| format!("{}/", folder.display()));
-                    let relative = |text: &str| -> String {
-                        match &folder {
-                            Some(folder) => text.replace(folder.as_str(), ""),
-                            None => text.to_string(),
-                        }
-                    };
-                    let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
-                    let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
-                        let verb = if tool_call.is_running() {
-                            "Running"
-                        } else if denied {
-                            "Run"
-                        } else {
-                            "Ran"
-                        };
-                        (Some(verb), Some(command_text(tool_call)))
-                    } else if let [diff] = tool_call.diffs.as_slice() {
-                        (
-                            Some(if denied { "Edit" } else { "Edited" }),
-                            Some(relative(&diff.path.display().to_string())),
-                        )
-                    } else if tool_call.diffs.len() > 1 {
-                        (
-                            None,
-                            Some(format!(
-                                "{} {} files",
-                                if denied { "Edit" } else { "Edited" },
-                                tool_call.diffs.len()
-                            )),
-                        )
-                    } else {
-                        (None, Some(relative(&tool_call.title)))
-                    };
-                    let subject = one_line(&subject.unwrap_or_default());
-                    let mut parts: Vec<LabelPart> = verb
-                        .map(|verb| LabelPart::Words(verb.to_string()))
-                        .into_iter()
-                        .collect();
-                    parts.push(match verb {
-                        Some(_) => LabelPart::Code(subject),
-                        None => LabelPart::Name(subject),
-                    });
-                    ActionLabel {
-                        parts,
-                        detail: None,
-                    }
-                }
-            },
         };
         // As drawn: names, paths and titles on one line.
         ActionLabel {
@@ -10075,7 +9692,6 @@ impl AgentView {
             acp::ToolCallStatus::Pending,
         );
         let (kind, sentence) = self.tool_call_kind(&tool_call, cx);
-        let action = tool_call_action(&tool_call, &kind, false);
         Some(
             v_flex()
                 .rounded_md()
@@ -10105,7 +9721,6 @@ impl AgentView {
                                 &tool_call,
                                 &kind,
                                 sentence.as_ref(),
-                                &action,
                                 cx,
                             )),
                     ),
@@ -10199,38 +9814,6 @@ impl AgentView {
                             .color(Color::Placeholder),
                     )
                 }))
-                .children(self.render_working_shells(cx))
-                .into_any_element(),
-        )
-    }
-
-    /// "· 1 shell" on the Working row, which opens the shells, each with Stop.
-    fn render_working_shells(&self, cx: &App) -> Option<AnyElement> {
-        let tasks = &self.thread.read(cx).state.background_tasks;
-        if tasks.is_empty() {
-            return None;
-        }
-        let label = format!("· {}", background_tasks_count(tasks));
-        let thread = self.thread.clone();
-        Some(
-            div()
-                .debug_selector(|| "working-shells".into())
-                .child(
-                    PopoverMenu::new("working-shells-menu")
-                        .trigger(
-                            Button::new("working-shells", label)
-                                .style(ButtonStyle::Transparent)
-                                .size(ButtonSize::None)
-                                .label_size(LabelSize::Small)
-                                .color(Color::Accent),
-                        )
-                        .menu(move |_, cx| {
-                            let thread = thread.clone();
-                            Some(cx.new(|cx| BackgroundTasksPopover::new(thread, cx)))
-                        })
-                        .anchor(Anchor::BottomLeft)
-                        .offset(gpui::point(px(0.), px(-4.))),
-                )
                 .into_any_element(),
         )
     }
@@ -12060,7 +11643,6 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sections: Vec<AnyElement> = [
-            self.render_background_tasks_section(window, cx),
             self.render_plan_section(window, cx),
             self.render_queue_section(window, cx),
         ]
@@ -16571,19 +16153,6 @@ fn subthread_status(
     }
 }
 
-/// A subagent's type or option, as a small tag beside it.
-fn subagent_tag(text: String, cx: &App) -> Div {
-    let colors = cx.theme().colors();
-    div()
-        .flex_none()
-        .px(px(6.))
-        .rounded(px(4.))
-        .bg(colors.element_hover)
-        .text_size(rems_from_px(11_f32))
-        .text_color(colors.text_muted)
-        .child(text)
-}
-
 fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
     h_flex()
         .gap_1()
@@ -16602,15 +16171,9 @@ fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
 /// The one file an edit changed, when its card shows that diff without a header of its own:
 /// the row already says the path and the lines, and has the Open (`design/tool-calls-2`,
 /// topic 2D, for several files each gets a header).
-fn single_diff_in_row<'a>(
-    tool_call: &'a ToolCall,
-    kind: &ToolCallKind,
-    action: &AgentAction,
-) -> Option<&'a FileDiff> {
-    match (tool_call.diffs.as_slice(), kind, action) {
-        ([diff], kind, AgentAction::Other) if !matches!(kind, ToolCallKind::Own { .. }) => {
-            Some(diff)
-        }
+fn single_diff_in_row<'a>(tool_call: &'a ToolCall, kind: &ToolCallKind) -> Option<&'a FileDiff> {
+    match (tool_call.diffs.as_slice(), kind) {
+        ([diff], kind) if !matches!(kind, ToolCallKind::Own { .. }) => Some(diff),
         _ => None,
     }
 }
@@ -16719,66 +16282,33 @@ fn chosen_words(option: &PermissionOption) -> (IconName, String) {
     }
 }
 
-/// A tool call's icon: by what it did when it's one of the agent's own tools that many agents
-/// share (a book for a skill, a speech bubble for a question), else a read's or an edit's
-/// file's own type's icon, as Zed's edit cards show; otherwise t3code's by its kind (an eye for
-/// a read, a pen on a square for an edit), the agentZ mark for agentZ's tools, and a plug for
-/// other MCP tools.
-fn tool_call_icon(
-    tool_call: &ToolCall,
-    kind: &ToolCallKind,
-    action: &AgentAction,
-    cx: &App,
-) -> Icon {
+/// A tool call's icon: a read's or an edit's file's own type's icon, as Zed's edit cards show;
+/// otherwise t3code's by its ACP kind (an eye for a read, a pen on a square for an edit), and
+/// the agentZ mark for agentZ's tools.
+fn tool_call_icon(tool_call: &ToolCall, kind: &ToolCallKind, cx: &App) -> Icon {
     let icon = match kind {
         ToolCallKind::Own { .. } => Icon::new(IconName::AgentZ),
-        ToolCallKind::ToolSearch(_) => Icon::new(IconName::ToolSearch),
-        ToolCallKind::Mcp(_) => Icon::new(IconName::Plug),
         ToolCallKind::Subagent(_) => Icon::new(IconName::Bot),
-        ToolCallKind::Plain => match action {
-            AgentAction::Skill { .. } => Icon::new(IconName::Book),
-            AgentAction::Findings { .. } => Icon::new(IconName::ListTodo),
-            AgentAction::Question { .. } => Icon::new(IconName::Chat),
-            AgentAction::Deleted { .. } => Icon::new(IconName::ToolDeleteFile),
-            AgentAction::Moved { .. } => Icon::new(IconName::ArrowRightLeft),
-            AgentAction::Fetch { .. } | AgentAction::WebSearch { .. } => {
-                Icon::new(IconName::ToolWeb)
-            }
-            AgentAction::Grep(_) | AgentAction::Glob(_) => Icon::new(IconName::ToolSearch),
-            _ => match tool_calls::file_path(tool_call)
-                .and_then(|path| tool_calls::file_icon(&path, cx))
-            {
-                Some(icon_path) => Icon::from_path(icon_path),
-                None => Icon::new(match tool_call.kind {
-                    acp::ToolKind::Read => IconName::Eye,
-                    acp::ToolKind::Edit => IconName::SquarePen,
-                    acp::ToolKind::Delete => IconName::ToolDeleteFile,
-                    acp::ToolKind::Move => IconName::ArrowRightLeft,
-                    acp::ToolKind::Search => IconName::ToolSearch,
-                    acp::ToolKind::Execute => IconName::ToolTerminal,
-                    acp::ToolKind::Think => IconName::ToolThink,
-                    acp::ToolKind::Fetch => IconName::ToolWeb,
-                    acp::ToolKind::SwitchMode => IconName::ArrowRightLeft,
-                    _ => IconName::ToolHammer,
-                }),
-            },
+        ToolCallKind::Plain => match tool_calls::file_path(tool_call)
+            .and_then(|path| tool_calls::file_icon(&path, cx))
+        {
+            Some(icon_path) => Icon::from_path(icon_path),
+            None => Icon::new(match tool_call.kind {
+                acp::ToolKind::Read => IconName::Eye,
+                acp::ToolKind::Edit => IconName::SquarePen,
+                acp::ToolKind::Delete => IconName::ToolDeleteFile,
+                acp::ToolKind::Move => IconName::ArrowRightLeft,
+                acp::ToolKind::Search => IconName::ToolSearch,
+                acp::ToolKind::Execute => IconName::ToolTerminal,
+                acp::ToolKind::Think => IconName::ToolThink,
+                acp::ToolKind::Fetch => IconName::ToolWeb,
+                acp::ToolKind::SwitchMode => IconName::ArrowRightLeft,
+                _ => IconName::ToolHammer,
+            }),
         },
     };
     icon.size(IconSize::Small)
         .color(Color::Custom(work_row_color(cx)))
-}
-
-/// What one of the agent's own tools did. agentZ's tools, MCP tools and subagents have rows of
-/// their own, and so does a row naming the questions it asked ("Asked: Approach").
-fn tool_call_action(
-    tool_call: &ToolCall,
-    kind: &ToolCallKind,
-    names_questions: bool,
-) -> AgentAction {
-    match kind {
-        ToolCallKind::Plain if !names_questions => AgentAction::of(tool_call),
-        _ => AgentAction::Other,
-    }
 }
 
 /// Whether a tool call failed on its own: not one the user denied, or one the turn's stop
@@ -16838,21 +16368,6 @@ fn render_action_label(
                 .text_color(colors.text_muted)
                 .child(found_text(one_line(&text), found(piece), cx))
                 .into_any_element(),
-            LabelPart::Link { text, url } => div()
-                .id(ElementId::Name(format!("tool-call-link-{url}").into()))
-                .debug_selector(|| "tool-call-link".into())
-                .min_w_0()
-                .truncate()
-                .text_color(colors.text_accent)
-                .cursor_pointer()
-                .hover(|style| style.underline())
-                .child(found_text(text, found(piece), cx))
-                .on_click(move |_, _, cx| {
-                    // The row behind it opens and closes on a click.
-                    cx.stop_propagation();
-                    cx.open_url(&url);
-                })
-                .into_any_element(),
         })
         .collect::<Vec<_>>();
     label
@@ -16873,7 +16388,7 @@ fn line_pieces(line: &ActionLabel) -> Vec<String> {
     line.parts
         .iter()
         .map(|part| match part {
-            LabelPart::Words(text) | LabelPart::Link { text, .. } => text.clone(),
+            LabelPart::Words(text) => text.clone(),
             LabelPart::Name(text) | LabelPart::Code(text) | LabelPart::Title(text) => {
                 one_line(text)
             }
@@ -16974,219 +16489,6 @@ fn render_mode_switch(index: usize, switch: &ModeSwitch, cx: &App) -> AnyElement
 /// The width of a gutter for line numbers of `digits` digits in the 12 px code font.
 fn gutter_width(digits: usize) -> Pixels {
     px(digits as f32 * 7.5 + 6.)
-}
-
-/// A file's lines in a tool call's card, numbered from `start` in a dim gutter as Zed's
-/// editor numbers them: a new file's, or a deleted one's, `dim`mer. Long lines scroll
-/// sideways.
-fn render_file_lines<'a>(
-    index: usize,
-    lines: impl Iterator<Item = &'a str>,
-    start: u32,
-    dim: bool,
-    key: String,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let colors = cx.theme().colors();
-    let lines: Vec<&str> = lines.collect();
-    let last = start.saturating_add(u32::try_from(lines.len().saturating_sub(1)).unwrap_or(0));
-    let gutter = gutter_width(last.to_string().len());
-    let text_color = if dim { colors.text_muted } else { colors.text };
-    let line_number = colors.editor_line_number;
-    let rows = v_flex()
-        .min_w_full()
-        .children(lines.into_iter().zip(start..).map(|(line, number)| {
-            h_flex()
-                .min_w_full()
-                .px(px(10.))
-                .whitespace_nowrap()
-                .child(
-                    div()
-                        .w(gutter)
-                        .flex_none()
-                        .mr(px(14.))
-                        .text_right()
-                        .text_color(line_number)
-                        .child(number.to_string()),
-                )
-                .child(div().text_color(text_color).child(line.to_string()))
-        }));
-    let scroller = div()
-        .id(ElementId::Name(key.clone().into()))
-        .debug_selector(move || format!("tool-call-file-{index}"))
-        .w_full()
-        .overflow_x_scroll()
-        .py(px(6.))
-        .font_buffer(cx)
-        .text_size(rems_from_px(12_f32))
-        .line_height(rems_from_px(17_f32))
-        .child(rows);
-    with_scrollbar(
-        scroller,
-        div().w_full(),
-        key,
-        ScrollAxes::Horizontal,
-        window,
-        cx,
-    )
-    .into_any_element()
-}
-
-/// A search's matches under each file's icon and path, with their line numbers and the
-/// searched words marked, as Zed's grep tool shows them; a search of files' names, its files
-/// alone.
-fn render_found_files(
-    index: usize,
-    files: &[GrepFile],
-    grep: Option<&Grep>,
-    folder: Option<&Path>,
-    key: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let colors = cx.theme().colors();
-    let border = colors.border_variant;
-    let line_number = colors.editor_line_number;
-    let mark = gpui::HighlightStyle {
-        background_color: Some(colors.search_match_background),
-        ..Default::default()
-    };
-    // The pattern as the search read it, or else as the words it is.
-    let pattern = grep.and_then(|grep| {
-        let build = |pattern: &str| {
-            regex::RegexBuilder::new(pattern)
-                .case_insensitive(grep.ignore_case)
-                .build()
-        };
-        build(&grep.pattern)
-            .or_else(|_| build(&regex::escape(&grep.pattern)))
-            .ok()
-    });
-    let widest = files
-        .iter()
-        .flat_map(|file| &file.lines)
-        .map(|line| line.number)
-        .max()
-        .map(|number| number.to_string().len());
-    let has_lines = widest.is_some();
-    let rows = v_flex()
-        .min_w_full()
-        .py(px(if has_lines { 0. } else { 6. }))
-        .when(has_lines, |this| this.pb_1())
-        .children(files.iter().enumerate().map(|(file_index, file)| {
-            let path = Path::new(&file.path);
-            let icon = match tool_calls::file_icon(path, cx) {
-                Some(icon_path) => Icon::from_path(icon_path),
-                None => Icon::new(IconName::File),
-            };
-            let count = (!file.lines.is_empty() || file.count.is_some()).then(|| file.matches());
-            let header = h_flex()
-                .h(px(if has_lines { 24. } else { 22. }))
-                .px(px(10.))
-                .gap_1p5()
-                .whitespace_nowrap()
-                .when(has_lines && file_index > 0, |this| {
-                    this.border_t_1().border_color(border)
-                })
-                .child(
-                    icon.size(IconSize::XSmall)
-                        .color(Color::Custom(work_row_color(cx))),
-                )
-                .child(div().child(tool_calls::display_path(&file.path, folder)))
-                .children(count.map(|count| {
-                    div()
-                        .font_ui(cx)
-                        .text_color(colors.text_placeholder)
-                        .child(count.to_string())
-                }));
-            let lines = file.lines.iter().map(|line| {
-                let text = line.text.trim_end().to_string();
-                let highlights: Vec<(Range<usize>, gpui::HighlightStyle)> = pattern
-                    .iter()
-                    .flat_map(|pattern| pattern.find_iter(&text))
-                    .filter(|found| !found.is_empty())
-                    .map(|found| (found.range(), mark))
-                    .collect();
-                h_flex()
-                    .px(px(10.))
-                    .whitespace_nowrap()
-                    .children(widest.map(|widest| {
-                        div()
-                            .w(gutter_width(widest))
-                            .flex_none()
-                            .mr(px(12.))
-                            .text_right()
-                            .text_color(line_number)
-                            .child(line.number.to_string())
-                    }))
-                    .child(gpui::StyledText::new(text).with_highlights(highlights))
-            });
-            v_flex().child(header).children(lines)
-        }));
-    let scroller = div()
-        .id(ElementId::Name(key.to_string().into()))
-        .debug_selector(move || format!("tool-call-matches-{index}"))
-        .w_full()
-        .overflow_x_scroll()
-        .font_buffer(cx)
-        .text_size(rems_from_px(12_f32))
-        .line_height(rems_from_px(17_f32))
-        .text_color(colors.text)
-        .child(rows);
-    with_scrollbar(
-        scroller,
-        div().w_full(),
-        key.to_string(),
-        ScrollAxes::Horizontal,
-        window,
-        cx,
-    )
-    .into_any_element()
-}
-
-/// A web search's results: a title and an address each, opening in the browser.
-fn render_web_hits(index: usize, hits: &[WebHit], cx: &App) -> AnyElement {
-    let colors = cx.theme().colors();
-    v_flex()
-        .debug_selector(move || format!("tool-call-links-{index}"))
-        .px(px(10.))
-        .py(px(6.))
-        .children(hits.iter().enumerate().map(|(hit_index, hit)| {
-            let url = hit.url.clone();
-            h_flex()
-                .id(ElementId::Name(
-                    format!("tool-call-link-{index}-{hit_index}").into(),
-                ))
-                .h(px(22.))
-                .gap_2()
-                .min_w_0()
-                .cursor_pointer()
-                .child(
-                    Icon::new(IconName::ToolWeb)
-                        .size(IconSize::XSmall)
-                        .color(Color::Custom(work_row_color(cx))),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(relative(0.6))
-                        .truncate()
-                        .text_size(rems_from_px(13_f32))
-                        .text_color(colors.text)
-                        .child(one_line(&hit.title)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(rems_from_px(12_f32))
-                        .text_color(colors.text_accent)
-                        .child(tool_calls::without_scheme(&hit.url)),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        }))
-        .into_any_element()
 }
 
 /// Prose a tool gave back (a fetched page's notes, findings, a plan): markdown in the
@@ -17386,19 +16688,15 @@ fn work_run(entries: &[Entry], index: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-/// How many of a run's entries draw a row: the plan's marker and to-do updates don't.
+/// How many of a run's entries draw a row: the plan's marker doesn't.
 fn shown_work(entries: &[Entry]) -> usize {
     entries.iter().filter(|entry| draws_row(entry)).count()
 }
 
-/// Whether a work entry draws a row of its own: the plan's marker and to-do updates, which the
-/// plan bar shows, don't.
+/// Whether a work entry draws a row of its own: the plan's marker, which the plan bar shows,
+/// doesn't.
 fn draws_row(entry: &Entry) -> bool {
-    match entry {
-        Entry::Plan => false,
-        Entry::ToolCall(tool_call) => !tool_calls::is_hidden(tool_call),
-        _ => true,
-    }
+    !matches!(entry, Entry::Plan)
 }
 
 /// What a subthread's card shows in its header, and a question its call asks.
@@ -17506,8 +16804,8 @@ impl WorkAction {
     fn of(tool_call: &ToolCall) -> Self {
         match ToolCallKind::of(tool_call) {
             ToolCallKind::Own { tool, .. } => return Self::Own(tool.fold_group()),
-            ToolCallKind::ToolSearch(_) | ToolCallKind::Subagent(_) => return Self::Other,
-            ToolCallKind::Mcp(_) | ToolCallKind::Plain => {}
+            ToolCallKind::Subagent(_) => return Self::Other,
+            ToolCallKind::Plain => {}
         }
         match tool_call.kind {
             acp::ToolKind::Read => Self::Read,
@@ -17580,7 +16878,6 @@ fn summarize_work(entries: &[Entry]) -> String {
     let mut thoughts = 0;
     for entry in entries {
         match entry {
-            Entry::ToolCall(tool_call) if tool_calls::is_hidden(tool_call) => {}
             Entry::ToolCall(tool_call) => {
                 let action = WorkAction::of(tool_call);
                 match groups.iter_mut().find(|(other, _)| *other == action) {
@@ -20677,8 +19974,7 @@ mod tests {
         assert!(cx.debug_bounds("tool-call-output-1").is_some());
     }
 
-    /// A subthread agentZ started ends in "Open", and a ToolSearch names its tools in its row,
-    /// with nothing to open.
+    /// A subthread agentZ started ends in "Open".
     #[gpui::test]
     fn agentzs_tools_open_what_they_made(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
@@ -20692,11 +19988,6 @@ mod tests {
                         r#"{"task": "Research the bug", "title": "Research"}"#,
                         r#"{"taskId": 7, "childThreadId": 7, "title": "Research"}"#,
                     ),
-                    mcp_call(
-                        "ToolSearch",
-                        r#"{"query": "select:mcp__agentz__delegate_task,mcp__agentz__thread_wait"}"#,
-                        "Loaded 2 tool(s): mcp__agentz__delegate_task, mcp__agentz__thread_wait",
-                    ),
                 ],
                 cx,
             )
@@ -20704,14 +19995,6 @@ mod tests {
         cx.run_until_parked();
         // This machine doesn't know the subthread, so its call has no card.
         assert!(cx.debug_bounds("tool-call-open-1").is_some());
-        assert!(cx.debug_bounds("tool-call-open-2").is_none());
-        let search = cx
-            .debug_bounds("tool-call-row-2")
-            .expect("the ToolSearch's row");
-        cx.simulate_click(search.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("tool-call-output-2").is_none());
-        assert!(cx.debug_bounds("tool-call-input-2").is_none());
     }
 
     /// agentZ's tools say what came of them after their sentence, and open to it in words,
@@ -21084,17 +20367,14 @@ mod tests {
         }
     }
 
-    /// Each kind of tool call opens to what it did (`design/tool-calls-2`): a read to its
-    /// lines; an edit of several files has a header per file, whose Open shows the file in the
-    /// diff panel (one file's row has the Open instead, with no header over its diff); a new
-    /// file opens to its lines; a search to its matches by file; a web search to its pages; a
-    /// fetch to its notes, as prose.
+    /// An edit opens to its diffs (`design/tool-calls-2`): an edit of several files has a
+    /// header per file, whose Open shows the file in the diff panel; one file's row has the
+    /// Open instead, with no header over its diff.
     #[gpui::test]
-    fn each_kind_of_tool_call_opens_to_what_it_did(cx: &mut TestAppContext) {
-        use acp::ToolKind::{Edit, Fetch, Read, Search};
+    fn an_edit_opens_to_its_diffs(cx: &mut TestAppContext) {
+        use acp::ToolKind::Edit;
         let (view, cx) = open(2, false, cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let read = completed_call("read", "Read /tmp/demo/total.ts", Read, Some("a"));
         let mut edit = completed_call("edit", "Edit", Edit, None);
         edit.diffs = vec![
             FileDiff {
@@ -21110,31 +20390,6 @@ mod tests {
                 start_line: Some(1),
             },
         ];
-        let mut created = completed_call("create", "Write /tmp/demo/new.ts", Edit, None);
-        created.diffs = vec![FileDiff {
-            path: "/tmp/demo/new.ts".into(),
-            old_text: None,
-            new_text: "one\ntwo\n".into(),
-            start_line: Some(1),
-        }];
-        let grep = completed_call(
-            "grep",
-            "grep -n \"roundTotal\" src",
-            Search,
-            Some("src/a.ts:3:roundTotal()\nsrc/b.ts:7:x = roundTotal"),
-        );
-        let web = completed_call(
-            "web",
-            "Search \"vitest toBeCloseTo\"",
-            Fetch,
-            Some(r#"Links: [{"title":"expect | Vitest","url":"https://vitest.dev/api/expect"}]"#),
-        );
-        let fetch = completed_call(
-            "fetch",
-            "Fetch https://vitest.dev/api/expect",
-            Fetch,
-            Some("## toBeCloseTo\n\nCompares **floats**."),
-        );
         let mut one_file = completed_call("one-file", "Edit", Edit, None);
         one_file.diffs = vec![FileDiff {
             path: "/tmp/demo/only.ts".into(),
@@ -21144,7 +20399,7 @@ mod tests {
         }];
         // Each between messages, so none folds into a run.
         let mut entries = vec![Entry::UserMessage("Go".into())];
-        for tool_call in [read, edit, created, grep, web, fetch, one_file] {
+        for tool_call in [edit, one_file] {
             entries.push(Entry::ToolCall(tool_call));
             entries.push(Entry::AgentMessage("Next.".into()));
         }
@@ -21162,54 +20417,38 @@ mod tests {
         });
 
         click("tool-call-row-1", cx);
-        assert!(cx.debug_bounds("tool-call-file-1").is_some());
-
-        click("tool-call-row-3", cx);
-        assert!(cx.debug_bounds("tool-diff-header-3-0").is_some());
-        click("tool-diff-open-3-1", cx);
+        assert!(cx.debug_bounds("tool-diff-header-1-0").is_some());
+        click("tool-diff-open-1-1", cx);
         assert_eq!(
             *opened_files.borrow(),
             vec![PathBuf::from("/tmp/demo/round.ts")]
         );
         assert!(
-            cx.debug_bounds("tool-call-card-3").is_some(),
+            cx.debug_bounds("tool-call-card-1").is_some(),
             "Open leaves the card open"
         );
-        click("tool-call-row-3", cx);
+        click("tool-call-row-1", cx);
 
         // An edit of one file has one header: its row, which has the Open.
         opened_files.borrow_mut().clear();
-        click("tool-call-row-13", cx);
-        assert!(cx.debug_bounds("tool-diff-13-0").is_some());
-        assert!(cx.debug_bounds("tool-diff-header-13-0").is_none());
-        click("tool-diff-open-13-0", cx);
+        click("tool-call-row-3", cx);
+        assert!(cx.debug_bounds("tool-diff-3-0").is_some());
+        assert!(cx.debug_bounds("tool-diff-header-3-0").is_none());
+        click("tool-diff-open-3-0", cx);
         assert_eq!(
             *opened_files.borrow(),
             vec![PathBuf::from("/tmp/demo/only.ts")]
         );
-        click("tool-call-row-13", cx);
-        assert!(cx.debug_bounds("tool-diff-open-13-0").is_none());
-
-        let opens_to = |row: usize, part: &str, cx: &mut VisualTestContext| {
-            click(format!("tool-call-row-{row}").leak(), cx);
-            let shown = cx.debug_bounds(format!("{part}-{row}").leak()).is_some();
-            click(format!("tool-call-row-{row}").leak(), cx);
-            shown
-        };
-        assert!(opens_to(5, "tool-call-file", cx));
-        assert!(opens_to(7, "tool-call-matches", cx));
-        assert!(opens_to(9, "tool-call-links", cx));
-        assert!(opens_to(11, "tool-call-prose", cx));
+        click("tool-call-row-3", cx);
+        assert!(cx.debug_bounds("tool-diff-open-3-0").is_none());
     }
 
-    /// To-do updates have no row and don't count in a run; a folded run says how many of its
-    /// tool calls failed and what it changed.
+    /// A folded run says how many of its tool calls failed and what it changed.
     #[gpui::test]
     fn a_folded_run_says_what_failed_and_what_changed(cx: &mut TestAppContext) {
-        use acp::ToolKind::{Edit, Execute, Think};
+        use acp::ToolKind::{Edit, Execute};
         let (view, cx) = open(2, false, cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let todos = completed_call("todos", "Update TODOs: Round once", Think, None);
         let mut failed = completed_call("test", "npm test", Execute, Some("FAIL\nExit code 1"));
         failed.status = acp::ToolCallStatus::Failed;
         let Entry::ToolCall(created) = work("create", Edit, Some("/tmp/demo/new.ts")) else {
@@ -21219,8 +20458,7 @@ mod tests {
             thread.set_entries_for_test(
                 vec![
                     Entry::UserMessage("Go".into()),
-                    Entry::ToolCall(todos.clone()),
-                    Entry::ToolCall(failed.clone()),
+                    Entry::ToolCall(failed),
                     Entry::ToolCall(created),
                     Entry::AgentMessage("Done.".into()),
                 ],
@@ -21231,24 +20469,7 @@ mod tests {
         assert!(cx.debug_bounds("work-run-failed-1").is_some());
         assert!(cx.debug_bounds("work-run-stat-1").is_some());
         click("work-run-1", cx);
-        assert!(cx.debug_bounds("tool-call-row-1").is_none(), "the to-dos");
-        assert!(cx.debug_bounds("tool-call-status-2").is_some());
-
-        // A command and a to-do update are one row: no run to fold.
-        thread.update(cx, |thread, cx| {
-            thread.set_entries_for_test(
-                vec![
-                    Entry::UserMessage("Go".into()),
-                    Entry::ToolCall(todos),
-                    Entry::ToolCall(failed),
-                    Entry::AgentMessage("Done.".into()),
-                ],
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("work-run-1").is_none());
-        assert!(cx.debug_bounds("tool-call-row-2").is_some());
+        assert!(cx.debug_bounds("tool-call-status-1").is_some());
     }
 
     /// An opened command is Zed's terminal card: its folder, how long it took and its exit
@@ -22406,103 +21627,6 @@ mod tests {
         );
     }
 
-    /// What the agent left running shows above the composer, each with Stop, which asks the
-    /// server to stop it.
-    #[gpui::test]
-    fn shows_background_tasks_with_stop(cx: &mut TestAppContext) {
-        let (view, cx) = open(2, false, cx);
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let client = view.read_with(cx, |view, _| view.client.clone());
-        let task = |id: &str, name: &str| agentz_protocol::thread::BackgroundTask {
-            id: id.to_string().into(),
-            name: name.to_string().into(),
-            kind: "shell".into(),
-            tool_call_id: None,
-            output_file: Some("/tmp/tasks/task.output".into()),
-            progress: None,
-            paused: false,
-            can_stop: true,
-            stopping: false,
-            started_at: std::time::SystemTime::now(),
-        };
-        thread.update(cx, |thread, cx| {
-            thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
-            thread.set_background_tasks_for_test(
-                vec![
-                    task("task-1", "Build the release app"),
-                    task("task-2", "Run the dev server"),
-                ],
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("background-task-name-1").is_some());
-
-        let stop = cx
-            .debug_bounds("stop-background-task-1")
-            .expect("each task has Stop");
-        cx.simulate_click(stop.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(sent(&client, cx).iter().any(|request| matches!(request,
-            Request::StopBackgroundTask { task_id, .. } if task_id == "task-2")));
-
-        thread.update(cx, |thread, cx| {
-            thread.set_background_tasks_for_test(Vec::new(), cx)
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("background-task-name-0").is_none());
-    }
-
-    /// While the turn runs, the Working row counts the shells ("· 2 shells") and opens them in
-    /// a popover, each with Stop, and the panel above the composer leaves them out. Once the
-    /// turn ends, the panel has them again.
-    #[gpui::test]
-    fn a_running_turn_counts_its_shells_on_the_working_row(cx: &mut TestAppContext) {
-        let (view, cx) = open(2, false, cx);
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let client = view.read_with(cx, |view, _| view.client.clone());
-        let task = |id: &str, name: &str| agentz_protocol::thread::BackgroundTask {
-            id: id.to_string().into(),
-            name: name.to_string().into(),
-            kind: "shell".into(),
-            tool_call_id: None,
-            output_file: None,
-            progress: None,
-            paused: false,
-            can_stop: true,
-            stopping: false,
-            started_at: std::time::SystemTime::now(),
-        };
-        thread.update(cx, |thread, cx| {
-            thread.set_status_for_test(ConnectionStatus::Ready, cx);
-            thread.set_entries_for_test(vec![Entry::UserMessage("Test it".into())], cx);
-            thread.set_working_for_test(true, cx);
-            thread.set_background_tasks_for_test(
-                vec![
-                    task("task-1", "Run the tests"),
-                    task("task-2", "Run the dev server"),
-                ],
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("background-task-name-0").is_none());
-        assert!(cx.debug_bounds("background-tasks-popover").is_none());
-
-        click_on("working-shells", cx);
-        assert!(cx.debug_bounds("background-tasks-popover").is_some());
-        assert!(cx.debug_bounds("background-task-name-1").is_some());
-        click_on("stop-background-task-1", cx);
-        assert!(sent(&client, cx).iter().any(|request| matches!(request,
-            Request::StopBackgroundTask { task_id, .. } if task_id == "task-2")));
-
-        thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("working-shells").is_none());
-        assert!(cx.debug_bounds("background-tasks-popover").is_none());
-        assert!(cx.debug_bounds("background-task-name-0").is_some());
-    }
-
     /// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which
     /// works once the agent is ready. A failed turn's message has it too.
     #[gpui::test]
@@ -23201,33 +22325,6 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(chip(cx).icon.as_ref(), IconName::Image.path().as_ref());
         assert_eq!(prompt(cx).first(), Some(&PromptPart::Image(image_id())));
-    }
-
-    /// A read starts closed and opens to the lines it got, numbered in a gutter.
-    #[gpui::test]
-    fn a_read_opens_to_its_lines(cx: &mut TestAppContext) {
-        let (view, cx) = open(2, false, cx);
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let Entry::ToolCall(mut read) = tool_call(acp::ToolCallStatus::Completed) else {
-            panic!("a tool call");
-        };
-        read.kind = acp::ToolKind::Read;
-        read.title = "Read /tmp/demo/cart.rs".into();
-        read.text = vec!["845→fn total() {\n846→}".into()];
-        thread.update(cx, |thread, cx| {
-            thread.set_entries_for_test(
-                vec![Entry::UserMessage("Read it".into()), Entry::ToolCall(read)],
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("tool-call-file-1").is_none());
-        let row = cx
-            .debug_bounds("tool-call-row-1")
-            .expect("the tool call's row");
-        cx.simulate_click(row.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("tool-call-file-1").is_some());
     }
 
     /// A tool call with an image starts closed as any row, and opens to it; a click shows it
@@ -24409,11 +23506,10 @@ mod tests {
         )
     }
 
-    /// The agent's own subagents are rows of their own, with their type and how long they ran.
-    /// A Task call opens to its report, its task behind "Task", and one sent to the background
-    /// says so and opens to its task. Claude Agent's native one works in a subthread: while it runs it's
-    /// Zed's card, with the step it's on and the strip that opens it full screen, opening to
-    /// Zed's preview of its work; once it ends, it's a row ending in Open again.
+    /// The agent's own subagent works in a subthread (ACP's subagent sessions): while it runs
+    /// it's Zed's card, with the step it's on and the strip that opens it full screen, opening
+    /// to Zed's preview of its work; once it ends, it's a row with how long it ran, ending in
+    /// Open again.
     #[gpui::test]
     fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
         let (view, cx) = open_in(subagent_snapshot(true), 2, false, cx);
@@ -24443,21 +23539,6 @@ mod tests {
                 cx,
             )
         });
-        let mut task = subagent_call("task", "Task", acp::ToolCallStatus::Completed);
-        task.raw_input = Some(
-            "```json\n{\"subagent_type\": \"worker\", \"description\": \"Build subthreads round \
-             picks\", \"model\": \"haiku\", \"prompt\": \"Build what the user picked.\"}\n```"
-                .into(),
-        );
-        task.text = vec!["Built the seven picks.".into()];
-        task.duration = Some(Duration::from_secs(252));
-        let mut background = subagent_call("task-2", "Task", acp::ToolCallStatus::Completed);
-        background.raw_input = Some(
-            "{\"subagent_type\": \"worker\", \"description\": \"Review the picks\", \
-             \"run_in_background\": true, \"prompt\": \"Review what was built.\"}"
-                .into(),
-        );
-        background.duration = Some(Duration::from_millis(448));
         let claude = |status: acp::ToolCallStatus| {
             let mut claude = subagent_call(
                 "subagent:subagent-session",
@@ -24475,9 +23556,7 @@ mod tests {
                 thread.set_entries_for_test(
                     vec![
                         Entry::UserMessage("Build it".into()),
-                        Entry::ToolCall(task.clone()),
                         Entry::ToolCall(claude),
-                        Entry::ToolCall(background.clone()),
                     ],
                     cx,
                 )
@@ -24486,69 +23565,42 @@ mod tests {
         };
         set_entries(claude(acp::ToolCallStatus::InProgress), cx);
 
-        // Each has a row or a card: they don't fold into a run of work.
+        // It's a card: it doesn't fold into a run of work.
         assert!(cx.debug_bounds("work-run-1").is_none());
         for selector in [
-            "tool-call-row-1",
-            "subagent-type-1",
-            "subagent-time-1",
-            "subthread-card-2",
-            "subagent-step-2",
-            "subagent-full-screen-2",
-            "subagent-background-3",
+            "subthread-card-1",
+            "subagent-step-1",
+            "subagent-full-screen-1",
         ] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
         }
         // The agent runs it, so it has no Stop.
         for selector in [
-            "tool-call-row-2",
-            "tool-call-open-2",
-            "subthread-card-stop-2",
-            "subagent-time-3",
+            "tool-call-row-1",
+            "tool-call-open-1",
+            "subthread-card-stop-1",
         ] {
             assert!(cx.debug_bounds(selector).is_none(), "{selector} is hidden");
         }
 
-        let task_row = cx.debug_bounds("tool-call-row-1").expect("the Task's row");
-        cx.simulate_click(task_row.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        let report = cx.debug_bounds("subagent-report-1").expect("its report");
-        let toggle = cx.debug_bounds("subagent-task-toggle-1").expect("Task");
-        assert!(report.bottom() <= toggle.top());
-        assert!(cx.debug_bounds("subagent-task-1").is_none());
-        assert!(cx.debug_bounds("tool-call-input-1").is_none());
-        cx.simulate_click(toggle.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        let task = cx.debug_bounds("subagent-task-1").expect("its task");
-        assert!(toggle.bottom() <= task.top());
-
-        let background_row = cx
-            .debug_bounds("tool-call-row-3")
-            .expect("the background one's row");
-        cx.simulate_click(background_row.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("subagent-task-3").is_some());
-        assert!(cx.debug_bounds("subagent-report-3").is_none());
-        assert!(cx.debug_bounds("subagent-task-toggle-3").is_none());
-
         let full_screen = cx
-            .debug_bounds("subagent-full-screen-2")
+            .debug_bounds("subagent-full-screen-1")
             .expect("the strip");
         cx.simulate_click(full_screen.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.borrow(), vec![ThreadId(12)]);
 
         let title = cx
-            .debug_bounds("subthread-card-title-2")
+            .debug_bounds("subthread-card-title-1")
             .expect("the card's title");
         cx.simulate_click(title.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("subagent-steps-2").is_some());
-        assert!(cx.debug_bounds("subagent-step-2").is_none());
-        assert!(cx.debug_bounds("subagent-full-screen-2").is_some());
+        assert!(cx.debug_bounds("subagent-steps-1").is_some());
+        assert!(cx.debug_bounds("subagent-step-1").is_none());
+        assert!(cx.debug_bounds("subagent-full-screen-1").is_some());
         cx.simulate_click(title.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("subagent-steps-2").is_none());
+        assert!(cx.debug_bounds("subagent-steps-1").is_none());
 
         // A step that asks for permission asks at the end of the thread, naming the subagent,
         // and the subagent's card says it waits in place of its step.
@@ -24568,38 +23620,38 @@ mod tests {
             )
         });
         cx.run_until_parked();
-        let card = cx.debug_bounds("subthread-card-2").expect("Claude's card");
+        let card = cx.debug_bounds("subthread-card-1").expect("Claude's card");
         let request = cx
             .debug_bounds("subagent-permission-0")
             .expect("the request at the end");
         assert!(card.bottom() <= request.top());
-        assert!(cx.debug_bounds("permission-buttons-2").is_none());
-        assert!(cx.debug_bounds("permission-buttons-4").is_some());
-        assert!(cx.debug_bounds("subagent-waiting-2").is_some());
-        assert!(cx.debug_bounds("subagent-step-2").is_none());
+        assert!(cx.debug_bounds("permission-buttons-1").is_none());
+        assert!(cx.debug_bounds("permission-buttons-2").is_some());
+        assert!(cx.debug_bounds("subagent-waiting-1").is_some());
+        assert!(cx.debug_bounds("subagent-step-1").is_none());
         thread.update(cx, |thread, cx| {
             thread.set_permission_requests_for_test(Vec::new(), cx)
         });
 
         // Once it ends, it's the row again, with its time, a check and Open.
         set_entries(claude(acp::ToolCallStatus::Completed), cx);
-        for selector in ["tool-call-row-2", "tool-call-open-2", "subagent-time-2"] {
+        for selector in ["tool-call-row-1", "tool-call-open-1", "subagent-time-1"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
         }
-        assert!(cx.debug_bounds("subthread-card-2").is_none());
-        let open = cx.debug_bounds("tool-call-open-2").expect("Open");
+        assert!(cx.debug_bounds("subthread-card-1").is_none());
+        let open = cx.debug_bounds("tool-call-open-1").expect("Open");
         cx.simulate_click(open.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.borrow(), vec![ThreadId(12), ThreadId(12)]);
-        let claude_row = cx.debug_bounds("tool-call-row-2").expect("Claude's row");
+        let claude_row = cx.debug_bounds("tool-call-row-1").expect("Claude's row");
         // Its title, away from Open.
         cx.simulate_click(
             gpui::point(claude_row.left() + px(40.), claude_row.center().y),
             gpui::Modifiers::none(),
         );
         cx.run_until_parked();
-        assert!(cx.debug_bounds("subagent-preview-2").is_some());
-        assert!(cx.debug_bounds("subagent-report-2").is_some());
+        assert!(cx.debug_bounds("subagent-preview-1").is_some());
+        assert!(cx.debug_bounds("subagent-report-1").is_some());
     }
 
     #[gpui::test]

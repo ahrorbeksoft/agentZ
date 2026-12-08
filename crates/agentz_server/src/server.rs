@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, AgentThreadEvent, Attachments, ThreadMessage, ThreadView};
 use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::{
@@ -120,7 +120,7 @@ pub(crate) enum Input {
     /// A thread's agent sent agentZ's MCP server a request on its ACP connection.
     AgentMcp(
         acp::MessageMcpRequest,
-        agent_client_protocol::Responder<acp::MessageMcpResponse>,
+        agent_client_protocol::v1::Responder<acp::MessageMcpResponse>,
     ),
     /// An event from a terminal's run (`serial`).
     Terminal {
@@ -1138,6 +1138,13 @@ impl Server {
 
             Request::RenameThread { thread_id, title } => {
                 self.existing_thread(thread_id)?;
+                // An agent that keeps session titles has the new one too, as in Zed.
+                if let Some(thread) = self.threads.get_mut(&thread_id)
+                    && !thread.is_paused()
+                    && !title.trim().is_empty()
+                {
+                    thread.set_title(title.clone());
+                }
                 self.projects.set_custom_title(thread_id, title);
                 Ok(Response::Ok)
             }
@@ -1270,11 +1277,11 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
-            Request::StopBackgroundTask {
+            Request::CancelToolCall {
                 connection,
-                task_id,
+                tool_call_id,
             } => {
-                self.update_thread(connection, |thread| thread.stop_background_task(&task_id))?;
+                self.update_thread(connection, |thread| thread.cancel_tool_call(&tool_call_id))?;
                 Ok(Response::Ok)
             }
             Request::SetConfigOption {
@@ -2291,17 +2298,13 @@ impl Server {
             || self.moving_threads.contains_key(&thread_id)
             || self.has_waiting_prompt(thread_id)
             || self.has_running_agent_terminal(thread_id)
-            || thread.has_background_work()
     }
 
-    /// The thread's work goes on after its turn: in its agent's background, or in its
-    /// subthreads until it has heard of the last one's end. It completes once that's over, so
-    /// it's done (and its sound plays) once, not with each piece.
+    /// The thread's work goes on after its turn, in its subthreads until it has heard of the
+    /// last one's end. It completes once that's over, so it's done (and its sound plays) once,
+    /// not with each piece.
     fn is_waiting(&self, thread_id: ThreadId) -> bool {
-        self.threads
-            .get(&thread_id)
-            .is_some_and(AgentThread::is_waiting)
-            || self.has_unannounced_tasks(thread_id)
+        self.has_unannounced_tasks(thread_id)
     }
 
     /// Holds the machine awake while agents work, and lets it sleep once they're done.
@@ -2315,14 +2318,14 @@ impl Server {
     }
 
     /// Whether any of this machine's agents works: in a turn, unless it waits on the user (as
-    /// Zed lets the machine sleep while a thread waits for a permission or an answer), in the
-    /// background, or as an agent CLI in a terminal. A task on another machine keeps that one
+    /// Zed lets the machine sleep while a thread waits for a permission or an answer), or as an
+    /// agent CLI in a terminal. A task on another machine keeps that one
     /// awake.
     fn agents_work(&self) -> bool {
         let threads_work = self.threads.iter().any(|(thread_id, thread)| {
             let waits_on_user =
                 !thread.state.permission_requests.is_empty() || thread.is_awaiting_input();
-            ((thread.is_working() && !waits_on_user) || thread.has_background_work())
+            (thread.is_working() && !waits_on_user)
                 && self
                     .projects
                     .thread(*thread_id)

@@ -149,14 +149,13 @@ From Zed's guidelines, which this code follows:
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open
   a page. `notice` sends ACP notices, and `/compact` compacts the context with a summary
   (`compact-fail` fails to). `background-task [seconds]` leaves a command running
-  as Claude Agent does, reported with JetBrains AIR's async tasks, then goes on with no prompt
-  once it ends (`background-task 1 monitor` or `workflow` reports it as that kind of work,
-  which holds the turn; `background-task 4 limit` uses the account's limit up as its turn ends, the
-  command still running). `subagents [seconds]` runs two subagents at once in sessions of their own, as
-  Claude Agent does with AIR's native subagent sessions (`subagents permission` has the first
-  ask for permission; `subagents standard` runs them in ACP's subagent sessions, and
-  `subagents standard resume` then sends the first more work; `subagent-stop` runs one there
-  that searches until it's stopped).
+  as Claude Agent does, then goes on with no prompt once it ends (reported as running, then
+  `idle`, on v2; `background-task 4 limit` uses the account's limit up as its turn ends, the
+  command still running). `subagents [seconds]` runs two subagents at once in ACP's subagent sessions, as
+  Claude Agent does (`subagents permission` has the first ask for permission, and
+  `subagents resume` then sends the first more work; `subagent-stop` runs one there that
+  searches until it's stopped).
+  It answers ACP's `auth/status` and reports logins with `auth/status_update`.
   With `MOCK_LOGIN_FILE` in its env it needs a login, and
   offers every kind: plain, terminal, browser (a page to open), API key and gateway; with
   `MOCK_BROWSER_OPEN` too, a browser login that runs `xdg-open` and waits on a `127.0.0.1`
@@ -171,7 +170,8 @@ From Zed's guidelines, which this code follows:
   `MOCK_RESUME` it resumes sessions (`session/resume`, no replay; `fail` fails them). With
   `MOCK_ACP_V2` it speaks ACP v2 to a client that asks for it, as Claude Agent's v2 surface
   does, reporting its state before it answers `session/new` or `session/resume` (`reject`
-  refuses v2 with `-32022`, as an agent of v1 only does). Its
+  refuses v2 with `-32022`, as an agent of v1 only does, and `mislabeled` answers v2 with v1's
+  answer labeled version 2, as Antigravity 1.5.2 does). Its
   `mcp-servers` prompt names the MCP servers its session got ("MCP servers: github,
   linear (http)"), and with `MOCK_MCP_HTTP` it announces that it takes HTTP ones. With
   `MOCK_MCP_ACP` it takes MCP servers on its ACP connection (MCP-over-ACP), and its `mcp`

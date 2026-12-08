@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, AgentThreadEvent, Attachments, Subagent};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::thread::Entry;

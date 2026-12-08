@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Elicitation, form_questions, recommended_choice};
 use collections::{HashMap, HashSet};
 use gpui::{

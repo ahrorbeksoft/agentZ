@@ -107,7 +107,7 @@ pub struct CustomAgent {
     pub command: AgentCommand,
     /// What the agent said it is (ACP's `agentInfo`) when it was last saved from Settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub info: Option<agent_client_protocol::schema::v1::Implementation>,
+    pub info: Option<agent_client_protocol::v1::schema::Implementation>,
     /// How it keeps an account in a folder of agentZ's, if it can have several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<AgentDescription>,

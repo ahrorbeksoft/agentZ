@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use collections::HashMap;
 use gpui_shared_string::SharedString;
 use projects::{ProjectId, ThreadId};

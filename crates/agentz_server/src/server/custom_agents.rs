@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Response;
 use agentz_protocol::agents::{AgentCommand, AgentId, CustomAgentChange, IconId, InstallState};
 use anyhow::{Context as _, Result, anyhow, bail};

@@ -3,7 +3,7 @@
 //! account's folder and starts the account's agent with it, so the agent restarts for a login
 //! with another key, or with another method, which the key would override.
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agent_thread::AgentThread;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentCommand, AgentId};

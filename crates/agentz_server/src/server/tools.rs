@@ -29,7 +29,7 @@ pub(super) use relay::{REMOTE_TASK_POLL_INTERVAL, Relays};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
 use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
@@ -422,35 +422,19 @@ impl Server {
             if thread.is_paused() {
                 continue;
             }
-            // Tasks' results go into a running turn when the agent steers it by itself
-            // (Claude Agent and Codex on ACP v1), so it goes on with them; other messages,
-            // and results to any other agent, wait for the turn to end.
-            let steers = thread.steers_its_turn();
+            // Messages and tasks' results wait for the turn to end.
             match thread.status() {
                 ConnectionStatus::Failed(_) => {
                     self.follow_ups.remove(&thread_id);
                     continue;
                 }
                 ConnectionStatus::Ready if !thread.is_working() && !thread.waits_for_resend() => {}
-                ConnectionStatus::Ready if steers => {}
                 _ => continue,
             }
             let Some(queue) = self.follow_ups.get_mut(&thread_id) else {
                 continue;
             };
-            if steers && !queue.iter().any(|follow_up| follow_up.task.is_some()) {
-                continue;
-            }
-            let follow_up = if steers {
-                let Some(position) = queue.iter().position(|follow_up| follow_up.task.is_some())
-                else {
-                    continue;
-                };
-                queue.remove(position)
-            } else {
-                queue.pop_front()
-            };
-            let Some(follow_up) = follow_up else {
+            let Some(follow_up) = queue.pop_front() else {
                 continue;
             };
             let (text, from, ended_tasks) = match follow_up.task {
@@ -480,8 +464,6 @@ impl Server {
             // then would lose it.
             if ended_tasks.is_empty() {
                 thread.send_from(text, from);
-            } else if steers {
-                thread.steer_task_notice(text, from, ended_tasks);
             } else {
                 thread.send_task_notice(text, from, ended_tasks);
             }

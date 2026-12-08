@@ -51,7 +51,7 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 - **Agent lifetimes** (`Server::update_thread`, `Server::stop_idle_agents`): a thread's agent
   starts when a client opens the thread or something is sent to it. It stops when the thread is
   deleted, or once it has had nothing to do (no turn, question, login, queued message, unfinished
-  task, running command in its terminals or background task), sent nothing, and no client has had the thread
+  task or running command in its terminals), sent nothing, and no client has had the thread
   open for 30 minutes, 3 seconds for an archived thread (t3code's idle release). What it sends
   counts because agents work after their turns (Claude Agent's background tasks); ACP has no
   other sign of it, so work that stays silent that long is stopped. Opening the thread again
@@ -60,7 +60,7 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   runs a worker per session.
 - **Keeping the machine awake** (`keep_awake.rs`, `Server::keep_awake`, Zed's
   `prevent_idle_sleep`): while any of the machine's agents works (a turn that isn't waiting on
-  a permission or an answer, a background task, a command an agent started, or an agent CLI
+  a permission or an answer, a command an agent started, or an agent CLI
   working in a terminal thread or pane), the server holds off the machine's idle sleep, and
   lets go once that work ends. The server holds it, so it lasts with the app closed and each
   SSH machine keeps itself awake. macOS runs `caffeinate -i`; Linux runs `systemd-inhibit`
@@ -151,7 +151,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `agentz_client` | A connection to a server, and starting a local one; `ssh.rs` reaches remote ones. |
 | `cloud` | Cloud providers' CLIs: finding each one, running it and reading what it prints (`proton.rs`, `ssh_config.rs`). |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
-| `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs`). `test_support/mock_agent.py` is the scripted test agent. |
+| `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs`), on `agent-client-protocol` 5.5.1 as Zed (`Client.v1()`, `v1::schema`). `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore`: projects, threads (and subthread tasks), workspaces, scope, order, pins; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry, installs (binary archives, or npm), launch commands; `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
@@ -836,8 +836,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   each chunk.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
-  that scrolls: a tool call's output (an edit's long lines sideways), the Agents, Background
-  Tasks, Plan and queue lists, the handoff preview and the new thread screen. Each goes on a
+  that scrolls: a tool call's output (an edit's long lines sideways), the Agents, Plan and
+  queue lists, the handoff preview and the new thread screen. Each goes on a
   wrapper that doesn't scroll, and a tool call's handle and scrollbar are kept by its id, since
   the conversation's rows share their call sites.
 - **Turn rail** (`agent_view.rs`'s `render_turn_rail`; t3code's `TimelineMinimap`): once a
@@ -887,12 +887,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
   its agent stops, and before the server exits or hands off. A thread starts from it, and while
   its session loads the replayed messages, tool calls and plan are dropped. The session opens
-  with the SDK's session builders (`agent_thread::open_session`): `session/load` when the agent
+  with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
-  (`SessionRestore::ResumedWithoutHistory`), as Zed does, and `session/new` when neither works.
-  What the agent sends the session still goes through the connection's handlers, in one order
-  with the wire's markers, so the route the SDK gives the session is let go at once
-  (`release_session_route`). Forks are sent by hand: the SDK builds them only for protocol v2.
+  (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
+  `session/fork`. What the agent sends the session goes through the connection's handlers, in
+  one order with the wire's markers.
   Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save encodes the thread's
   own entries straight into the file (`TranscriptRef`), without copying the conversation or
   holding its JSON in memory: with a copy of a long conversation every 2 seconds, the server
@@ -908,8 +907,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`session_handoff`, `HandoffSource::NewSession`, added by `Server::retry_message`). Queued
   messages and finished tasks' wait behind it (`ThreadView::waits_for_resend`), and
   `agentz_thread_send` refuses other agents' messages. A notice over the composer says why, in
-  a sentence. The thread keeps the login the agent reported
-  (`_auth/status_update`, from Claude Agent and Codex) while its session was in use, and when
+  a sentence. The thread keeps the login the agent reported (ACP's `auth/status`, asked before
+  `session/new` with a 200 ms limit when the agent advertises it, and `auth/status_update`, as
+  Zed does; `agent_thread::auth_status` keeps the active account's email) while its session was
+  in use, and when
   it now reports another one, the notice says the agent is logged in to another account and
   couldn't load it there (`LostHistory::AccountChanged`), as when the user logs it in to
   another account in a terminal. A session that loads on the other account (Claude Agent and
@@ -1069,65 +1070,49 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   by each turn's entries, with who answered it), so they survive reopening the thread;
   messages and turns an agent replays from history have none, and turns from before agents
   were recorded have no Agent or Account.
-- **Tool call rows** (`tool_calls.rs`, `agent_view.rs`; picked in `design/tool-calls/`): a read
-  or an edit of one file gets its file type's icon from the icon theme (Zed's edit cards),
-  other kinds t3code's (an eye, a pen on a square, a terminal, a globe). agentZ's own tools
-  (`ToolCallKind::Own`, known in every agent's spelling: `agentz___…`, `mcp__agentz__…`,
-  Codex's "Tool: agentz/…", Gemini's "(agentz MCP Server)", bare or `agentz_…`) get the agentZ
-  mark and say what they did (`OwnTool::sentence`): "Started a subthread:" and its title
-  (looked up by thread id, never another machine's), "Starting a subthread…" while running,
-  the base form when failed, and rows that made a subthread, thread or terminal end in "Open".
-  A folded run counts them ("Started 3 subthreads"), first. Picked in `design/agentz-tools/`,
-  a done row says what came of it after the sentence, dimmer (`OwnTool::result`: "3 agents",
-  "2 threads", "Done in 2m 14s", "Exit 0 · 14s", "Pasture on agentz/brave-otter", or +12 −1
-  for a thread's changes), and a terminal's says what was typed ("Typed `npm test ⏎` into …",
+- **Tool call rows** (`tool_calls.rs`, `agent_view.rs`; picked in `design/tool-calls/`): every
+  tool call shows what ACP gives, as Zed does, whichever agent sent it: its `title`, its `kind`
+  (t3code's icons: an eye, a pen on a square, a terminal, a globe; a read or an edit of one
+  file has its file type's icon, as Zed's edit cards), and its `content` and `locations`. A
+  command reads "Ran"/"Running" and the command, an edit "Edited" and its path (with +2 −2), and
+  anything else its title. agentZ parses no agent's own titles, tool names or output.
+  agentZ's own tools (`ToolCallKind::Own`) are known by a title that is one of their names, or
+  that names the `agentz` server with one (`tool_calls::own_tool_in_title`: `agentz___…`,
+  `mcp__agentz__…`, "agentz/…", "(agentz MCP Server)", `agentz_…`), and get the agentZ mark and
+  say what they did (`OwnTool::sentence`): "Started a subthread:" and its title (looked up by
+  thread id, never another machine's), "Starting a subthread…" while running, the base form
+  when failed, and rows that made a subthread, thread or terminal end in "Open". A folded run
+  counts them ("Started 3 subthreads"), first. Picked in `design/agentz-tools/`, a done row
+  says what came of it after the sentence, dimmer (`OwnTool::result`: "3 agents", "2
+  threads", "Done in 2m 14s", "Exit 0 · 14s", "Pasture on agentz/brave-otter", or +12 −1 for a
+  thread's changes), and a terminal's says what was typed ("Typed `npm test ⏎` into …",
   `Sentence::object`). Opened, it shows what came back in words (`OwnTool::view`,
   `render_own_view`): threads one a line with a dot for their state, agent, model, status and
   when; a command's or terminal's output as printed, in the code font; a workspace in a
   sentence and its folder; each agent with its models; a thread's changed files with +/−. The
   JSON stays behind Input. Their titles come from
   `agentz_protocol::mcp_servers::AGENTZ_TOOLS`, which a server test keeps equal to its
-  definitions. A ToolSearch names the tools it loaded ("Loaded Create issue, List issues and
-  Add comment", cut off with "…", their server dimmer when they share one) or says "Searched
-  tools for “issues”" with "2 found", and has nothing to open. Other MCP tools (`mcp_name`)
-  read as the tool in words, its input's first short text value muted (`mcp_subject`), and
-  its server dimmer, with a plug ("Create issue Cart total off by a cent github").
-- **Every kind of tool call** (`tool_calls.rs`'s `AgentAction`, `agent_view.rs`'s
-  `render_tool_call`; picked in `design/tool-calls-2/`): agents' own tools say what they did
-  in the same words for every agent, told apart by kind, title, input and the agent's own
-  tool name (`ToolCall::tool_name`, Claude Agent's `_meta.claudeCode.toolName`). A read has
-  its lines dim after the path ("lines 1–120") and opens, as other rows do, to what it got in
-  the file view, numbered in a gutter (`tool_calls::read_file_lines`): Claude Agent's own
-  numbers ("845→") move out of the text, and other agents' bare text is numbered from where
-  the read started (its location, its input's `offset`, or its title's range). Factory Droid
-  (0.244) answers a read with one summary line instead of the file ("Read src/app.html: lines
-  1-109 (109 lines, 3.4 KiB); the file holds the bytes"): the row then shows its range
-  (`tool_calls::read_summary`), has nothing to open, and the line itself isn't shown. An edit of
-  one file opens to its diff, and its row, which already has the path and +2 −2, has Open
-  once opened (`single_diff_in_row`); an edit of several files opens to a header per file
-  (its icon, path, +2 −2 and Open) over each diff. Open shows the file in the
-  diff panel (`AgentViewEvent::OpenDiffFile`, `DiffPanel::reveal_file`). Diffs have
-  the new file's line numbers in a gutter when the agent says where each hunk starts
-  (`FileDiff::start_line`, from Claude Agent's locations). A new file says "Created" (+3) and
-  opens to its lines with numbers, not a diff; "Deleted" (−42) opens to its lines, dimmer;
-  "Moved a → b". A grep reads "Searched for roundTotal in src" with "4 matches in 3 files"
-  dimmer and opens to the matches under each file, numbered, the pattern marked; a glob
-  "Found 3 files for **/*.test.ts" opens to the paths. A command opens to Zed's terminal
-  card: the folder it ran in, how long it took, its exit code if it failed, Stop while it
-  runs in agentZ's terminal, Copy, and a dashed red border when it failed. To-do and task
-  updates have no row (`is_hidden`): the plan bar shows the list, an item too long for its
-  row cut short with an ellipsis and shown in full in its tooltip, as Zed's. "Fetched
-  vitest.dev/api/expect" is a link that opens the browser, and opens to the agent's notes as
-  markdown beside a line; "Searched the web for “…”" opens to its results as links. A plan
-  to approve shows open, as markdown in a "Plan" card over the agent's choices; once
-  answered it folds to "Approved the plan", and the change of mode it made
-  (`ToolCall::mode_switch`, noted by `AgentThread::note_mode_switch`) is a line under it,
-  "Plan → Default". A skill reads "Loaded the review skill" (a book), findings "Reported 2
-  findings" (opening to them as markdown), a question "Asked you" (a speech bubble). A call
-  the turn's stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still
-  running when a turn is stopped, as Zed cancels them). An image a tool gave back has its
-  name, size in pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB",
-  `ToolCall::image_sizes`, read from the image's header when it's kept).
+  definitions.
+- **Opening a tool call** (`agent_view.rs`'s `render_tool_call`, `render_tool_output`; picked in
+  `design/tool-calls-2/`): a row opens to its content as ACP gives it: text in the code font,
+  the agent's terminals, images, and its input behind Input. An edit of one file opens to its
+  diff, and its row, which already has the path and +2 −2, has Open once opened
+  (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path,
+  +2 −2 and Open) over each diff. Open shows the file in the diff panel
+  (`AgentViewEvent::OpenDiffFile`, `DiffPanel::reveal_file`). Diffs have the new file's line
+  numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
+  its locations). A command opens to Zed's terminal card: the folder it ran in, how long it
+  took, its exit code if it failed, Stop while it runs in agentZ's terminal, Copy, and a dashed
+  red border when it failed. A plan to approve (a `switch_mode` call with text) shows open, as
+  markdown in a "Plan" card over the agent's choices; once answered it folds to "Approved the
+  plan", and the change of mode it made (`ToolCall::mode_switch`, noted by
+  `AgentThread::note_mode_switch`) is a line under it, "Plan → Default". A call the turn's
+  stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
+  turn is stopped, as Zed cancels them). An image a tool gave back has its name, size in
+  pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
+  read from the image's header when it's kept). A tool call the agent lets the client cancel
+  on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
+  its Stop in the row is for a design round.
 - **Queued messages** (`server/queue_requests.rs`, `agent_view.rs`; Zed's message queue): a
   message sent while the agent works, or while others wait, joins the thread's queue on its
   server (`Request::QueueMessage`), which saves it in `queues.json` and sends one each time a
@@ -1139,20 +1124,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (files, folders, threads, images) as they were (`AgentView::restore_prompt`).
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
   `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`). An agent
-  that advertises `_meta.steering` in `initialize` (Claude Agent, Codex;
-  `ThreadState::supports_steering`) takes it into the running turn: the server sends the
-  `_session/steering` extension request, and the message shows in the thread once the agent
-  answers `injected`. One it doesn't take (`promptRequired` when the turn just ended, or an
-  error) goes as the next prompt once the turn ends. Other agents (Factory Droid, OpenCode)
-  take one prompt at a time, so Steer moves the message to the front and waits for the step
+  on ACP v2 (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2).
+  On v1 agents take one prompt at a time, so Steer moves the message to the front and waits for the step
   the agent is on (`ThreadState::steering_queued`): once no tool call since the last message is
   running (or it asks for permission), the server cancels the turn and the queue sends the
-  message. Editing or removing the front message disarms it. On ACP v2 every agent takes
-  Steer, as a prompt of its own (see ACP v2). A message sent into the turn stays in the queue,
+  message. Editing or removing the front message disarms it. A message sent into the turn stays in the queue,
   above the queued ones, marked "Steering…" and with no buttons, until it shows in the thread
   (`ThreadState::steering_messages`, from `AgentThread::show_steering`): while its mentions
-  and images are read, until the agent answers `injected` (v1) or takes it in (v2), and while
-  it waits for the turn to end. Messages typed meanwhile queue behind it.
+  and images are read, until the agent takes it in, and while it waits for the turn to end. Messages typed meanwhile queue behind it.
 - **Retry** (`AgentThread::retry_message`, `Request::RetryMessage`, `ThreadState::failed_message`,
   `agent_view.rs`'s `render_not_sent`; Zed's `retry_button`; login round topic 5, chat apps'
   "Not Delivered"): a message the agent didn't get through fails rather than waiting, and is
@@ -1169,86 +1148,40 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   place. The retried reply starts a message of its own. A message that would
   go to a session without the conversation fails too, with Resend with Context (see Lost
   conversations).
-- **Background tasks** (`AgentThread::{apply_background_task_update, stop_background_task}`,
-  `background_tasks.rs`, `AgentView::{render_background_tasks_section, render_working_shells}`;
-  t3code's pending background work, new UI in the Agents section's style): Claude Agent
-  reports what it leaves running after a turn (commands it sent to the background) only to
-  JetBrains AIR, so agentZ's `initialize` says it takes AIR's `asyncTasks`
-  (`_meta.jetbrains.air`). Its `async_task_*` session updates, which ACP's types don't read,
-  are caught raw (`background_task_update`) into `ThreadState::background_tasks`, a row each
-  with how long it has run and Stop (`Request::StopBackgroundTask`, the
-  `_session/async_task/stop` request; not on ACP v2). While the Working row shows, it counts
-  them ("Working for 13m 58s · 1 shell", or "· 2 background tasks" once any isn't a shell,
-  picked in `design/subthreads-3/`, topic 5 C), and the count opens the rows in a popover
-  (`BackgroundTasksPopover`); once there's no Working row, they're in the activity bar.
-  Being AIR also means read and search results come without the file's text, and that its subagents run in
-  sessions of their own (AIR's `nativeSubagentSessions`; see Agents' own subagents).
-- **Work after a turn** (`AgentThread::{starts_own_work, end_own_work}`): when a background
-  task ends, Claude Agent goes on with no prompt. A message, thought or tool call while no turn
-  runs (and the session is open, and no stop is in flight, whose note doesn't count) makes the
-  thread work as for a turn, with its reply as a new message, until the agent's result (a
-  usage update with its cost, which doesn't end it while a background task that holds the turn
-  or a tool call is still running) or 30 seconds without updates or running tool calls. Messages sent meanwhile
-  wait for it, as for a turn; Stop cancels it. Its permission requests and questions go with
-  it, so a request nobody can answer any more doesn't keep "Waiting for you" up.
-  A turn that ends while background work goes on (a background task that holds the turn
-  running, or a subagent sent to the background by Factory Droid's Task with `await: false`,
-  `ToolCall::sends_subagent_to_background`) stays working (`linger_for_background_work`) as
-  work of its own: ACP says nothing while it runs, and the agent wakes by itself with the
-  result. As t3code's `backgroundWorkHoldsCompletion` decides (`BackgroundTask::holds_turn`),
-  a command (`shell`, Claude's dev server) doesn't hold the turn, as the agent may leave it
-  running for hours; its workflows, monitors and kinds agentZ doesn't know do. The command
-  still shows with its Stop, and keeps the agent running. It ends
-  as the work does (the last background task stopping or the agent's result), or after 20
-  minutes of 30-second checks (`OWN_WORK_QUIET_ROUNDS`) for work that only seems to run, such
-  as a tool call never closed. The sidebar has no Waiting status for it: the thread shows
-  Working until it's over, then Completed (`Server::is_waiting` holds that back).
-  Work of the agent's own that follows a completed turn with nothing between them joins that
-  turn (`reopen_last_turn`): a turn ends with the user's next message, not each time the
-  agent pauses.
-  Droid's background subagents are counted one by one, by their calls
-  (`AgentThread::detached_subagents`), including those sent off during a wake
-  (`count_background_work`), and each wake (the first update after a quiet check) uses up one
-  report. Commands it leaves running that it wakes with (an Execute with `fireAndForget`,
-  answered "Background process started (PID: …)" and "The command's result will be delivered
-  automatically when it finishes", `ToolCall::background_process_id`; Droid's session then
-  waits on them) hold the turn they started in for as long as the PID lives, with no
-  giving up (`processes_hold_turn`: a release workflow watched for an hour), checked every 5
-  seconds (`check_background_processes`). They're counted as the turn ends, and one that
-  ended before that gave Droid its result while it worked, so it isn't waited for. One
-  answered "Process will continue after CLI exits" (Droid without its completion wake) never
-  wakes it, so it isn't waited for either. Once one
-  exits, the thread works again until Droid wakes with its end (up to 3 minutes,
-  `PROCESS_WAKE_QUIET_ROUNDS`), so a message sent meanwhile waits rather than reach Droid
-  mid-wake, where it folds it into its work and never answers the prompt. One left from an
-  earlier turn (a dev server) doesn't hold later turns. Once awake with what its background
-  work brought, Droid may pause for most of a minute as it writes its next call, so that work
-  ends after 3 quiet checks (`OWN_WORK_WAKE_QUIET_ROUNDS`), or 5 seconds after a reply that
-  ended its model call (`wake_is_over`: Droid ends each call with a usage update, and says
-  nothing on v1 when a wake ends), with nothing running and no background work left.
-  On ACP v2 none of this is inferred: the agent's `state_update` says when its work starts
-  and ends (see ACP v2).
+- **Work after a turn** (`AgentThread::{agent_state_reported, start_own_work, end_own_work}`):
+  on ACP v2 the agent says when it works (`state_update`): what it starts with no prompt (going
+  on once a background task ended) is work of its own until its `idle`, with its reply as a new
+  message, and a turn whose prompt was answered goes on while the agent reports it runs
+  (`turn_goes_on`). Messages sent meanwhile wait for it, as for a turn; Stop cancels it. Its
+  permission requests and questions go with it. Work of the agent's own that follows a
+  completed turn with nothing between them joins that turn (`reopen_last_turn`). On v1 ACP
+  says nothing of it, so what an agent sends after its turn shows as it comes, as in Zed,
+  and keeps the agent from being stopped as idle (Agent lifetimes). agentZ reads no agent's
+  extensions for it (JetBrains AIR's async tasks are gone).
 - **ACP v2** (`agent_thread/src/acp_v2.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
-  behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet (Claude
-  Agent's stops a turn with "does not translate async_task_spawned session updates yet").
+  behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.
   With the ACP v2 switch on (Settings › General › Experimental), agentZ asks every agent for v2
   in `initialize` (`AgentThread::start`'s `acp_v2`, and the server's agent info and session
   listing) and speaks v1 with the SDK, rewriting each message between the two as it passes the
   wire (`Translator`); off, it asks for v1 only (`Translator::v1`). An agent that answers v1
   goes on unchanged on the same connection; one that refuses v2 with `-32022` (Zed's
-  `v1_only_mismatch`) gets a new process spoken to in v1. Of the installed agents only Claude
+  `v1_only_mismatch`), or whose reply says v2 but doesn't read as the SDK's v2
+  `InitializeResponse` (Antigravity 1.5.2 labels v1's answer version 2; Zed's #67357,
+  `INVALID_V2_INITIALIZE`), gets a new process spoken to in v1. Of the installed agents only Claude
   Agent has a v2 surface (0.94.0, behind `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2`, which its
   description sets only while the switch is on: `AgentDescription::acp_v2_variables`). On v2 a load is `session/resume` with `replayFrom` (whole
   messages, replayed as v1's chunks), logins are `auth/login` and `auth/logout`, config options
   go by `configId`, tool calls come as patches (`tool_call_update`, content chunks, and the
-  agent's own terminals, shown by their output), plans whole, and permission requests about a
-  subject. A prompt's answer there only says it was taken in, so the SDK gets v1's answer at
+  agent's own terminals, shown by their output, CRLF read as one line end), plans by id as v1's
+  `plan_update` and `plan_removed`, and permission requests about a subject. `auth/status`,
+  `auth/status_update` and `session/set_title` pass as they are. `replay_complete` ends a
+  session's history (`AgentThread::replays`): a subagent's state after it is live, though the
+  session isn't answered yet, as in Zed. A tool call or terminal that says the client may
+  cancel it (`capabilities.cancel`) is marked so in `_meta` (`agentz/cancelable`,
+  `ToolCall::can_cancel`), and `AgentThread::cancel_tool_call` sends `tool_call/cancel`, which
+  the wire sends as `terminal/cancel` when it's the tool call's terminal the agent cancels. A prompt's answer there only says it was taken in, so the SDK gets v1's answer at
   the `idle` `state_update` that ends its turn. The thread works as the agent reports
-  (`AgentThread::agent_state_reported`): what it starts with no prompt (going on once a
-  background task ended) is work of its own until its `idle`, and a background task doesn't
-  hold the turn (the inference above is off), so a dev server left running leaves the thread
-  idle. `AgentThread::is_waiting` is then false, while
-  `has_background_work` still keeps the agent from being stopped and the machine awake.
+  (see Work after a turn).
   A state reported while the session opens (before `session/new` answers, which names the
   session, and the snapshot v2 asks of a resume before its answer) is kept
   (`AgentThread::opening_states`, Zed's `PendingSessionUpdates`) and applied once the session
@@ -1262,8 +1195,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the wire (`agentz/steered`); it shows in the thread once the agent takes it in (its
   `user_message`, which the wire reports as `_agentz/prompt_taken`), and the thread works on
   until then. Claude takes it in once the turn ends, and one cancelled before goes after the
-  turn. Background tasks have no Stop there (Claude's v2 doesn't serve
-  `_session/async_task/stop`). A handoff carries the translator's state with the wire.
+  turn. A handoff carries the translator's state with the wire.
   `mock_agent.py` speaks v2 with `MOCK_ACP_V2`.
 - **Stop** (`AgentThread::{cancel, end_unanswered_turn, restart_stopped_agent}`; Zed's
   `cancel_inner` ends the turn at once): Stop sends `session/cancel` and the turn ends when the
@@ -2317,13 +2249,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `agentz_pending_request` call that reads and answers it. Each question is told once
   (`Server::told_questions`); a wait that returned it told it already, and one answered or
   dismissed before the parent's turn ends isn't sent (`FollowUp::question`).
-- **Results in a running turn** (`send_follow_ups`, `AgentThread::steer_task_notice`): a
-  task that ends while its parent's turn runs is told to the parent in that turn when its
-  agent steers its turn by itself (`AgentThread::steers_its_turn`: Claude Agent's and
-  Codex's `_session/steering` on ACP v1, not the prompt agentZ marks as steered on v2), so it
-  goes on with the result; the notice is marked as one as when it starts a turn. One the agent
-  doesn't take in (its turn just ended, or it refused), and results to any other agent, wait
-  for the turn to end. A task counts as told (`Task::delivered`) only once the agent has the
+- **Results and a running turn** (`send_follow_ups`, `AgentThread::send_task_notice`): a
+  task that ends while its parent's turn runs is told to the parent once the turn ends, as a
+  message marked as a notice. A task counts as told (`Task::delivered`) only once the agent has the
   notice (`AgentThreadEvent::TaskNoticeSent`); until then the parent's thread holds it
   (`AgentThread::holds_task_notice`), and a notice that goes with the agent (a restart, a
   failure, the server stopping) is told again. One the parent reads with `task_status` while
@@ -2423,9 +2351,7 @@ Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`
   idle, with why it stopped (`state`). A subagent's prompt comes as a `session_message` in
   its session (streamed as `session_message_chunk`s); another one later runs the idle subagent
   again, as Claude Agent does when it sends a subagent more work. `AgentThread::subagent_update`
-  reads them, and `subagent_notice` reads Claude Agent's own: as AIR (see Background tasks),
-  it keeps AIR's `nativeSubagentSessions`, announcing each subagent (`subagent_spawned`:
-  name, task, prompt) and its end (`subagent_state_update`) raw. Either way `AgentThread`
+  reads them (no agent's own extension for them is read), and `AgentThread`
   emits `SubagentStarted`, `SubagentPrompted`, `SubagentUpdate` and `SubagentEnded`, once
   per run of a session, so a child is shown once. The server makes each a subthread with a
   `Task` marked by its session (`Task::agent_session`, `is_agents_own`), whose
@@ -2438,20 +2364,18 @@ Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`
   stops, or at shutdown, end as Interrupted (`end_orphaned_subagents`). A subagent's
   permission request is asked in the parent, at the end of the thread as the agent's own would
   be, its card naming the subagent ("<description> · Edit .env")
-  (`PermissionRequest::subagent_card`), while its tool call goes to the subthread.
+  (`PermissionRequest::subagent_card`), while its tool call goes to the subthread. On ACP v2,
+  each session's `replay_complete` tells its history from what's live.
 - **Stop** (`Task::stoppable`, `Task::can_stop`): the agent runs its subagents, so agentZ can
   stop one only when its `subagent_update` says it may (`capabilities.cancel`). Then its card
   and its subthread have Stop, which cancels its session
   (`session/cancel` with the subagent's session, `AgentThread::stop_subagent`, sent by the
   server's `Request::Cancel` for the subthread). It ends as its agent says, Stopped once idle
   as cancelled.
-- **The row** (`AgentView::render_subagent`, `tool_calls::SubagentCall`): any subagent call
-  (one with a subthread, or whose input has a `subagent_type`, as Factory Droid's Task has) is
-  a row of its own, not folded into a run of work: a bot icon, the description, the type as a
-  tag, Open for a subthread, and a spinner, or the time and a check ("Failed", "Stopped") once
-  done. One sent to the background (`SubagentCall::in_background`: `await: false`,
-  `run_in_background`, or Droid's "Task launched in background" notice) says "In the
-  background" instead, since its call ended as it started.
+- **The row** (`AgentView::render_subagent`, `tool_calls::SubagentCall`): a subagent's card
+  (a tool call with a subthread) is a row of its own, not folded into a run of work: a bot
+  icon, the description, Open, and a spinner, or the time and a check ("Failed", "Stopped")
+  once done. A call that only names a subagent in its input is an ordinary tool call.
 - **At work in a subthread** (picked in `design/agentz-tools/`): Zed's card while it runs
   (`render_subthread_card`): a spinner, the description, its type when the agent says, no
   Stop unless its agent lets agentZ stop it, the step it's on inside, and the strip that opens
@@ -2460,9 +2384,6 @@ Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`
 - **Opened**: a subthread's shows Zed's preview (`render_subagent_preview`, following the
   subthread with `sync_subagent_threads`): its last 8 steps, fading at the top when there are
   more, its report, and a strip that opens the subthread ("Make Subagent Full Screen").
-  Droid's, which has no steps, shows its report, then a "Task" line that opens its options as
-  tags and its prompt, as Input opens JSON (`render_subagent_task`). A background one, whose
-  report is only the launch notice, and one still running open to their task.
 - **Its subthread** opens as agentZ's own do, with no Stop in its title bar or bar unless its
   agent lets agentZ stop it. The sidebar's rows and count show it only while it runs
   (`Task::is_listed`), with no model of its own.

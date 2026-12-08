@@ -99,6 +99,7 @@ mod tests {
         let saved = TranscriptRef {
             entries: &transcript.entries,
             plan: &transcript.plan,
+            plans: &transcript.plans,
             finished_turns: &transcript.finished_turns,
             prompts_from_agents: &transcript.prompts_from_agents,
             task_notices: &transcript.task_notices,

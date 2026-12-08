@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, TerminalRequest, TurnPoint};
 use agentz_protocol::spaces::SpaceFolder;
 use agentz_protocol::terminal::{TerminalExit, TerminalKey};

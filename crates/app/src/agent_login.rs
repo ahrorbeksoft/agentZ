@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use agentz_client::ssh::{HeldForward, LocalForward};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{

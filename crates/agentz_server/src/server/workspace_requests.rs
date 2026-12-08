@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
@@ -592,6 +592,7 @@ impl Server {
         let transcript = agent_thread::TranscriptRef {
             entries: &fork_view.entries,
             plan: &fork_view.state.plan,
+            plans: &fork_view.state.plans,
             finished_turns: &fork_view.state.finished_turns,
             prompts_from_agents: &fork_view.state.prompts_from_agents,
             task_notices: &fork_view.state.task_notices,
@@ -606,6 +607,7 @@ impl Server {
             thread.restore_transcript(agent_thread::Transcript {
                 entries,
                 plan: state.plan,
+                plans: state.plans,
                 finished_turns: state.finished_turns,
                 prompts_from_agents: state.prompts_from_agents,
                 task_notices: state.task_notices,

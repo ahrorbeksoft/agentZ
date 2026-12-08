@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::mcp_servers::{AGENTZ_SERVER_NAME, McpServer, McpTransport};
 use anyhow::{Result, anyhow};

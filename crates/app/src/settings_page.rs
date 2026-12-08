@@ -57,7 +57,7 @@ use ui::{
 };
 use util::ResultExt as _;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{AuthStatus, ConnectionStatus};
 
 use std::collections::BTreeMap;

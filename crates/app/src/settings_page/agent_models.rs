@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use agent_client_protocol::schema::v1 as acp;
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::models::ModelPreferences;
