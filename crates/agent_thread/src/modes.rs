@@ -1,0 +1,356 @@
+//! The session's settings and modes, as the agent offers them and the user changes them, and
+//! the YOLO mode agentZ offers for Antigravity (`agy acp`), which has none of its own.
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::select_offers;
+use agentz_protocol::thread::{Entry, ModeSwitch, ToolAnswer};
+
+use crate::{AgentThread, AgentThreadEvent, MessageKind};
+
+impl AgentThread {
+    /// Changes one of the agent's session settings at the user's request, which also makes it
+    /// the agent's default. The new value shows immediately and is reverted if the agent
+    /// rejects it.
+    pub fn set_config_option(
+        &mut self,
+        config_id: acp::SessionConfigId,
+        value: acp::SessionConfigOptionValue,
+    ) {
+        if self.session.is_none() {
+            return;
+        }
+        self.emit(AgentThreadEvent::ConfigOptionChanged(
+            config_id.clone(),
+            value.clone(),
+        ));
+        self.send_config_option(config_id, value);
+    }
+
+    pub(crate) fn send_config_option(
+        &mut self,
+        config_id: acp::SessionConfigId,
+        value: acp::SessionConfigOptionValue,
+    ) {
+        if self.session.is_none() {
+            return;
+        }
+        let previous = self.view.state.config_options.clone();
+        let previous_synthetic_yolo = self.synthetic_yolo;
+        let mut sent_value = value.clone();
+        if self.synthesizes_yolo
+            && let acp::SessionConfigOptionValue::ValueId { value: mode } = &value
+            && previous
+                .iter()
+                .any(|option| option.id == config_id && is_mode_option(option))
+        {
+            self.synthetic_yolo = &*mode.0 == YOLO_MODE;
+            if self.synthetic_yolo {
+                sent_value = acp::SessionConfigOptionValue::ValueId {
+                    value: acp::SessionConfigValueId::new(ANTIGRAVITY_ASKING_MODE),
+                };
+            }
+            self.show_mode(&mode.0);
+        }
+        if let Some(option) = self
+            .view
+            .state
+            .config_options
+            .iter_mut()
+            .find(|option| option.id == config_id)
+        {
+            match (&mut option.kind, &value) {
+                (
+                    acp::SessionConfigKind::Select(select),
+                    acp::SessionConfigOptionValue::ValueId { value },
+                ) => {
+                    select.current_value = value.clone();
+                }
+                (
+                    acp::SessionConfigKind::Boolean(boolean),
+                    acp::SessionConfigOptionValue::Boolean { value },
+                ) => {
+                    boolean.current_value = *value;
+                }
+                _ => {}
+            }
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        let request = acp::SetSessionConfigOptionRequest::new(
+            session.session_id.clone(),
+            config_id,
+            sent_value,
+        );
+        let response = session.connection.send_request(request).block_task();
+        self.spawn(async move {
+            MessageKind::ConfigOptionSet {
+                previous,
+                previous_synthetic_yolo,
+                result: response.await,
+            }
+        });
+    }
+
+    /// Changes the mode at the user's request, which also makes it the agent's default.
+    pub fn set_mode(&mut self, mode_id: acp::SessionModeId) {
+        if self.session.is_none() || self.view.state.modes.is_none() {
+            return;
+        }
+        self.emit(AgentThreadEvent::ModeChanged(mode_id.clone()));
+        self.send_mode(mode_id);
+    }
+
+    pub(crate) fn send_mode(&mut self, mode_id: acp::SessionModeId) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let Some(modes) = &mut self.view.state.modes else {
+            return;
+        };
+        let previous_mode = std::mem::replace(&mut modes.current_mode_id, mode_id.clone());
+        let session_id = session.session_id.clone();
+        let connection = session.connection.clone();
+        let previous_synthetic_yolo = self.synthetic_yolo;
+        let mut sent_mode = mode_id.clone();
+        if self.synthesizes_yolo {
+            self.synthetic_yolo = &*mode_id.0 == YOLO_MODE;
+            if self.synthetic_yolo {
+                sent_mode = acp::SessionModeId::new(ANTIGRAVITY_ASKING_MODE);
+            }
+            self.show_mode(&mode_id.0);
+        }
+        let request = acp::SetSessionModeRequest::new(session_id, sent_mode);
+        let response = connection.send_request(request).block_task();
+        self.spawn(async move {
+            MessageKind::ModeSet {
+                previous_mode,
+                previous_synthetic_yolo,
+                result: response.await.map(|_| ()),
+            }
+        });
+    }
+
+    /// Offers agentZ's YOLO beside `agy acp`'s modes, and shows it chosen while it is
+    /// ([`Self::synthesizes_yolo`]).
+    pub(crate) fn offer_synthetic_yolo(&mut self) {
+        if !self.synthesizes_yolo {
+            return;
+        }
+        if let Some(modes) = &mut self.view.state.modes
+            && !modes
+                .available_modes
+                .iter()
+                .any(|mode| &*mode.id.0 == YOLO_MODE)
+        {
+            modes.available_modes.push(
+                acp::SessionMode::new(YOLO_MODE, "YOLO").description("Auto-approve all tools"),
+            );
+        }
+        let yolo = acp::SessionConfigValueId::new(YOLO_MODE);
+        for option in &mut self.view.state.config_options {
+            if !is_mode_option(option) {
+                continue;
+            }
+            if let acp::SessionConfigKind::Select(select) = &mut option.kind
+                && !select_offers(select, &yolo)
+                && let acp::SessionConfigSelectOptions::Ungrouped(options) = &mut select.options
+            {
+                options.push(
+                    acp::SessionConfigSelectOption::new(YOLO_MODE, "YOLO")
+                        .description("Auto-approve all tools"),
+                );
+            }
+        }
+        if self.synthetic_yolo {
+            self.show_mode(YOLO_MODE);
+        }
+    }
+
+    /// Shows `mode` as the agent's mode, both in its modes and in its mode selector, which
+    /// `agy acp` both has.
+    pub(crate) fn show_mode(&mut self, mode: &str) {
+        if let Some(modes) = &mut self.view.state.modes
+            && modes
+                .available_modes
+                .iter()
+                .any(|offered| &*offered.id.0 == mode)
+        {
+            modes.current_mode_id = acp::SessionModeId::new(mode);
+        }
+        let value = acp::SessionConfigValueId::new(mode);
+        for option in &mut self.view.state.config_options {
+            if !is_mode_option(option) {
+                continue;
+            }
+            if let acp::SessionConfigKind::Select(select) = &mut option.kind
+                && select_offers(select, &value)
+            {
+                select.current_value = value.clone();
+            }
+        }
+    }
+
+    /// The agent reported its mode. While agentZ's YOLO is on, `agy acp` is in `default`, which
+    /// still shows as YOLO; a mode it switched to on its own (planning) ends YOLO. Otherwise
+    /// its modes and its mode selector show what it reported, which it may report in one only.
+    pub(crate) fn agent_mode_reported(&mut self, mode: Option<String>) {
+        if !self.synthesizes_yolo {
+            return;
+        }
+        if self.synthetic_yolo
+            && mode
+                .as_deref()
+                .is_some_and(|mode| mode != ANTIGRAVITY_ASKING_MODE && mode != YOLO_MODE)
+        {
+            self.synthetic_yolo = false;
+        }
+        self.offer_synthetic_yolo();
+        if !self.synthetic_yolo
+            && let Some(mode) = mode
+        {
+            self.show_mode(&mode);
+        }
+    }
+
+    /// The agent reported its settings, its mode selector among them.
+    pub(crate) fn mode_option_reported(&mut self) {
+        let mode = chosen_mode(&self.view.state.config_options);
+        self.agent_mode_reported(mode);
+    }
+
+    /// Notes a change of the agent's mode from `before` on the tool call this turn that asked
+    /// for it once the user allowed it, as Claude Agent's ExitPlanMode leaves plan mode.
+    pub(crate) fn note_mode_switch(&mut self, before: Option<String>) {
+        let (Some(from), Some(to)) = (before, self.view.mode_name()) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let Some(index) = self
+            .view
+            .entries
+            .iter()
+            .rev()
+            .take_while(|entry| !matches!(entry, Entry::UserMessage(_)))
+            .position(|entry| {
+                matches!(entry, Entry::ToolCall(tool_call)
+                if tool_call.kind == acp::ToolKind::SwitchMode
+                    && tool_call.mode_switch.is_none()
+                    && tool_call.answer.as_ref().is_some_and(|answer| {
+                        matches!(answer, ToolAnswer::Chose(_)) && !answer.is_denied()
+                    }))
+            })
+            .map(|position| self.view.entries.len() - 1 - position)
+        else {
+            return;
+        };
+        self.entry_changed(index);
+        if let Entry::ToolCall(tool_call) = &mut self.view.entries[index] {
+            tool_call.mode_switch = Some(ModeSwitch { from, to });
+        }
+    }
+}
+
+/// `agy acp`'s name in `initialize`.
+pub(crate) const ANTIGRAVITY_AGENT_NAME: &str = "antigravity-acp";
+
+/// The mode Antigravity's CLI has and `agy acp` (1.5) refuses. agentZ offers it there itself
+/// ([`AgentThread::synthesizes_yolo`]), as t3code does.
+const YOLO_MODE: &str = "yolo";
+
+/// The mode `agy acp` is in while agentZ's YOLO answers its requests: it asks before acting,
+/// and can be switched from without a new session.
+const ANTIGRAVITY_ASKING_MODE: &str = "default";
+
+/// Antigravity's own questions come as permission requests with tool call ids like this,
+/// and their choices are answers, not approvals (t3code's `isAntigravityUserInputRequest`).
+pub(crate) const ANTIGRAVITY_QUESTION_PREFIX: &str = "interaction_";
+
+/// `agy acp` 1.5.0 steers a running turn with the next prompt; 1.4 queues it.
+const ANTIGRAVITY_PROMPT_STEERING_RELEASE: [u64; 3] = [1, 5, 0];
+
+pub(crate) fn is_antigravity(agent_info: Option<&acp::Implementation>) -> bool {
+    agent_info.is_some_and(|info| info.name == ANTIGRAVITY_AGENT_NAME)
+}
+
+/// The version `agy acp` reports, as `1.5.2`, `v1.5.2` or `agy_acp_server_1.5.2` (t3code's
+/// `parseAntigravityVersion`).
+pub(crate) fn antigravity_version(version: &str) -> Option<[u64; 3]> {
+    fn number(digits: &str) -> Option<u64> {
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+    let version = version.trim();
+    let version = version
+        .strip_prefix("agy_acp_server_")
+        .or_else(|| version.strip_prefix('v'))
+        .unwrap_or(version);
+    let mut parts = version.splitn(3, '.');
+    let major = number(parts.next()?)?;
+    let minor = number(parts.next()?)?;
+    let rest = parts.next()?;
+    let end = rest
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let patch = number(&rest[..end])?;
+    Some([major, minor, patch])
+}
+
+/// Whether the agent is `agy acp` that steers a running turn with the next prompt, on ACP v1.
+pub(crate) fn antigravity_steers_with_prompt(agent_info: Option<&acp::Implementation>) -> bool {
+    agent_info
+        .filter(|info| info.name == ANTIGRAVITY_AGENT_NAME)
+        .and_then(|info| antigravity_version(&info.version))
+        .is_some_and(|version| version >= ANTIGRAVITY_PROMPT_STEERING_RELEASE)
+}
+
+/// Whether the option is the agent's mode selector.
+pub(crate) fn is_mode_option(option: &acp::SessionConfigOption) -> bool {
+    option.category == Some(acp::SessionConfigOptionCategory::Mode) || &*option.id.0 == "mode"
+}
+
+/// Whether the agent offers YOLO itself, as a mode or in its mode selector.
+pub(crate) fn offers_yolo(
+    modes: Option<&acp::SessionModeState>,
+    config_options: &[acp::SessionConfigOption],
+) -> bool {
+    let yolo = acp::SessionConfigValueId::new(YOLO_MODE);
+    modes.is_some_and(|modes| {
+        modes
+            .available_modes
+            .iter()
+            .any(|mode| &*mode.id.0 == YOLO_MODE)
+    }) || config_options.iter().filter(|option| is_mode_option(option)).any(|option| {
+        matches!(&option.kind, acp::SessionConfigKind::Select(select) if select_offers(select, &yolo))
+    })
+}
+
+/// The mode the agent's mode selector has chosen.
+pub(crate) fn chosen_mode(config_options: &[acp::SessionConfigOption]) -> Option<String> {
+    config_options.iter().find_map(|option| match &option.kind {
+        acp::SessionConfigKind::Select(select) if is_mode_option(option) => {
+            Some(select.current_value.0.to_string())
+        }
+        _ => None,
+    })
+}
+
+/// The option agentZ's YOLO answers a permission request with: allowed this once, since
+/// "always" can leave a rule with the agent that outlasts YOLO.
+pub(crate) fn yolo_approval(options: &[acp::PermissionOption]) -> Option<acp::PermissionOptionId> {
+    [
+        acp::PermissionOptionKind::AllowOnce,
+        acp::PermissionOptionKind::AllowAlways,
+    ]
+    .into_iter()
+    .find_map(|kind| {
+        options
+            .iter()
+            .find(|option| option.kind == kind)
+            .map(|option| option.option_id.clone())
+    })
+}

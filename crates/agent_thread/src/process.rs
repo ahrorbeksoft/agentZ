@@ -1,0 +1,365 @@
+//! Starting, restarting and stopping the agent's process: the thread's constructors, the
+//! connection made in the background, and what's left once the agent stops (its stderr, its
+//! failure). Apart from the conversation, which outlives any one process.
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::{ConnectionStatus, login_code};
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use gpui_shared_string::SharedString;
+use registry::{AgentCommand, CommandFuture};
+use tokio::task::JoinSet;
+
+use crate::connection::connect;
+use crate::logins::login_links;
+use crate::{
+    AgentThread, CLOSE_SESSION_TIMEOUT, McpHost, MessageKind, STDERR_LINES_KEPT, TerminalHost,
+    ThreadInbox, error_message, next_generation,
+};
+
+impl AgentThread {
+    /// Starts the agent and an ACP session in `cwd`. With `previous_session`, the earlier
+    /// conversation is loaded (or at least resumed) when the agent supports it. Prompts sent
+    /// before the session is ready are queued. With `acp_v2`, the agent is asked for ACP v2
+    /// first.
+    ///
+    /// Pass what arrives on the returned inbox to [`Self::handle`], and drain
+    /// [`Self::take_events`] after each call.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        runtime: tokio::runtime::Handle,
+        agent_name: SharedString,
+        command: CommandFuture,
+        cwd: PathBuf,
+        previous_session: Option<acp::SessionId>,
+        terminal_host: Option<TerminalHost>,
+        mcp_host: Option<McpHost>,
+        acp_v2: bool,
+    ) -> (Self, ThreadInbox) {
+        let (mut this, inbox) =
+            Self::new(Some(runtime), agent_name, ConnectionStatus::Connecting, cwd);
+        this.previous_session = previous_session;
+        this.terminal_host = terminal_host;
+        this.mcp_host = mcp_host;
+        this.acp_v2 = acp_v2;
+        this.connect_agent(command);
+        (this, inbox)
+    }
+
+    /// Starts the agent only to log in or out of it, as from its settings. No session is opened,
+    /// so the agent starts in a scratch directory.
+    pub fn start_for_login_session(
+        runtime: tokio::runtime::Handle,
+        agent_name: SharedString,
+        command: CommandFuture,
+        acp_v2: bool,
+    ) -> (Self, ThreadInbox) {
+        let (mut this, inbox) = Self::new(
+            Some(runtime),
+            agent_name,
+            ConnectionStatus::Connecting,
+            std::env::temp_dir(),
+        );
+        this.opens_session = false;
+        this.acp_v2 = acp_v2;
+        this.connect_agent(command);
+        (this, inbox)
+    }
+
+    /// A thread that cannot start, e.g. because its agent is not installed.
+    pub fn failed(agent_name: SharedString, error: impl Into<SharedString>) -> Self {
+        let (this, _) = Self::new(
+            None,
+            agent_name,
+            ConnectionStatus::Failed(error.into()),
+            PathBuf::new(),
+        );
+        this
+    }
+
+    /// A thread whose agent can't start until its folder is made again: it shows the
+    /// conversation restored into it, and takes no messages itself.
+    pub fn without_agent(agent_name: SharedString, cwd: PathBuf) -> Self {
+        let (this, _) = Self::new(None, agent_name, ConnectionStatus::Ready, cwd);
+        this
+    }
+
+    /// A thread whose agent agentZ won't start, for `reason`: it shows the conversation
+    /// restored into it, and takes no messages.
+    pub fn read_only(agent_name: SharedString, cwd: PathBuf, reason: String) -> Self {
+        let (this, _) = Self::new(
+            None,
+            agent_name,
+            ConnectionStatus::Failed(reason.into()),
+            cwd,
+        );
+        this
+    }
+
+    fn connect_agent(&mut self, command: CommandFuture) {
+        let cwd = self.view.state.cwd.clone();
+        let sender = self.sender();
+        let terminal_host = self.terminal_host.clone();
+        let mcp_host = self.mcp_host.clone();
+        let acp_v2 = self.acp_v2;
+        self.spawn_task(async move {
+            // The agent's own tasks, which stop the agent when dropped.
+            let mut agent_tasks = JoinSet::new();
+            let result = async {
+                let command = command.await?;
+                let connected = connect(
+                    command.clone(),
+                    cwd,
+                    sender.clone(),
+                    terminal_host,
+                    mcp_host,
+                    &mut agent_tasks,
+                    acp_v2,
+                )
+                .await?;
+                anyhow::Ok((command, connected))
+            }
+            .await;
+            let connected = result.is_ok();
+            sender.send(MessageKind::Connected(result)).ok();
+            if connected {
+                while agent_tasks.join_next().await.is_some() {}
+            }
+        });
+    }
+
+    /// Zed's "Reload Agent": restarts the agent and reopens the session. The thread keeps its
+    /// conversation, unless it was still replaying in, when it comes again.
+    pub fn reload(&mut self) {
+        let Some(command) = self.view.state.command.clone() else {
+            return;
+        };
+        self.restart_with(command, None);
+    }
+
+    /// Restarts the agent with `command` in place of the one it runs, as [`Self::reload`] does,
+    /// then logs in with `log_in_with` if given: for a login the agent reads from its
+    /// environment, which only a new process takes.
+    pub fn restart_with(&mut self, command: AgentCommand, log_in_with: Option<acp::AuthMethodId>) {
+        // The new agent waits for the old one to close the session it will load.
+        let stopping = self.stop_agent();
+        self.generation = next_generation();
+        self.return_handoff();
+        // What a loading session replayed comes again. An agent that asked for a login
+        // replayed nothing: its entries are messages that didn't go, which Retry sends.
+        if !self.has_conversation && self.view.state.status != ConnectionStatus::AuthRequired {
+            self.view.entries.clear();
+            self.view.state.finished_turns.clear();
+            self.entry_changed(0);
+            self.view.state.prompts_from_agents.clear();
+            self.view.state.task_notices.clear();
+            self.view.state.announced_tasks.clear();
+            self.view.state.sent_times.clear();
+            self.view.state.handoffs.clear();
+            self.view.state.plan.clear();
+            self.view.state.plans.clear();
+        }
+        self.cancel_permission_requests();
+        self.cancel_elicitations(|_| true);
+        self.queued_prompts.clear();
+        self.clear_after_turn();
+        self.view.state.auth_error = None;
+        self.view.state.auth_description = None;
+        self.view.state.auth_status = None;
+        self.view.state.logged_in = None;
+        self.view.state.authenticating = None;
+        self.view.state.auth_links.clear();
+        self.view.state.auth_code = None;
+        self.view.state.login_page = None;
+        self.checked_logged_in = None;
+        self.auth_status_updated = false;
+        // The restarted agent is asked again, as Zed's reload starts the thread view over: the
+        // error was the old one's, and may not hold any more (a limit that has reset). A message
+        // that failed keeps its Retry.
+        self.view.state.turn_error = None;
+        self.view.state.status = ConnectionStatus::Connecting;
+        self.authenticate_once_connected = log_in_with;
+        self.waits_for_login = false;
+        self.set_working(false);
+        self.connect_agent(
+            async move {
+                stopping.await;
+                Ok(command)
+            }
+            .boxed(),
+        );
+    }
+
+    /// Takes the agent out of the thread. The future it returns closes the agent's session
+    /// first when it can (see [`Self::close_session`]), then stops the agent.
+    pub(crate) fn stop_agent(&mut self) -> BoxFuture<'static, ()> {
+        let closing = self.close_session();
+        // Dropping these stops the agent process along with its connection.
+        let running = (
+            std::mem::take(&mut self.tasks),
+            self.wire.take(),
+            self.adopted_process.take(),
+        );
+        self.process = None;
+        self.pausing = None;
+        self.connection = None;
+        self.session = None;
+        self.end_subagents();
+        async move {
+            if let Some(closing) = closing {
+                closing.await;
+            }
+            drop(running);
+        }
+        .boxed()
+    }
+
+    /// Forgets the open session, closing it while the agent keeps running.
+    pub(crate) fn drop_session(&mut self) {
+        if let Some(closing) = self.close_session() {
+            self.spawn_task(closing);
+        }
+        self.session = None;
+        // They belong to the session.
+        self.end_subagents();
+    }
+
+    /// Whether the open session can be closed: the agent supports it and still runs here (it
+    /// didn't exit or go to another server), and the connection isn't paused, which would hold
+    /// the request back.
+    pub(crate) fn can_close_session(&self) -> bool {
+        let Some(process) = self
+            .process
+            .as_ref()
+            .or(self.adopted_process.as_ref().map(|guard| &guard.0))
+        else {
+            return false;
+        };
+        self.session.is_some()
+            && self
+                .view
+                .state
+                .capabilities
+                .session_capabilities
+                .close
+                .is_some()
+            && process.armed.load(Ordering::SeqCst)
+            && !self.is_paused()
+    }
+
+    /// Asks the agent to close the open session, so it stops its work on it and frees it, as
+    /// Zed does when a thread goes away. Resolves once the agent answers, or gives up.
+    fn close_session(&self) -> Option<BoxFuture<'static, ()>> {
+        if !self.can_close_session() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let reply = session
+            .connection
+            .send_request(acp::CloseSessionRequest::new(session.session_id.clone()))
+            .block_task();
+        Some(
+            async move {
+                match tokio::time::timeout(CLOSE_SESSION_TIMEOUT, reply).await {
+                    Ok(Ok(_)) => {}
+                    // A session the agent no longer has is closed already, as Zed takes it.
+                    Ok(Err(error))
+                        if error.code == agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND => {}
+                    Ok(Err(error)) => log::warn!(
+                        "the agent couldn't close its session: {}",
+                        error_message(&error)
+                    ),
+                    Err(_) => log::warn!("the agent didn't close its session in time"),
+                }
+            }
+            .boxed(),
+        )
+    }
+
+    /// [`Self::reload`], keeping the prompts waiting for the session, and the entries that
+    /// show them while there's no session to replay them.
+    pub(crate) fn restart_keeping_prompts(&mut self) {
+        let queued_prompts = std::mem::take(&mut self.queued_prompts);
+        // Without a session, the entries are only those prompts: nothing will replay them.
+        let conversation = self.session.is_none().then(|| {
+            (
+                std::mem::take(&mut self.view.entries),
+                std::mem::take(&mut self.view.state.prompts_from_agents),
+                std::mem::take(&mut self.view.state.task_notices),
+                std::mem::take(&mut self.view.state.announced_tasks),
+                std::mem::take(&mut self.view.state.sent_times),
+                std::mem::take(&mut self.view.state.handoffs),
+            )
+        });
+        self.reload();
+        self.queued_prompts = queued_prompts;
+        if let Some((
+            entries,
+            prompts_from_agents,
+            task_notices,
+            announced_tasks,
+            sent_times,
+            handoffs,
+        )) = conversation
+        {
+            self.view.entries = entries;
+            self.entry_changed(0);
+            self.view.state.prompts_from_agents = prompts_from_agents;
+            self.view.state.task_notices = task_notices;
+            self.view.state.announced_tasks = announced_tasks;
+            self.view.state.sent_times = sent_times;
+            self.view.state.handoffs = handoffs;
+        }
+    }
+
+    pub(crate) fn fail(&mut self, error: String) {
+        let mut message = error;
+        if !self.stderr_lines.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(&Vec::from(self.stderr_lines.clone()).join("\n"));
+        }
+        self.view.state.status = ConnectionStatus::Failed(message.into());
+        self.session = None;
+        self.return_handoff();
+        self.end_subagents();
+        self.queued_prompts.clear();
+        self.clear_after_turn();
+        self.view.state.authenticating = None;
+        self.view.state.auth_links.clear();
+        self.view.state.auth_code = None;
+        self.view.state.login_page = None;
+        self.cancel_elicitations(|_| true);
+        self.clear_background();
+        self.set_working(false);
+    }
+
+    pub(crate) fn record_stderr(&mut self, line: String) {
+        if self.view.state.authenticating.is_some() {
+            // Device logins often print the code on the line after the one that mentions it.
+            let previous = self.stderr_lines.back().map(String::as_str).unwrap_or("");
+            if let Some(code) = login_code(&line).or_else(|| {
+                login_code(&format!("{previous}\n{line}")).filter(|code| line.contains(code))
+            }) {
+                self.view.state.auth_code = Some(code.into());
+            }
+            for link in login_links(&line) {
+                if !self
+                    .view
+                    .state
+                    .auth_links
+                    .iter()
+                    .any(|known| *known == link)
+                {
+                    self.view.state.auth_links.push(link.into());
+                }
+            }
+        }
+        if self.stderr_lines.len() == STDERR_LINES_KEPT {
+            self.stderr_lines.pop_front();
+        }
+        self.stderr_lines.push_back(line);
+    }
+}

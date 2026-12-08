@@ -1,0 +1,273 @@
+//! Messages sent into a running turn: as prompts of their own on ACP v2 and to agents that
+//! steer with prompts, or otherwise held until the turn ends. Apart from turns because such a
+//! message shows as steering until the agent takes it in.
+
+use std::time::SystemTime;
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::{ConnectionStatus, Entry, QueuedMessage, TurnOutcome};
+
+use crate::acp_v2::STEERED_PROMPT_META;
+use crate::message_parts::{MessagePart, message_markdown, trim_message};
+use crate::{AfterTurn, AgentThread, MessageKind, SteeredPrompt, error_message};
+
+impl AgentThread {
+    pub fn steer(&mut self, id: u64, text: String) {
+        self.steer_message(id, vec![MessagePart::Text(text)]);
+    }
+
+    /// Steers a message an agent wrote into the running turn, marked as coming from it.
+    pub fn steer_from(&mut self, id: u64, text: String, from: projects::ThreadCreator) {
+        self.steer_message_from(id, vec![MessagePart::Text(text)], Some(from));
+    }
+
+    /// Shows a queued message sent into the turn as steering
+    /// ([`ThreadState::steering_messages`]) until it shows in the thread, from before its
+    /// mentions and images are read. [`Self::steer_message`] sends it, by its id.
+    ///
+    /// [`ThreadState::steering_messages`]: crate::ThreadState::steering_messages
+    pub fn show_steering(&mut self, message: QueuedMessage) {
+        let steering = &mut self.view.state.steering_messages;
+        if !steering.iter().any(|shown| shown.id == message.id) {
+            steering.push(message);
+        }
+    }
+
+    /// The steered message went, or it's gone.
+    pub(crate) fn steering_ended(&mut self, id: u64) {
+        self.view
+            .state
+            .steering_messages
+            .retain(|message| message.id != id);
+    }
+
+    /// Sends the queued message `id` into the turn the agent is working on, on ACP v2 or to an
+    /// agent that steers with prompts on v1 ([`ThreadState::supports_steering`]), as an
+    /// ordinary prompt the agent takes in when it's ready. It shows in the thread once the
+    /// agent takes it, and as steering until then. Otherwise on v1 it goes once the turn ends,
+    /// and one sent while the agent isn't working goes at once, as [`Self::send_message`]
+    /// sends it.
+    ///
+    /// [`ThreadState::supports_steering`]: crate::ThreadState::supports_steering
+    pub fn steer_message(&mut self, id: u64, parts: Vec<MessagePart>) {
+        self.steer_message_from(id, parts, None);
+    }
+
+    fn steer_message_from(
+        &mut self,
+        id: u64,
+        parts: Vec<MessagePart>,
+        from: Option<projects::ThreadCreator>,
+    ) {
+        let parts = trim_message(parts);
+        if parts.is_empty() || self.runs_in_parent {
+            self.steering_ended(id);
+            return;
+        }
+        if !self.is_working() {
+            self.steering_ended(id);
+            let index = self.view.entries.len();
+            self.send_message(parts);
+            if let Some(from) = from
+                && self.view.entries.len() > index
+            {
+                self.view.state.prompts_from_agents.push((index, from));
+            }
+            return;
+        }
+        let is_v2 = self.is_v2();
+        let Some(session) = self
+            .session
+            .as_ref()
+            .filter(|_| is_v2 || self.steers_with_prompts)
+        else {
+            self.after_turn.push_back(AfterTurn {
+                parts,
+                steering: Some(id),
+                from,
+                notice: None,
+            });
+            return;
+        };
+        let mut request = acp::PromptRequest::new(
+            session.session_id.clone(),
+            self.content_blocks(parts.clone()),
+        );
+        // The mark is for agentZ's v2 translation, which takes it out; a v1 agent would get it.
+        if is_v2 {
+            request = request.meta(acp::Meta::from_iter([(
+                STEERED_PROMPT_META.to_string(),
+                true.into(),
+            )]));
+        }
+        let response = session.connection.send_request(request).block_task();
+        self.next_steered_prompt += 1;
+        let prompt_id = self.next_steered_prompt;
+        self.steered_prompts.push_back(SteeredPrompt {
+            id: prompt_id,
+            steering: id,
+            parts,
+            from,
+            taken: false,
+        });
+        self.spawn(async move {
+            MessageKind::SteeredPromptFinished {
+                id: prompt_id,
+                result: response.await,
+            }
+        });
+    }
+
+    /// The agent took in a message sent into its turn: it shows in the thread now, in the
+    /// turn it joined, or as a turn of its own once the one before it ended.
+    pub(crate) fn steered_prompt_taken(&mut self, session: String) {
+        if !self.is_own_session(&session) {
+            return;
+        }
+        let Some(index) = self.steered_prompts.iter().position(|prompt| !prompt.taken) else {
+            return;
+        };
+        self.show_steered_prompt(index);
+    }
+
+    /// Shows the message sent into the turn that the agent took in.
+    fn show_steered_prompt(&mut self, index: usize) {
+        let Some(prompt) = self.steered_prompts.get_mut(index) else {
+            return;
+        };
+        prompt.taken = true;
+        let message = message_markdown(&prompt.parts);
+        let steering = prompt.steering;
+        let from = prompt.from;
+        self.steering_ended(steering);
+        let entry_index = self.view.entries.len();
+        self.view
+            .state
+            .sent_times
+            .push((entry_index, SystemTime::now()));
+        self.push_entry(Entry::UserMessage(message));
+        if let Some(from) = from {
+            self.view
+                .state
+                .prompts_from_agents
+                .push((entry_index, from));
+        }
+        // The reply to it is a message of its own.
+        self.new_message_due = true;
+        if !self.is_working() && self.view.state.status == ConnectionStatus::Ready {
+            self.start_own_work();
+        }
+    }
+
+    /// The agent on v2 answered a message sent into its turn. One it took in ends with the
+    /// turn it's in, at the agent's `idle`. One it didn't (a stop ends it with `-32800`) goes
+    /// once the turn ends, as on v1.
+    pub(crate) fn steered_prompt_finished(
+        &mut self,
+        id: u64,
+        result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+    ) {
+        let Some(index) = self
+            .steered_prompts
+            .iter()
+            .position(|prompt| prompt.id == id)
+        else {
+            return;
+        };
+        if self.steers_with_prompts {
+            self.prompt_steered_finished(index, result);
+            return;
+        }
+        let Some(prompt) = self.steered_prompts.remove(index) else {
+            return;
+        };
+        if prompt.taken {
+            if let Err(error) = result {
+                log::warn!(
+                    "the agent's turn with a message sent into it failed: {}",
+                    error_message(&error)
+                );
+            }
+            return;
+        }
+        self.steered_prompt_not_taken(prompt, result);
+    }
+
+    /// The agent that steers with prompts on v1 answered a message sent into its turn. It
+    /// answers one that carried the turn on once the next message carries it on, or at the
+    /// turn's end, which the last one's answer is.
+    fn prompt_steered_finished(
+        &mut self,
+        index: usize,
+        result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+    ) {
+        let answered = result
+            .as_ref()
+            .is_ok_and(|response| response.stop_reason != acp::StopReason::Cancelled);
+        // Answered before the prompt it was sent into, it was taken in all the same.
+        if answered
+            && self
+                .steered_prompts
+                .get(index)
+                .is_some_and(|prompt| !prompt.taken)
+        {
+            self.show_steered_prompt(index);
+        }
+        let Some(prompt) = self.steered_prompts.remove(index) else {
+            return;
+        };
+        if !prompt.taken {
+            self.steered_prompt_not_taken(prompt, result);
+            return;
+        }
+        match result {
+            Ok(response) => {
+                if response.stop_reason == acp::StopReason::Cancelled {
+                    self.stop_running_tool_calls();
+                    self.turn_outcome = TurnOutcome::Stopped;
+                }
+                self.view.state.last_stop_reason = Some(response.stop_reason);
+            }
+            Err(error) => {
+                log::error!(
+                    "the agent's turn with a message sent into it failed: {}",
+                    error_message(&error)
+                );
+                self.view.state.turn_error = Some(error_message(&error).into());
+                self.turn_outcome = TurnOutcome::Failed;
+            }
+        }
+        if self.working_on_its_own && !self.own_work_ending && !self.goes_on_by_report() {
+            self.end_own_work();
+        }
+    }
+
+    /// A message sent into the turn that the agent didn't take in (a stop ends it with
+    /// `-32800`) goes once the turn ends, as on v1.
+    fn steered_prompt_not_taken(
+        &mut self,
+        prompt: SteeredPrompt,
+        result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+    ) {
+        if let Err(error) = &result {
+            log::warn!(
+                "the agent didn't take a message into its turn: {}",
+                error_message(error)
+            );
+        }
+        let was_working = self.is_working();
+        self.send_after(AfterTurn {
+            parts: prompt.parts,
+            steering: Some(prompt.steering),
+            from: prompt.from,
+            notice: None,
+        });
+        if !was_working {
+            return;
+        }
+        // The turn waited for this message only.
+        if self.working_on_its_own && !self.own_work_ending && !self.goes_on_by_report() {
+            self.end_own_work();
+        }
+    }
+}

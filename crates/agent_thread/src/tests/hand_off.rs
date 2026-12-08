@@ -1,0 +1,175 @@
+//! Tests of pausing a thread and handing its agent to a new thread, as another server does.
+
+use super::*;
+
+/// Pauses the thread, hands its agent to a new thread as another server would, and
+/// drops the old one.
+async fn hand_to_new_thread(mut old: TestThread) -> TestThread {
+    old.update(|thread| assert!(thread.pause(), "pausing starts"));
+    old.wait_until(|thread| thread.wire.as_ref().is_some_and(Wire::is_paused))
+        .await;
+    assert!(
+        old.events
+            .iter()
+            .any(|event| matches!(event, AgentThreadEvent::Paused))
+    );
+    let handed_off = old.thread.hand_off().expect("the thread can be handed off");
+    old.thread.release();
+    // As the snapshot crosses to the other server.
+    let snapshot: AgentSnapshot =
+        serde_json::from_str(&serde_json::to_string(&handed_off.snapshot).unwrap()).unwrap();
+    drop(old);
+    TestThread::new(
+        AgentThread::adopt(
+            tokio::runtime::Handle::current(),
+            snapshot,
+            handed_off.stdin,
+            handed_off.stdout,
+            handed_off.stderr,
+            None,
+            None,
+        )
+        .expect("the agent is adopted"),
+    )
+}
+
+/// A turn streaming when its agent is handed off goes on and ends on the new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_a_turn_in_progress() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    let closed_dir = tempfile::tempdir().expect("temp dir");
+    let closed_file = closed_dir.path().join("closed");
+    command.env.insert(
+        "MOCK_CLOSED_FILE".into(),
+        closed_file.to_string_lossy().into_owned(),
+    );
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("slow".into()));
+    thread
+        .wait_until(|thread| agent_text(thread).contains("One"))
+        .await;
+    assert!(thread.thread.can_hand_off());
+
+    let mut thread = hand_to_new_thread(thread).await;
+    assert!(thread.thread.is_working(), "the turn goes on");
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(
+        thread
+            .events
+            .iter()
+            .any(|event| matches!(event, AgentThreadEvent::WorkingChanged(true)))
+    );
+    assert_eq!(agent_text(&thread.thread), "One two three four five");
+    assert_eq!(
+        thread.thread.last_stop_reason(),
+        Some(&acp::StopReason::EndTurn)
+    );
+
+    // The new connection works like any other.
+    thread.update(|thread| thread.send("hello".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(agent_text(&thread.thread).ends_with("Echo: hello"));
+    // The thread that handed the agent off left its session open.
+    assert_eq!(
+        std::fs::read_to_string(&closed_file).unwrap_or_default(),
+        ""
+    );
+}
+
+/// An agent on v2 is handed off with what's in flight on v2: the turn streaming goes on,
+/// and ends at its `idle`, on the new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_a_v2_turn_in_progress() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("slow".into()));
+    thread
+        .wait_until(|thread| agent_text(thread).contains("One"))
+        .await;
+    assert!(thread.thread.can_hand_off());
+
+    let mut thread = hand_to_new_thread(thread).await;
+    assert!(thread.thread.is_working(), "the turn goes on");
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(thread.thread.is_v2());
+    assert_eq!(agent_text(&thread.thread), "One two three four five");
+    assert_eq!(
+        thread.thread.last_stop_reason(),
+        Some(&acp::StopReason::EndTurn)
+    );
+    thread.update(|thread| thread.send("hello".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(agent_text(&thread.thread).ends_with("Echo: hello"));
+    assert_eq!(user_messages(&thread.thread), ["slow", "hello"]);
+}
+
+/// A permission request the agent waits on is asked again on the new connection, which
+/// answers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_a_waiting_permission_request() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("permission".into()));
+    thread
+        .wait_until(|thread| !thread.state.permission_requests.is_empty())
+        .await;
+
+    let mut thread = hand_to_new_thread(thread).await;
+    thread
+        .wait_until(|thread| !thread.state.permission_requests.is_empty())
+        .await;
+    assert_eq!(thread.thread.state.permission_requests.len(), 1);
+    thread.update(|thread| {
+        thread.respond_to_permission(
+            &acp::ToolCallId::new("call-2"),
+            acp::PermissionOptionId::new("allow"),
+        )
+    });
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(
+        agent_text(&thread.thread).ends_with("(chose allow)"),
+        "{:?} {:?} {:?}",
+        thread.thread.entries(),
+        thread.thread.turn_error(),
+        thread.thread.status()
+    );
+}
+
+/// A pause that's called off loses nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn resumes_after_a_pause() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("slow".into()));
+    thread
+        .wait_until(|thread| agent_text(thread).contains("One"))
+        .await;
+    thread.update(|thread| assert!(thread.pause()));
+    thread
+        .wait_until(|thread| thread.wire.as_ref().is_some_and(Wire::is_paused))
+        .await;
+    thread.update(AgentThread::resume);
+    assert!(!thread.thread.is_paused());
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert_eq!(agent_text(&thread.thread), "One two three four five");
+}

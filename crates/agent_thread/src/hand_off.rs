@@ -1,0 +1,293 @@
+//! Pausing the connection and handing the running agent to another server ([`AgentSnapshot`]),
+//! and adopting one that was handed over. Apart because it carries the thread's state across
+//! servers, which nothing else does.
+
+use std::os::fd::OwnedFd;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use agent_client_protocol::Agent;
+use agent_client_protocol::v1::ConnectionTo;
+use agentz_protocol::thread::ConnectionStatus;
+use anyhow::{Context as _, Result};
+use futures::channel::mpsc;
+use tokio::task::JoinSet;
+
+use crate::client_handlers::{client_connection, stderr_reporter};
+use crate::connection::transport;
+use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
+use crate::{
+    AgentProcess, AgentSnapshot, AgentThread, AgentThreadEvent, HandedOffAgent, McpHost,
+    MessageKind, PauseSlot, ProcessGuard, Session, TerminalHost, ThreadInbox,
+};
+
+impl AgentThread {
+    /// Pauses the connection between messages, to hand the agent to another server with
+    /// [`Self::hand_off`]. [`AgentThreadEvent::Paused`] follows once everything the agent sent
+    /// before the pause has been handled, so the thread's state is complete. Returns whether
+    /// pausing started.
+    pub fn pause(&mut self) -> bool {
+        if self.pausing.is_some() {
+            return false;
+        }
+        let Some(wire) = &mut self.wire else {
+            return false;
+        };
+        if wire.is_paused() {
+            return false;
+        }
+        let paused = wire.pause();
+        let slot = Arc::new(Mutex::new(PauseSlot::default()));
+        self.pausing = Some(slot.clone());
+        let sender = self.sender();
+        self.spawn_task(async move {
+            let Some(parked) = paused.await else {
+                return;
+            };
+            let mut pause = lock_slot(&slot);
+            if pause.called_off {
+                drop(pause);
+                sender.send(MessageKind::PauseCalledOff(parked)).ok();
+                return;
+            }
+            let incoming = parked.incoming();
+            pause.parked = Some(parked);
+            drop(pause);
+            // Behind every line the agent sent before the pause, the SDK passes this on last.
+            incoming
+                .unbounded_send(Ok(marker_line(PAUSE_MARKER_SESSION)))
+                .ok();
+        });
+        true
+    }
+
+    /// Whether the connection is paused or pausing: what's sent to the agent waits.
+    pub fn is_paused(&self) -> bool {
+        self.pausing.is_some() || self.wire.as_ref().is_some_and(Wire::is_paused)
+    }
+
+    /// Whether the agent works without a prompt ([`Self::working_on_its_own`]).
+    pub fn works_on_its_own(&self) -> bool {
+        self.working_on_its_own
+    }
+
+    /// Whether the thread could be handed off once paused: its session is open, and it isn't
+    /// starting or ending a turn, or waiting on the agent for anything but the turn.
+    pub fn can_hand_off(&self) -> bool {
+        self.view.state.status == ConnectionStatus::Ready
+            && self.session.is_some()
+            && (self.process.is_some() || self.adopted_process.is_some())
+            && self.queued_prompts.is_empty()
+            && self.after_turn.is_empty()
+            && self.wire.as_ref().is_some_and(|wire| {
+                wire.prompt_in_flight()
+                    .is_ok_and(|prompt| prompt.is_some() == self.is_working())
+            })
+    }
+
+    /// What another server needs to take over the paused agent with [`Self::adopt`]. Fails
+    /// when the thread can't be handed off as it is; then [`Self::resume`] it. Until
+    /// [`Self::release`], this thread still runs the agent.
+    pub fn hand_off(&mut self) -> Result<HandedOffAgent> {
+        anyhow::ensure!(self.can_hand_off(), "the agent is busy with something else");
+        let session_id = self
+            .session
+            .as_ref()
+            .map(|session| session.session_id.clone())
+            .context("the session isn't open")?;
+        let pid = self.process.as_ref().map(|process| process.pid);
+        let pid = pid.or_else(|| self.adopted_process.as_ref().map(|guard| guard.0.pid));
+        let pid = pid.context("the agent's process is unknown")?;
+        let wire = self
+            .wire
+            .as_mut()
+            .context("the agent isn't connected")?
+            .hand_off()?;
+        anyhow::ensure!(
+            wire.prompt_id.is_some() == (self.is_working() && !self.working_on_its_own),
+            "the turn is starting or ending"
+        );
+        let mut view = self.view.clone();
+        // The new connection is asked again, which shows them again.
+        view.state.permission_requests.clear();
+        view.state.elicitations.clear();
+        Ok(HandedOffAgent {
+            snapshot: AgentSnapshot {
+                view,
+                session_id,
+                previous_session: self.previous_session.clone(),
+                pending_title: self.pending_title.clone(),
+                mcp_servers: self.mcp_servers.clone(),
+                defaults: self.defaults.clone(),
+                stderr_lines: self.stderr_lines.iter().cloned().collect(),
+                pid,
+                prompt_id: wire.prompt_id,
+                working_on_its_own: self.working_on_its_own,
+                subagent_sessions: self.subagent_sessions.clone(),
+                stoppable_subagents: self.stoppable_subagents.clone(),
+                handoff_in_flight: self.handoff_in_flight.clone(),
+                agent: self.agent.clone(),
+                unanswered: wire.unanswered,
+                stdout_rest: wire.stdout_rest,
+                stderr_rest: wire.stderr_rest,
+                translator: wire.translator,
+                agent_state: self.agent_state,
+                awaited_tool_calls: self.awaited_tool_calls.clone(),
+            },
+            stdin: wire.stdin,
+            stdout: wire.stdout,
+            stderr: wire.stderr,
+        })
+    }
+
+    /// Goes on after a pause, as when handing off failed.
+    pub fn resume(&mut self) {
+        if let Some(slot) = self.pausing.take() {
+            let mut pause = lock_slot(&slot);
+            pause.called_off = true;
+            if let (Some(parked), Some(wire)) = (pause.parked.take(), &mut self.wire) {
+                wire.park(parked);
+            }
+        }
+        if let (Some(wire), Some(runtime)) = (&mut self.wire, &self.runtime) {
+            wire.resume(runtime);
+        }
+    }
+
+    /// Leaves the agent running when the thread is dropped: another server took it over.
+    pub fn release(&mut self) {
+        if let Some(process) = &self.process {
+            process.armed.store(false, Ordering::SeqCst);
+        }
+        if let Some(guard) = &self.adopted_process {
+            guard.0.armed.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Takes over an agent another server handed off (see [`Self::hand_off`]): a new
+    /// connection on its pipes goes on with the open session and the turn in progress, without
+    /// starting the agent again.
+    pub fn adopt(
+        runtime: tokio::runtime::Handle,
+        snapshot: AgentSnapshot,
+        stdin: OwnedFd,
+        stdout: OwnedFd,
+        stderr: OwnedFd,
+        terminal_host: Option<TerminalHost>,
+        mcp_host: Option<McpHost>,
+    ) -> Result<(Self, ThreadInbox)> {
+        let process = AgentProcess {
+            pid: snapshot.pid,
+            armed: Arc::new(AtomicBool::new(true)),
+        };
+        let (mut this, inbox) = Self::new(
+            Some(runtime.clone()),
+            snapshot.view.state.agent_name.clone(),
+            ConnectionStatus::Connecting,
+            snapshot.view.state.cwd.clone(),
+        );
+        // Stops the agent if adopting fails below.
+        this.adopted_process = Some(ProcessGuard(process));
+        let is_working = snapshot.view.is_working();
+        this.view = snapshot.view;
+        // The message to retry stayed with the server it came from.
+        this.view.state.failed_message = None;
+        this.has_conversation = true;
+        // Ready once the new connection is.
+        this.view.state.status = ConnectionStatus::Connecting;
+        this.previous_session = snapshot.previous_session;
+        this.handoff_in_flight = snapshot.handoff_in_flight;
+        this.agent = snapshot.agent;
+        this.pending_title = snapshot.pending_title;
+        this.mcp_servers = snapshot.mcp_servers;
+        this.defaults = snapshot.defaults;
+        this.stderr_lines = snapshot.stderr_lines.into();
+        this.subagent_sessions = snapshot.subagent_sessions;
+        this.stoppable_subagents = snapshot.stoppable_subagents;
+        this.agent_state = snapshot.agent_state;
+        this.awaited_tool_calls = snapshot.awaited_tool_calls;
+        this.terminal_host = terminal_host.clone();
+        this.mcp_host = mcp_host.clone();
+        if is_working {
+            this.emit(AgentThreadEvent::WorkingChanged(true));
+        }
+        this.working_on_its_own = snapshot.working_on_its_own;
+
+        let sender = this.sender();
+        let (incoming, incoming_lines) = mpsc::unbounded();
+        let (outgoing_lines, outgoing) = mpsc::unbounded();
+        let on_stderr = stderr_reporter(sender.clone());
+        let on_exit: Arc<dyn Fn() + Send + Sync> = {
+            let sender = sender.clone();
+            Arc::new(move || {
+                sender
+                    .send(MessageKind::Exited("The agent exited.".to_string()))
+                    .ok();
+            })
+        };
+        let mut wire = Wire::new(
+            &runtime,
+            stdin,
+            stdout,
+            stderr,
+            (snapshot.stdout_rest, snapshot.stderr_rest),
+            incoming,
+            outgoing,
+            on_stderr,
+            Some(on_exit),
+            snapshot.translator,
+        )?;
+        if let Some(id) = &snapshot.prompt_id {
+            wire.take_answer(id);
+        }
+        wire.receive_again(snapshot.unanswered);
+        wire.resume(&runtime);
+        this.wire = Some(wire);
+
+        let session_id = snapshot.session_id;
+        let transport = transport(outgoing_lines, incoming_lines);
+        let (connection_future, connection) =
+            client_connection(transport, sender, terminal_host, mcp_host);
+        let sender = this.sender();
+        this.spawn_task(async move {
+            let mut connection_tasks = JoinSet::new();
+            connection_tasks.spawn(connection_future);
+            match connection.await {
+                Ok(connection) => {
+                    sender.send(MessageKind::Reconnected(connection)).ok();
+                }
+                Err(_) => {
+                    sender
+                        .send(MessageKind::Exited(
+                            "The agent's connection closed.".to_string(),
+                        ))
+                        .ok();
+                }
+            }
+            while connection_tasks.join_next().await.is_some() {}
+        });
+        this.session = None;
+        this.pending_session = Some(session_id);
+        Ok((this, inbox))
+    }
+
+    pub(crate) fn reconnected(&mut self, connection: ConnectionTo<Agent>) {
+        let Some(session_id) = self.pending_session.take() else {
+            return;
+        };
+        self.connection = Some(connection.clone());
+        self.session = Some(Session {
+            connection,
+            session_id,
+        });
+        self.view.state.status = ConnectionStatus::Ready;
+        for prompt in std::mem::take(&mut self.queued_prompts) {
+            self.send_to_agent(prompt);
+        }
+    }
+}
+
+pub(crate) fn lock_slot(slot: &Mutex<PauseSlot>) -> std::sync::MutexGuard<'_, PauseSlot> {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
