@@ -1,0 +1,133 @@
+//! The folder a terminal thread's shell is in: its branch, and checkpoints of its turns.
+
+use std::path::{Path, PathBuf};
+
+use agent_thread::TurnPoint;
+use agentz_protocol::terminal::TerminalKey;
+use futures::StreamExt as _;
+use futures::channel::mpsc;
+use projects::{TerminalFolder, ThreadId};
+
+use crate::checkpoints::Checkpoints;
+use crate::server::{Input, Server};
+
+/// A checkpoint of a terminal thread's folder, and what to do on the server once it's taken.
+pub(super) struct CheckpointJob {
+    checkpoints: Checkpoints,
+    point: TurnPoint,
+    then: Option<Box<dyn FnOnce(&mut Server) + Send>>,
+}
+
+impl Server {
+    /// The folder a terminal thread's shell is in, as last seen.
+    pub(in crate::server) fn terminal_folder(&self, thread_id: ThreadId) -> Option<PathBuf> {
+        self.terminals
+            .running
+            .get(&TerminalKey::Thread(thread_id))
+            .and_then(|running| running.folder.clone())
+            .or_else(|| {
+                let folder = self.projects.terminal_folder(thread_id)?;
+                Some(folder.path.clone())
+            })
+    }
+
+    /// Queues a checkpoint of a terminal thread's folder, then runs `then` on the server. A
+    /// deleted thread gets none.
+    pub(super) fn take_terminal_checkpoint(
+        &mut self,
+        thread_id: ThreadId,
+        point: TurnPoint,
+        then: Option<Box<dyn FnOnce(&mut Server) + Send>>,
+    ) {
+        let checkpoints = self
+            .projects
+            .thread(thread_id)
+            .and_then(|_| self.checkpoints(thread_id));
+        let Some(checkpoints) = checkpoints else {
+            if let Some(then) = then {
+                then(self);
+            }
+            return;
+        };
+        let queue = self.terminals.checkpoint_queue.get_or_insert_with(|| {
+            let (queue, mut jobs) = mpsc::unbounded::<CheckpointJob>();
+            let inputs = self.inputs.clone();
+            self.runtime.spawn(async move {
+                while let Some(job) = jobs.next().await {
+                    job.checkpoints.on_turn(job.point).await;
+                    if let Some(then) = job.then {
+                        inputs.unbounded_send(Input::Run(then)).ok();
+                    }
+                }
+            });
+            queue
+        });
+        let job = CheckpointJob {
+            checkpoints,
+            point,
+            then,
+        };
+        if let Err(error) = queue.unbounded_send(job)
+            && let Some(then) = error.into_inner().then
+        {
+            then(self);
+        }
+    }
+
+    /// Looks up the branch of the folder a terminal thread is in, and shows the folder with it
+    /// once known. A folder that's been left by then is dropped.
+    pub(in crate::server) fn refresh_terminal_folder(
+        &mut self,
+        thread_id: ThreadId,
+        path: PathBuf,
+    ) {
+        let lookup = path.clone();
+        self.spawn_then(
+            async move { crate::spaces::space_git(&lookup).await },
+            move |server, git| {
+                let is_current = server
+                    .terminals
+                    .running
+                    .get(&TerminalKey::Thread(thread_id))
+                    .is_some_and(|running| running.folder.as_ref() == Some(&path));
+                if is_current {
+                    server.projects.set_terminal_folder(
+                        thread_id,
+                        Some(TerminalFolder {
+                            display_path: Some(home_relative(&path)),
+                            path,
+                            is_repository: git.is_some(),
+                            repository: git.as_ref().and_then(|git| git.repository.clone()),
+                            branch: git.and_then(|git| git.branch),
+                        }),
+                    );
+                }
+            },
+        );
+    }
+}
+
+/// The path with home written as `~`.
+pub(in crate::server) fn home_relative(path: &Path) -> String {
+    let home = util::paths::home_dir();
+    match path.strip_prefix(home.as_path()) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::home_relative;
+
+    #[test]
+    fn paths_under_home_start_with_a_tilde() {
+        let home = util::paths::home_dir();
+        assert_eq!(home_relative(home.as_path()), "~");
+        assert_eq!(home_relative(&home.join("projects/api")), "~/projects/api");
+        assert_eq!(home_relative(Path::new("/tmp")), "/tmp");
+    }
+}
