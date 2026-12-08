@@ -43,6 +43,18 @@ const USAGE_ENV: [(&str, &str); 3] = [
 const USAGE_REQUEST: &str = "usage";
 /// It asks Anthropic for the limits, in 1 to 4 seconds.
 const USAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Each overrides the account's own login, as the adapter's own list of them says, or sends
+/// it elsewhere: a gateway's `ANTHROPIC_BASE_URL` takes a subscription's requests to a server
+/// that answers with its own key, and the others use another cloud's credentials.
+const LOGIN_VARIABLES: [&str; 7] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
 const SESSION_LENGTH: Duration = Duration::from_secs(5 * 60 * 60);
 const WEEK_LENGTH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -58,14 +70,30 @@ pub(super) fn description() -> AgentDescription {
         home_files: BTreeMap::new(),
         // The model, permissions, hooks and environment. The login is in the keychain.
         settings_files: vec!["settings.json".into()],
-        login_settings: BTreeMap::new(),
+        // What logs Claude Code in from its settings, over the account's own login: a
+        // command that prints a key, another cloud's credentials, and the login variables in
+        // its `env`. A copy with the user's `apiKeyHelper` logged every new account in with
+        // the CLI's key.
+        login_settings: BTreeMap::from([(
+            "settings.json".into(),
+            [
+                "/apiKeyHelper",
+                "/awsAuthRefresh",
+                "/awsCredentialExport",
+                "/forceLoginMethod",
+                "/forceLoginOrgUUID",
+            ]
+            .into_iter()
+            .map(String::from)
+            .chain(
+                LOGIN_VARIABLES
+                    .iter()
+                    .map(|variable| format!("/env/{variable}")),
+            )
+            .collect(),
+        )]),
         normal_home: ".claude".into(),
-        // Each overrides the stored login, as the adapter's own list of them says.
-        login_variables: vec![
-            "ANTHROPIC_API_KEY".into(),
-            "ANTHROPIC_AUTH_TOKEN".into(),
-            "CLAUDE_CODE_OAUTH_TOKEN".into(),
-        ],
+        login_variables: LOGIN_VARIABLES.iter().copied().map(String::from).collect(),
         variables: BTreeMap::new(),
         // Its ACP v2 surface is behind this until it's done.
         acp_v2_variables: BTreeMap::from([("CLAUDE_AGENT_ACP_EXPERIMENTAL_V2".into(), "1".into())]),
@@ -594,9 +622,15 @@ with open(os.path.join(reads, "usage.jsonl")) as file:
     #[test]
     fn accounts_get_their_own_config_folder() {
         let mut command = AgentCommand {
-            env: [("ANTHROPIC_API_KEY".to_string(), "sk-outside".to_string())]
-                .into_iter()
-                .collect(),
+            env: [
+                ("ANTHROPIC_API_KEY".to_string(), "sk-outside".to_string()),
+                (
+                    "ANTHROPIC_BASE_URL".to_string(),
+                    "http://gateway.example".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
             ..AgentCommand::default()
         };
         let home = Path::new("/data/accounts/claude-acp/2");
@@ -606,10 +640,37 @@ with open(os.path.join(reads, "usage.jsonl")) as file:
             Some("/data/accounts/claude-acp/2")
         );
         assert!(!command.env.contains_key("ANTHROPIC_API_KEY"));
+        assert!(!command.env.contains_key("ANTHROPIC_BASE_URL"));
         assert!(
             command
                 .env_remove
                 .contains(&"CLAUDE_CODE_OAUTH_TOKEN".to_string())
+        );
+    }
+
+    /// The user's CLI logs in with a key helper and a gateway; an account copying its
+    /// settings gets neither, and keeps the rest.
+    #[test]
+    fn copied_settings_leave_the_login_behind() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (from, home) = (dir.path().join("from"), dir.path().join("home"));
+        std::fs::create_dir_all(&from).expect("folder");
+        let settings = serde_json::json!({
+            "apiKeyHelper": "~/bin/key",
+            "model": "opus",
+            "env": {"ANTHROPIC_BASE_URL": "http://gateway.example", "DEBUG": "1"},
+        });
+        std::fs::write(from.join("settings.json"), settings.to_string()).expect("settings");
+        description()
+            .copy_settings_files(Some(&from), &home)
+            .expect("copy");
+        let copied: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.join("settings.json")).expect("copied"),
+        )
+        .expect("json");
+        assert_eq!(
+            copied,
+            serde_json::json!({"model": "opus", "env": {"DEBUG": "1"}})
         );
     }
 }
