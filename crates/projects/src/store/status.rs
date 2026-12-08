@@ -1,0 +1,125 @@
+//! Whether threads are working, waiting or blocked on the user.
+
+use std::time::SystemTime;
+
+use crate::{ProjectStore, ThreadId};
+
+impl ProjectStore {
+    pub fn is_thread_working(&self, id: ThreadId) -> bool {
+        self.working_threads.contains(&id)
+    }
+
+    /// Marks whether the thread's agent is running; either change counts as activity, and
+    /// stopping completes the turn, unless its work goes on ([`Self::set_thread_waiting`]).
+    pub fn set_thread_working(&mut self, id: ThreadId, working: bool) {
+        let changed = if working {
+            self.working_threads.insert(id)
+        } else {
+            self.working_threads.remove(&id)
+        };
+        if changed {
+            self.update_busy_since(id);
+            if !working && !self.waiting_threads.contains(&id) {
+                self.complete_thread(id);
+            }
+            self.record_thread_activity(id);
+        }
+    }
+
+    pub fn is_thread_waiting(&self, id: ThreadId) -> bool {
+        self.waiting_threads.contains(&id)
+    }
+
+    /// Marks whether the thread's work goes on after its turn. Set before the turn ends, it
+    /// holds the completion back until it's cleared.
+    pub fn set_thread_waiting(&mut self, id: ThreadId, waiting: bool) {
+        let changed = if waiting {
+            self.thread(id).is_some() && self.waiting_threads.insert(id)
+        } else {
+            self.waiting_threads.remove(&id)
+        };
+        if !changed {
+            return;
+        }
+        self.update_busy_since(id);
+        if !waiting && !self.working_threads.contains(&id) {
+            self.complete_thread(id);
+            self.record_thread_activity(id);
+        } else {
+            self.changed();
+        }
+    }
+
+    /// The threads whose work goes on after their turn.
+    pub fn waiting_threads(&self) -> impl Iterator<Item = ThreadId> + '_ {
+        self.waiting_threads.iter().copied()
+    }
+
+    /// When the thread started working, if it's working or waiting: a thread waiting on its
+    /// subthreads goes on into the turn their results start without a pause, so this holds
+    /// from the turn that started them until the one that takes the last result ends.
+    pub fn busy_since(&self, id: ThreadId) -> Option<SystemTime> {
+        self.busy_since.get(&id).copied()
+    }
+
+    fn update_busy_since(&mut self, id: ThreadId) {
+        if self.working_threads.contains(&id) || self.waiting_threads.contains(&id) {
+            self.busy_since.entry(id).or_insert_with(SystemTime::now);
+        } else {
+            self.busy_since.remove(&id);
+        }
+    }
+
+    fn complete_thread(&mut self, id: ThreadId) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
+            thread.completed_at = Some(SystemTime::now());
+        }
+    }
+
+    pub fn is_thread_blocked(&self, id: ThreadId) -> bool {
+        self.blocked_threads.contains(&id)
+    }
+
+    /// The thread, or a subthread of it at any depth, is waiting for a permission answer. A
+    /// subthread's requests are answered from its parent.
+    pub fn is_thread_or_subthread_blocked(&self, id: ThreadId) -> bool {
+        self.thread_and_subthreads(id)
+            .into_iter()
+            .any(|id| self.blocked_threads.contains(&id))
+    }
+
+    /// Marks whether the thread is waiting for a permission answer.
+    pub fn set_thread_blocked(&mut self, id: ThreadId, blocked: bool) {
+        let changed = if blocked {
+            self.thread(id).is_some() && self.blocked_threads.insert(id)
+        } else {
+            self.blocked_threads.remove(&id)
+        };
+        if changed {
+            self.changed();
+        }
+    }
+
+    pub fn is_thread_awaiting_input(&self, id: ThreadId) -> bool {
+        self.awaiting_input_threads.contains(&id)
+    }
+
+    /// Marks whether the thread's agent waits for the user to answer a request for input.
+    pub fn set_thread_awaiting_input(&mut self, id: ThreadId, awaiting_input: bool) {
+        let changed = if awaiting_input {
+            self.thread(id).is_some() && self.awaiting_input_threads.insert(id)
+        } else {
+            self.awaiting_input_threads.remove(&id)
+        };
+        if changed {
+            self.changed();
+        }
+    }
+
+    pub fn record_thread_activity(&mut self, id: ThreadId) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
+            thread.last_activity_at = Some(SystemTime::now());
+            self.changed();
+        }
+    }
+}
