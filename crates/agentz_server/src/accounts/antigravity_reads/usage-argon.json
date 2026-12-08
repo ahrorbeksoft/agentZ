@@ -1,0 +1,54 @@
+{
+  "status": "SUCCESS",
+  "command": {
+    "name": "usage",
+    "data": {
+      "description": "Usage",
+      "groups": [
+        {
+          "name": "Gemini 4 Argon",
+          "buckets": [
+            {
+              "id": "gemini-argon-wtu-weekly",
+              "window": "weekly",
+              "remaining_fraction": 0.25,
+              "reset_time": "2026-12-14T09:30:00Z"
+            }
+          ]
+        },
+        {
+          "name": "Gemini Models",
+          "buckets": [
+            {
+              "id": "gemini-5h",
+              "window": "5h",
+              "remaining_fraction": 0
+            },
+            {
+              "id": "gemini-weekly",
+              "window": "weekly",
+              "remaining_fraction": 0.5,
+              "reset_time": "2026-12-14T09:30:00Z"
+            }
+          ]
+        },
+        {
+          "name": "Claude and GPT models",
+          "buckets": [
+            {
+              "id": "3p-5h",
+              "window": "5h",
+              "remaining_fraction": 1,
+              "disabled": true
+            },
+            {
+              "id": "3p-weekly",
+              "window": "weekly",
+              "remaining_fraction": 1
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

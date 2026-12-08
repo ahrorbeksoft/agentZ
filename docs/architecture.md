@@ -1707,7 +1707,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   earliest reset its last read names, while an app is open (`read_at_next_reset`, a wait per
   account that a read naming another reset moves; an app that opens later reads an account
   with a window reset since its read), so no row shows what was used before a reset; after
-  each turn on the account; and on demand (`Request::RefreshUsage`). A read that fails, or finds the
+  each turn on the account; and on demand (`Request::RefreshUsage`). An agent whose
+  description sets `no_usage_polling` (Antigravity's, whose vendor asks not to be polled) is
+  read only after a login or a turn and on demand: not as an app opens, every 5 minutes or at
+  a reset (`Server::polls_usage`). A read that fails, or finds the
   account logged out, keeps the last numbers; one that fails also says why on an agentZ
   account (`Account::read_error`), cleared as the next read starts. Droid's reader (`Reader::DroidTerminal`,
   `accounts/droid.rs`) runs its terminal UI in a terminal nobody sees
@@ -1773,21 +1776,25 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   A new account's folder starts empty: with a login method named in its `settings.json` and
   no login stored, a session waits minutes on a browser login, which agentZ doesn't open
   (see "No login pages nobody asked for"). Its login check is a session.
-  Nothing over ACP gives the identity or quota, so its reader (`Reader::GoogleCloudCode`,
-  OpenUsage's Antigravity provider) sends the refresh token in the account's
-  `acp_token.json` to Google for an access token (the one login agentZ renews: Google keeps
-  the refresh token as it is, and nothing is written back), then asks Cloud Code's
-  `retrieveUserQuotaSummary` (each model group's 5-hour and Weekly windows, the first group
-  with a 5-hour window as the account's pool and the rest, Gemini 4 Argon's weekly one
-  among them, as other pools; a disabled window, one it can't read and a group left with
-  none are left out), `loadCodeAssist` (the plan) and
-  Google's user info (the email and name); a login Google refuses reads logged out. The
-  External account's ACP login is in a keychain entry only the ACP server may read, so it
-  reads the `agy` CLI's entry instead, and with under a minute left on that token runs
-  `agy -p /usage` for the CLI to renew it, with an `open` and `BROWSER` in the reader folder
-  that do nothing, so no login page opens. Its key login is "Gemini API key"
-  (`GEMINI_API_KEY`). Its answers in a new home and Google's are in
-  `accounts/antigravity_reads/`.
+  Nothing over ACP gives the quota, so its reader (`Reader::AntigravityCli`, OpenUsage's
+  Antigravity provider) runs the Antigravity CLI's `agy usage --json` (`agy` 1.5.22 or later,
+  on the account's `PATH` or in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`),
+  which asks Google with the CLI's own login and renews it itself: agentZ reads and sends no
+  login. `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, and none of
+  the ACP server's, so an account's CLI runs with `HOME` set to the account's home and
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, a private CLI profile as each OpenUsage account has,
+  which the user's keychain login never stands in for; the External account's is the user's
+  own CLI. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
+  nothing, `NO_BROWSER`, and no auto-update. Gemini's 5-hour and Weekly windows are the
+  account's pool, and Argon's Weekly (a separate allowance on some plans) and the other
+  models' (Claude's and GPT's, "Other") 5-hour and Weekly its other pools, each when
+  reported; the CLI gives the epoch for an unused window's reset, read as none. An unknown or
+  disabled quota is left out, and a known one it can't read fails the read, as in OpenUsage.
+  A CLI that isn't signed in reads nothing (it says nothing of the ACP server's login), and
+  one older than `usage` fails the read asking for 1.5.22. It gives no email or plan. Google
+  asks that Antigravity's quota not be polled, so its description sets `no_usage_polling`.
+  Its key login is "Gemini API key" (`GEMINI_API_KEY`). Its answers in a new home, and the
+  CLI's usage in the shape OpenUsage's tests give it, are in `accounts/antigravity_reads/`.
   Qoder's description (`accounts/qoder.rs`) moves its home, login (`.auth/`) included, with
   `QODER_CONFIG_DIR`. Its login check is a session, and it has no reader: its quota is only in
   its terminal UI, and its `status` renews an expired login itself, in a home a session may

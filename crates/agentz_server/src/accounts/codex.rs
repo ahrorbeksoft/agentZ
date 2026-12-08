@@ -63,6 +63,7 @@ pub(super) fn description() -> AgentDescription {
         // Its API Key login takes the key in `authenticate`, and Codex keeps it in the home.
         key_login: None,
         usage_page: Some("https://chatgpt.com/settings/usage".into()),
+        no_usage_polling: false,
     }
 }
 

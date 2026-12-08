@@ -43,6 +43,7 @@ pub(super) fn description() -> AgentDescription {
             reader: None,
         }),
         usage_page: None,
+        no_usage_polling: false,
     }
 }
 

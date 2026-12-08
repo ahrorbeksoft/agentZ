@@ -358,6 +358,7 @@ fn mock_accounts() -> crate::AgentDescription {
             reader: None,
         }),
         usage_page: None,
+        no_usage_polling: false,
     }
 }
 
@@ -4121,6 +4122,68 @@ async fn accounts_are_read_again_at_their_reset() {
         .map(|read| read.read_at)
         .expect("a read");
     assert!(read_at >= resets_at);
+}
+
+/// An agent whose vendor asks not to be polled (Antigravity's) isn't read as an app opens nor
+/// at a reset: only when asked, and after logins and turns.
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_that_arent_polled_are_read_only_when_asked() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let description = crate::AgentDescription {
+        reader: Some(mock_usage_reader(&command)),
+        no_usage_polling: true,
+        ..mock_accounts()
+    };
+    let work = add_an_account_before_start(data_dir.path());
+    let home = account_home(data_dir.path(), work);
+    std::fs::write(home.join("login"), "").expect("log in the account");
+    std::fs::write(home.join("usage"), "40").expect("use some of the window");
+    let Some(server) = TestServer::start_with_description(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        description,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let read = |client: &TestClient| {
+        client.accounts("mock").status(Some(work)).and_then(|read| {
+            let used = read.status.windows.first()?.used_percent;
+            Some((used, read.read_at))
+        })
+    };
+
+    client.ok(Request::SubscribeSession).await;
+    // A polled agent's accounts would be read by now, a few seconds apart.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    // Takes in what the server sent meanwhile.
+    client.ok(Request::SubscribeSession).await;
+    assert_eq!(read(&client), None);
+
+    let resets_at = SystemTime::now() + Duration::from_secs(3);
+    let seconds = resets_at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
+    std::fs::write(home.join("resets_at"), seconds.to_string()).expect("set the reset");
+    client
+        .ok(Request::RefreshUsage {
+            agent_id: AgentId::new("mock"),
+            account: Some(work),
+        })
+        .await;
+    client
+        .wait_until(|client| read(client).is_some_and(|(used, _)| used == 40.0))
+        .await;
+    let first = read(&client);
+    // A polled agent's account would be read again 5 seconds past its reset.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    client.ok(Request::SubscribeSession).await;
+    assert_eq!(read(&client), first);
 }
 
 /// Use Reset spends one of the account's limit resets through its reader, as Codex's does,
