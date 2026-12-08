@@ -1,0 +1,433 @@
+//! Tests of images in the conversation: those a turn viewed, markdown and message images,
+//! hover thumbnails, and copying from messages.
+
+use super::*;
+
+/// A tool call with these fields, for the images a turn viewed.
+fn viewed_tool_call(
+    id: &str,
+    kind: acp::ToolKind,
+    status: acp::ToolCallStatus,
+    locations: &[&str],
+    images: Vec<AttachmentId>,
+) -> Entry {
+    Entry::ToolCall(ToolCall {
+        locations: locations.iter().map(PathBuf::from).collect(),
+        images,
+        ..ToolCall::new(acp::ToolCallId::new(id), id.into(), kind, status)
+    })
+}
+
+/// t3code's `workEntriesViewedImages`: the images given back and the image files read,
+/// each once, in the order they were viewed; nothing from a failed tool, from files that
+/// aren't images, or from an edit; and those only a running read opens are pending.
+#[test]
+fn viewed_images_are_the_distinct_images_a_turn_opened() {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    let entries = vec![
+        viewed_tool_call("shot", Other, Completed, &[], vec![image_id()]),
+        viewed_tool_call("read", Read, Completed, &["/tmp/demo/Cart.PNG"], Vec::new()),
+        viewed_tool_call(
+            "again",
+            Read,
+            Completed,
+            &["/tmp/demo/Cart.PNG"],
+            Vec::new(),
+        ),
+        viewed_tool_call("code", Read, Completed, &["/tmp/demo/total.ts"], Vec::new()),
+        viewed_tool_call("failed", Read, Failed, &["/tmp/demo/gone.png"], Vec::new()),
+        viewed_tool_call("edit", Edit, Completed, &["/tmp/demo/logo.svg"], Vec::new()),
+        viewed_tool_call("same", Other, Completed, &[], vec![image_id()]),
+        viewed_tool_call(
+            "open",
+            Read,
+            InProgress,
+            &["/tmp/demo/next.webp"],
+            Vec::new(),
+        ),
+    ];
+    let images: Vec<(WorkImageSource, String, bool)> = viewed_work_images(&entries)
+        .into_iter()
+        .map(|image| (image.source, image.name.to_string(), image.pending))
+        .collect();
+    assert_eq!(
+        images,
+        vec![
+            (
+                WorkImageSource::Attachment(image_id()),
+                "Image".into(),
+                false
+            ),
+            (
+                WorkImageSource::File("/tmp/demo/Cart.PNG".into()),
+                "Cart.PNG".into(),
+                false
+            ),
+            (
+                WorkImageSource::File("/tmp/demo/next.webp".into()),
+                "next.webp".into(),
+                true
+            ),
+        ]
+    );
+}
+
+/// The images a run viewed show at its end, each once, in the order they were viewed, and
+/// none while the turn is folded; a click opens one in the viewer, with arrows to the
+/// others.
+#[gpui::test]
+fn viewed_images_show_at_the_end_of_their_run(cx: &mut TestAppContext) {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    // Every image is there, and the files asked for are kept.
+    let files: Rc<RefCell<Vec<String>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let files = files.clone();
+        client.answer_for_test(move |request| {
+            match request {
+                Request::ImageFile { path, .. } => files.borrow_mut().push(path.clone()),
+                Request::Attachment { .. } => {}
+                _ => return None,
+            }
+            Some(Response::AttachmentData(
+                agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TINY_PNG.into(),
+                },
+            ))
+        })
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Check the cart page".into()),
+                viewed_tool_call("shot", Other, Completed, &[], vec![image_id()]),
+                viewed_tool_call("read", Read, Completed, &["shots/cart.png"], Vec::new()),
+                viewed_tool_call("again", Read, Completed, &["shots/cart.png"], Vec::new()),
+                viewed_tool_call("code", Read, Completed, &["src/total.ts"], Vec::new()),
+                Entry::AgentMessage("The cart looks right.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("viewed-image-1-0").is_none(),
+        "a folded turn shows none"
+    );
+    click_on("turn-head-1", cx);
+    let line = cx.debug_bounds("work-group-1").expect("the run's line");
+    assert!(
+        cx.debug_bounds("tool-call-row-1").is_none(),
+        "the run is closed"
+    );
+    let first = cx
+        .debug_bounds("viewed-image-1-0")
+        .expect("the image given back");
+    let second = cx
+        .debug_bounds("viewed-image-1-1")
+        .expect("the image file read");
+    assert!(cx.debug_bounds("viewed-image-1-2").is_none(), "each once");
+    assert!(first.top() >= line.bottom(), "under the line");
+    assert!(second.left() > first.left(), "in the order viewed");
+    assert_eq!(
+        *files.borrow(),
+        vec!["shots/cart.png".to_string()],
+        "the file is fetched once, from the thread's machine"
+    );
+
+    cx.simulate_click(second.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-viewer").is_some());
+    assert_eq!(
+        viewer_caption(&view, cx).as_deref(),
+        Some("cart.png · 2 of 2")
+    );
+    cx.simulate_keystrokes("left");
+    assert_eq!(viewer_caption(&view, cx).as_deref(), Some("Image · 1 of 2"));
+}
+
+/// An image the agent's markdown names by its path loads from the thread's machine, as
+/// t3code shows a message's media files: at its own size up to 30rem, opening whole in the
+/// viewer under its alt text. One that isn't there says so.
+#[gpui::test]
+fn a_markdown_image_loads_from_the_threads_machine(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    // Only the file it names, at the path it names it by, is there.
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ImageFile { path, .. } if path == "shots/cart.png" => Some(
+                Response::AttachmentData(agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TALL_PNG.into(),
+                }),
+            ),
+            _ => None,
+        })
+    });
+    let reply = "Here it is:\n\n![The cart](shots/cart.png)\n\n![Gone](missing.png)";
+    assert_eq!(reply.find("!["), Some(13));
+    assert_eq!(reply.find("![Gone"), Some(42));
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Show me".into()),
+                Entry::AgentMessage(reply.into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let image = cx.debug_bounds("markdown-image-1-0-13").expect("the image");
+    // 100 by 2000 pixels, fitted into 480, in a one-pixel border.
+    assert_eq!(image.size, gpui::size(px(26.), px(482.)));
+
+    // One that can't load says so, in a line.
+    let missing = cx
+        .debug_bounds("markdown-image-1-0-42")
+        .expect("the missing image");
+    assert!(missing.size.height < px(40.), "{missing:?}");
+
+    cx.simulate_click(image.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(viewer_caption(&view, cx).as_deref(), Some("The cart"));
+}
+
+/// The user's images show in their message where they were written, as the chips the
+/// composer draws for them and not as thumbnails above it. The mouse on one shows its
+/// thumbnail, and a click opens it, with arrows to the message's other images.
+#[gpui::test]
+fn a_messages_images_show_in_place_as_chips(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    let second = AttachmentId::parse(&format!("{}.png", "cd".repeat(32))).expect("an id");
+    let message = format!(
+        "{} In this one the sidebar is cut off, and in this: {} it's not.",
+        image_id().markdown_link(),
+        second.markdown_link()
+    );
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage(message.clone())], cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("message-image-0-0").is_none());
+    let markdown = view.read_with(cx, |view, cx| {
+        view.markdowns[&(0, 0)].read(cx).source().to_string()
+    });
+    assert_eq!(markdown, message);
+
+    // The first image's chip starts the message's text.
+    let text = cx.debug_bounds("inner").expect("the message's text");
+    let on_chip = gpui::point(text.left() + px(3.), text.top() + px(10.));
+    assert!(cx.debug_bounds("image-hover-preview").is_none());
+    cx.simulate_mouse_move(on_chip, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-hover-preview").is_some());
+    let past_chip = gpui::point(text.left() + px(300.), on_chip.y);
+    cx.simulate_mouse_move(past_chip, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-hover-preview").is_none());
+
+    cx.simulate_click(on_chip, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(viewer_caption(&view, cx).as_deref(), Some("Image · 1 of 2"));
+    cx.simulate_keystrokes("right");
+    assert_eq!(viewer_caption(&view, cx).as_deref(), Some("Image · 2 of 2"));
+}
+
+/// A message of only an image shows its chip, and the turn rail names it as the composer's
+/// chip copies.
+#[test]
+fn a_turn_names_its_images_in_its_preview() {
+    let entries = [
+        Entry::UserMessage(format!("Why {} ?", image_id().markdown_link())),
+        Entry::AgentMessage(format!("Because.\n\n{}", image_id().markdown_link())),
+    ];
+    let (message, reply) = turn_preview(&entries, &[0], 0);
+    assert_eq!(message.as_ref(), "Why @Image ?");
+    assert_eq!(reply.as_deref(), Some("Because."));
+}
+
+/// An image in the agent's reply shows as a thumbnail where it is in the text.
+#[gpui::test]
+fn an_agents_image_shows_where_it_is(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Fix it".into()),
+                Entry::AgentMessage(format!(
+                    "Here's the window after the fix:\n\n{}\n\nIt fits now.",
+                    image_id().markdown_link()
+                )),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let row = cx
+        .debug_bounds("conversation-row-2")
+        .expect("the agent's message");
+    let thumbnail = cx
+        .debug_bounds("message-image-1-0")
+        .expect("the image's thumbnail");
+    assert_eq!(thumbnail.size, MESSAGE_IMAGE_SIZE);
+    // Text above it and below it.
+    assert!(thumbnail.top() > row.top() + px(20.));
+    assert!(thumbnail.bottom() < row.bottom() - px(20.));
+    let texts = view.read_with(cx, |view, cx| {
+        [(1, 0), (1, 2)].map(|key| view.markdowns[&key].read(cx).source().to_string())
+    });
+    assert_eq!(texts, ["Here's the window after the fix:", "It fits now."]);
+}
+
+/// An image taller than the room for it shrinks to fit, keeping its shape, in a tool's
+/// output and in the viewer.
+#[gpui::test]
+fn a_tall_image_fits_whole(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_image(&client, TALL_PNG, cx);
+    let Entry::ToolCall(mut screenshot) = tool_call(acp::ToolCallStatus::Completed) else {
+        panic!("a tool call");
+    };
+    screenshot.text.clear();
+    screenshot.images = vec![image_id()];
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Take a screenshot".into()),
+                Entry::ToolCall(screenshot),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let row = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("the tool call's row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let image = cx.debug_bounds("tool-image-1-0").expect("the tool's image");
+    // In its border.
+    assert_eq!(image.size.height, TOOL_IMAGE_SIZE.height + px(2.));
+
+    cx.simulate_click(image.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let whole = cx
+        .debug_bounds("image-viewer-image")
+        .expect("the viewer's image");
+    assert!(whole.top() >= px(0.) && whole.bottom() <= viewport.height);
+    assert!(whole.size.height > viewport.height / 2.);
+    let shape = whole.size.width / whole.size.height;
+    assert!((shape - 0.05).abs() < 0.001, "{shape}");
+}
+
+/// An image link where images don't show as thumbnails, as in a thought, shows the image's
+/// thumbnail while the mouse is on it.
+#[gpui::test]
+fn hovering_an_image_link_shows_its_thumbnail(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    show_thinking(cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Describe it".into()),
+                Entry::AgentThought(format!("{} is a red dot.", image_id().markdown_link())),
+            ],
+            cx,
+        );
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+    // The running turn's last step is its live line, which opens to it.
+    click_on("work-live-1", cx);
+    let row = cx
+        .debug_bounds("thinking-row-1")
+        .expect("the thought's row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let thought = cx.debug_bounds("thinking-content-1").expect("the thought");
+    // Its first line, past its border.
+    let on_link = gpui::point(thought.left() + px(30.), thought.top() + px(12.));
+    cx.simulate_mouse_move(on_link, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-hover-preview").is_some());
+
+    let past_text = gpui::point(thought.right() - px(30.), on_link.y);
+    cx.simulate_mouse_move(past_text, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("image-hover-preview").is_none());
+}
+
+#[gpui::test]
+fn cmd_c_copies_text_selected_in_a_message(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_test);
+    let (_, cx) = cx.add_window_view(|_, cx| {
+        let markdown = cx.new(|cx| Markdown::new("Copy this reply".into(), None, None, cx));
+        MarkdownView(markdown)
+    });
+    // The text is parsed in the background.
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("markdown").expect("the message");
+    let start = gpui::point(bounds.left() + px(1.), bounds.top() + px(8.));
+    let end = gpui::point(bounds.right() - px(1.), bounds.top() + px(8.));
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("Copy this reply"));
+}
+
+/// What copying a selection with an image's chip in it gives for the chip is what copying
+/// the composer's chip gives.
+#[gpui::test]
+fn copying_a_selected_image_chip_gives_its_mention(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_test);
+    let source = format!("In {} it looks wrong", image_id().markdown_link());
+    let (_, cx) = cx.add_window_view(|_, cx| {
+        let markdown = cx.new(|cx| Markdown::new(source.into(), None, None, cx));
+        MarkdownView(markdown)
+    });
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("markdown").expect("the message");
+    let start = gpui::point(bounds.left() + px(1.), bounds.top() + px(8.));
+    let end = gpui::point(bounds.right() - px(1.), bounds.top() + px(8.));
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("In @Image it looks wrong"));
+}
+
+struct MarkdownView(Entity<Markdown>);
+
+impl Render for MarkdownView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let style = MarkdownStyle {
+            link_chip: Some(Rc::new(|url, _| image_chip(url))),
+            ..MarkdownStyle::default()
+        };
+        div()
+            .w(px(600.))
+            .debug_selector(|| "markdown".into())
+            .child(MarkdownElement::new(self.0.clone(), style))
+    }
+}

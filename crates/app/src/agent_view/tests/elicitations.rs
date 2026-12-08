@@ -1,0 +1,297 @@
+//! Tests of questions and forms the agent asks, and pages it asks to open.
+
+use super::*;
+
+/// Claude Agent's two questions, as it asks them for JetBrains AIR.
+fn questions_elicitation(tool_call_id: &str) -> agentz_protocol::thread::Elicitation {
+    let request = serde_json::from_value(serde_json::json!({
+        "mode": "form",
+        "sessionId": "session",
+        "toolCallId": tool_call_id,
+        "message": "Please answer the following questions.",
+        "requestedSchema": {"type": "object", "properties": {
+            "question_0": {
+                "type": "string",
+                "title": "Test runner",
+                "description": "Which test runner should the tests use?",
+                "oneOf": [
+                    {"const": "Vitest", "title": "Vitest (Recommended)"},
+                    {"const": "Jest", "title": "Jest"},
+                ],
+            },
+            "question_0_custom": {"type": "string", "title": "Other"},
+            "question_1": {
+                "type": "array",
+                "title": "Cases",
+                "description": "Which cases should the tests cover?",
+                "items": {"anyOf": [
+                    {"const": "Empty cart", "title": "Empty cart"},
+                    {"const": "Rounding", "title": "Rounding"},
+                ]},
+            },
+            "question_1_custom": {"type": "string", "title": "Other"},
+        }},
+    }))
+    .expect("Claude Agent's questions");
+    agentz_protocol::thread::Elicitation {
+        id: 1,
+        request,
+        opened: false,
+    }
+}
+
+/// The agent's own questions show in their card alone, one at a time: the tool call that
+/// asks has no row while they wait, a choice of one goes on to the next question, and
+/// the last one's button is Submit. Answered, the row is "Asked: …" with the answers
+/// under it.
+#[gpui::test]
+fn questions_ask_one_at_a_time(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let ask = |answer: Option<ToolAnswer>| {
+        let mut entry = work("ask-1", acp::ToolKind::Other, None);
+        if let Entry::ToolCall(tool_call) = &mut entry {
+            tool_call.title = "Asking for your input".into();
+            tool_call.status = if answer.is_some() {
+                acp::ToolCallStatus::Completed
+            } else {
+                acp::ToolCallStatus::Pending
+            };
+            tool_call.answer = answer;
+        }
+        entry
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Write the tests".into()), ask(None)],
+            cx,
+        );
+        thread.set_working_for_test(true, cx);
+        thread.update_state_for_test(
+            |state| state.elicitations = vec![questions_elicitation("ask-1")],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("elicitation-card-1").is_some());
+    assert!(
+        cx.debug_bounds("tool-call-row-1").is_none(),
+        "the card is the questions' one title"
+    );
+    assert!(cx.debug_bounds("elicitation-step-1").is_some());
+    assert!(cx.debug_bounds("elicitation-back-1").is_none());
+    assert!(
+        cx.debug_bounds("elicitation-other-1-question_0_custom")
+            .is_some()
+    );
+    click("elicitation-select-1-question_0-Jest", cx);
+    assert!(cx.debug_bounds("elicitation-back-1").is_some());
+    assert!(
+        cx.debug_bounds("elicitation-multi-1-question_1-Rounding")
+            .is_some()
+    );
+    click("elicitation-back-1", cx);
+    assert!(
+        cx.debug_bounds("elicitation-select-1-question_0-Jest")
+            .is_some()
+    );
+    click("elicitation-select-1-question_0-Jest", cx);
+    click("elicitation-multi-1-question_1-Rounding", cx);
+    click("elicitation-submit-1", cx);
+    let content = sent(&client, cx).iter().find_map(|request| match request {
+        Request::RespondToElicitation {
+            action: acp::ElicitationAction::Accept(accept),
+            ..
+        } => accept.content.clone(),
+        _ => None,
+    });
+    let content = content.expect("the answers are sent");
+    assert_eq!(content.len(), 2, "{content:?}");
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.elicitations.clear(), cx);
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Write the tests".into()),
+                ask(Some(ToolAnswer::Answered {
+                    asked: Some("Test runner, Cases".into()),
+                    answers: vec!["Jest".into(), "Rounding".into()],
+                })),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tool-call-row-1").is_some());
+    assert!(cx.debug_bounds("tool-call-answer-1").is_some());
+}
+
+fn show_elicitation(
+    thread: &Entity<AgentThread>,
+    request: serde_json::Value,
+    cx: &mut VisualTestContext,
+) {
+    let request = serde_json::from_value(request).expect("an elicitation");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Go".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.elicitations = vec![agentz_protocol::thread::Elicitation {
+                    id: 1,
+                    request,
+                    opened: false,
+                }]
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+fn elicitation_answers(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> usize {
+    sent(client, cx)
+        .iter()
+        .filter(|request| matches!(request, Request::RespondToElicitation { .. }))
+        .count()
+}
+
+/// A required field's label ends in a red *, Submit does nothing until each is filled,
+/// and a wrong value says why as its field loses focus.
+#[gpui::test]
+fn a_forms_required_fields_are_marked(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    show_elicitation(
+        &thread,
+        serde_json::json!({
+            "mode": "form",
+            "sessionId": "session",
+            "message": "Details for the issue",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "title": "Title"},
+                    "estimate": {"type": "integer", "title": "Estimate"},
+                },
+                "required": ["title"],
+            },
+        }),
+        cx,
+    );
+    // Only an active window's fields lose focus.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("elicitation-required-title").is_some());
+    assert!(cx.debug_bounds("elicitation-required-estimate").is_none());
+    click("elicitation-submit-1", cx);
+    assert_eq!(elicitation_answers(&client, cx), 0);
+
+    click("elicitation-field-1-estimate", cx);
+    cx.simulate_input("soon");
+    assert!(cx.debug_bounds("elicitation-error-1-estimate").is_none());
+    click("elicitation-field-1-title", cx);
+    assert!(
+        cx.debug_bounds("elicitation-error-1-estimate").is_some(),
+        "the estimate says why as it loses focus"
+    );
+    assert!(cx.debug_bounds("elicitation-error-1-title").is_none());
+    cx.simulate_input("Ship it");
+    click("elicitation-submit-1", cx);
+    assert_eq!(elicitation_answers(&client, cx), 0, "the estimate is wrong");
+
+    click("elicitation-field-1-estimate", cx);
+    cx.simulate_keystrokes("backspace backspace backspace backspace");
+    cx.simulate_input("3");
+    click("elicitation-submit-1", cx);
+    assert_eq!(elicitation_answers(&client, cx), 1);
+}
+
+/// A form's text field wraps a long answer onto a second row, then scrolls; a number's
+/// stays one row. Neither makes a line break, so Enter still submits.
+#[gpui::test]
+fn a_forms_text_field_grows_to_two_rows(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    show_elicitation(
+        &thread,
+        serde_json::json!({
+            "mode": "form",
+            "sessionId": "session",
+            "message": "Details for the issue",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "title": "Title"},
+                    "estimate": {"type": "integer", "title": "Estimate"},
+                },
+            },
+        }),
+        cx,
+    );
+    let height = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+            .size
+            .height
+    };
+    let one_row = height("elicitation-field-1-title", cx);
+    assert_eq!(one_row, crate::controls::FIELD_HEIGHT);
+    assert_eq!(height("elicitation-field-1-estimate", cx), one_row);
+
+    click("elicitation-field-1-title", cx);
+    cx.simulate_input(&"word ".repeat(40));
+    let two_rows = height("elicitation-field-1-title", cx);
+    assert!(two_rows > one_row);
+    cx.simulate_input(&"word ".repeat(40));
+    cx.simulate_keystrokes("shift-enter");
+    assert_eq!(height("elicitation-field-1-title", cx), two_rows);
+
+    click("elicitation-field-1-estimate", cx);
+    cx.simulate_input("12345678901234567");
+    assert_eq!(height("elicitation-field-1-estimate", cx), one_row);
+
+    click("elicitation-field-1-title", cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(elicitation_answers(&client, cx), 1);
+    let answered = sent(&client, cx)
+        .into_iter()
+        .find_map(|request| match request {
+            Request::RespondToElicitation { action, .. } => Some(format!("{action:?}")),
+            _ => None,
+        });
+    let answered = answered.expect("the answer");
+    assert!(!answered.contains("\\n"), "{answered}");
+}
+
+/// A page to open shows its host first, its whole address behind Show address, and
+/// Copy link beside Open.
+#[gpui::test]
+fn a_page_to_open_shows_its_host_first(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let url = "https://linear.app/oauth/authorize?client_id=8f3c2a&state=Zk2q";
+    show_elicitation(
+        &thread,
+        serde_json::json!({
+            "mode": "url",
+            "sessionId": "session",
+            "elicitationId": "linear-1",
+            "url": url,
+            "message": "linear needs you to sign in to Linear and allow access.",
+        }),
+        cx,
+    );
+    assert!(cx.debug_bounds("elicitation-host-1").is_some());
+    assert!(cx.debug_bounds("elicitation-address-1").is_none());
+    click("elicitation-show-address-1", cx);
+    assert!(cx.debug_bounds("elicitation-address-1").is_some());
+    click("elicitation-show-address-1", cx);
+    assert!(cx.debug_bounds("elicitation-address-1").is_none());
+    click("elicitation-copy-link-1", cx);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(url));
+}

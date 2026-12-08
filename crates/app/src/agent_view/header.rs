@@ -1,0 +1,550 @@
+//! The thread's header: its toolbar, crumbs to the chat, project and parent, the title
+//! menu, and renaming the thread in place.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, ClickEvent, Context, Entity, Focusable, Pixels, PromptLevel, Window};
+use projects::{ProjectId, Thread, ThreadId};
+use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use util::ResultExt as _;
+
+use crate::NewChat;
+use crate::machines::{Machines, ThreadKey};
+use crate::project_info::{render_project_icon, workspace_icon};
+use crate::project_store::ProjectStore;
+use crate::server_client::ServerClient;
+
+use super::checkout_pickers::render_folder_crumb;
+use super::{AgentView, AgentViewEvent, RENAME_KEY_CONTEXT, TOOLBAR_HEIGHT};
+
+/// This narrow or narrower, the header's project shows only its icon. Wide enough that its
+/// name, at its longest, fits beside the title's least and the ⋯ button.
+const PROJECT_ICON_WIDTH: Pixels = px(400.);
+/// The least the header leaves the title. The project's name never shrinks, so this is what
+/// holds while a long title truncates.
+pub(super) const MIN_HEADER_TITLE_WIDTH: Pixels = px(120.);
+
+impl AgentView {
+    /// t3code's breadcrumb: the project, where a click starts a new thread, then the title,
+    /// which opens the thread's menu (a double-click renames it in place). The branch and the
+    /// thread's buttons follow.
+    pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_chat = self.is_chat(cx);
+        let store = self.store.read(cx);
+        let project = store
+            .thread(self.thread_id)
+            .and_then(|thread| store.project(thread.project_id))
+            .cloned();
+        // A Workspaces thread has no project: its folder stands in. A chat's folder is never
+        // shown.
+        let folder = (project.is_none() && !is_chat)
+            .then(|| store.thread_folder(self.thread_id))
+            .flatten();
+        // A subthread or subchat shows where it is, as t3code's breadcrumb: its parent, which
+        // a click goes back to, then its own title.
+        let title = if let Some(parent) = self.parent(cx) {
+            self.render_lineage_crumbs(parent, cx)
+        } else if self.renaming {
+            self.render_rename_input(cx)
+        } else {
+            self.render_title_menu(cx)
+        };
+        // Narrow, the branch, the artifacts, the changes and Terminal are in ⋯.
+        let is_compact = self.is_header_compact();
+        h_flex()
+            .h(TOOLBAR_HEIGHT)
+            .flex_none()
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().colors().border)
+            .when(is_chat, |toolbar| toolbar.child(self.render_chat_crumb(cx)))
+            .children(project.map(|project| self.render_project_crumb(&project, cx)))
+            .children(folder.map(render_folder_crumb))
+            // From the title's own width; the project's name gives way only once it's at its
+            // least.
+            .child(
+                h_flex()
+                    .debug_selector(|| "thread-header-title-slot".into())
+                    .flex_auto()
+                    .min_w(MIN_HEADER_TITLE_WIDTH)
+                    .child(title),
+            )
+            .children(self.render_fork_source_pill(cx))
+            .when(!is_compact, |toolbar| {
+                toolbar.children(self.render_artifacts_pill(cx))
+            })
+            .child(self.render_toolbar_buttons(is_chat, is_compact, cx))
+    }
+
+    /// Chat where a thread's project is; a click starts another chat, as the project starts
+    /// a thread.
+    fn render_chat_crumb(&self, cx: &mut Context<Self>) -> AnyElement {
+        let hover = cx.theme().colors().ghost_element_hover;
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .child(
+                h_flex()
+                    .id("thread-header-chat")
+                    .debug_selector(|| "thread-header-chat".into())
+                    .gap_1p5()
+                    .px_1()
+                    .py_0p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(
+                        Icon::new(IconName::Chat)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(
+                        Label::new("Chat")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .tooltip(|_, cx| Tooltip::for_action("New Chat", &NewChat, cx))
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(AgentViewEvent::NewThreadInProject(ProjectId::CHATS))
+                    })),
+            )
+            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
+            .into_any_element()
+    }
+
+    fn render_project_crumb(
+        &self,
+        project: &projects::Project,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let project_id = project.id;
+        let machine = self.store.read(cx).machine();
+        let name = Machines::global(cx)
+            .read(cx)
+            .project_label(machine, project, cx);
+        let new_thread = cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.emit(AgentViewEvent::NewThreadInProject(project_id))
+        });
+        let icon = render_project_icon(machine, project, px(14.), cx);
+        let hover = cx.theme().colors().ghost_element_hover;
+        let shows_name = !self.is_at_most(PROJECT_ICON_WIDTH);
+        // Its name never shrinks, only the title truncates (a name over its cap still does); very
+        // narrow it shows only its icon.
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .child(
+                h_flex()
+                    .id("thread-header-project")
+                    .debug_selector(|| "thread-header-project".into())
+                    .min_w_0()
+                    .gap_1p5()
+                    .px_1()
+                    .py_0p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(div().flex_none().child(icon))
+                    .when(shows_name, |crumb| {
+                        crumb.child(
+                            div()
+                                .debug_selector(|| "thread-header-project-name".into())
+                                .min_w_0()
+                                .max_w(px(160.))
+                                .child(
+                                    Label::new(name.clone())
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                ),
+                        )
+                    })
+                    .tooltip(Tooltip::text(format!("New Thread in {name}")))
+                    .on_click(new_thread),
+            )
+            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
+            .into_any_element()
+    }
+
+    /// A subthread's parent, whose header it opens under, as Zed's subagents do, and its
+    /// machine's client: the parent may be on another machine.
+    pub(super) fn header_parent(&self, cx: &App) -> Option<(Entity<ServerClient>, ThreadId)> {
+        let parent = self.parent(cx)?;
+        if parent.machine == self.client.read(cx).machine() {
+            return Some((self.client.clone(), parent.thread));
+        }
+        let client = Machines::global(cx).read(cx).client(parent.machine, cx)?;
+        Some((client, parent.thread))
+    }
+
+    /// The thread the header shows, and its machine's client: a subthread's parent, or else
+    /// the thread itself.
+    pub(super) fn header_thread(&self, cx: &App) -> (Entity<ServerClient>, ThreadId) {
+        self.header_parent(cx)
+            .unwrap_or_else(|| (self.client.clone(), self.thread_id))
+    }
+
+    pub(super) fn header_title(&self, cx: &App) -> SharedString {
+        match self.header_parent(cx) {
+            Some(_) => self.parent_title(cx),
+            None => self.title.clone(),
+        }
+    }
+
+    pub(super) fn parent_title(&self, cx: &App) -> SharedString {
+        self.header_parent(cx)
+            .and_then(|(client, parent)| {
+                let title = client
+                    .read(cx)
+                    .projects()
+                    .read(cx)
+                    .thread(parent)?
+                    .title
+                    .clone();
+                Some(SharedString::from(title))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The title as the trigger of the thread's menu: Pin, Rename, Regenerate Title, Archive and
+    /// Delete. A Workspaces thread isn't archived. In a subthread, they're its parent's.
+    fn render_title_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.weak_entity();
+        let is_subthread = self.header_parent(cx).is_some();
+        let (client, thread_id) = self.header_thread(cx);
+        let store = client.read(cx).projects().clone();
+        let is_archived = if is_subthread {
+            store
+                .read(cx)
+                .thread(thread_id)
+                .is_some_and(|thread| thread.archived_at.is_some())
+        } else {
+            self.is_archived
+        };
+        // Workspaces threads aren't archived.
+        let can_archive = store
+            .read(cx)
+            .thread(thread_id)
+            .is_some_and(|thread| !thread.in_workspaces());
+        // A draft has no conversation to title from.
+        let is_draft = self.is_draft(cx);
+        let title = self.header_title(cx);
+        let title_label = title.clone();
+        let rename = Rc::new(move |window: &mut Window, cx: &mut App| {
+            view.update(cx, |view, cx| view.start_rename(window, cx))
+                .log_err();
+        });
+        let rename_from_menu = rename.clone();
+        PopoverMenu::new("thread-title-menu")
+            .with_handle(self.title_menu.clone())
+            // As wide as the header leaves it, so a long title truncates rather than running
+            // over the branch and buttons.
+            .full_width(true)
+            .menu(move |window, cx| {
+                let store = store.clone();
+                let title = title.clone();
+                let rename = rename_from_menu.clone();
+                let client = client.clone();
+                // Drafts, Workspaces threads and agents' subthreads aren't pinned.
+                let is_pinned = store
+                    .read(cx)
+                    .thread(thread_id)
+                    .filter(|thread| thread.can_pin())
+                    .map(Thread::is_pinned);
+                Some(ContextMenu::build(window, cx, move |menu, _, cx| {
+                    let rename = rename.clone();
+                    let toggle_pinned = {
+                        let store = store.clone();
+                        move |is_pinned: bool| {
+                            let store = store.clone();
+                            move |_: &mut Window, cx: &mut App| {
+                                if is_pinned {
+                                    store.update(cx, |store, cx| store.unpin_thread(thread_id, cx));
+                                } else {
+                                    let key = ThreadKey {
+                                        machine: store.read(cx).machine(),
+                                        thread: thread_id,
+                                    };
+                                    Machines::pin_thread(&Machines::global(cx), key, cx);
+                                }
+                            }
+                        }
+                    };
+                    let archive = {
+                        let store = store.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            store.update(cx, |store, cx| {
+                                if is_archived {
+                                    store.unarchive_thread(thread_id, cx)
+                                } else {
+                                    store.archive_thread(thread_id, cx)
+                                }
+                            })
+                        }
+                    };
+                    let delete = {
+                        let store = store.clone();
+                        let title = title.clone();
+                        move |window: &mut Window, cx: &mut App| {
+                            confirm_delete_thread(&store, thread_id, &title, window, cx)
+                        }
+                    };
+                    let mut menu = menu
+                        .when_some(is_pinned, |menu, is_pinned| {
+                            menu.item(
+                                ContextMenuEntry::new(if is_pinned { "Unpin" } else { "Pin" })
+                                    .icon(if is_pinned {
+                                        IconName::Unpin
+                                    } else {
+                                        IconName::Pin
+                                    })
+                                    .icon_color(Color::Muted)
+                                    .handler(toggle_pinned(is_pinned)),
+                            )
+                        })
+                        .item(
+                            ContextMenuEntry::new("Rename")
+                                .icon(IconName::Pencil)
+                                .icon_color(Color::Muted)
+                                .handler(move |window, cx| rename(window, cx)),
+                        );
+                    if !is_draft {
+                        menu = crate::sidebar::with_regenerate_title(menu, &client, thread_id, cx);
+                    }
+                    menu.separator()
+                        .when(can_archive, |menu| {
+                            menu.item(
+                                ContextMenuEntry::new(if is_archived {
+                                    "Unarchive"
+                                } else {
+                                    "Archive"
+                                })
+                                .icon(if is_archived {
+                                    IconName::Undo
+                                } else {
+                                    IconName::Archive
+                                })
+                                .icon_color(Color::Muted)
+                                .handler(archive),
+                            )
+                        })
+                        .item(
+                            ContextMenuEntry::new("Delete…")
+                                .icon(IconName::Trash)
+                                .icon_color(Color::Muted)
+                                .handler(delete),
+                        )
+                }))
+            })
+            .trigger(TitleButton::new(title_label, move |window, cx| {
+                rename(window, cx)
+            }))
+            .anchor(gpui::Anchor::TopLeft)
+            .offset(gpui::point(px(0.), px(4.)))
+            .into_any_element()
+    }
+
+    fn render_rename_input(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        div()
+            .debug_selector(|| "header-rename".into())
+            .flex_1()
+            .min_w_0()
+            .max_w(px(480.))
+            .key_context(RENAME_KEY_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &menu::Confirm, window, cx| this.end_rename(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &menu::Cancel, window, cx| this.end_rename(window, cx)),
+            )
+            .px_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(colors.border_focused)
+            .text_ui_sm(cx)
+            .child(self.rename_input.clone())
+            .into_any_element()
+    }
+
+    /// The branch the thread works on, the icon of its worktree or pasture (a branch's in the
+    /// project's own folder), and its folder.
+    pub(super) fn thread_branch(&self, cx: &App) -> Option<(SharedString, IconName, PathBuf)> {
+        let store = self.store.read(cx);
+        let folder = store.thread_folder(self.thread_id)?;
+        let workspace = store.thread_workspace(self.thread_id).cloned();
+        let branch = store
+            .git_head(&folder)
+            .map(|head| head.branch.clone())
+            .or_else(|| workspace.as_ref()?.branch.clone())?;
+        let icon = workspace.as_ref().map_or(IconName::GitBranch, |workspace| {
+            workspace_icon(workspace.kind)
+        });
+        Some((branch.into(), icon, folder))
+    }
+
+    pub(crate) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The double-click's first click opened the menu.
+        self.title_menu.hide(cx);
+        // Cleared while the text is set, so that change doesn't count as a rename.
+        self.renaming = false;
+        let title = self.header_title(cx);
+        self.rename_input.update(cx, |input, cx| {
+            input.set_text(title, cx);
+            input.select_all_text(cx);
+        });
+        self.renaming = true;
+        cx.notify();
+        // A menu takes focus two frames after it opens, and gives it back as it closes: the
+        // field takes it after both.
+        let view = cx.weak_entity();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| {
+                    view.update(cx, |view, cx| view.focus_rename(window, cx))
+                        .log_err();
+                });
+            });
+        });
+    }
+
+    fn focus_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.renaming {
+            return;
+        }
+        let focus_handle = self.rename_input.focus_handle(cx);
+        window.focus(&focus_handle, cx);
+        // Clicking elsewhere ends it, as in the sidebar.
+        self._rename_blur = Some(cx.on_blur(&focus_handle, window, |this, _, cx| {
+            this.renaming = false;
+            this._rename_blur = None;
+            cx.notify();
+        }));
+    }
+
+    /// Renames as you type, as the sidebar does; an empty title goes back to the automatic one.
+    pub(super) fn apply_rename(&mut self, cx: &mut Context<Self>) {
+        if !self.renaming {
+            return;
+        }
+        let title = self.rename_input.read(cx).text().trim().to_string();
+        let (client, thread_id) = self.header_thread(cx);
+        let store = client.read(cx).projects().clone();
+        let is_unchanged = store
+            .read(cx)
+            .thread(thread_id)
+            .is_none_or(|thread| thread.title == title);
+        if !is_unchanged {
+            store.update(cx, |store, cx| store.set_custom_title(thread_id, title, cx));
+        }
+    }
+
+    /// Enter or Escape: the title is already saved, and typing goes back to the composer.
+    fn end_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.renaming = false;
+        self._rename_blur = None;
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
+    }
+}
+
+/// The thread's title in its header, the trigger of the thread's menu. A double-click renames
+/// it instead: its second click closes the menu the first opened, then lands here.
+#[derive(IntoElement)]
+struct TitleButton {
+    title: SharedString,
+    is_open: bool,
+    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_double_click: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl TitleButton {
+    fn new(title: SharedString, on_double_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            title,
+            is_open: false,
+            on_click: None,
+            on_double_click: Rc::new(on_double_click),
+        }
+    }
+}
+
+impl Clickable for TitleButton {
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    fn cursor_style(self, _: gpui::CursorStyle) -> Self {
+        self
+    }
+}
+
+impl Toggleable for TitleButton {
+    fn toggle_state(mut self, selected: bool) -> Self {
+        self.is_open = selected;
+        self
+    }
+}
+
+impl RenderOnce for TitleButton {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let hover = colors.ghost_element_hover;
+        let on_click = self.on_click;
+        let on_double_click = self.on_double_click;
+        let chip = h_flex()
+            .id("thread-header-title")
+            .debug_selector(|| "thread-header-title".into())
+            .min_w_0()
+            .gap_1()
+            .px_1()
+            .py_0p5()
+            .rounded_sm()
+            .cursor_pointer()
+            .when(self.is_open, |this| this.bg(colors.ghost_element_selected))
+            .hover(move |style| style.bg(hover))
+            .child(Label::new(self.title).size(LabelSize::Small).truncate())
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .on_click(move |event, window, cx| {
+                if event.click_count() >= 2 {
+                    on_double_click(window, cx);
+                } else if let Some(on_click) = &on_click {
+                    on_click(event, window, cx);
+                }
+            });
+        // The row takes the header's room; the chip fits its title, shrinking with it.
+        h_flex().w_full().min_w_0().child(chip)
+    }
+}
+
+/// Asks first, as the sidebar does.
+fn confirm_delete_thread(
+    store: &Entity<ProjectStore>,
+    thread_id: ThreadId,
+    title: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let detail = crate::sidebar::delete_thread_detail(store.read(cx), thread_id, cx);
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &format!("Delete “{title}”?"),
+        Some(&detail),
+        &["Delete", "Cancel"],
+        cx,
+    );
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(0) {
+            store.update(cx, |store, cx| store.delete_thread(thread_id, cx));
+        }
+    })
+    .detach();
+}

@@ -1,0 +1,301 @@
+//! What opens beside or below the conversation: the thread inspector, subchats, the terminal
+//! drawer, the diff panel, and files, folders and links opened in an editor or browser.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, Context, Focusable, Pixels, WeakEntity, Window};
+use ui::prelude::*;
+use util::ResultExt as _;
+
+use crate::machines::{MachineId, ThreadKey};
+use crate::open_in_editor::{self, Choices, OpenWith};
+use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
+use crate::thread_inspector::{INSPECTOR_WIDTH, ThreadInspector, ThreadInspectorEvent};
+use crate::{OpenInEditor, ToggleTerminalDrawer};
+
+use super::{AgentView, AgentViewEvent, RESIZE_EDGE_SIZE};
+
+/// The narrowest the conversation gets beside the details card: narrower, the card floats
+/// over the conversation from the header's button instead.
+const MIN_INSPECTOR_CONVERSATION_WIDTH: Pixels = px(560.);
+
+/// The drawer's top edge, being dragged to resize it.
+pub(super) struct DraggedDrawerEdge;
+
+impl AgentView {
+    pub(super) fn make_inspector(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let thread = self.thread.clone();
+        let thread_id = self.thread_id;
+        let inspector = cx.new(|cx| ThreadInspector::new(client, thread, thread_id, cx));
+        // The panel draws the inspector's sections, so it's drawn again as they change.
+        let observation = cx.observe(&inspector, |_, _, cx| cx.notify());
+        let events = cx.subscribe(&inspector, |this, _, event, cx| match event {
+            ThreadInspectorEvent::OpenThread(thread) => {
+                let key = ThreadKey {
+                    machine: this.client.read(cx).machine(),
+                    thread: *thread,
+                };
+                this.is_inspector_floating = false;
+                this.open_thread(key, cx);
+            }
+            ThreadInspectorEvent::StopSubthread(thread) => this.stop_subthread(*thread, cx),
+            ThreadInspectorEvent::OpenChangesAgainstBase => {
+                cx.emit(AgentViewEvent::OpenChangesAgainstBase)
+            }
+            ThreadInspectorEvent::CompactContext => this.compact_context(cx),
+        });
+        self._inspector_events = vec![observation, events];
+        self.inspector = Some(inspector);
+    }
+
+    /// The header's details button: shows or hides the panel, or where the view is too narrow
+    /// for it beside the conversation, floats it over the conversation.
+    pub(super) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.is_inspector_inline() || !self.is_inspector_open {
+            self.is_inspector_open = !self.is_inspector_open;
+            self.is_inspector_floating = false;
+        } else {
+            self.is_inspector_floating = !self.is_inspector_floating;
+        }
+        cx.notify();
+    }
+
+    /// Whether the view is wide enough for the panel beside a conversation of at least
+    /// `MIN_INSPECTOR_CONVERSATION_WIDTH`.
+    pub(super) fn is_inspector_inline(&self) -> bool {
+        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + INSPECTOR_WIDTH)
+    }
+
+    /// Whether the panel shows, beside the conversation or over it.
+    pub(super) fn shows_inspector(&self) -> bool {
+        self.inspector.is_some()
+            && self.is_inspector_open
+            && (self.is_inspector_inline() || self.is_inspector_floating)
+    }
+
+    /// Subchats open beside a top-level thread with a conversation: not beside a subthread or
+    /// another subchat, a draft, or an archived thread.
+    pub(super) fn can_start_subchat(&self, cx: &App) -> bool {
+        self.inspector.is_some()
+            && self.parent(cx).is_none()
+            && !self.is_archived
+            && !self.is_draft(cx)
+    }
+
+    /// Starts a subchat beside this thread (t3code's side chat), which opens full screen.
+    pub(super) fn start_subchat(&mut self, cx: &mut Context<Self>) {
+        if let Some(inspector) = &self.inspector {
+            inspector.update(cx, |inspector, cx| inspector.new_subchat(None, cx));
+        }
+    }
+
+    pub fn show_in_pane(&mut self, cx: &mut Context<Self>) {
+        self.is_in_pane = true;
+        self.inspector = None;
+        self._inspector_events.clear();
+        cx.notify();
+    }
+
+    pub fn set_archived(&mut self, is_archived: bool, cx: &mut Context<Self>) {
+        if self.is_archived != is_archived {
+            self.is_archived = is_archived;
+            cx.notify();
+        }
+    }
+
+    pub fn set_diff_open(&mut self, is_diff_open: bool, cx: &mut Context<Self>) {
+        if self.is_diff_open != is_diff_open {
+            self.is_diff_open = is_diff_open;
+            cx.notify();
+        }
+    }
+
+    /// Opens the thread's terminal under it and focuses it, or closes it.
+    pub fn toggle_terminal_drawer(
+        &mut self,
+        _: &ToggleTerminalDrawer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A chat's folder, where its terminals would run, is never shown.
+        if self.is_chat(cx) && !self.is_drawer_open {
+            return;
+        }
+        if self.is_drawer_open {
+            self.is_drawer_open = false;
+            self.drawer_full_screen = false;
+            window.focus(&self.focus_handle(cx), cx);
+        } else {
+            let drawer = match &self.drawer {
+                Some((drawer, _)) => drawer.clone(),
+                None => {
+                    let client = self.client.clone();
+                    let thread_id = self.thread_id;
+                    let drawer = cx.new(|cx| TerminalDrawer::new(client, thread_id, cx));
+                    let events = cx.subscribe(&drawer, |this, drawer, event, cx| match event {
+                        TerminalDrawerEvent::ToggleFullScreen => {
+                            this.drawer_full_screen = !this.drawer_full_screen;
+                            let is_full_screen = this.drawer_full_screen;
+                            drawer.update(cx, |drawer, cx| {
+                                drawer.set_full_screen(is_full_screen, cx)
+                            });
+                            cx.notify();
+                        }
+                        // Its last terminal closed, so the drawer does too.
+                        TerminalDrawerEvent::Empty => {
+                            this.drawer = None;
+                            this.is_drawer_open = false;
+                            this.drawer_full_screen = false;
+                            cx.notify();
+                        }
+                    });
+                    self.drawer = Some((drawer.clone(), events));
+                    drawer
+                }
+            };
+            self.is_drawer_open = true;
+            window.focus(&drawer.focus_handle(cx), cx);
+        }
+        let is_full_screen = self.drawer_full_screen;
+        if let Some((drawer, _)) = &self.drawer {
+            drawer.update(cx, |drawer, cx| drawer.set_full_screen(is_full_screen, cx));
+        }
+        cx.notify();
+    }
+
+    /// The thread's folder and its machine, which Open in Editor opens. A chat's folder is
+    /// never shown, so it has none.
+    pub(super) fn editor_target(&self, cx: &App) -> Option<(MachineId, PathBuf)> {
+        if self.is_chat(cx) {
+            return None;
+        }
+        let store = self.store.read(cx);
+        Some((store.machine(), store.thread_folder(self.thread_id)?))
+    }
+
+    /// Cmd-Shift-O: the thread's folder in the editor last used, else the first found.
+    pub fn open_in_editor(&mut self, _: &OpenInEditor, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((machine, _)) = self.editor_target(cx) else {
+            return;
+        };
+        if let Some(editor) = Choices::of(machine, cx).preferred() {
+            self.open_folder_in(editor, cx);
+        }
+    }
+
+    fn open_folder_in(
+        &mut self,
+        editor: &'static agentz_protocol::editors::Editor,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((machine, folder)) = self.editor_target(cx) else {
+            return;
+        };
+        self.open_path_in(machine, &folder, editor, None, cx);
+    }
+
+    fn open_path_in(
+        &mut self,
+        machine: MachineId,
+        path: &Path,
+        editor: &'static agentz_protocol::editors::Editor,
+        line: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.continue_error = None;
+        let opened = open_in_editor::open(machine, path, editor, line, cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = opened.await {
+                this.update(cx, |this, cx| {
+                    this.continue_error =
+                        Some(format!("Couldn't open in {}: {error:#}", editor.label).into());
+                    cx.notify();
+                })
+                .log_err();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A link in a message. A file it names opens in the editor Open in Editor opens, at its
+    /// line, as Zed opens one in its own editor; with no editor found, a file on this Mac
+    /// opens in its app. Anything else goes to the OS.
+    pub(super) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let machine = store.machine();
+        let folder = store.thread_folder(self.thread_id);
+        let Some(link) = open_in_editor::FileLink::parse(url, folder.as_deref()) else {
+            cx.open_url(url);
+            return;
+        };
+        let choices = Choices::of(machine, cx);
+        match choices.preferred() {
+            Some(editor) => self.open_path_in(machine, &link.path, editor, link.line, cx),
+            None if choices.is_remote() => {
+                self.continue_error = Some(
+                    format!(
+                        "Couldn't open {}: no editor here opens files on another machine",
+                        link.path.display()
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+            None => cx.open_with_system(&link.path),
+        }
+    }
+
+    /// The header's Open in Editor, before the changes (`design/open-in-editor`, topic 1A).
+    /// The drawer under the conversation, or filling the thread's area.
+    pub(super) fn render_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (drawer, _) = self.drawer.as_ref().filter(|_| self.is_drawer_open)?;
+        let colors = cx.theme().colors();
+        let is_full_screen = self.drawer_full_screen;
+        // The top edge drags to resize, as t3code's does.
+        let resize_edge = div()
+            .id("drawer-resize-edge")
+            .absolute()
+            .top(-RESIZE_EDGE_SIZE / 2.)
+            .left_0()
+            .w_full()
+            .h(RESIZE_EDGE_SIZE)
+            .cursor_row_resize()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_drag(DraggedDrawerEdge, |_, _, _, cx| cx.new(|_| gpui::Empty));
+        Some(
+            div()
+                .relative()
+                .map(|this| {
+                    if is_full_screen {
+                        this.flex_1().min_h_0()
+                    } else {
+                        this.h(self.drawer_height).flex_none()
+                    }
+                })
+                .border_t_1()
+                .border_color(colors.border)
+                .child(drawer.clone())
+                .when(!is_full_screen, |this| this.child(resize_edge))
+                .into_any_element(),
+        )
+    }
+
+    pub fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
+        if self.title != title {
+            self.title = title;
+            cx.notify();
+        }
+    }
+}
+
+/// What Open in Editor's button and menu start: the view opens its thread's folder in the
+/// editor picked.
+pub(super) fn open_with(view: WeakEntity<AgentView>) -> OpenWith {
+    Rc::new(move |editor, _, cx| {
+        view.update(cx, |view, cx| view.open_folder_in(editor, cx))
+            .log_err();
+    })
+}

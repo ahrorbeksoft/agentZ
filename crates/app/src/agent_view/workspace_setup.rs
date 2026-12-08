@@ -1,0 +1,296 @@
+//! A new thread's workspace while it's made: the steps of making a worktree or pasture
+//! before the first message, and making a removed one again.
+
+use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight};
+use projects::WorkspaceKind;
+use ui::{CommonAnimationExt as _, SpinnerLabel, prelude::*};
+
+use crate::project_info::workspace_icon;
+
+use super::AgentView;
+use super::format::format_duration;
+use super::messages::user_message_background;
+
+impl AgentView {
+    /// A first message waiting for the thread's new worktree or pasture: the message, then
+    /// the steps making it (t3code's thread setup), with Retry and Use Local once one fails.
+    pub(super) fn render_workspace_setup(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(setup) = self.thread.read(cx).workspace_setup().cloned() else {
+            return Vec::new();
+        };
+        let message = v_flex().pt_3().pb_1().px_5().w_full().items_end().child(
+            div()
+                .max_w(relative(0.8))
+                .px_3()
+                .py_2()
+                .rounded_xl()
+                .bg(user_message_background(cx))
+                .text_ui(cx)
+                .child(setup.message.clone()),
+        );
+        if setup.remake {
+            return vec![
+                message.into_any_element(),
+                self.render_workspace_remake(&setup, cx),
+            ];
+        }
+        let steps = setup.steps.iter().map(|step| {
+            let (icon, color) = match step.state {
+                SetupStepState::Done => (
+                    Icon::new(IconName::Check)
+                        .size(IconSize::XSmall)
+                        .color(Color::Success)
+                        .into_any_element(),
+                    Color::Muted,
+                ),
+                SetupStepState::Running => (
+                    Icon::new(IconName::LoadCircle)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted)
+                        .with_rotate_animation(2)
+                        .into_any_element(),
+                    Color::Default,
+                ),
+                SetupStepState::Waiting => (
+                    Icon::new(IconName::Circle)
+                        .size(IconSize::XSmall)
+                        .color(Color::Placeholder)
+                        .into_any_element(),
+                    Color::Placeholder,
+                ),
+                SetupStepState::Failed => (
+                    Icon::new(IconName::XCircle)
+                        .size(IconSize::XSmall)
+                        .color(Color::Error)
+                        .into_any_element(),
+                    Color::Error,
+                ),
+            };
+            h_flex()
+                .h(px(22.))
+                .gap_2()
+                .child(icon)
+                .child(
+                    Label::new(setup_step_label(&setup, step.kind, step.state))
+                        .size(LabelSize::Small)
+                        .color(color),
+                )
+                .children(step.took.map(|took| {
+                    Label::new(format_duration(took))
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder)
+                }))
+        });
+        let failure = setup.error.clone().map(|error| {
+            v_flex()
+                .pt_1()
+                .gap_1p5()
+                .child(Label::new(error).size(LabelSize::Small).color(Color::Muted))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .debug_selector(|| "workspace-setup-retry".into())
+                                .child(
+                                    Button::new("workspace-setup-retry", "Retry")
+                                        .style(ButtonStyle::Outlined)
+                                        .label_size(LabelSize::Small)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.thread.update(cx, |thread, cx| {
+                                                thread.retry_workspace_setup(cx)
+                                            });
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "workspace-setup-use-local".into())
+                                .child(
+                                    Button::new("workspace-setup-use-local", "Use Local")
+                                        .style(ButtonStyle::Subtle)
+                                        .label_size(LabelSize::Small)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.thread
+                                                .update(cx, |thread, cx| thread.use_local(cx));
+                                        })),
+                                ),
+                        ),
+                )
+        });
+        let card = div().px_5().py_1p5().child(
+            v_flex()
+                .debug_selector(|| "workspace-setup".into())
+                .w(px(360.))
+                .max_w_full()
+                .px_3()
+                .py_2p5()
+                .gap_0p5()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().colors().border)
+                .bg(cx.theme().colors().editor_background)
+                .child(
+                    h_flex()
+                        .mb_1()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(workspace_icon(setup.kind))
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new(new_workspace_label(setup.kind))
+                                .size(LabelSize::Small)
+                                .weight(FontWeight::MEDIUM),
+                        )
+                        .child(
+                            Label::new(format!("from {}", setup.base))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
+                )
+                .children(steps)
+                .children(failure),
+        );
+        vec![message.into_any_element(), card.into_any_element()]
+    }
+
+    /// A workspace a cleanup removed, made again before the message goes (design/archive-cleanup,
+    /// topic 7): the activity row says so. A failure offers Retry; the thread's folder is its
+    /// workspace's, so there's no Use Local.
+    fn render_workspace_remake(
+        &self,
+        setup: &WorkspaceSetup,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(error) = setup.error.clone() {
+            let failed = setup
+                .steps
+                .iter()
+                .find(|step| step.state == SetupStepState::Failed)
+                .map(|step| setup_step_label(setup, step.kind, step.state));
+            return v_flex()
+                .debug_selector(|| "workspace-remake".into())
+                .py_2()
+                .px(rems_from_px(22_f32))
+                .gap_1p5()
+                .children(failed.map(|failed| {
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Icon::new(IconName::XCircle)
+                                .size(IconSize::XSmall)
+                                .color(Color::Error),
+                        )
+                        .child(
+                            Label::new(failed)
+                                .size(LabelSize::Small)
+                                .color(Color::Error),
+                        )
+                }))
+                .child(Label::new(error).size(LabelSize::Small).color(Color::Muted))
+                .child(
+                    div()
+                        .debug_selector(|| "workspace-setup-retry".into())
+                        .child(
+                            Button::new("workspace-setup-retry", "Retry")
+                                .style(ButtonStyle::Outlined)
+                                .label_size(LabelSize::Small)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.thread
+                                        .update(cx, |thread, cx| thread.retry_workspace_setup(cx));
+                                })),
+                        ),
+                )
+                .into_any_element();
+        }
+        let step = setup
+            .steps
+            .iter()
+            .find(|step| step.state == SetupStepState::Running)
+            .or_else(|| {
+                setup
+                    .steps
+                    .iter()
+                    .find(|step| step.state == SetupStepState::Waiting)
+            });
+        let label = match step {
+            Some(step) => format!(
+                "{}…",
+                setup_step_label(setup, step.kind, SetupStepState::Running)
+            ),
+            None => format!("Making the {} again…", setup.kind.label().to_lowercase()),
+        };
+        h_flex()
+            .debug_selector(|| "workspace-remake".into())
+            .py_2()
+            .px(rems_from_px(22_f32))
+            .gap_2()
+            .child(
+                h_flex().w_2().justify_center().child(
+                    SpinnerLabel::dots()
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            )
+            .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+            .into_any_element()
+    }
+}
+
+/// A setup step as it stands: "Fetch main from origin", "Fetching…", "Fetched…".
+pub(super) fn setup_step_label(
+    setup: &WorkspaceSetup,
+    kind: SetupStepKind,
+    state: SetupStepState,
+) -> String {
+    let base = remote_branch(&setup.base).unwrap_or(&setup.base);
+    let (waiting, running, done, failed) = match (kind, setup.kind) {
+        (SetupStepKind::Fetch, _) => (
+            format!("Fetch {base} from origin"),
+            format!("Fetching {base} from origin"),
+            format!("Fetched {base} from origin"),
+            format!("Couldn't fetch {base} from origin"),
+        ),
+        // A removed worktree is made again on its branch.
+        (SetupStepKind::CheckOut, WorkspaceKind::Worktree) if setup.remake => (
+            format!("Check out {base}"),
+            format!("Checking out {base}"),
+            format!("Checked out {base}"),
+            format!("Couldn't check out {base}"),
+        ),
+        (SetupStepKind::CheckOut, WorkspaceKind::Worktree) => (
+            "Check out".to_string(),
+            "Checking out".to_string(),
+            "Checked out".to_string(),
+            "Couldn't check out".to_string(),
+        ),
+        (SetupStepKind::CheckOut, WorkspaceKind::Pasture) => (
+            "Copy the project".to_string(),
+            "Copying the project".to_string(),
+            "Copied the project".to_string(),
+            "Couldn't copy the project".to_string(),
+        ),
+        (SetupStepKind::Submodules, _) => (
+            "Submodules".to_string(),
+            "Updating submodules".to_string(),
+            "Updated submodules".to_string(),
+            "Couldn't update submodules".to_string(),
+        ),
+    };
+    match state {
+        SetupStepState::Waiting => waiting,
+        SetupStepState::Running => running,
+        SetupStepState::Done => done,
+        SetupStepState::Failed => failed,
+    }
+}
+
+pub(super) fn new_workspace_label(kind: WorkspaceKind) -> &'static str {
+    match kind {
+        WorkspaceKind::Worktree => "New worktree",
+        WorkspaceKind::Pasture => "New pasture",
+    }
+}

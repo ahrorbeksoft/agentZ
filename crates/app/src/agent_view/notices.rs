@@ -1,0 +1,456 @@
+//! The notices in the conversation's tail: archived, snoozed, offline, restoring, not sent,
+//! logins and lost history, and the thread's errors.
+
+use std::time::SystemTime;
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::{
+    ConnectionStatus, Entry, FailedMessage, LostHistory, SessionRestore,
+};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
+};
+use ui::{Callout, Severity, Tooltip, prelude::*};
+
+use crate::agent_login::{LoginDialog, method_button_label, method_description};
+use crate::cloud_machines::state_label;
+use crate::controls::{ActionButton, ActionStyle};
+use crate::server_client::MachineStatus;
+use crate::settings_page::account_entry;
+use crate::snooze;
+
+use super::{AgentView, AgentViewEvent};
+
+impl AgentView {
+    /// Zed's notice for agents that continue a session without showing its earlier messages.
+    /// Takes the composer's place while the thread is archived, like t3code's notice for a
+    /// settled thread.
+    pub(super) fn render_archived_notice(&self, cx: &mut Context<Self>) -> AnyElement {
+        Callout::new()
+            .border_position(ui::CalloutBorderPosition::Top)
+            .severity(Severity::Info)
+            .icon(IconName::Info)
+            .title("This thread is archived")
+            .description("Unarchive it to send new messages.")
+            .actions_slot(
+                Button::new("unarchive-thread", "Unarchive")
+                    .style(ButtonStyle::Filled)
+                    .label_size(LabelSize::Small)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentViewEvent::Unarchive))),
+            )
+            .into_any_element()
+    }
+
+    /// While the thread is snoozed, an Info callout like the archived thread's says when it
+    /// comes back, with Wake Now. The composer stays: a message wakes it.
+    pub(super) fn render_snooze_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_archived {
+            return None;
+        }
+        let now = SystemTime::now();
+        let store = self.store.read(cx);
+        if !store.is_thread_snoozed(self.thread_id, now) {
+            return None;
+        }
+        let until = store.thread(self.thread_id)?.snoozed_until?;
+        let thread_id = self.thread_id;
+        Some(
+            div()
+                .debug_selector(|| "snooze-notice".into())
+                .px_2()
+                .pb_2()
+                .child(
+                    Callout::new()
+                        .severity(Severity::Info)
+                        .icon(IconName::Info)
+                        .title(format!("Snoozed until {}", snooze::wake_time(until, now)))
+                        .description(
+                            "It comes back to the list then. Sending a message wakes it now.",
+                        )
+                        .actions_slot(
+                            div().debug_selector(|| "snooze-notice-wake".into()).child(
+                                Button::new("snooze-notice-wake", "Wake Now")
+                                    .style(ButtonStyle::Filled)
+                                    .label_size(LabelSize::Small)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.store.update(cx, |store, cx| {
+                                            store.wake_thread(thread_id, cx)
+                                        });
+                                    })),
+                            ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// While the thread's machine is unreachable, in place of the message editor. The draft
+    /// stays in the editor for when it's back.
+    pub(super) fn render_offline_notice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = self.client.read(cx).label().clone();
+        let description = match self.client.read(cx).status() {
+            MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => {
+                format!("{error}. New messages can be sent once it reconnects.")
+            }
+            MachineStatus::Connecting | MachineStatus::Online => {
+                "New messages can be sent once it reconnects.".to_string()
+            }
+            MachineStatus::NotRunning(state) => format!(
+                "It's {}. New messages can be sent once it's running.",
+                state_label(state).to_lowercase()
+            ),
+        };
+        Callout::new()
+            .border_position(ui::CalloutBorderPosition::Top)
+            .severity(Severity::Warning)
+            .icon(IconName::Disconnected)
+            .title(format!("{label} is offline"))
+            .description(description)
+            .into_any_element()
+    }
+
+    pub(super) fn render_restore_notice(&self, cx: &App) -> Option<AnyElement> {
+        let thread = self.thread.read(cx);
+        // The lost conversation's notice over the composer says it.
+        if thread.lost_history().is_some() {
+            return None;
+        }
+        let (title, description) = match thread.session_restore()? {
+            SessionRestore::ResumedWithoutHistory => (
+                "Resumed Session",
+                "This agent does not support viewing previous messages. However, your session will still continue from where you last left off.",
+            ),
+            SessionRestore::Unavailable => (
+                "New Session",
+                "This agent couldn't restore the previous conversation, so this is a new session.",
+            ),
+            SessionRestore::New | SessionRestore::Loaded | SessionRestore::Forked => return None,
+        };
+        Some(
+            Callout::new()
+                .border_position(ui::CalloutBorderPosition::Bottom)
+                .severity(Severity::Info)
+                .icon(IconName::Info)
+                .title(title)
+                .description(description)
+                .into_any_element(),
+        )
+    }
+
+    /// Requests for input that belong to a request rather than the conversation, such as a
+    /// login's, sit above the composer, as in Zed.
+    pub(super) fn render_request_elicitations(&self, cx: &App) -> Vec<AnyElement> {
+        self.elicitation_cards
+            .iter()
+            .filter(|card| card.read(cx).is_for_request())
+            .map(|card| div().px_2().pb_2().child(card.clone()).into_any_element())
+            .collect()
+    }
+
+    /// Messages' "Not Delivered" under the user's last message when it didn't get through, with
+    /// Retry, which sends it once the agent is ready for it: after a login, when it asked for
+    /// one (Zed's `retry_button`).
+    pub(super) fn render_not_sent(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let thread = self.thread.read(cx);
+        // Without the conversation, it goes only if the user wants it to.
+        let retry_label = match thread.failed_message()? {
+            FailedMessage::LostHistory => "Resend with Context",
+            FailedMessage::NeedsLogin | FailedMessage::TurnFailed => "Retry",
+        };
+        let last_message = thread
+            .entries()
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::UserMessage(_)))?;
+        if last_message != index {
+            return None;
+        }
+        let can_retry = thread.status() == &ConnectionStatus::Ready && !thread.is_working();
+        Some(
+            h_flex()
+                .debug_selector(|| "message-not-sent".into())
+                .gap_1()
+                .child(
+                    Icon::new(IconName::Warning)
+                        .size(IconSize::XSmall)
+                        .color(Color::Error),
+                )
+                .child(
+                    Label::new("Not sent")
+                        .size(LabelSize::XSmall)
+                        .color(Color::Error),
+                )
+                .child(Label::new("·").size(LabelSize::XSmall).color(Color::Muted))
+                .child(
+                    div().debug_selector(|| "retry-message".into()).child(
+                        Button::new("retry-message", retry_label)
+                            .style(ButtonStyle::Transparent)
+                            .label_size(LabelSize::XSmall)
+                            .color(Color::Accent)
+                            .disabled(!can_retry)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.thread
+                                    .update(cx, |thread, cx| thread.retry_message(cx));
+                            })),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// After a message, the agent's login is a line over the composer offering each of its
+    /// ways to log in, as Zed's "Authentication Required" callout does: the first one filled,
+    /// at the end. Each opens the login dialog on its step.
+    pub(super) fn render_login_notice(
+        &self,
+        has_rows: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !has_rows || !self.needs_login(cx) {
+            return None;
+        }
+        let agent_name = self.agent_name(cx);
+        let methods = self.thread.read(cx).auth_methods().to_vec();
+        let buttons = methods
+            .into_iter()
+            .enumerate()
+            .rev()
+            .map(|(method_index, method)| {
+                let id = method.id().0.to_string();
+                let description = method_description(&method, &agent_name);
+                let selector = format!("login-notice-method-{id}");
+                div()
+                    .id(SharedString::from(format!("login-notice-method-{id}")))
+                    .debug_selector(move || selector)
+                    .when_some(description, |this, description| {
+                        this.tooltip(Tooltip::text(description))
+                    })
+                    .child(
+                        ActionButton::new(
+                            SharedString::from(format!("login-notice-button-{id}")),
+                            method_button_label(&method),
+                        )
+                        .style(if method_index == 0 {
+                            ActionStyle::Primary
+                        } else {
+                            ActionStyle::Outline
+                        })
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.open_login_dialog(window, cx);
+                                if let Some((dialog, _)) = &this.login_dialog {
+                                    let method = method.clone();
+                                    dialog
+                                        .update(cx, |dialog, cx| dialog.choose(method, window, cx));
+                                }
+                            },
+                        )),
+                    )
+            });
+        Some(
+            div()
+                .debug_selector(|| "login-notice".into())
+                .px_2()
+                .pb_2()
+                .child(
+                    Callout::new()
+                        .severity(Severity::Info)
+                        .title(format!("{agent_name} needs a login to answer"))
+                        .actions_slot(h_flex().gap_1().flex_wrap().children(buttons)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The agent couldn't load the thread's conversation, so messages sent here wait ("Not sent
+    /// · Resend with Context"): a line over the composer says why.
+    pub(super) fn render_lost_history_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.is_archived {
+            return None;
+        }
+        let lost = self.thread.read(cx).lost_history()?;
+        let agent_name = self.agent_name(cx);
+        let description = match lost {
+            LostHistory::AccountChanged => format!(
+                "{agent_name} is logged in to another account now and couldn't load this \
+                 conversation there."
+            ),
+            LostHistory::Unexplained => format!("{agent_name} couldn't load this conversation."),
+        };
+        Some(
+            div()
+                .debug_selector(|| "lost-history-notice".into())
+                .px_2()
+                .pb_2()
+                .child(
+                    Callout::new()
+                        .severity(Severity::Warning)
+                        .title("Conversation not loaded")
+                        .description(description),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Zed's session notices: each of the agent's notices as a callout, oldest first, until
+    /// it's dismissed. Past 192px the list scrolls.
+    pub(super) fn render_session_notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notices = self.thread.read(cx).notices();
+        if notices.is_empty() {
+            return None;
+        }
+        let callouts: Vec<AnyElement> = notices
+            .iter()
+            .map(|notice| {
+                let id = notice.id;
+                let (severity, icon) = match notice.severity {
+                    acp::NoticeSeverity::Info => (Severity::Info, Some(IconName::Info)),
+                    acp::NoticeSeverity::Warning => (Severity::Warning, Some(IconName::Warning)),
+                    acp::NoticeSeverity::Error => (Severity::Error, Some(IconName::XCircle)),
+                    _ => (Severity::Info, None),
+                };
+                let callout = Callout::new()
+                    .severity(severity)
+                    .title(notice.title.clone())
+                    .when_some(icon, Callout::icon)
+                    .when_some(notice.description.clone(), Callout::description)
+                    .scrollable_description(false)
+                    .dismiss_action(
+                        div()
+                            .debug_selector(move || format!("dismiss-session-notice-{id}"))
+                            .child(
+                                IconButton::new(("dismiss-session-notice", id), IconName::Close)
+                                    .icon_size(IconSize::Small)
+                                    .icon_color(Color::Muted)
+                                    .aria_label(format!("Dismiss notice: {}", notice.title))
+                                    .tooltip(Tooltip::text("Dismiss Notice"))
+                                    .on_click(cx.listener(
+                                        move |this, event: &ClickEvent, window, cx| {
+                                            this.thread.update(cx, |thread, cx| {
+                                                thread.dismiss_notice(id, cx)
+                                            });
+                                            if event.is_keyboard() {
+                                                window.focus(&this.composer.focus_handle(cx), cx);
+                                            }
+                                        },
+                                    )),
+                            ),
+                    );
+                div()
+                    .id(("session-notice", id))
+                    .w_full()
+                    .flex_none()
+                    .child(callout)
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .px_2()
+                .pb_2()
+                .child(
+                    v_flex()
+                        .id("session-notices")
+                        .debug_selector(|| "session-notices".into())
+                        .w_full()
+                        .flex_shrink_0()
+                        .max_h(rems_from_px(192_f32))
+                        .overflow_y_scroll()
+                        .children(callouts),
+                )
+                .into_any_element(),
+        )
+    }
+    /// The account the thread logs in, named in its login while the agent has more than one.
+    pub(super) fn login_account(&self, cx: &App) -> Option<SharedString> {
+        let agent_id = self.agent_id.as_ref()?;
+        let accounts = self.client.read(cx).accounts(agent_id);
+        if accounts.listed().len() < 2 {
+            return None;
+        }
+        let account = self.store.read(cx).thread(self.thread_id)?.account;
+        let entry = account_entry(&accounts, account);
+        Some(
+            match entry
+                .email
+                .filter(|email| email.as_str() != entry.name.as_ref())
+            {
+                Some(email) => format!("{} · {email}", entry.name).into(),
+                None => entry.name,
+            },
+        )
+    }
+
+    fn open_login_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.login_account(cx).unwrap_or_else(|| {
+            format!(
+                "Every thread with {} shares the login.",
+                self.agent_name(cx)
+            )
+            .into()
+        });
+        let thread = self.thread.clone();
+        let agent_id = self.agent_id.clone();
+        let dialog = cx.new(|cx| LoginDialog::new(thread, agent_id, line, cx));
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.login_dialog = None;
+                window.focus(&this.focus_handle(cx), cx);
+                cx.notify();
+            });
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.login_dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    pub(super) fn render_login_dialog(&self) -> Option<AnyElement> {
+        let (dialog, _) = self.login_dialog.as_ref()?;
+        Some(
+            deferred(
+                anchored()
+                    .position(gpui::point(px(0.), px(0.)))
+                    .child(dialog.clone()),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
+    pub(super) fn render_errors(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        // The limit notice says it instead, even once closed.
+        let at_limit = self.limit_reached(SystemTime::now(), cx).is_some();
+        let thread = self.thread.read(cx);
+        // A message that didn't get through has its Retry under it.
+        let callout = if let ConnectionStatus::Failed(error) = thread.status() {
+            Callout::new()
+                .severity(Severity::Error)
+                .icon(IconName::XCircle)
+                .title(format!("{} couldn't start", self.agent_name(cx)))
+                .description(error.clone())
+        } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
+            Callout::new()
+                .severity(Severity::Error)
+                .icon(IconName::XCircle)
+                .title("The agent stopped with an error")
+                .description(error.clone())
+        } else if let Some(error) = &self.continue_error {
+            Callout::new()
+                .severity(Severity::Error)
+                .icon(IconName::XCircle)
+                .title(error.clone())
+        } else if let Some(error) = &self.replace_error {
+            Callout::new()
+                .severity(Severity::Error)
+                .icon(IconName::XCircle)
+                .title("Couldn't start the thread that way")
+                .description(error.clone())
+        } else if let Some(error) = &self.attachment_error {
+            Callout::new()
+                .severity(Severity::Error)
+                .icon(IconName::XCircle)
+                .title(error.clone())
+        } else {
+            return None;
+        };
+        Some(div().px_2().pb_2().child(callout).into_any_element())
+    }
+}

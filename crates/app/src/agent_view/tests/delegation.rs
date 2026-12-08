@@ -1,0 +1,438 @@
+//! Tests of delegated subthreads in the parent's conversation: their shared cards, results,
+//! where they belong and folded tasks.
+
+use super::*;
+
+/// The subthreads a thread started together share a card where it started them
+/// (`design/subthreads-machines/decisions.md`, topic 4): "Started 2 subthreads · 1
+/// running", then a row each with Stop while it runs, or else how long it ran, and Open. A
+/// row opens to its preview, with its summary once it ended.
+#[gpui::test]
+fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let mut snapshot = subthreads_snapshot(&[10]);
+    if let Some(outcome) = snapshot
+        .threads
+        .iter_mut()
+        .find(|thread| thread.id == ThreadId(11))
+        .and_then(|thread| thread.task.as_mut())
+        .and_then(|task| task.outcome.as_mut())
+    {
+        outcome.summary = Some("The **delegation tests** pass.".into());
+    }
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let opened = opened_threads(&view, cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            Some(Response::Ok)
+        });
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Delegate it".into()),
+                mcp_call(
+                    "agentz___delegate_tasks",
+                    r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
+                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
+                            {"taskId": 11, "childThreadId": 11}]}"#,
+                ),
+                Entry::AgentMessage("They're on it.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("subthread-batch-1").is_some());
+    assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    let first = cx
+        .debug_bounds("subthread-batch-row-10")
+        .expect("the first row");
+    let second = cx
+        .debug_bounds("subthread-batch-row-11")
+        .expect("the second row");
+    assert!(first.top() < second.top());
+    // The one still at work has Stop; the one that ended doesn't.
+    assert!(cx.debug_bounds("subthread-batch-stop-11").is_none());
+    click("subthread-batch-stop-10", cx);
+    assert!(
+        requests
+            .borrow()
+            .contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(
+                ThreadId(10)
+            )))
+    );
+    assert!(opened.borrow().is_empty());
+    assert!(cx.debug_bounds("subagent-report-11").is_none());
+
+    view.update(cx, |view, cx| {
+        view.subthread_changes.insert(
+            ThreadId(11),
+            ChangeStat {
+                files: 2,
+                additions: 12,
+                deletions: 3,
+            },
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("subthread-batch-changes-11").is_some());
+    click("subthread-batch-row-11", cx);
+    assert!(cx.debug_bounds("subagent-report-11").is_some());
+    click("subthread-batch-open-11", cx);
+    assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
+}
+
+/// Thread 2's subthreads 10 (running) and 11 (done), and copies of 10 for each of `more`.
+fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnapshot {
+    let mut snapshot = subthreads_snapshot(&[10]);
+    let running = snapshot
+        .threads
+        .iter()
+        .find(|thread| thread.id == ThreadId(10))
+        .cloned()
+        .expect("subthread 10");
+    for id in more {
+        let mut copy = running.clone();
+        copy.id = ThreadId(id);
+        copy.title = format!("Task {id}");
+        snapshot.threads.push(copy);
+    }
+    snapshot
+}
+
+/// `design/subthreads-3/decisions.md`, topic 3: a card of 9 shows its first 6, running
+/// before ended, then "Show 3 more".
+#[gpui::test]
+fn a_card_of_many_subthreads_shows_6_then_more(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(many_subthreads_snapshot(12..=18), 2, false, cx);
+    let ids: Vec<u64> = [10, 11].into_iter().chain(12..=18).collect();
+    let tasks: Vec<String> = ids.iter().map(|_| r#"{"task": "Do it"}"#.into()).collect();
+    let results: Vec<String> = ids
+        .iter()
+        .map(|id| format!(r#"{{"taskId": {id}, "childThreadId": {id}}}"#))
+        .collect();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Delegate it".into()),
+                mcp_call(
+                    "agentz___delegate_tasks",
+                    &format!(r#"{{"tasks": [{}]}}"#, tasks.join(", ")),
+                    &format!(r#"{{"tasks": [{}]}}"#, results.join(", ")),
+                ),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    for row in [
+        "subthread-batch-row-10",
+        "subthread-batch-row-12",
+        "subthread-batch-row-16",
+    ] {
+        assert!(cx.debug_bounds(row).is_some(), "{row} shows");
+    }
+    for row in ["subthread-batch-row-17", "subthread-batch-row-11"] {
+        assert!(cx.debug_bounds(row).is_none(), "{row} is hidden");
+    }
+    click("subthread-batch-show-more-1", cx);
+    assert!(cx.debug_bounds("subthread-batch-show-more-1").is_none());
+    let running = cx
+        .debug_bounds("subthread-batch-row-18")
+        .expect("the last running one");
+    let ended = cx
+        .debug_bounds("subthread-batch-row-11")
+        .expect("the ended one");
+    assert!(running.top() < ended.top());
+}
+
+/// `design/subthreads-3/decisions.md`, topic 3: a row of 8 results opens to 6, then
+/// "Show 2 more".
+#[gpui::test]
+fn many_results_open_to_6_then_more(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(many_subthreads_snapshot(12..=17), 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.task_notices = vec![1];
+                state.announced_tasks = vec![(
+                    1,
+                    [10, 11].into_iter().chain(12..=17).map(ThreadId).collect(),
+                )];
+            },
+            cx,
+        );
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Spawn some".into()),
+                Entry::UserMessage("Subthreads ended.".into()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    click("task-results-1", cx);
+    assert!(cx.debug_bounds("task-result-1-15").is_some());
+    assert!(cx.debug_bounds("task-result-1-16").is_none());
+    click("task-results-show-more-1", cx);
+    assert!(cx.debug_bounds("task-result-1-17").is_some());
+    assert!(cx.debug_bounds("task-results-show-more-1").is_none());
+}
+/// Subthreads started by calls one after another share the first one's card.
+#[gpui::test]
+fn calls_one_after_another_share_a_card(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10, 11]), 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let delegate = |id: u64| {
+        let mut entry = mcp_call(
+            "agentz___delegate_task",
+            r#"{"task": "Look into it"}"#,
+            &format!(r#"{{"taskId": {id}, "childThreadId": {id}}}"#),
+        );
+        if let Entry::ToolCall(tool_call) = &mut entry {
+            tool_call.id = acp::ToolCallId::new(format!("delegate-{id}"));
+        }
+        entry
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Delegate it".into()),
+                delegate(10),
+                delegate(11),
+                Entry::AgentMessage("They're on it.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let card = cx.debug_bounds("subthread-batch-1").expect("the card");
+    assert!(cx.debug_bounds("subthread-batch-2").is_none());
+    for selector in ["subthread-batch-row-10", "subthread-batch-row-11"] {
+        let row = cx.debug_bounds(selector).expect("a row");
+        assert!(card.contains(&row.center()), "{selector} is in the card");
+    }
+}
+
+/// Where a thread heard its subthreads ended, their results show
+/// (`design/subthreads-machines/decisions.md`, topic 5): one result as its own row,
+/// opening to its summary, and several that came together as one row opening to theirs.
+#[gpui::test]
+fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    for thread in &mut snapshot.threads {
+        let Some(outcome) = thread.task.as_mut().and_then(|task| task.outcome.as_mut()) else {
+            continue;
+        };
+        match thread.id {
+            ThreadId(10) => outcome.end = TaskEnd::Failed,
+            _ => outcome.summary = Some("All **green**.".into()),
+        }
+    }
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let opened = opened_threads(&view, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.task_notices = vec![1, 3];
+                state.announced_tasks = vec![
+                    (1, vec![ThreadId(11)]),
+                    (3, vec![ThreadId(10), ThreadId(11)]),
+                ];
+            },
+            cx,
+        );
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Spawn some".into()),
+                Entry::UserMessage("Subthreads ended: 11.".into()),
+                Entry::AgentMessage("The tests pass.".into()),
+                Entry::UserMessage("Subthreads ended: 10, 11.".into()),
+                Entry::AgentMessage("One failed.".into()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("task-result-1-11-summary").is_none());
+    click("task-result-1-11", cx);
+    assert!(cx.debug_bounds("task-result-1-11-summary").is_some());
+    click("task-result-1-11-open", cx);
+    assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
+
+    assert!(cx.debug_bounds("task-result-3-10").is_none());
+    click("task-results-3", cx);
+    let failed = cx.debug_bounds("task-result-3-10").expect("the failed one");
+    let done = cx.debug_bounds("task-result-3-11").expect("the done one");
+    assert!(failed.top() < done.top());
+}
+
+/// A thread whose turn ended while its subthreads work goes on saying it's working
+/// (`design/subthreads-3/decisions.md`, topic 1 B): its thinking row says how many it
+/// waits on, until the turn that takes the last result ends.
+#[gpui::test]
+fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
+    let since = SystemTime::UNIX_EPOCH + Duration::from_secs(990);
+    let busy = |running: &[u64], busy: bool| {
+        let mut snapshot = subthreads_snapshot(running);
+        if busy {
+            snapshot.busy_since = vec![(ThreadId(2), since)];
+        }
+        snapshot
+    };
+    let (view, cx) = open_parent(busy(&[10, 11], true), cx);
+    let at_work = |view: &Entity<AgentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.subthreads_at_work(cx))
+    };
+    assert_eq!(at_work(&view, cx), Some((since, 2)));
+    assert!(cx.debug_bounds("thinking-live").is_some());
+
+    // A turn meanwhile counts from the same start.
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    cx.run_until_parked();
+    assert_eq!(at_work(&view, cx), Some((since, 2)));
+    assert!(cx.debug_bounds("thinking-live").is_some());
+
+    // The turn that takes the last result: still timed from the start, without the count.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.set_snapshot(busy(&[], true), cx));
+    cx.run_until_parked();
+    assert_eq!(at_work(&view, cx), Some((since, 0)));
+
+    thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
+    store.update(cx, |store, cx| store.set_snapshot(busy(&[], false), cx));
+    cx.run_until_parked();
+    assert_eq!(at_work(&view, cx), None);
+    assert!(view.read_with(cx, |view, _| !view.rows.contains(&Row::Thinking)));
+}
+
+/// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
+/// project, the parent, then the subthread, marked, with the model, how long it works and
+/// Stop), "Subagent of · parent" at the top of the conversation, which opens the parent,
+/// its task folded to a line naming the parent, and a composer, as the user can message
+/// it. The agent's own subagents are read-only: their conversation runs to the bottom.
+#[gpui::test]
+fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Look into it".into()),
+                Entry::AgentMessage("Looking.".into()),
+                Entry::UserMessage("Also this".into()),
+            ],
+            cx,
+        );
+        thread.set_status_for_test(ConnectionStatus::Ready, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.header_thread(cx).1, ThreadId(2));
+        assert_eq!(view.header_title(cx).as_ref(), "Spawn some subthreads");
+    });
+    for selector in [
+        "thread-lineage-crumbs",
+        "thread-header-parent",
+        "thread-header-child-title",
+        "parent-divider",
+        "folded-message-0",
+        "composer",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+    for selector in [
+        "thread-header-child-kind",
+        "subthread-status",
+        "subthread-stop",
+        "subthread-done",
+    ] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} is not shown on a subthread"
+        );
+    }
+    // The divider is above the task, and opens the parent.
+    assert!(
+        cx.debug_bounds("parent-divider")
+            .expect("the divider")
+            .bottom()
+            <= cx.debug_bounds("folded-message-0").expect("the task").top()
+    );
+    let opened = opened_threads(&view, cx);
+    click_on("parent-divider-pill", cx);
+    assert_eq!(opened.borrow().len(), 1);
+    let crumbs = cx
+        .debug_bounds("thread-lineage-crumbs")
+        .expect("the breadcrumb");
+    let project = cx
+        .debug_bounds("thread-header-project")
+        .expect("the header");
+    let parent = cx.debug_bounds("thread-header-parent").expect("the parent");
+    assert!(project.right() <= parent.left());
+    assert!(crumbs.top() < project.bottom());
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| {
+        store.set_snapshot(subthreads_snapshot(&[]), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("subthread-stop").is_none());
+    // Ended, it still takes messages.
+    assert!(cx.debug_bounds("composer").is_some());
+
+    // The agent's own subagent has no composer.
+    let mut own = subthreads_snapshot(&[10]);
+    if let Some(task) = own
+        .threads
+        .iter_mut()
+        .find(|thread| thread.id == ThreadId(10))
+        .and_then(|thread| thread.task.as_mut())
+    {
+        task.agent_session = Some("its-agents-session".into());
+    }
+    store.update(cx, |store, cx| store.set_snapshot(own, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer").is_none());
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    let window_height = cx.update(|window, _| window.viewport_size().height);
+    assert_eq!(conversation.bottom(), window_height);
+}
+
+/// A subthread's task folds to one line, its parent's title and the task's first line, as
+/// t3code folds messages from agents; a click opens the whole task and another folds it.
+#[gpui::test]
+fn a_task_folds_to_one_line(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
+    let rules: Vec<String> = (1..=12).map(|rule| format!("Rule {rule}.")).collect();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage(rules.join("\n\n"))], cx)
+    });
+    cx.run_until_parked();
+    let folded = cx.debug_bounds("folded-message-0").expect("the task");
+    assert!(cx.debug_bounds("folded-message-body-0").is_none());
+    click_on("folded-message-header-0", cx);
+    let opened = cx.debug_bounds("folded-message-0").expect("the task");
+    assert!(cx.debug_bounds("folded-message-body-0").is_some());
+    assert!(
+        folded.size.height * 2. < opened.size.height,
+        "{folded:?} folds {opened:?}"
+    );
+    click_on("folded-message-header-0", cx);
+    assert!(cx.debug_bounds("folded-message-body-0").is_none());
+}

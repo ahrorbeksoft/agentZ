@@ -1,0 +1,730 @@
+//! Tests of the header and the thread's panel: their buttons, the details card, opening the
+//! thread's folder and files in an editor, and the narrow layouts.
+
+use super::*;
+
+/// The header keeps the title, the panel's toggle and then the terminal's
+/// (`design/thread-panel`, topic 2; `design/thread-panel-2`, topic 1 A): the rest is in the
+/// panel docked at the right, which floats from the toggle where it would leave the
+/// conversation too narrow, and closes on a click outside it (topic 5 A). The terminal's
+/// toggle has a dot while something runs in the hidden drawer. As the thread narrows the
+/// title keeps at least 120 px, and at 360 and under the project shows only its icon.
+#[gpui::test]
+fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.git_heads = vec![(
+        "/tmp/demo".into(),
+        projects::GitHead {
+            branch: "agentz/fix-login-redirect".into(),
+            worktree: None,
+        },
+    )];
+    snapshot.drawer_commands = vec![(ThreadId(2), 1, "cargo test".into())];
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    view.update(cx, |view, cx| {
+        view.title = "Fix the login redirect loop after OAuth sign-in".into();
+        cx.notify();
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx)
+    });
+    let resize = |width: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(width), px(700.)));
+        cx.run_until_parked();
+    };
+    let width_of = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector).map(|bounds| bounds.size.width)
+    };
+    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    // Wide enough for the panel beside the conversation, down the view's right.
+    resize(1000., cx);
+    let project_name = width_of("thread-header-project-name", cx).expect("the name is shown");
+    assert!(cx.debug_bounds("composer-strip").is_none());
+    let panel = bounds("thread-inspector", cx);
+    let conversation = bounds("agent-conversation", cx);
+    assert!(conversation.right() <= panel.left());
+    assert!(panel.right() >= px(999.));
+    for row in [
+        "inspector-machine",
+        "panel-open",
+        "inspector-branch",
+        "inspector-commit",
+        "inspector-changes",
+    ] {
+        assert!(panel.contains(&bounds(row, cx).center()), "{row}");
+    }
+    assert!(bounds("inspector-machine", cx).bottom() <= bounds("panel-open", cx).top());
+    assert!(bounds("panel-open", cx).bottom() <= bounds("inspector-branch", cx).top());
+    // No Terminal or agent rows: the terminal is the header's, the agent's options the
+    // title's menu's.
+    for gone in ["panel-terminal", "panel-agent", "thread-options"] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    // The header: no Open, changes or ⋯, only Terminal and the panel's toggle.
+    for gone in [
+        "thread-header-open",
+        "thread-header-changes",
+        "thread-header-branch",
+    ] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    assert!(
+        bounds("thread-header-details", cx).right() <= bounds("thread-header-terminal", cx).left()
+    );
+    click("thread-header-terminal", cx);
+    assert!(view.read_with(cx, |view, _| view.is_drawer_open));
+    click("thread-header-terminal", cx);
+    assert!(!view.read_with(cx, |view, _| view.is_drawer_open));
+
+    // Too narrow for it beside the conversation, the panel hides until its button floats
+    // it, and a click outside closes it.
+    resize(800., cx);
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    click("thread-header-details", cx);
+    let panel = bounds("thread-inspector", cx);
+    assert!(bounds("agent-conversation", cx).contains(&panel.center()));
+    click("inspector-branch", cx);
+    assert!(cx.debug_bounds("thread-inspector").is_some());
+    let conversation = bounds("agent-conversation", cx);
+    cx.simulate_click(
+        gpui::point(conversation.left() + px(20.), conversation.top() + px(20.)),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    click("thread-header-details", cx);
+    click("thread-header-details", cx);
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+
+    resize(440., cx);
+    assert!(cx.debug_bounds("thread-header-terminal").is_some());
+    assert_eq!(
+        width_of("thread-header-project-name", cx),
+        Some(project_name)
+    );
+    assert!(
+        width_of("thread-header-title-slot", cx)
+            .is_some_and(|width| width >= MIN_HEADER_TITLE_WIDTH)
+    );
+    for width in [400., 360., 320.] {
+        resize(width, cx);
+        let project = bounds("thread-header-project", cx);
+        let title = bounds("thread-header-title-slot", cx);
+        assert!(cx.debug_bounds("thread-header-project-name").is_none());
+        // Its icon doesn't shrink under the "/" and the title.
+        assert!(project.size.width >= px(20.), "{project:?}");
+        assert!(project.right() < title.left());
+        assert!(title.size.width >= MIN_HEADER_TITLE_WIDTH);
+    }
+}
+
+/// Without a composer (an archived thread), the branch is in the details card too.
+#[gpui::test]
+fn an_archived_thread_keeps_its_branch_in_the_details_card(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.git_heads = vec![(
+        "/tmp/demo".into(),
+        projects::GitHead {
+            branch: "agentz/fix-login-redirect".into(),
+            worktree: None,
+        },
+    )];
+    let (_, cx) = open_in(snapshot, 2, true, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-strip").is_none());
+    assert!(cx.debug_bounds("thread-header-branch").is_none());
+    assert!(cx.debug_bounds("inspector-branch").is_some());
+}
+
+const SHOW_FOLDER: &str = if cfg!(target_os = "macos") {
+    "MENU_ITEM-Show in Finder"
+} else {
+    "MENU_ITEM-Show in Files"
+};
+
+fn click_selector(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Answers what this Mac's server does for Open in Editor, recording what it's asked.
+fn answer_editors(
+    client: &Entity<ServerClient>,
+    installed: &'static [&'static str],
+    cx: &mut VisualTestContext,
+) -> Rc<std::cell::RefCell<Vec<Request>>> {
+    let requests: Rc<std::cell::RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, cx| {
+        client.set_editors_for_test(installed, cx);
+        let requests = requests.clone();
+        client.answer_for_test(move |request| match request {
+            Request::ListEditors => Some(Response::Editors(
+                installed.iter().map(|id| id.to_string()).collect(),
+            )),
+            Request::OpenInEditor { .. } => {
+                requests.borrow_mut().push(request.clone());
+                Some(Response::Ok)
+            }
+            _ => None,
+        });
+    });
+    cx.run_until_parked();
+    requests
+}
+
+/// The panel's Open in Editor (`design/thread-panel`, topic 3 A; `design/open-in-editor`,
+/// 2B): with none found "Open In…", whose chevron lists Show in Files and Copy Path; else
+/// "Open in" the last used editor, which opens the folder there, and a chevron with the
+/// editors, the last used first. A chat has no folder to open.
+#[gpui::test]
+fn the_panel_opens_the_folder_in_the_last_used_editor(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+
+    assert!(cx.debug_bounds("panel-open").is_some());
+    click_selector("panel-open-menu", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-No editor found").is_some());
+    assert!(cx.debug_bounds(SHOW_FOLDER).is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_some());
+    dismiss_menu(cx);
+
+    let requests = answer_editors(&client, &["cursor", "vscode", "zed"], cx);
+    click_selector("panel-open", cx);
+    assert_eq!(*requests.borrow(), [opened("cursor", "/tmp/demo")]);
+
+    // The chevron lists them with the last used first, then the folder's own.
+    click_selector("panel-open-menu", cx);
+    let top = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is listed"))
+            .top()
+    };
+    assert!(top("MENU_ITEM-Cursor", cx) < top("MENU_ITEM-VS Code", cx));
+    assert!(top("MENU_ITEM-VS Code", cx) < top("MENU_ITEM-Zed", cx));
+    assert!(top("MENU_ITEM-Zed", cx) < top(SHOW_FOLDER, cx));
+    assert!(top(SHOW_FOLDER, cx) < top("MENU_ITEM-Copy Path", cx));
+    click_selector("MENU_ITEM-Zed", cx);
+    assert_eq!(requests.borrow().last(), Some(&opened("zed", "/tmp/demo")));
+    assert_eq!(
+        cx.update(|_, cx| crate::app_settings::AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .last_editor
+            .clone()),
+        Some("zed".to_string())
+    );
+
+    // Zed is now first, and what the row and Cmd-Shift-O open.
+    click_selector("panel-open-menu", cx);
+    assert!(top("MENU_ITEM-Zed", cx) < top("MENU_ITEM-Cursor", cx));
+    dismiss_menu(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.open_in_editor(&OpenInEditor, window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(requests.borrow().len(), 3);
+    assert_eq!(requests.borrow().last(), Some(&opened("zed", "/tmp/demo")));
+}
+
+#[gpui::test]
+fn a_chat_has_no_folder_to_open(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.threads[1].project_id = ProjectId::CHATS;
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests = answer_editors(&client, &["vscode"], cx);
+    cx.simulate_resize(gpui::size(px(900.), px(700.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-open").is_none());
+    view.update_in(cx, |view, window, cx| {
+        view.open_in_editor(&OpenInEditor, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(requests.borrow().is_empty());
+}
+
+/// A file link in a message opens in the last used editor, at its line and from the
+/// thread's folder where it's relative; a web link goes to the OS.
+#[gpui::test]
+fn a_file_link_opens_in_the_editor_at_its_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests = answer_editors(&client, &["vscode"], cx);
+    view.update_in(cx, |view, _, cx| {
+        view.open_link("/Users/me/agentZ/AUDIT.md", cx);
+        view.open_link("src/main.rs:12", cx);
+        view.open_link("https://example.com/a.rs", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *requests.borrow(),
+        [
+            opened("vscode", "/Users/me/agentZ/AUDIT.md"),
+            Request::OpenInEditor {
+                editor: "vscode".into(),
+                path: "/tmp/demo/src/main.rs".into(),
+                line: Some(12),
+            },
+        ]
+    );
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
+}
+
+/// Narrow, the floating panel opens the folder in an editor too.
+#[gpui::test]
+fn a_narrow_thread_opens_in_an_editor_from_its_floating_panel(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests = answer_editors(&client, &["vscode", "zed"], cx);
+    cx.simulate_resize(gpui::size(px(440.), px(700.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-open").is_none());
+    click_selector("thread-header-details", cx);
+    click_selector("panel-open-menu", cx);
+    click_selector("MENU_ITEM-Zed", cx);
+    assert_eq!(*requests.borrow(), [opened("zed", "/tmp/demo")]);
+}
+
+/// A thread on an SSH machine opens in an editor on this Mac, over SSH
+/// (`design/open-in-editor`, topic 3C): only those with a link for it are listed, with a
+/// first line about the key until one has opened, and no file manager.
+#[gpui::test]
+fn a_thread_on_another_machine_opens_over_ssh(cx: &mut TestAppContext) {
+    let (mac, devbox) = two_machines(cx);
+    devbox.update(cx, |client, _| {
+        client.set_transport_for_test(crate::server_client::Transport::Ssh("devbox1".into()))
+    });
+    let (_view, cx) = open_on(&devbox, 2, cx);
+    let requests = answer_editors(&mac, &["webstorm", "vscode", "zed"], cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+
+    let note = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Choices::of(MachineId::Remote(1), cx).ssh_note())
+    };
+    assert_eq!(
+        note(cx).as_deref(),
+        Some("Opens over SSH. Needs your key on Devbox 1")
+    );
+    click_selector("panel-open-menu", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-VS Code").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Zed").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-WebStorm").is_none());
+    assert!(cx.debug_bounds(SHOW_FOLDER).is_none());
+    assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_some());
+    dismiss_menu(cx);
+
+    click_selector("panel-open", cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("vscode://vscode-remote/ssh-remote+devbox1/tmp/demo")
+    );
+    // The server on this Mac isn't asked to start anything.
+    assert!(requests.borrow().is_empty());
+    let has_opened = cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .opened_over_ssh
+    });
+    assert!(has_opened);
+    assert_eq!(note(cx), None);
+}
+
+/// The agent and account are in the card, beside +; the machine is in the details card.
+/// Under 560 px they show only their icon and avatar (`design/thread-narrow`,
+/// topic 3B), and when the composer's controls wrap, they keep to the right, so Send stays
+/// in the corner.
+#[gpui::test]
+fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let mut accounts = first_account(None);
+    let work = accounts.add();
+    if let Some(account) = accounts.account_mut(work) {
+        account.choices.label = Some("Work".into());
+        account.logged_in = Some(true);
+    }
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx)
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let options: Vec<acp::SessionConfigOption> = serde_json::from_value(serde_json::json!([
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]},
+        {"id": "model", "name": "Model", "category": "model", "type": "select",
+         "currentValue": "sonnet",
+         "options": [{"value": "sonnet", "name": "Sonnet 4.6"}, {"value": "opus", "name": "Opus 5.5"}]},
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+         "currentValue": "medium",
+         "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}]},
+    ]))
+    .expect("options");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
+        thread.update_state_for_test(|state| state.config_options = options, cx);
+    });
+    let resize = |width: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(width), px(700.)));
+        cx.run_until_parked();
+    };
+    let bounds_of = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    let footer = bounds_of("composer-footer", cx);
+    assert!(footer.contains(&bounds_of("thread-agent", cx).center()));
+    assert!(cx.debug_bounds("thread-account").is_none());
+    // The machine is in the details card, not in a strip under the composer.
+    assert!(cx.debug_bounds("composer-strip").is_none());
+
+    let at_the_right = |cx: &mut VisualTestContext| {
+        let footer = bounds_of("composer-footer", cx);
+        let controls = bounds_of("composer-controls", cx);
+        assert!(
+            (footer.right() - controls.right()).abs() < px(1.),
+            "{footer:?} {controls:?}"
+        );
+        controls.top() > footer.top()
+    };
+
+    resize(720., cx);
+    let agent = bounds_of("thread-agent", cx).size.width;
+    assert!(!at_the_right(cx));
+
+    resize(520., cx);
+    assert!(bounds_of("thread-agent", cx).size.width < agent);
+    assert!(!at_the_right(cx));
+
+    // Too narrow for one line, the controls wrap to a line of their own.
+    resize(240., cx);
+    assert!(at_the_right(cx));
+}
+
+/// The foot's Context and usage bars line up: their labels, both ends of their tracks and
+/// their values.
+#[gpui::test]
+fn the_panels_meters_line_up(cx: &mut TestAppContext) {
+    use agentz_protocol::accounts::{AccountStatus, StatusRead};
+
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    let now = SystemTime::now();
+    let hour = Duration::from_secs(60 * 60);
+    let accounts = first_account(Some(StatusRead {
+        status: AccountStatus {
+            windows: vec![LimitWindow {
+                label: "5-hour".into(),
+                used_percent: 37.,
+                resets_at: Some(now + 2 * hour),
+                length: Some(5 * hour),
+            }],
+            ..AccountStatus::default()
+        },
+        read_at: now,
+    }));
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx)
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.usage = Some(agentz_protocol::thread::ContextUsage {
+                    used: 229_000,
+                    size: 1_000_000,
+                })
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    let context = cx
+        .debug_bounds("inspector-context-track")
+        .expect("the context's track");
+    let usage = cx
+        .debug_bounds("panel-usage-track")
+        .expect("the usage's track");
+    assert_eq!(context.left(), usage.left(), "{context:?} and {usage:?}");
+    assert_eq!(context.size.width, usage.size.width);
+    assert!(context.top() < usage.top());
+    let context_fill = cx
+        .debug_bounds("inspector-context-fill")
+        .expect("the context's fill");
+    let usage_fill = cx
+        .debug_bounds("panel-usage-fill")
+        .expect("the usage's fill");
+    assert_eq!(context_fill.left(), usage_fill.left());
+}
+
+/// The details card beside the conversation (t3code's): the machine and folder, the branch,
+/// Commit, the changes against the base and the lineage, over a foot with the context
+/// (`design/thread-panel-2`). `/btw` starts a subchat with its question.
+#[gpui::test]
+fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let mut snapshot = subthreads_snapshot(&[10]);
+    snapshot.git_heads = vec![(
+        "/tmp/demo".into(),
+        projects::GitHead {
+            branch: "main".into(),
+            worktree: None,
+        },
+    )];
+    let mut subchat = thread(12, Some("side"));
+    subchat.title = "A tangent".into();
+    subchat.subchat = Some(projects::Subchat {
+        parent: ThreadId(2),
+        entries: 1,
+    });
+    snapshot.threads.push(subchat);
+    let (view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            match request {
+                Request::ListBranches { .. } => Some(Response::Branches {
+                    current: Some("main".into()),
+                    base_ref: Some("origin/main".into()),
+                    branches: vec!["main".into(), "fix-login".into()],
+                }),
+                Request::SwitchBranch { .. } => Some(Response::Ok),
+                Request::GitCommit { .. } => Some(Response::GitCommitted {
+                    sha: "abcdef1234".into(),
+                    pushed: false,
+                }),
+                Request::ForkSubchat { .. } => Some(Response::ThreadCreated(ThreadId(13))),
+                _ => None,
+            }
+        });
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.usage = Some(agentz_protocol::thread::ContextUsage {
+                    used: 170_000,
+                    size: 1_000_000,
+                })
+            },
+            cx,
+        )
+    });
+    let inspector = view
+        .read_with(cx, |view, _| view.inspector.clone())
+        .expect("the card");
+    inspector.update(cx, |inspector, cx| {
+        inspector.set_base_changes_for_test(Some("origin/main"), 12, 3, cx)
+    });
+    cx.run_until_parked();
+
+    let card = cx.debug_bounds("thread-inspector").expect("the card");
+    for row in [
+        "inspector-machine",
+        "inspector-reveal-folder",
+        "inspector-branch",
+        "inspector-commit",
+        "inspector-changes",
+        "inspector-changes-stat",
+        "inspector-lineage",
+        "inspector-subthread-10",
+        "inspector-subthread-stop-10",
+        "inspector-previous",
+        "inspector-chats",
+        "inspector-subchat-12",
+        "inspector-context",
+        "inspector-context-fill",
+    ] {
+        let bounds = cx
+            .debug_bounds(row)
+            .unwrap_or_else(|| panic!("{row} is shown"));
+        assert!(card.contains(&bounds.center()), "{row} is in the card");
+    }
+    // The card sits beside the conversation, which centers in what it leaves.
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    assert!(conversation.right() <= card.left());
+    let fill = cx.debug_bounds("inspector-context-fill").expect("the fill");
+    let bar_width = cx
+        .debug_bounds("inspector-context")
+        .expect("the bar")
+        .size
+        .width;
+    assert!(fill.size.width < bar_width * 0.3);
+    // The context is in the foot, at the panel's bottom under the lineage.
+    let foot = cx.debug_bounds("thread-panel-foot").expect("the foot");
+    assert!(
+        foot.contains(
+            &cx.debug_bounds("inspector-context")
+                .expect("the bar")
+                .center()
+        )
+    );
+    assert!(foot.bottom() >= card.bottom() - px(2.));
+    assert!(
+        cx.debug_bounds("inspector-lineage")
+            .expect("the lineage")
+            .bottom()
+            <= foot.top()
+    );
+    assert!(cx.debug_bounds("inspector-new-subchat").is_none());
+    // t3code's grouping: the finished subthread is folded under "Previous agents" until
+    // it's opened, and the subchat is in Chats, a section of its own.
+    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
+    click_on("inspector-previous", cx);
+    assert!(
+        card.contains(
+            &cx.debug_bounds("inspector-subthread-11")
+                .expect("the finished subthread")
+                .center()
+        )
+    );
+    assert!(
+        cx.debug_bounds("inspector-lineage")
+            .expect("the lineage")
+            .bottom()
+            <= cx.debug_bounds("inspector-chats").expect("the chats").top()
+    );
+    // Its card shows at the row's left once the pointer stays on it (t3code's `side="left"`).
+    let row = cx
+        .debug_bounds("inspector-subthread-11")
+        .expect("the finished subthread");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    assert!(cx.debug_bounds("inspector-lineage-card").is_none());
+    cx.executor().advance_clock(crate::sidebar::DETAILS_DELAY);
+    cx.run_until_parked();
+    let card_bounds = cx
+        .debug_bounds("inspector-lineage-card")
+        .expect("the card beside the row");
+    assert!(card_bounds.right() <= row.left() + px(1.));
+    assert!((card_bounds.top() - row.top()).abs() < px(1.));
+    cx.simulate_mouse_move(
+        gpui::point(row.left() - px(400.), row.top() - px(200.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-lineage-card").is_none());
+
+    // The branch's menu lists the branches; picking one switches to it.
+    click_on("inspector-branch", cx);
+    click_on("inspector-branch-1", cx);
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::SwitchBranch { branch, create: false, .. } if branch == "fix-login"
+    )));
+    assert!(cx.debug_bounds("inspector-git-outcome").is_some());
+
+    // Commit takes a message.
+    click_on("inspector-commit", cx);
+    cx.simulate_input("Fix the login");
+    click_on("inspector-commit-confirm", cx);
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::GitCommit { message, push: false, .. } if message == "Fix the login"
+    )));
+
+    // The lineage opens its threads full screen, and `/btw` opens a subchat with the
+    // question, leaving the composer empty.
+    let opened = opened_threads(&view, cx);
+    click_on("inspector-subchat-12", cx);
+    click_on("inspector-subthread-10", cx);
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    view.update(cx, |view, cx| {
+        view.composer.update(cx, |composer, cx| {
+            composer.set_text("/btw why so slow?", cx)
+        });
+        view.send_message(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *opened.borrow(),
+        vec![ThreadId(12), ThreadId(10), ThreadId(13)]
+    );
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::ForkSubchat { prompt: Some(prompt), .. } if prompt == "why so slow?"
+    )));
+    assert!(
+        !requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. }))
+    );
+    assert!(view.read_with(cx, |view, cx| {
+        view.composer.read(cx).plain_text().is_empty()
+    }));
+
+    // The header's button hides it, and the conversation takes the room.
+    click_on("thread-header-details", cx);
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    let wider = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    assert!(wider.size.width > conversation.size.width);
+}
+
+/// A subchat opens full screen with t3code's breadcrumb: its parent, which a click goes back
+/// to, then its own title marked Subchat; it keeps its composer.
+#[gpui::test]
+fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    let mut subchat = thread(12, Some("side"));
+    subchat.title = "A tangent".into();
+    subchat.subchat = Some(projects::Subchat {
+        parent: ThreadId(2),
+        entries: 1,
+    });
+    snapshot.threads.push(subchat);
+    let (view, cx) = open_in(snapshot, 12, false, cx);
+    view.update(cx, |view, cx| {
+        view.title = "A tangent".into();
+        cx.notify();
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("What about this?".into())], cx)
+    });
+    cx.run_until_parked();
+    for selector in [
+        "thread-lineage-crumbs",
+        "thread-header-parent",
+        "thread-header-child-title",
+        "thread-header-child-kind",
+        "composer",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+    assert!(cx.debug_bounds("subthread-status").is_none());
+    let opened = opened_threads(&view, cx);
+    click_on("thread-header-parent", cx);
+    assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
+}

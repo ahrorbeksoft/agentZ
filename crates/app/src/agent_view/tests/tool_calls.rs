@@ -1,0 +1,391 @@
+//! Tests of tool call rows: what they open to, their input and output, edits' diffs, and
+//! agentZ's own tools.
+
+use super::*;
+
+/// t3code's compact row: closed until clicked, then its output shows under it.
+#[gpui::test]
+fn a_tool_call_is_a_row_that_opens_to_its_output(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Run the tests".into()),
+                tool_call(acp::ToolCallStatus::Completed),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let row = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("the tool call's row");
+    assert!(cx.debug_bounds("tool-call-output-1").is_none());
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tool-call-output-1").is_some());
+
+    // A command over several lines still takes one.
+    let mut multi_line = tool_call(acp::ToolCallStatus::Completed);
+    if let Entry::ToolCall(tool_call) = &mut multi_line {
+        tool_call.id = acp::ToolCallId::new("call-3");
+        tool_call.title = "cd src &&\n  npm test \\\n    --watch".into();
+    }
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Run the tests".into()), multi_line],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let multi_line_row = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("the multi-line command's row");
+    assert_eq!(multi_line_row.size.height, row.size.height);
+
+    // An edit's row counts its lines.
+    let edit = Entry::ToolCall(ToolCall {
+        diffs: vec![FileDiff {
+            path: "/tmp/demo/total.ts".into(),
+            old_text: Some("a\nb\n".into()),
+            new_text: "a\nc\nd\n".into(),
+            start_line: None,
+        }],
+        ..ToolCall::new(
+            acp::ToolCallId::new("call-2"),
+            "Edit total.ts".into(),
+            acp::ToolKind::Edit,
+            acp::ToolCallStatus::Completed,
+        )
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Edit it".into()), edit], cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tool-call-row-1").is_some());
+}
+
+/// An opened row shows its output, with its input behind "Input" at the end.
+#[gpui::test]
+fn an_opened_tool_call_keeps_its_input_behind_a_line(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("File it".into()),
+                mcp_call(
+                    "github___create_issue",
+                    r#"{"title": "Flaky test"}"#,
+                    "Created issue #12",
+                ),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let row = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("the tool call's row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tool-call-output-1").is_some());
+    let input = cx
+        .debug_bounds("tool-call-input-1")
+        .expect("the input's line");
+    assert!(cx.debug_bounds("tool-call-input-json-1").is_none());
+    cx.simulate_click(input.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tool-call-input-json-1").is_some());
+    // Opening the input leaves the row open.
+    assert!(cx.debug_bounds("tool-call-output-1").is_some());
+}
+
+/// A subthread agentZ started ends in "Open".
+#[gpui::test]
+fn agentzs_tools_open_what_they_made(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Delegate it".into()),
+                mcp_call(
+                    "agentz___delegate_task",
+                    r#"{"task": "Research the bug", "title": "Research"}"#,
+                    r#"{"taskId": 7, "childThreadId": 7, "title": "Research"}"#,
+                ),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    // This machine doesn't know the subthread, so its call has no card.
+    assert!(cx.debug_bounds("tool-call-open-1").is_some());
+}
+
+/// agentZ's tools say what came of them after their sentence, and open to it in words,
+/// with the JSON behind "Input" (`design/agentz-tools`, topics 2 and 4).
+#[gpui::test]
+fn agentzs_tools_say_what_came_back_in_words(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("What's going on?".into()),
+                mcp_call(
+                    "agentz___agentz_thread_list",
+                    "{}",
+                    r#"{"threads": [{"threadId": 412, "title": "Fix flaky login test",
+                            "status": "running", "agentName": "Claude Agent",
+                            "lastActivityAt": "2025-10-09T18:02:11Z"}]}"#,
+                ),
+                Entry::AgentMessage("One thread.".into()),
+                mcp_call(
+                    "agentz___agentz_command_run",
+                    r#"{"command": "cargo test"}"#,
+                    r#"{"exitCode": 0, "output": "running 2 tests\ntest result: ok\n"}"#,
+                ),
+                Entry::AgentMessage("They pass.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    for selector in ["tool-call-result-1", "tool-call-result-3"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+    click("tool-call-row-1", cx);
+    let words = cx.debug_bounds("tool-call-words-1").expect("the words");
+    let input = cx.debug_bounds("tool-call-input-1").expect("Input");
+    assert!(words.bottom() <= input.top());
+    assert!(cx.debug_bounds("tool-call-input-json-1").is_none());
+}
+
+fn completed_call(id: &str, title: &str, kind: acp::ToolKind, output: Option<&str>) -> ToolCall {
+    ToolCall {
+        text: output.into_iter().map(str::to_string).collect(),
+        ..ToolCall::new(
+            acp::ToolCallId::new(id.to_string()),
+            title.into(),
+            kind,
+            acp::ToolCallStatus::Completed,
+        )
+    }
+}
+
+/// An edit opens to its diffs (`design/tool-calls-2`): an edit of several files has a
+/// header per file, whose Open shows the file in the diff panel; one file's row has the
+/// Open instead, with no header over its diff.
+#[gpui::test]
+fn an_edit_opens_to_its_diffs(cx: &mut TestAppContext) {
+    use acp::ToolKind::Edit;
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut edit = completed_call("edit", "Edit", Edit, None);
+    edit.diffs = vec![
+        FileDiff {
+            path: "/tmp/demo/total.ts".into(),
+            old_text: Some("a\nb\nc\n".into()),
+            new_text: "a\nB\nc\n".into(),
+            start_line: Some(10),
+        },
+        FileDiff {
+            path: "/tmp/demo/round.ts".into(),
+            old_text: Some("x\n".into()),
+            new_text: "y\n".into(),
+            start_line: Some(1),
+        },
+    ];
+    let mut one_file = completed_call("one-file", "Edit", Edit, None);
+    one_file.diffs = vec![FileDiff {
+        path: "/tmp/demo/only.ts".into(),
+        old_text: Some("p\n".into()),
+        new_text: "q\n".into(),
+        start_line: Some(1),
+    }];
+    // Each between messages, so none folds into a run.
+    let mut entries = vec![Entry::UserMessage("Go".into())];
+    for tool_call in [edit, one_file] {
+        entries.push(Entry::ToolCall(tool_call));
+        entries.push(Entry::AgentMessage("Next.".into()));
+    }
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let opened_files: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
+    cx.update(|_, cx| {
+        let opened_files = opened_files.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenDiffFile(path) = event {
+                opened_files.borrow_mut().push(path.clone());
+            }
+        })
+        .detach();
+    });
+
+    click("tool-call-row-1", cx);
+    assert!(cx.debug_bounds("tool-diff-header-1-0").is_some());
+    click("tool-diff-open-1-1", cx);
+    assert_eq!(
+        *opened_files.borrow(),
+        vec![PathBuf::from("/tmp/demo/round.ts")]
+    );
+    assert!(
+        cx.debug_bounds("tool-call-card-1").is_some(),
+        "Open leaves the card open"
+    );
+    click("tool-call-row-1", cx);
+
+    // An edit of one file has one header: its row, which has the Open.
+    opened_files.borrow_mut().clear();
+    click("tool-call-row-3", cx);
+    assert!(cx.debug_bounds("tool-diff-3-0").is_some());
+    assert!(cx.debug_bounds("tool-diff-header-3-0").is_none());
+    click("tool-diff-open-3-0", cx);
+    assert_eq!(
+        *opened_files.borrow(),
+        vec![PathBuf::from("/tmp/demo/only.ts")]
+    );
+    click("tool-call-row-3", cx);
+    assert!(cx.debug_bounds("tool-diff-open-3-0").is_none());
+}
+
+/// A finished turn folds under one line; opened, its run of calls is one line, which opens
+/// to its calls, a failed one marked.
+#[gpui::test]
+fn a_folded_turn_opens_to_its_runs_and_their_calls(cx: &mut TestAppContext) {
+    use acp::ToolKind::{Edit, Execute};
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut failed = completed_call("test", "npm test", Execute, Some("FAIL\nExit code 1"));
+    failed.status = acp::ToolCallStatus::Failed;
+    let Entry::ToolCall(created) = work("create", Edit, Some("/tmp/demo/new.ts")) else {
+        panic!("a tool call");
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Go".into()),
+                Entry::ToolCall(failed),
+                Entry::ToolCall(created),
+                Entry::AgentMessage("Done.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("work-group-1").is_none());
+    click("turn-head-1", cx);
+    assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    click("work-group-1", cx);
+    assert!(cx.debug_bounds("tool-call-status-1").is_some());
+    assert!(cx.debug_bounds("tool-call-row-2").is_some());
+    // The reply stays under the turn's line, folded or not.
+    click("turn-head-1", cx);
+    assert!(cx.debug_bounds("work-group-1").is_none());
+    assert!(cx.debug_bounds("agent-message-3").is_some());
+}
+
+/// An opened command is Zed's terminal card: its folder, how long it took and its exit
+/// code in the header, in place of "Failed".
+#[gpui::test]
+fn an_opened_command_is_a_terminal_card(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut command = completed_call(
+        "test",
+        "npm test",
+        acp::ToolKind::Execute,
+        Some("FAIL src/cart\nExit code 1"),
+    );
+    command.status = acp::ToolCallStatus::Failed;
+    command.raw_input =
+        Some("```json\n{\"command\": \"npm test\", \"cwd\": \"/tmp/demo\"}\n```".into());
+    command.duration = Some(Duration::from_millis(400));
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Go".into()), Entry::ToolCall(command)],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    assert!(cx.debug_bounds("tool-call-status-1").is_some());
+    click("tool-call-row-1", cx);
+    assert!(cx.debug_bounds("tool-call-card-1").is_some());
+    assert!(cx.debug_bounds("tool-call-folder-1").is_some());
+    assert!(cx.debug_bounds("tool-call-time-1").is_some());
+    assert!(cx.debug_bounds("tool-call-exit-1").is_some());
+    assert!(cx.debug_bounds("tool-call-status-1").is_none());
+}
+
+#[test]
+fn a_read_file_is_one_code_block() {
+    assert_eq!(
+        as_code_block("<!doctype html>\n<html lang=\"en\">\n"),
+        "```\n<!doctype html>\n<html lang=\"en\">\n```"
+    );
+    // A fence inside the file doesn't end the block.
+    assert_eq!(
+        as_code_block("# Notes\n```rust\nfn main() {}\n```"),
+        "````\n# Notes\n```rust\nfn main() {}\n```\n````"
+    );
+    // Claude's read is fenced already.
+    let fenced = "```\n1\tfn main() {}\n```";
+    assert_eq!(as_code_block(fenced), fenced);
+    // A markdown file that opens and ends with code isn't one block.
+    assert_eq!(
+        as_code_block("```\na\n```\nText\n```\nb\n```"),
+        "````\n```\na\n```\nText\n```\nb\n```\n````"
+    );
+    assert_eq!(as_code_block(""), "");
+}
+
+/// Every tool's output shows as it was printed, not as markdown: a read's file, and a
+/// command's output with lines markdown would turn into a dash and bullets.
+#[gpui::test]
+fn tool_output_shows_as_printed(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut read = tool_call(acp::ToolCallStatus::Completed);
+    if let Entry::ToolCall(tool_call) = &mut read {
+        tool_call.kind = acp::ToolKind::Read;
+        tool_call.title = "Read /tmp/demo/index.html".into();
+        tool_call.text = vec!["<!doctype html>\n<html lang=\"en\">".into()];
+    }
+    let mut command = tool_call(acp::ToolCallStatus::Completed);
+    if let Entry::ToolCall(tool_call) = &mut command {
+        tool_call.id = acp::ToolCallId::new("diff");
+        tool_call.kind = acp::ToolKind::Execute;
+        tool_call.title = "git diff".into();
+        tool_call.text = vec!["--- a/docs/backlog.md\n+++ b/docs/backlog.md\n- **old**".into()];
+    }
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Read it".into()), read, command],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let source = |entry: usize, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.markdowns
+                .get(&(entry, 1))
+                .map(|markdown| markdown.read(cx).source().to_string())
+        })
+    };
+    assert_eq!(
+        source(1, cx).as_deref(),
+        Some("```\n<!doctype html>\n<html lang=\"en\">\n```")
+    );
+    assert_eq!(
+        source(2, cx).as_deref(),
+        Some("```\n--- a/docs/backlog.md\n+++ b/docs/backlog.md\n- **old**\n```")
+    );
+}

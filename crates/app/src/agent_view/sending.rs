@@ -1,0 +1,309 @@
+//! Slash commands and sending: matching and accepting commands, sending, steering and
+//! queueing messages, compacting the context, and stopping a turn.
+
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::PromptPart;
+use agentz_protocol::thread::{ConnectionStatus, FailedMessage};
+use gpui::{App, Context, Focusable, Window};
+use ui::prelude::*;
+
+use super::{AcceptSlashCommand, AgentView, COMPOSER_PLACEHOLDER};
+
+/// agentZ's command for a side question in a subchat (t3code's `/btw`).
+const BTW_COMMAND: &str = "btw";
+
+impl AgentView {
+    /// Agent commands matching a `/name` being typed at the start of the message.
+    pub(super) fn matching_commands(&self, cx: &App) -> Vec<acp::AvailableCommand> {
+        let text = self.composer.read(cx).text();
+        if self.command_menu_dismissed_for.as_ref() == Some(text) {
+            return Vec::new();
+        }
+        let Some(query) = text.strip_prefix('/') else {
+            return Vec::new();
+        };
+        if query.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        let query = query.to_lowercase();
+        let commands = self.thread.read(cx).available_commands();
+        // agentZ's own `/btw` (t3code's), unless the agent has a command of that name.
+        let btw = (self.can_start_subchat(cx)
+            && !commands.iter().any(|command| command.name == BTW_COMMAND))
+        .then(|| {
+            acp::AvailableCommand::new(
+                BTW_COMMAND,
+                "Ask a side question while this thread keeps working",
+            )
+        });
+        btw.into_iter()
+            .chain(commands.iter().cloned())
+            .filter(|command| command.name.to_lowercase().starts_with(&query))
+            .take(8)
+            .collect()
+    }
+
+    /// `/btw <question>`: the question, when the message is agentZ's `/btw` (an empty one for
+    /// `/btw` alone), and the thread can start a subchat.
+    fn btw_question(&self, text: &str, cx: &App) -> Option<String> {
+        let rest = text.trim().strip_prefix('/')?.strip_prefix(BTW_COMMAND)?;
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        let has_own = self
+            .thread
+            .read(cx)
+            .available_commands()
+            .iter()
+            .any(|command| command.name == BTW_COMMAND);
+        (self.can_start_subchat(cx) && !has_own).then(|| rest.trim().to_string())
+    }
+
+    pub(super) fn select_next_command(
+        &mut self,
+        _: &menu::SelectNext,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mention_query.is_some() {
+            let count = self.mention_matches.len().max(1);
+            self.mention_index = (self.mention_index + 1) % count;
+            cx.notify();
+            return;
+        }
+        let count = self.matching_commands(cx).len();
+        if count == 0 {
+            cx.propagate();
+            return;
+        }
+        self.command_menu_index = (self.command_menu_index + 1) % count;
+        cx.notify();
+    }
+
+    pub(super) fn select_previous_command(
+        &mut self,
+        _: &menu::SelectPrevious,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mention_query.is_some() {
+            let count = self.mention_matches.len().max(1);
+            self.mention_index = self.mention_index.checked_sub(1).unwrap_or(count - 1);
+            cx.notify();
+            return;
+        }
+        let count = self.matching_commands(cx).len();
+        if count == 0 {
+            cx.propagate();
+            return;
+        }
+        self.command_menu_index = self.command_menu_index.checked_sub(1).unwrap_or(count - 1);
+        cx.notify();
+    }
+
+    pub(super) fn accept_slash_command(
+        &mut self,
+        _: &AcceptSlashCommand,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mention_query.is_some() && !self.mention_matches.is_empty() {
+            self.accept_mention(self.mention_index, cx);
+            return;
+        }
+        let commands = self.matching_commands(cx);
+        match commands.get(
+            self.command_menu_index
+                .min(commands.len().saturating_sub(1)),
+        ) {
+            Some(command) => {
+                let name = command.name.clone();
+                self.accept_command(&name, cx);
+            }
+            None => cx.propagate(),
+        }
+    }
+
+    pub(super) fn accept_command(&mut self, name: &str, cx: &mut Context<Self>) {
+        let text = format!("/{name} ");
+        self.composer
+            .update(cx, |composer, cx| composer.set_text(text, cx));
+        cx.notify();
+    }
+
+    /// Whether the agent needs a login before it takes messages.
+    pub(super) fn needs_login(&self, cx: &App) -> bool {
+        self.thread.read(cx).status() == &ConnectionStatus::AuthRequired
+    }
+
+    pub(super) fn sync_composer_placeholder(&mut self, cx: &mut Context<Self>) {
+        let placeholder: SharedString = if self.needs_login(cx) {
+            // The message that asked for the login goes by itself once logged in.
+            if self.thread.read(cx).failed_message() == Some(FailedMessage::NeedsLogin) {
+                "Your message is sent once you're logged in".into()
+            } else {
+                format!("Log in to {} to send a message", self.agent_name(cx)).into()
+            }
+        } else {
+            COMPOSER_PLACEHOLDER.into()
+        };
+        if placeholder != self.composer_placeholder {
+            self.composer_placeholder = placeholder.clone();
+            self.composer
+                .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
+        }
+    }
+
+    pub(super) fn send(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mention_query.is_some() && !self.mention_matches.is_empty() {
+            self.accept_mention(self.mention_index, cx);
+            return;
+        }
+        if self.steer_next_queued_message(window, cx) {
+            return;
+        }
+        self.send_message(cx);
+    }
+
+    /// The key that queued a message, pressed again in the focused, empty composer, steers the
+    /// message next in the queue: nothing else could be meant by it. A message already
+    /// steering is left alone, since steering it again would stop it.
+    fn steer_next_queued_message(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.is_archived
+            || !self.composer.focus_handle(cx).is_focused(window)
+            || !self.composer.read(cx).plain_text().trim().is_empty()
+        {
+            return false;
+        }
+        let thread = self.thread.read(cx);
+        if !thread.is_working() || thread.state.steering_queued {
+            return false;
+        }
+        let Some(next) = thread.state.queued_messages.first() else {
+            return false;
+        };
+        let id = next.id;
+        self.list_state.scroll_to_end();
+        self.thread
+            .update(cx, |thread, cx| thread.steer_queued_message(id, cx));
+        true
+    }
+
+    pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
+        if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
+            return;
+        }
+        // As Zed waits for its mentions to load: the message goes once its files are there.
+        if !self.uploads.is_empty() {
+            self.send_after_uploads = true;
+            return;
+        }
+        let commands = self.matching_commands(cx);
+        if let Some(command) = commands.get(
+            self.command_menu_index
+                .min(commands.len().saturating_sub(1)),
+        ) {
+            let name = command.name.clone();
+            self.accept_command(&name, cx);
+            return;
+        }
+        let text = self.composer.read(cx).plain_text();
+        if text.trim().is_empty() {
+            return;
+        }
+        // `/btw` asks in a subchat beside the thread, which keeps working
+        // (`design/thread-panel-2`, topic 6 A): the subchat opens with the question sent.
+        if let Some(question) = self.btw_question(&text, cx) {
+            self.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+            if let Some(inspector) = &self.inspector {
+                let prompt = (!question.is_empty()).then_some(question);
+                inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx));
+            }
+            return;
+        }
+        // As in Zed, `/login` and `/logout` bring up the agent's login methods, unless the agent
+        // has its own `/logout`, which may need to reset its state.
+        let trimmed = text.trim();
+        if trimmed == "/login" || trimmed == "/logout" {
+            let thread = self.thread.read(cx);
+            let can_login = !thread.auth_methods().is_empty();
+            let agent_handles_logout = trimmed == "/logout"
+                && thread
+                    .available_commands()
+                    .iter()
+                    .any(|command| command.name == "logout");
+            if can_login && !agent_handles_logout {
+                self.composer
+                    .update(cx, |composer, cx| composer.set_text("", cx));
+                self.thread
+                    .update(cx, |thread, cx| thread.reauthenticate(cx));
+                return;
+            }
+        }
+        if !self.marked_chips.is_empty() {
+            self.forget_removed_mentions(cx);
+            for (chip, marked) in std::mem::take(&mut self.marked_chips) {
+                self.draw_marked_image(chip, marked, cx);
+            }
+            if !self.uploads.is_empty() {
+                self.send_after_uploads = true;
+                return;
+            }
+        }
+        let prompt = self.composer_prompt(cx);
+        // The mentions stay, so undo brings the message back whole, as in Zed.
+        self.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+        self.attachment_error = None;
+        self.send_prompt(prompt, cx);
+    }
+
+    /// Sends the agent's own compact command, as typing `/compact` does.
+    pub(super) fn compact_context(&mut self, cx: &mut Context<Self>) {
+        if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
+            return;
+        }
+        self.send_prompt(PromptPart::text("/compact"), cx);
+    }
+
+    fn send_prompt(&mut self, prompt: Vec<PromptPart>, cx: &mut Context<Self>) {
+        // Messages typed while the agent works wait in the queue the server keeps, which
+        // sends them one at a time as each turn ends, like Zed's.
+        let thread = self.thread.read(cx);
+        // The first message waits for the thread's new worktree or pasture; the next ones
+        // wait behind it.
+        if thread.is_working()
+            || !thread.state.queued_messages.is_empty()
+            || !thread.state.steering_messages.is_empty()
+            || thread.workspace_setup().is_some()
+        {
+            self.queue_expanded = true;
+            self.thread
+                .update(cx, |thread, cx| thread.queue_message(prompt, cx));
+            cx.notify();
+            return;
+        }
+        self.list_state.scroll_to_end();
+        self.thread.update(cx, |thread, cx| thread.send(prompt, cx));
+    }
+
+    pub(super) fn stop(&mut self, _: &menu::Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(query) = &self.mention_query {
+            self.mention_dismissed_at = Some(query.at);
+            self.mention_query = None;
+            cx.notify();
+            return;
+        }
+        if !self.matching_commands(cx).is_empty() {
+            self.command_menu_dismissed_for = Some(self.composer.read(cx).text().clone());
+            cx.notify();
+            return;
+        }
+        // Zed's: Escape in the message editor closes the search before it stops the turn.
+        if self.close_find(window, cx) {
+            return;
+        }
+        self.thread.update(cx, |thread, cx| thread.cancel(cx));
+    }
+}
