@@ -1,0 +1,289 @@
+//! The envelopes the server and its clients exchange: the handshake, the messages that carry
+//! requests and their answers, the session snapshot and the events that follow it. What a
+//! client can ask is apart, in `request.rs`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use projects::{ProjectId, ProjectsSnapshot, ProjectsUpdate};
+use serde::{Deserialize, Serialize};
+
+use crate::accounts::{AccountId, AgentAccounts};
+use crate::agents::{AgentIcon, AgentId, AgentSessions, AgentSettings, RegistrySnapshot};
+use crate::artifacts::{ArtifactReply, ArtifactRequest, Artifacts};
+use crate::attachments::{AttachmentData, AttachmentId};
+use crate::diff::ThreadDiff;
+use crate::mcp_servers::McpServer;
+use crate::skills::Skill;
+use crate::spaces::{PaneLocation, SpacesSnapshot};
+use crate::storage::Storage;
+use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
+use crate::thread::{ThreadUpdate, ThreadView};
+use crate::workspace::{ProjectGit, RepositoryCheckouts, WorkspaceRemoval};
+use crate::{
+    DirectoryListing, FileListing, MachineIcon, MachineInfo, RelayToolCall, Request, ThreadId,
+    ToolResult, cloud, title_generation,
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHello {
+    pub protocol_version: u32,
+    pub client_version: String,
+    pub client_kind: ClientKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ClientKind {
+    App,
+    /// `agentz-server` itself, e.g. for `stop` or `call`.
+    Cli,
+    /// `agentz-server mcp-bridge`, started by an agent.
+    Mcp,
+    /// From a newer version.
+    #[serde(untagged)]
+    Unknown(serde_json::Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerWelcome {
+    pub protocol_version: u32,
+    pub server_version: String,
+    pub machine: MachineInfo,
+    /// The process id, so a client can tell whether it's talking to the server it started.
+    #[serde(default)]
+    pub pid: u32,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// The SHA-256 recorded next to the binary when it was installed over SSH, read as the
+    /// server started. A client that has since installed another binary can tell the running
+    /// server is older.
+    #[serde(default)]
+    pub build: Option<String>,
+    /// When the binary the server runs was last modified, in milliseconds since the Unix epoch,
+    /// read as it started. A client next to a rebuilt binary can tell the server is older.
+    #[serde(default)]
+    pub binary_modified: Option<u64>,
+    /// Set when the server refuses the client, e.g. for an unsupported protocol version.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// A live agent connection on the server: a thread's, or one opened from an agent's settings
+/// to log in or out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ConnectionId {
+    Thread(ThreadId),
+    LoginSession(u64),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ClientMessage {
+    Request {
+        id: u64,
+        request: Request,
+    },
+    /// From a newer version.
+    #[serde(untagged)]
+    Unknown(serde_json::Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ServerMessage {
+    Response {
+        id: u64,
+        result: std::result::Result<Response, ErrorResponse>,
+    },
+    Event(Event),
+    /// From a newer version.
+    #[serde(untagged)]
+    Unknown(serde_json::Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ErrorResponse {
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Response {
+    Ok,
+    Session(SessionSnapshot),
+    Thread(ThreadView),
+    ThreadCreated(ThreadId),
+    ProjectAdded(ProjectId),
+    LoginSessionOpened(u64),
+    Tools(serde_json::Value),
+    ToolResult(ToolResult),
+    ThreadDiff(ThreadDiff),
+    /// Answers [`Request::ListBranches`].
+    Branches {
+        /// `None` when HEAD is detached.
+        current: Option<String>,
+        /// What [`crate::diff::DiffScope::AgainstBase`] compares with, such as `origin/main`.
+        base_ref: Option<String>,
+        /// The local branches, the most recently committed to first.
+        branches: Vec<String>,
+    },
+    /// Answers [`Request::GitCommit`].
+    GitCommitted {
+        sha: String,
+        pushed: bool,
+    },
+    ProjectGit(ProjectGit),
+    WorkspaceRemoval(WorkspaceRemoval),
+    WorkspaceCreated(PathBuf),
+    RepositoryCheckouts(RepositoryCheckouts),
+    DrawerTerminals(Vec<u32>),
+    TerminalFrame(TerminalFrame),
+    TerminalMatches(TerminalMatches),
+    Directories(DirectoryListing),
+    Files(FileListing),
+    SpacePane(PaneLocation),
+    AgentIcons(Vec<AgentIcon>),
+    AgentSessions(AgentSessions),
+    ThreadsImported(Vec<ThreadId>),
+    CustomAgentSaved(AgentId),
+    AccountAdded(AccountId),
+    Attachment(AttachmentId),
+    AttachmentData(AttachmentData),
+    /// A project's icon file, in base64.
+    ProjectFavicon(String),
+    /// Where the server keeps a file sent with [`Request::UploadFile`].
+    UploadedFile(PathBuf),
+    /// [`Request::MentionedThread`]'s answer.
+    Conversation {
+        title: String,
+        text: String,
+    },
+    /// The titles of the threads whose turns are running.
+    TurnsRunning(Vec<String>),
+    /// What a finished action did, to show the user.
+    Message(String),
+    /// The ids of the editors installed on the machine ([`Request::ListEditors`]).
+    Editors(Vec<String>),
+    SshOptions(cloud::SshOptions),
+    CloudMachineCreated(cloud::CloudMachine),
+    CloudMachineDetails(cloud::MachineDetails),
+    Artifact(ArtifactReply),
+    /// From a newer version.
+    #[serde(untagged)]
+    Unknown(serde_json::Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionSnapshot {
+    pub projects: ProjectsSnapshot,
+    pub registry: RegistrySnapshot,
+    pub agent_settings: BTreeMap<AgentId, AgentSettings>,
+    #[serde(default)]
+    pub accounts: BTreeMap<AgentId, AgentAccounts>,
+    /// agentZ's skills on the machine, by name.
+    #[serde(default)]
+    pub skills: Vec<Skill>,
+    /// agentZ's MCP servers on the machine, in the order they were added.
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServer>,
+    #[serde(default)]
+    pub spaces: SpacesSnapshot,
+    #[serde(default)]
+    pub machine_icon: MachineIcon,
+    #[serde(default)]
+    pub title_generation: title_generation::TitleGenerationState,
+    /// What agentZ keeps on the machine, as last measured.
+    #[serde(default)]
+    pub storage: Storage,
+    #[serde(default)]
+    pub artifacts: Artifacts,
+    /// The cloud providers this machine's server found, and their machines.
+    #[serde(default)]
+    pub cloud: cloud::CloudSnapshot,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Event {
+    /// What changed since the [`Response::Session`] snapshot or the last of these.
+    Projects(ProjectsUpdate),
+    Registry(RegistrySnapshot),
+    AgentSettings(BTreeMap<AgentId, AgentSettings>),
+    Accounts(BTreeMap<AgentId, AgentAccounts>),
+    Skills(Vec<Skill>),
+    McpServers(Vec<McpServer>),
+    Spaces(SpacesSnapshot),
+    MachineIcon(MachineIcon),
+    TitleGeneration(title_generation::TitleGenerationState),
+    Storage(Storage),
+    Artifacts(Artifacts),
+    Cloud(cloud::CloudSnapshot),
+    Thread {
+        connection: ConnectionId,
+        update: ThreadUpdate,
+    },
+    /// The connection is gone (its thread was deleted, or its login session closed).
+    ConnectionClosed(ConnectionId),
+    /// What changed on a subscribed terminal's screen.
+    TerminalFrame {
+        terminal: TerminalKey,
+        frame: TerminalFrame,
+    },
+    /// The terminal is gone (closed, or its thread deleted).
+    TerminalClosed(TerminalKey),
+    /// A tool call for one of the client's other machines, from [`Request::SetPeers`].
+    RelayToolCall(RelayToolCall),
+    /// What a page this server serves needs from one of the client's other machines, by its
+    /// name in [`Request::SetPeers`]: [`Request::ArtifactRelayed`] answers it.
+    RelayArtifact {
+        relay_id: u64,
+        machine: String,
+        request: ArtifactRequest,
+    },
+    /// A page's link to its thread was clicked: the app shows the thread, on the machine of
+    /// that name, or with none, on this one.
+    ShowThread {
+        machine: Option<String>,
+        thread_id: ThreadId,
+    },
+    /// From a newer version.
+    #[serde(untagged)]
+    Unknown(serde_json::Value),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thread::Entry;
+
+    #[test]
+    fn unknown_variants_fall_back() {
+        let message: ClientMessage =
+            serde_json::from_str(r#"{"Request":{"id":1,"request":{"FromTheFuture":{"x":1}}}}"#)
+                .expect("decodes");
+        assert!(matches!(
+            message,
+            ClientMessage::Request {
+                id: 1,
+                request: Request::Unknown(_)
+            }
+        ));
+        let message: ServerMessage =
+            serde_json::from_str(r#"{"Event":{"Novel":[1]}}"#).expect("decodes");
+        assert!(matches!(message, ServerMessage::Event(Event::Unknown(_))));
+        let kind: ClientKind = serde_json::from_str(r#""Telepathy""#).expect("decodes");
+        assert!(matches!(kind, ClientKind::Unknown(_)));
+    }
+
+    #[test]
+    fn thread_events_round_trip() {
+        let message = ServerMessage::Event(Event::Thread {
+            connection: ConnectionId::LoginSession(2),
+            update: ThreadUpdate {
+                state: None,
+                entry_count: 1,
+                entries: vec![(0, Entry::AgentMessage("hi".into()))],
+                appended: Vec::new(),
+            },
+        });
+        let json = serde_json::to_string(&message).expect("encodes");
+        let decoded: ServerMessage = serde_json::from_str(&json).expect("decodes");
+        assert_eq!(decoded, message);
+    }
+}
