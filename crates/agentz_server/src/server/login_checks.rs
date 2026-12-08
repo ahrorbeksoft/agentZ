@@ -11,7 +11,7 @@ use crate::accounts::{LoginCheck, StatusCommand};
 
 impl Server {
     /// Agents without a description have their sessions tell.
-    fn login_check(&self, agent_id: &AgentId) -> LoginCheck {
+    pub(super) fn login_check(&self, agent_id: &AgentId) -> LoginCheck {
         self.account_description(agent_id)
             .map(|description| description.login_check)
             .unwrap_or_default()
@@ -74,10 +74,19 @@ impl Server {
         account: Option<AccountId>,
         status: StatusCommand,
     ) {
+        let key = (agent_id.clone(), account);
+        let generation = {
+            let entry = self.login_check_generations.entry(key.clone()).or_insert(0);
+            *entry += 1;
+            *entry
+        };
         let command = self.agent_command(agent_id, account, true);
         let checked = async move { status.run(command.await?).await };
         let agent_id = agent_id.clone();
         self.spawn_then(checked, move |server, logged_in| {
+            if server.login_check_generations.get(&key).copied() != Some(generation) {
+                return;
+            }
             let Some(logged_in) = logged_in
                 .with_context(|| format!("checking {agent_id}'s login"))
                 .log_err()
@@ -87,6 +96,18 @@ impl Server {
             server.accounts.update(&agent_id, |accounts| {
                 accounts.set_logged_in(account, logged_in)
             });
+            let connections: Vec<agentz_protocol::ConnectionId> = server
+                .login_sessions
+                .iter_mut()
+                .filter(|(_, session)| session.agent_id == agent_id && session.account == account)
+                .map(|(&id, session)| {
+                    session.thread.set_logged_in_from_check(logged_in);
+                    agentz_protocol::ConnectionId::LoginSession(id)
+                })
+                .collect();
+            for connection in connections {
+                server.thread_changed(connection);
+            }
         });
     }
 }

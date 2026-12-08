@@ -3634,10 +3634,11 @@ async fn status_commands_check_logins_where_sessions_open_logged_out() {
     };
     let login = ConnectionId::LoginSession(login_session_id);
     client.subscribe_thread(login).await;
-    // Its session opened, but the account isn't logged in.
+    // Its session opened, but neither the account nor its login session claims to be logged in.
     client
         .wait_until(|client| {
             client.thread(login).status() == &ConnectionStatus::Ready
+                && client.thread(login).logged_in() == Some(false)
                 && client.account_logged_in(Some(work)) == Some(false)
         })
         .await;
@@ -3650,11 +3651,17 @@ async fn status_commands_check_logins_where_sessions_open_logged_out() {
         })
         .await;
     client
-        .wait_until(|client| client.account_logged_in(Some(work)) == Some(true))
+        .wait_until(|client| {
+            client.thread(login).logged_in() == Some(true)
+                && client.account_logged_in(Some(work)) == Some(true)
+        })
         .await;
     client.ok(Request::Logout(login)).await;
     client
-        .wait_until(|client| client.account_logged_in(Some(work)) == Some(false))
+        .wait_until(|client| {
+            client.thread(login).logged_in() == Some(false)
+                && client.account_logged_in(Some(work)) == Some(false)
+        })
         .await;
 }
 

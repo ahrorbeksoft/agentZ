@@ -223,8 +223,11 @@ enum MessageKind {
     ElicitationCompleted(acp::ElicitationId),
     /// The agent called off an elicitation it asked for.
     ElicitationCancelled(u64),
-    /// The agent reported its login (ACP's `auth/status` or `auth/status_update`).
+    /// The agent reported its login via `auth/status_update`.
     AuthStatus(AuthStatus),
+    /// The initial `auth/status` probe finished after `AUTH_STATUS_TIMEOUT`; ignored if a
+    /// notification or login transition superseded it.
+    AuthStatusQuery(AuthStatus),
     /// The owner's work after the agent's work of its own is done.
     OwnWorkEnded,
     /// An agent on ACP v2 finished replaying the history of the session given.
@@ -389,6 +392,15 @@ pub struct AgentThread {
     /// False for a connection made only to log in or out (from settings), which never opens a
     /// session.
     opens_session: bool,
+    /// False for agents whose sessions open while logged out too (Claude, Devin), so
+    /// `session/new` succeeding doesn't mean the account is logged in.
+    session_proves_login: bool,
+    /// Login state from the server's status command, held until the agent finishes connecting so
+    /// the UI doesn't leave `Connecting` before `auth_methods` arrive.
+    checked_logged_in: Option<bool>,
+    /// Whether an `auth/status_update` or login transition superseded a pending initial
+    /// `auth/status` probe.
+    auth_status_updated: bool,
     /// The agent is asked for ACP v2 before v1 (Settings › General › Experimental), for each
     /// start of it.
     acp_v2: bool,
@@ -833,6 +845,9 @@ impl AgentThread {
             turn_cancelled: None,
             stderr_lines: VecDeque::new(),
             opens_session: true,
+            session_proves_login: true,
+            checked_logged_in: None,
+            auth_status_updated: false,
             acp_v2: false,
             key_method: None,
             authenticate_once_connected: None,
@@ -1066,9 +1081,6 @@ impl AgentThread {
                 self.process = Some(connected.process);
                 self.connection = Some(connected.connection);
                 self.view.state.capabilities = connected.capabilities;
-                if let Some(status) = connected.auth_status {
-                    self.sender().send(MessageKind::AuthStatus(status)).ok();
-                }
                 self.agent_state = None;
                 for prompt in std::mem::take(&mut self.steered_prompts) {
                     if !prompt.taken {
@@ -1078,6 +1090,13 @@ impl AgentThread {
                 self.view.state.auth_methods = connected.auth_methods;
                 self.mark_key_method();
                 self.view.state.agent_info = connected.agent_info;
+                if let Some(status) = connected.auth_status {
+                    self.apply_auth_status(status);
+                } else if let Some(logged_in) = self.checked_logged_in
+                    && self.view.state.logged_in.is_none()
+                {
+                    self.view.state.logged_in = Some(logged_in);
+                }
                 if let Some(method_id) = self.authenticate_once_connected.take() {
                     self.view.state.status = ConnectionStatus::AuthRequired;
                     self.authenticate(method_id, None);
@@ -1155,6 +1174,7 @@ impl AgentThread {
                 });
                 match result {
                     Ok(()) => {
+                        self.auth_status_updated = true;
                         if let Some(method_name) = method_name {
                             self.emit(AgentThreadEvent::LoggedIn(method_name));
                         }
@@ -1169,6 +1189,18 @@ impl AgentThread {
                             self.view.state.logged_in = Some(true);
                             self.send_message_that_needed_login();
                         } else {
+                            if !self.session_proves_login
+                                && !self
+                                    .view
+                                    .state
+                                    .auth_status
+                                    .as_ref()
+                                    .is_some_and(AuthStatus::is_logged_in)
+                            {
+                                self.view.state.logged_in = None;
+                                self.view.state.auth_status = None;
+                                self.checked_logged_in = None;
+                            }
                             self.open_session();
                         }
                     }
@@ -1193,19 +1225,29 @@ impl AgentThread {
                     .retain(|elicitation| elicitation.id != id);
             }
             MessageKind::AuthStatus(status) => {
-                self.view.state.logged_in = Some(status.is_logged_in());
-                self.emit(AgentThreadEvent::AccountReported(status.clone()));
-                self.view.state.auth_status = Some(status);
-                self.note_session_login();
-                // The agent may report its login only after the session opened.
-                if self.view.state.lost_history.is_some() {
-                    self.view.state.lost_history = Some(self.why_history_lost());
+                self.auth_status_updated = true;
+                self.apply_auth_status(status);
+            }
+            MessageKind::AuthStatusQuery(status) => {
+                if !self.auth_status_updated {
+                    self.apply_auth_status(status);
                 }
             }
             MessageKind::LoggedOut(result) => match result {
                 Ok(()) => {
+                    self.auth_status_updated = true;
                     self.view.state.auth_error = None;
+                    if self
+                        .view
+                        .state
+                        .auth_status
+                        .as_ref()
+                        .is_some_and(AuthStatus::is_logged_in)
+                    {
+                        self.view.state.auth_status = None;
+                    }
                     self.view.state.logged_in = Some(false);
+                    self.checked_logged_in = Some(false);
                     self.emit(AgentThreadEvent::LoggedOut);
                     if self.opens_session {
                         self.view.state.status = ConnectionStatus::AuthRequired;
@@ -1353,10 +1395,14 @@ impl AgentThread {
         self.clear_after_turn();
         self.view.state.auth_error = None;
         self.view.state.auth_description = None;
+        self.view.state.auth_status = None;
+        self.view.state.logged_in = None;
         self.view.state.authenticating = None;
         self.view.state.auth_links.clear();
         self.view.state.auth_code = None;
         self.view.state.login_page = None;
+        self.checked_logged_in = None;
+        self.auth_status_updated = false;
         // The restarted agent is asked again, as Zed's reload starts the thread view over: the
         // error was the old one's, and may not hold any more (a limit that has reset). A message
         // that failed keeps its Retry.
@@ -1372,6 +1418,33 @@ impl AgentThread {
             }
             .boxed(),
         );
+    }
+
+    /// Tells the thread whether opening a session proves the agent is logged in. Agents whose
+    /// sessions open while logged out (Claude, Devin) report login via `auth/status` or the
+    /// server's status command instead.
+    pub fn set_session_proves_login(&mut self, proves_login: bool) {
+        self.session_proves_login = proves_login;
+    }
+
+    /// Records the result of the server's own login status command. Held until the agent
+    /// finishes connecting so login options aren't shown before `auth_methods` arrive.
+    pub fn set_logged_in_from_check(&mut self, logged_in: bool) {
+        self.checked_logged_in = Some(logged_in);
+        if self.connection.is_some() && self.view.state.authenticating.is_none() {
+            self.view.state.logged_in = Some(logged_in);
+        }
+    }
+
+    fn apply_auth_status(&mut self, status: AuthStatus) {
+        self.view.state.logged_in = Some(status.is_logged_in());
+        self.emit(AgentThreadEvent::AccountReported(status.clone()));
+        self.view.state.auth_status = Some(status);
+        self.note_session_login();
+        // The agent may report its login only after the session opened.
+        if self.view.state.lost_history.is_some() {
+            self.view.state.lost_history = Some(self.why_history_lost());
+        }
     }
 
     /// Marks `method_id`, a login the agent reads from a variable in its environment, as
@@ -1941,7 +2014,16 @@ impl AgentThread {
                     self.drop_fork_handoffs();
                 }
                 self.view.state.status = ConnectionStatus::Ready;
-                self.view.state.logged_in = Some(true);
+                if self.session_proves_login
+                    && self
+                        .view
+                        .state
+                        .auth_status
+                        .as_ref()
+                        .is_none_or(AuthStatus::is_logged_in)
+                {
+                    self.view.state.logged_in = Some(true);
+                }
                 self.view.state.auth_description = None;
                 if setup.restore == SessionRestore::New && self.opens_session {
                     self.apply_defaults();
@@ -1996,6 +2078,8 @@ impl AgentThread {
     /// The agent asked for a login, so whatever logged it in, agentZ or something else, no
     /// longer does.
     fn found_logged_out(&mut self) {
+        self.auth_status_updated = true;
+        self.checked_logged_in = Some(false);
         if self.view.state.logged_in != Some(false) {
             self.emit(AgentThreadEvent::LoggedOut);
         }
@@ -4529,7 +4613,7 @@ async fn connect_with(
         "the agent speaks an unsupported ACP version"
     );
     let auth_status = if initialize_response.agent_capabilities.auth.status.is_some() {
-        query_auth_status(&connection).await
+        query_auth_status(&connection, sender, agent_tasks).await
     } else {
         None
     };
@@ -4545,20 +4629,40 @@ async fn connect_with(
 }
 
 /// Asks an agent that advertises it for its login (`auth/status`), as Zed does before opening
-/// a session. It's only a probe: an agent that doesn't answer in time, or fails, says nothing,
-/// and `auth/status_update` or agentZ's own login check tells later.
-async fn query_auth_status(connection: &ConnectionTo<Agent>) -> Option<AuthStatus> {
-    let request = connection
-        .send_request(acp::AuthStatusRequest::new())
-        .block_task();
-    match tokio::time::timeout(AUTH_STATUS_TIMEOUT, request).await {
+/// a session. If it doesn't answer within [`AUTH_STATUS_TIMEOUT`], the session opens without
+/// waiting and the response is still delivered once it arrives (unless superseded by a
+/// notification or login transition).
+async fn query_auth_status(
+    connection: &ConnectionTo<Agent>,
+    sender: &MessageSender,
+    agent_tasks: &mut JoinSet<()>,
+) -> Option<AuthStatus> {
+    let mut request = Box::pin(
+        connection
+            .send_request(acp::AuthStatusRequest::new())
+            .block_task(),
+    );
+    match tokio::time::timeout(AUTH_STATUS_TIMEOUT, &mut request).await {
         Ok(Ok(response)) => auth_status(response.state, response.accounts),
         Ok(Err(error)) => {
             log::warn!("auth/status failed: {}", error_message(&error));
             None
         }
         Err(_) => {
-            log::info!("auth/status took longer than {AUTH_STATUS_TIMEOUT:?}; going on without it");
+            log::info!(
+                "auth/status took longer than {AUTH_STATUS_TIMEOUT:?}; waiting in background"
+            );
+            let sender = sender.clone();
+            agent_tasks.spawn(async move {
+                match request.await {
+                    Ok(response) => {
+                        if let Some(status) = auth_status(response.state, response.accounts) {
+                            sender.send(MessageKind::AuthStatusQuery(status)).ok();
+                        }
+                    }
+                    Err(error) => log::warn!("auth/status failed: {}", error_message(&error)),
+                }
+            });
             None
         }
     }
@@ -5517,6 +5621,46 @@ mod tests {
             .wait_until(|login| login.status() == &ConnectionStatus::AuthRequired)
             .await;
         assert_eq!(login.thread.logged_in(), Some(false));
+        login.update(|login| login.authenticate(acp::AuthMethodId::new("mock-login"), None));
+        login
+            .wait_until(|login| login.logged_in() == Some(true))
+            .await;
+    }
+
+    /// An agent whose sessions open while it's logged out (like Claude Agent) reports
+    /// `unauthenticated` via `auth/status`; opening the empty session must not overwrite that to
+    /// logged in.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn opens_logged_out_session_without_claiming_logged_in() {
+        let Some(mut command) = mock_agent(&[]) else {
+            return;
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let login_file = dir.path().join("login");
+        command.env.insert(
+            "MOCK_LOGIN_FILE".into(),
+            login_file.to_string_lossy().into_owned(),
+        );
+        command
+            .env
+            .insert("MOCK_OPENS_LOGGED_OUT".into(), "1".into());
+        let mut login = TestThread::new(AgentThread::start_for_login_session(
+            tokio::runtime::Handle::current(),
+            "Mock".into(),
+            ready(command),
+            true,
+        ));
+        login
+            .wait_until(|login| login.status() == &ConnectionStatus::Ready)
+            .await;
+        assert_eq!(login.thread.logged_in(), Some(false));
+        assert!(
+            login
+                .thread
+                .auth_status()
+                .is_some_and(|status| !status.is_logged_in())
+        );
+
         login.update(|login| login.authenticate(acp::AuthMethodId::new("mock-login"), None));
         login
             .wait_until(|login| login.logged_in() == Some(true))

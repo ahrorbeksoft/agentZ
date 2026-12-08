@@ -282,6 +282,9 @@ pub(crate) struct Server {
     threads: HashMap<ThreadId, AgentThread>,
     login_sessions: HashMap<u64, LoginSession>,
     next_login_session_id: u64,
+    /// Bumped each time a status command runs for an account, so an older check can't overwrite a
+    /// newer one.
+    login_check_generations: HashMap<(AgentId, Option<AccountId>), u64>,
     terminals: Terminals,
     spaces: SpaceStore,
     /// The kind of machine this is, as detected and as chosen.
@@ -505,6 +508,7 @@ impl Server {
             threads: HashMap::default(),
             login_sessions: HashMap::default(),
             next_login_session_id: 1,
+            login_check_generations: HashMap::default(),
             terminals: Terminals::default(),
             spaces_revision_sent: spaces.revision(),
             spaces,
@@ -1381,6 +1385,9 @@ impl Server {
             }
             Request::Reload(connection) => {
                 self.update_thread(connection, |thread| thread.reload())?;
+                if let ConnectionId::LoginSession(login_session_id) = connection {
+                    self.check_login_session_with_command(login_session_id);
+                }
                 Ok(Response::Ok)
             }
             Request::CheckLogin(connection) => {
@@ -2459,6 +2466,12 @@ impl Server {
         );
         if let Some(key_login) = self.key_login(&agent_id, account) {
             thread.set_key_method(acp::AuthMethodId::new(key_login.method));
+        }
+        if matches!(
+            self.login_check(&agent_id),
+            crate::accounts::LoginCheck::Command(_)
+        ) {
+            thread.set_session_proves_login(false);
         }
         self.login_sessions.insert(
             login_session_id,
