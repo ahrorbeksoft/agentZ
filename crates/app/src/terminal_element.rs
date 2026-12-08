@@ -11,7 +11,7 @@ use agentz_protocol::terminal::{
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, Element, ElementId, Entity, FocusHandle,
     Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, Hsla, InputHandler,
-    InteractiveElement, Interactivity, IntoElement, LayoutId, ModifiersChangedEvent, MouseButton,
+    InteractiveElement, Interactivity, LayoutId, ModifiersChangedEvent, MouseButton,
     MouseMoveEvent, Pixels, Point, Rgba, ShapedLine, StrikethroughStyle, TextRun, UTF16Selection,
     UnderlineStyle, Window, fill, outline, point, px, relative, size,
 };
@@ -1195,7 +1195,7 @@ impl TerminalElement {
         }
 
         if self.mode == TerminalMode::Scrollable {
-            self.interactivity.on_scroll_wheel({
+            self.interactivity.on_scroll({
                 let view = view.downgrade();
                 move |event, _, cx| {
                     view.update(cx, |view, cx| view.scroll_wheel(event, cx))
@@ -1398,7 +1398,7 @@ impl Element for TerminalElement {
                 // As Zed shows a link, only while Cmd (Ctrl) is held.
                 let hovered_link = window
                     .modifiers()
-                    .secondary()
+                    .secondary(cx)
                     .then(|| self.view.read(cx).hovered_link().cloned())
                     .flatten();
                 let link = hovered_link
@@ -1615,14 +1615,6 @@ impl Element for TerminalElement {
                 },
             );
         });
-    }
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

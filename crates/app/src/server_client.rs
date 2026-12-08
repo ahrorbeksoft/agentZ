@@ -33,9 +33,9 @@ use futures::channel::{mpsc, oneshot};
 use futures::future::{BoxFuture, Fuse, LocalBoxFuture};
 use futures::{AsyncReadExt as _, FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity};
-use http_client::github::AssetKind;
 use http_client::{AsyncBody, HttpClient};
 use projects::ThreadId;
+use registry::download::AssetKind;
 use ui::SharedString;
 use util::ResultExt as _;
 
@@ -1851,7 +1851,7 @@ async fn download_remote_server(
         .await
         .with_context(|| format!("creating {}", release_directory.display()))?;
     log::info!("downloading agentz-server for {platform} from agentZ {tag}");
-    http_client::github_download::download_server_binary(
+    registry::download::download_server_binary(
         http_client,
         &format!("{release}/{asset}"),
         Some(digest),

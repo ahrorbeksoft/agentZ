@@ -19,7 +19,7 @@ use std::{
 
 use scheduler::Instant;
 
-use crate::{Axis, IsZero, Pixels, ScrollWheelEvent, TouchPhase, px};
+use crate::{Axis, IsZero, Pixels, ScrollEvent, TouchPhase, px};
 
 use super::Window;
 
@@ -57,7 +57,7 @@ pub(super) struct ScrollLatch {
 
 impl ScrollLatch {
     /// Starts dispatching a scroll: it goes on with the gesture under way, or starts another.
-    pub(super) fn begin_scroll(&mut self, event: &ScrollWheelEvent, now: Instant) {
+    pub(super) fn begin_scroll(&mut self, event: &ScrollEvent, now: Instant) {
         let goes_on = self.last_scroll.is_some_and(|(at, position)| {
             event.touch_phase != TouchPhase::Started
                 && now.saturating_duration_since(at) < GESTURE_TIMEOUT

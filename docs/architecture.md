@@ -88,29 +88,28 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 
 agentZ's own crates. Everything else in `crates/` is copied from Zed at the same relative path.
 
-The copies match Zed except here: `gpui_apple`'s `MetalRenderer` fetches drawables on a helper
-thread (`DrawableProvider`) and skips a present when none is ready, and `gpui_macos`'s window
-retries it on the next display tick (`present_skipped`). Zed waits in `nextDrawable` on the main
-thread; fullscreen, while a spinner or shimmer redraws every frame, that wait took most of each
-frame and made scrolling lag (zed-industries/zed#7940). Keep this when updating those crates.
-`ui`'s looping animations (the spinners, `LoadingLabel`, `SpinnerLabel`, the pulses of
-`ThreadItem` and `AiSettingItem`) and the app's own (the shimmer, the pulses in `agent_view.rs`)
-redraw at `LOOPING_ANIMATION_FPS` (15) rather than on every frame: no view is cached, so each
-redraw renders every view again, and at 60 a second a running turn kept the main thread at
-35-45% of a core. Caching the sidebar wouldn't help while a turn runs: a view that animates
-marks its ancestors dirty, and the spinners sit in the sidebar and the thread both. Any new
-looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`.
-Settings › Appearance › Motion's Reduce motion (`AppSettings::reduce_motion`, off by default;
-Zed's `reduce_motion`, zed-industries/zed#60614) sets GPUI's `App::set_reduce_motion`:
-animations then draw one still frame (a looping one its first, a one-shot its last) and ask
-for no more, animated images hold the frame they show, and the rows and tabs that slide aside
-for a dragged one (`SlideDrag::offset`) are in their places at once. Any new motion the app
-draws itself should check `App::reduce_motion` too.
+The copies match Zed (synced from Zed's `278361180c` of December 7, 2026, with `gpui_ios` and
+`gpui_d3d11` copied only because `gpui_platform` and `gpui_windows` name them) except here.
+`ui`'s looping animations that render again on every redraw (the pulses of `ThreadItem` and
+`AiSettingItem`) and the app's own (the shimmer, the pulses in `agent_view.rs`) redraw at
+`LOOPING_ANIMATION_FPS` (15) rather than on every frame: no view is cached, so each redraw renders
+every view again, and at 60 a second a running turn kept the main thread at 35-45% of a core.
+Caching the sidebar wouldn't help while a turn runs: a view that animates marks its ancestors
+dirty. Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
+of it: Zed's `with_rotate_animation` turns an icon with a timed transformation the window applies
+as it presents the last frame again, with no render (`controls::tests`), and `SpinnerLabel` and
+`LoadingLabel` render only when their glyph or dots change.
 `markdown`'s `MarkdownElement::image_renderer` lets the thread draw markdown images its own way,
 and `MarkdownStyle::link_chip` draws chosen links as chips (see Images).
-`ui`'s `ContextMenu::custom_submenu` is a submenu whose row is drawn by the caller and picks
-something itself when clicked, opening the submenu only on hover (the agent picker's accounts,
-see Switching agents); Zed's submenu rows are a label and only open their submenu.
+`ui`'s `ContextMenuSubmenu::handler` makes a submenu's row pick something itself when clicked or
+confirmed, opening the submenu only on hover or →, and `ContextMenu::custom_submenu` is such a
+submenu whose row the caller draws (Zed's `custom_trigger`) with the chevron after it (the agent
+picker's accounts, see Switching agents); Zed's submenu rows only open their submenu.
+`gpui`'s `CursorStyle::ZoomIn` (the image viewer's) is agentZ's, in every platform crate.
+`icons` keeps `DatabaseZap`, which Zed dropped and Settings › Storage uses. `markdown`'s
+`language.rs` stands in for Zed's `language` crate (code blocks render unhighlighted), and its
+mermaid diagrams take the UI font from `theme::theme_settings`, as the rest of it does, where
+Zed reads its `theme_settings` crate.
 `Markdown::request_autoscroll_to_source_index_at_top` scrolls the list holding a markdown so a
 place in it sits a given distance below the view's top (see Find in a thread), where Zed's
 autoscroll only brings it into view. `gpui` latches each scroll gesture to one area that
@@ -131,12 +130,18 @@ debug build with `app`'s `hot-reload` feature, run by `dx` 0.7.10 (`dx serve --h
 --package app --features hot-reload`, with a server already running or `AGENTZ_SERVER_BIN`
 naming `target/debug/agentz-server`, since `dx` puts the app elsewhere), every view's and
 component's render, and what it calls, is patched in place when its code changes, keeping the
-app's state. A custom element's layout and paint aren't. `gpui/build.rs` leaves it out of
-release builds. Zed's headless windowing (zed-industries/zed#64969), which lets an app switch
-between running with and without a display, isn't copied: a headless Linux window lays out but
-draws nothing, so it gives UI work no screenshots and tests nothing the test platform
-(`TestAppContext`) and `HeadlessAppContext` renders don't, and the work that outlives a display
-runs in `agentz-server`, not the app.
+app's state. A custom element's layout and paint aren't. Zed's `gpui/build.rs` leaves it out of
+release builds. Zed's headless windowing (zed-industries/zed#64969) comes with `gpui`, but the
+app doesn't use it: a headless Linux window lays out but draws nothing, and the work that
+outlives a display runs in `agentz-server`, not the app.
+GPUI resolves a `secondary-` keystroke (Cmd on macOS, Ctrl elsewhere) only in
+`KeyBinding::load`, at run time, for the web; agentZ binds its keys in code with
+`KeyBinding::new` and `text_input::secondary!`, which gives `cmd-` or `ctrl-` as it's built.
+Zed's `github_releases` downloads on a GPUI executor, which the server doesn't have, so
+`registry::download` is its download and extraction, awaited directly, for agents' binaries,
+Node.js and the servers the app downloads for other machines. The workspace's `chrono` takes
+`clock`, which Zed's other crates turn on for `ui`, and the external dependencies mirror Zed's
+list, most of them unused (`unused_workspace_dependencies` is allowed).
 
 | Crate | What it is |
 |---|---|
@@ -1318,7 +1323,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (secondary-z, secondary-shift-z), an eraser that takes the mark clicked, then Cancel and
   Done. Marks are kept in
   the image's own pixels (`Mark`), sized at the zoom they were made at, and drawn over it
-  with GPUI paths (the pen's and arrow's ends rounded with lyon's options); with a drawing tool,
+  with GPUI paths (the pen's and arrow's ends rounded with GPUI's stroke options); with a drawing tool,
   pressing on a mark moves it. Done keeps them (`MarkupEvent::Done`), Cancel or Esc drops what
   changed since Markup, and a click beside the image doesn't close the viewer meanwhile. The
   chip then shows a pencil and keeps its image's marks (`AgentView::marked_chips`); opening

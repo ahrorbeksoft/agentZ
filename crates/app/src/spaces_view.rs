@@ -135,7 +135,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", menu::Cancel, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(SEARCH_KEY_CONTEXT)),
     ]);
-    let tab_modifier = if cfg!(target_os = "macos") {
+    // Static keystrokes, as `KeyBinding::new` takes.
+    let tab_keystrokes = if cfg!(target_os = "macos") {
         cx.bind_keys([
             KeyBinding::new("cmd-shift-n", NewWorkspace, context),
             KeyBinding::new("cmd-t", NewTab, context),
@@ -150,7 +151,9 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("cmd-alt-up", ActivatePaneUp, context),
             KeyBinding::new("cmd-alt-down", ActivatePaneDown, context),
         ]);
-        "cmd"
+        [
+            "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
+        ]
     } else {
         cx.bind_keys([
             KeyBinding::new("ctrl-shift-n", NewWorkspace, context),
@@ -166,12 +169,14 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("ctrl-alt-up", ActivatePaneUp, context),
             KeyBinding::new("ctrl-alt-down", ActivatePaneDown, context),
         ]);
-        "alt"
+        [
+            "alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9",
+        ]
     };
     cx.bind_keys(
-        (1..=9).map(|tab| {
-            KeyBinding::new(&format!("{tab_modifier}-{tab}"), ActivateTab(tab), context)
-        }),
+        (1..)
+            .zip(tab_keystrokes)
+            .map(|(tab, keystrokes)| KeyBinding::new(keystrokes, ActivateTab(tab), context)),
     );
 }
 
@@ -950,7 +955,8 @@ impl SpacesView {
                         machine: tab_key.machine,
                         pane: pane.id,
                     };
-                    cx.dismiss_system_notification(&key.notification_tag());
+                    cx.dismiss_system_notification(&key.notification_tag())
+                        .detach();
                 }
                 PaneContent::Terminal(_) | PaneContent::Unknown(_) => {}
             }

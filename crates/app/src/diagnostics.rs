@@ -487,6 +487,7 @@ mod tests {
             small_poll_total_ms: 0.0,
             dropped_events: 0,
             journal_discontinuous: false,
+            during_active_use: false,
             contributors: Vec::new(),
             contributors_elided: 0,
         };

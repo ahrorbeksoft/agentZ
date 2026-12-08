@@ -559,7 +559,6 @@ mod tests {
     use std::time::Duration;
 
     use gpui::{TestAppContext, prelude::*, px, size};
-    use ui::LOOPING_ANIMATION_FPS;
 
     use super::{ACCOUNT_COLORS, Color, color_hex, spinner};
 
@@ -578,10 +577,11 @@ mod tests {
         }
     }
 
-    /// A spinner draws on a timer, `LOOPING_ANIMATION_FPS` times a second, where it once
-    /// asked for a frame after each one (60 a second), and the main thread with it.
+    /// A spinner turns as the window presents its last frame again, with no render (Zed's timed
+    /// transformations), where it once rendered its view 60 times a second, and the main thread
+    /// with it.
     #[gpui::test]
-    fn a_spinner_redraws_at_the_looping_rate(cx: &mut TestAppContext) {
+    fn a_spinner_turns_without_rendering_its_view_again(cx: &mut TestAppContext) {
         cx.update(crate::init_for_test);
         let renders = Rc::new(Cell::new(0));
         cx.open_window(size(px(100.), px(100.)), {
@@ -594,11 +594,10 @@ mod tests {
             cx.executor().advance_clock(Duration::from_millis(10));
             cx.run_until_parked();
         }
-        let drawn = renders.get() - before;
-        let expected = LOOPING_ANIMATION_FPS as usize;
-        assert!(
-            drawn.abs_diff(expected) <= 2,
-            "drew {drawn} times in a second, expected about {expected}"
+        assert_eq!(
+            renders.get() - before,
+            0,
+            "a spinner rendered its view again"
         );
     }
 

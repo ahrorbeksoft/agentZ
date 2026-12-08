@@ -82,7 +82,7 @@ pub struct AgentStorage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeStorage {
-    /// As nodejs.org names it: `v24.11.0`.
+    /// As nodejs.org names it: `v24.22.1`.
     pub version: String,
     pub bytes: u64,
     /// An agent running now uses it, so it can't be deleted.

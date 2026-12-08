@@ -11,7 +11,7 @@ use anyhow::Result;
 use gpui::{
     Action, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollWheelEvent, Subscription, Task, TouchPhase, Window, actions, px,
+    ScrollEvent, Subscription, Task, TouchPhase, Window, actions, px,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
@@ -647,7 +647,7 @@ impl TerminalView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let link = (modifiers.secondary() && !self.selecting)
+        let link = (modifiers.secondary(cx) && !self.selecting)
             .then(|| self.link_at(position, cx))
             .flatten();
         self.link_position = link.is_some().then_some(position);
@@ -676,7 +676,7 @@ impl TerminalView {
     pub(crate) fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         // As Zed's `open_links_in_mouse_mode`, on by default, also while the program takes the
         // mouse: the press isn't reported to it.
-        if event.button == MouseButton::Left && event.modifiers.secondary() {
+        if event.button == MouseButton::Left && event.modifiers.secondary(cx) {
             self.mouse_down_link = self.link_at(event.position, cx);
             if self.mouse_down_link.is_some() {
                 return;
@@ -829,7 +829,7 @@ impl TerminalView {
         } else if event.button == MouseButton::Left
             && !self.selecting
             && let Some(link) = self.link_at(event.position, cx)
-            && (link.explicit || event.modifiers.secondary())
+            && (link.explicit || event.modifiers.secondary(cx))
         {
             // Zed opens a link the program set with a plain click.
             cx.open_url(&link.url);
@@ -843,7 +843,7 @@ impl TerminalView {
         self.mouse_down_position = None;
     }
 
-    pub(crate) fn scroll_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    pub(crate) fn scroll_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let Some(grid) = self.grid else {
             return;
         };
@@ -1241,7 +1241,7 @@ mod tests {
                 view.hovered_link().map(|link| link.url.clone())
             })
         };
-        let secondary = Modifiers::secondary_key();
+        let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
 
         // Over a link, holding Cmd (Ctrl) shows it.
         let url = cell(cx, 0., 10.);

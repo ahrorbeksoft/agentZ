@@ -1198,7 +1198,8 @@ impl Shell {
             if let Some(store) = self.machines.read(cx).projects(thread_id.machine, cx) {
                 store.update(cx, |store, cx| store.mark_viewed(thread_id.thread, cx));
             }
-            cx.dismiss_system_notification(&notification_tag(thread_id));
+            cx.dismiss_system_notification(&notification_tag(thread_id))
+                .detach();
         }
     }
 

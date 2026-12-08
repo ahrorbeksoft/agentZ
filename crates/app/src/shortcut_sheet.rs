@@ -260,7 +260,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                             let typed = binding
                                 .keystrokes()
                                 .iter()
-                                .map(|keystroke| keystroke.unparse())
+                                .map(|keystroke| keystroke.unparse(cx.platform_info().os))
                                 .collect::<Vec<_>>()
                                 .join(" ");
                             [

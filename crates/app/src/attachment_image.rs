@@ -14,10 +14,10 @@ use gpui::{
     App, Asset, Bounds, CursorStyle, DismissEvent, EventEmitter, FocusHandle, Focusable,
     ImageCacheError, ImageFormat, ImageSource, ImgResourceLoader, KeyBinding, KeyContext,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Point, RenderImage,
-    Resource, ScrollWheelEvent, SharedUri, Size, Stateful, Window, img, point, size,
+    Resource, ScrollEvent, SharedUri, Size, Stateful, Window, img, point, size,
 };
 use projects::ThreadId;
-use text_input::{CHIP_IMAGE_PREVIEW_SIZE, FittedImage, image_size};
+use text_input::{CHIP_IMAGE_PREVIEW_SIZE, FittedImage, image_size, secondary};
 use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
 
 use crate::image_markup::{
@@ -71,8 +71,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("+", ZoomIn, not_typing),
         KeyBinding::new("-", ZoomOut, not_typing),
         KeyBinding::new("0", ZoomToFit, not_typing),
-        KeyBinding::new("secondary-z", UndoMark, not_typing),
-        KeyBinding::new("secondary-shift-z", RedoMark, not_typing),
+        KeyBinding::new(secondary!("z"), UndoMark, not_typing),
+        KeyBinding::new(secondary!("shift-z"), RedoMark, not_typing),
         KeyBinding::new("enter", menu::Confirm, Some(MARKUP_TEXT_KEY_CONTEXT)),
     ]);
 }
@@ -927,7 +927,7 @@ impl ImageViewer {
         cx.notify();
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = f32::from(event.delta.pixel_delta(px(16.)).y);
         if delta == 0. {
             return;
@@ -1032,7 +1032,7 @@ impl ImageViewer {
                     .rounded_lg()
                     .cursor(cursor)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-                    .on_scroll_wheel(cx.listener(Self::wheel))
+                    .on_scroll(cx.listener(Self::wheel))
                     .on_pinch(cx.listener(Self::pinch))
                     .child(
                         img(source)
@@ -1250,7 +1250,7 @@ impl Render for ImageViewer {
             .id("image-viewer")
             .debug_selector(|| "image-viewer".into())
             .key_context({
-                let mut context = KeyContext::new_with_defaults();
+                let mut context = KeyContext::new_with_defaults(cx.platform_info().os);
                 context.add(VIEWER_KEY_CONTEXT);
                 if self.markup.as_ref().is_some_and(Markup::is_typing) {
                     context.add(TYPING_KEY_CONTEXT);
@@ -1524,11 +1524,12 @@ mod tests {
     fn scrolling_zooms_and_dragging_moves_the_image(cx: &mut TestAppContext) {
         let (viewer, _, cx) = open_viewer(&[(1600, 1000, "wide.png")], cx);
         let center = image_bounds(cx).center();
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: center,
             delta: ScrollDelta::Pixels(gpui::point(px(0.), px(200.))),
             modifiers: Modifiers::none(),
             touch_phase: TouchPhase::Moved,
+            ..Default::default()
         });
         assert_eq!(caption(&viewer, cx), "wide.png · 149% zoom");
 
@@ -1540,11 +1541,12 @@ mod tests {
         assert_eq!(image_bounds(cx).left(), zoomed.left() - px(100.));
         assert_eq!(caption(&viewer, cx), "wide.png · 149% zoom");
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: center,
             delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
             modifiers: Modifiers::none(),
             touch_phase: TouchPhase::Moved,
+            ..Default::default()
         });
         assert_eq!(
             caption(&viewer, cx),

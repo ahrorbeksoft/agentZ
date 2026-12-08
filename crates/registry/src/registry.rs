@@ -8,6 +8,7 @@
 //! Plain Rust on tokio, so the server can own it. Background work reports back as
 //! [`RegistryMessage`]s, which the store's owner passes to [`AgentRegistryStore::handle`].
 
+pub mod download;
 mod node_runtime;
 
 use std::future::Future;
@@ -15,13 +16,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::download::AssetKind;
 use anyhow::{Context as _, Result, anyhow, bail};
 use collections::{HashMap, HashSet};
 use futures::AsyncReadExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::{BoxFuture, FutureExt as _, Shared, join_all};
 use gpui_shared_string::SharedString;
-use http_client::github::AssetKind;
 use http_client::{AsyncBody, HttpClient, StatusCode};
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
@@ -959,7 +960,7 @@ async fn install_binary_agent(
     let archive_url = &target.archive;
     match registry_archive_kind_for_url(archive_url)? {
         RegistryArchiveKind::Archive(asset_kind) => {
-            http_client::github_download::download_server_binary(
+            crate::download::download_server_binary(
                 http_client,
                 archive_url,
                 target.sha256.as_deref(),
@@ -969,7 +970,7 @@ async fn install_binary_agent(
             .await?;
         }
         RegistryArchiveKind::RawBinary { file_name } => {
-            http_client::github_download::download_server_raw_binary(
+            crate::download::download_server_raw_binary(
                 http_client,
                 archive_url,
                 target.sha256.as_deref(),

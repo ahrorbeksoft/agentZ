@@ -148,7 +148,7 @@ pub fn parse_patch(patch: &str) -> Vec<DiffFile> {
         if let Some(header) = line.strip_prefix("diff --git ") {
             let path = same_path_from_header(header).unwrap_or_default();
             files.push(DiffFile {
-                path: path.clone(),
+                path,
                 old_path: None,
                 change: FileChange::Modified,
                 binary: false,

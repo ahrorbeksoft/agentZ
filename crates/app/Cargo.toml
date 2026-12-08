@@ -35,18 +35,17 @@ futures.workspace = true
 gpui = { workspace = true, features = ["profiler"] }
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
 hdrhistogram.workspace = true
-# github-download: the servers a published app downloads for other machines.
-http_client = { workspace = true, features = ["github-download"] }
+http_client.workspace = true
 idna.workspace = true
 image.workspace = true
 log.workspace = true
-# The line caps and joins of the marks drawn on an image (image_markup.rs), as GPUI's paths take.
-lyon = "1.0"
 markdown.workspace = true
 menu.workspace = true
 paths.workspace = true
 percent-encoding.workspace = true
 projects.workspace = true
+# `registry::download`: the servers a published app downloads for other machines.
+registry.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 serde.workspace = true
@@ -75,6 +74,6 @@ objc2-foundation.workspace = true
 [dev-dependencies]
 async-compression.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
-http_client = { workspace = true, features = ["github-download", "test-support"] }
+http_client = { workspace = true, features = ["test-support"] }
 sha2.workspace = true
 tempfile.workspace = true

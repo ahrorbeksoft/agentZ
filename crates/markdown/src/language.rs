@@ -10,7 +10,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::SharedString;
-use rope::Rope;
 
 pub use rope::OffsetUtf16;
 pub use sum_tree::Bias;
@@ -21,7 +20,7 @@ pub enum Language {}
 impl Language {
     pub fn highlight_text_resolved(
         &self,
-        _text: &Rope,
+        _text: &(impl AsRef<str> + ?Sized),
         _range: Range<usize>,
     ) -> ResolvedHighlights {
         match *self {}

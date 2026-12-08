@@ -67,6 +67,7 @@ use gpui::{
     WindowBounds, WindowDecorations, WindowOptions, actions, point, px, size,
 };
 use reqwest_client::ReqwestClient;
+use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -196,24 +197,24 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     cx.bind_keys([
-        KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-o", OpenFolder, context),
-        KeyBinding::new("secondary-alt-o", ToggleProjectSwitcher, context),
-        KeyBinding::new("secondary-n", NewThread, context),
+        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!("o"), OpenFolder, context),
+        KeyBinding::new(secondary!("alt-o"), ToggleProjectSwitcher, context),
+        KeyBinding::new(secondary!("n"), NewThread, context),
         // t3code's mod+alt+n.
-        KeyBinding::new("secondary-alt-n", NewChat, context),
-        KeyBinding::new("secondary-,", OpenSettings, context),
-        KeyBinding::new("secondary-d", ToggleDiff, context),
+        KeyBinding::new(secondary!("alt-n"), NewChat, context),
+        KeyBinding::new(secondary!(","), OpenSettings, context),
+        KeyBinding::new(secondary!("d"), ToggleDiff, context),
         // Zed's key for its left dock.
-        KeyBinding::new("secondary-b", ToggleSidebar, context),
-        KeyBinding::new("secondary-j", ToggleTerminalDrawer, context),
+        KeyBinding::new(secondary!("b"), ToggleSidebar, context),
+        KeyBinding::new(secondary!("j"), ToggleTerminalDrawer, context),
         // Not Cmd-O, which is Open Folder here (t3code's Open in Editor key).
-        KeyBinding::new("secondary-shift-o", OpenInEditor, context),
+        KeyBinding::new(secondary!("shift-o"), OpenInEditor, context),
         // herdr's help is prefix-?; Cmd-? is macOS's Help menu search.
-        KeyBinding::new("secondary-/", ShowShortcuts, context),
+        KeyBinding::new(secondary!("/"), ShowShortcuts, context),
         // Zed's keys: its command palette, and its file finder for places.
-        KeyBinding::new("secondary-shift-p", ToggleCommandPalette, context),
-        KeyBinding::new("secondary-p", GoTo, context),
+        KeyBinding::new(secondary!("shift-p"), ToggleCommandPalette, context),
+        KeyBinding::new(secondary!("p"), GoTo, context),
         // Zed's, the same on macOS.
         KeyBinding::new("ctrl-alt-shift-p", diagnostics::ToggleFpsOverlay, context),
         KeyBinding::new(
@@ -331,16 +332,19 @@ fn main() {
                     shell
                 },
             );
-            if let Err(error) = window {
-                log::error!("failed to open window: {error:#}");
-                cx.quit();
-                return;
-            }
-            // Launch Services brings a bundled app forward itself, except when it's opened in
-            // the background (`open -g`). From a terminal, nothing else would.
-            if !runs_from_bundle() {
-                cx.activate(true);
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = window.await {
+                    log::error!("failed to open window: {error:#}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+                // Launch Services brings a bundled app forward itself, except when it's opened
+                // in the background (`open -g`). From a terminal, nothing else would.
+                if !runs_from_bundle() {
+                    cx.update(|cx| cx.activate(true));
+                }
+            })
+            .detach();
         });
 }
 

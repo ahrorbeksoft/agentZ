@@ -1,4 +1,4 @@
-use crate::{LOOPING_ANIMATION_FPS, prelude::*};
+use crate::prelude::*;
 use gpui::{Animation, AnimationExt, FontWeight};
 use std::time::Duration;
 
@@ -88,9 +88,10 @@ impl RenderOnce for LoadingLabel {
             "loading_label",
             vec![
                 Animation::new(Duration::from_secs(1)),
+                // After the reveal, only the trailing dots change, four times a second.
                 Animation::new(Duration::from_secs(1))
                     .repeat()
-                    .with_max_fps(LOOPING_ANIMATION_FPS),
+                    .with_steps(4),
             ],
             move |mut label, animation_ix, delta| {
                 match animation_ix {

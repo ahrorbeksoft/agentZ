@@ -6,7 +6,7 @@ use std::cmp::{self, min};
 use std::iter::repeat_n;
 
 use agentz_protocol::terminal::{TerminalModes as Modes, TerminalPoint};
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point as GpuiPoint, ScrollWheelEvent, px};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point as GpuiPoint, ScrollEvent, px};
 
 /// The grid's cell size and where it's drawn, as Zed's `TerminalBounds`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,7 +93,7 @@ impl MouseButtonCode {
         }
     }
 
-    fn from_scroll(e: &ScrollWheelEvent) -> Self {
+    fn from_scroll(e: &ScrollEvent) -> Self {
         let is_positive = match e.delta {
             gpui::ScrollDelta::Pixels(pixels) => pixels.y > px(0.),
             gpui::ScrollDelta::Lines(lines) => lines.y > 0.,
@@ -114,7 +114,7 @@ impl MouseButtonCode {
 pub fn scroll_report(
     point: TerminalPoint,
     scroll_lines: i32,
-    e: &ScrollWheelEvent,
+    e: &ScrollEvent,
     mode: Modes,
 ) -> Option<impl Iterator<Item = Vec<u8>>> {
     if mode.intersects(Modes::MOUSE_MODE) {
@@ -321,7 +321,7 @@ mod tests {
     fn scroll_report_repeats_for_negative_scroll_lines() {
         let grid_point = TerminalPoint::default();
 
-        let scroll_event = ScrollWheelEvent {
+        let scroll_event = ScrollEvent {
             delta: ScrollDelta::Lines(point(0., -1.)),
             touch_phase: TouchPhase::Moved,
             ..Default::default()

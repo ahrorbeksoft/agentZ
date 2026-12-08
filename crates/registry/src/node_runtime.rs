@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::download::AssetKind;
 use anyhow::{Context as _, Result, anyhow, bail};
 use collections::HashMap;
 use http_client::HttpClient;
-use http_client::github::AssetKind;
 use semver::Version;
 
-const MANAGED_VERSION: &str = "v24.11.0";
+const MANAGED_VERSION: &str = "v24.22.1";
 const MIN_SYSTEM_VERSION: Version = Version::new(22, 0, 0);
 const NODE_CA_CERTS_ENV_VAR: &str = "NODE_EXTRA_CA_CERTS";
 const CHECKSUMS_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -191,7 +191,7 @@ fn find_program(name: &str) -> Result<PathBuf> {
         .with_context(|| format!("could not find `{name}` on PATH"))
 }
 
-/// The name nodejs.org gives the build for this machine, like `node-v24.11.0-darwin-arm64`.
+/// The name nodejs.org gives the build for this machine, like `node-v24.22.1-darwin-arm64`.
 fn managed_build_name() -> Result<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
@@ -237,7 +237,7 @@ async fn install_managed_node(dir: &Path, http_client: &Arc<dyn HttpClient>) -> 
         }
         let digest = checksum_for(&String::from_utf8_lossy(&checksums), &file_name)
             .with_context(|| format!("no checksum for {file_name}"))?;
-        http_client::github_download::download_server_binary(
+        crate::download::download_server_binary(
             http_client.as_ref(),
             &format!("{base_url}/{file_name}"),
             Some(&digest),

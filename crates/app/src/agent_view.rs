@@ -49,12 +49,14 @@ use markdown::{
 use projects::{
     PlannedWorkspace, ProjectId, TaskEnd, Thread, ThreadId, UnsentMention, WorkspaceKind,
 };
-use text_input::{ChipId, ChipPreview, CopiedChip, FittedImage, TextInput, TextInputEvent};
+use text_input::{
+    ChipId, ChipPreview, CopiedChip, FittedImage, TextInput, TextInputEvent, secondary,
+};
 use ui::{
-    ButtonLike, Callout, Chip, CommonAnimationExt as _, ContextMenu, ContextMenuEntry, Disclosure,
-    DocumentationAside, DocumentationSide, IconPosition, LOOPING_ANIMATION_FPS, PopoverMenu,
-    PopoverMenuHandle, ScrollAxes, Scrollbars, Severity, SpinnerLabel, Switch, ToggleState,
-    Tooltip, WithScrollbar as _, prelude::*,
+    ButtonLike, Callout, Chip, CommonAnimationExt as _, ContextMenu, ContextMenuEntry,
+    ContextMenuItem, Disclosure, DocumentationAside, DocumentationSide, IconPosition,
+    LOOPING_ANIMATION_FPS, PopoverMenu, PopoverMenuHandle, ScrollAxes, Scrollbars, Severity,
+    SpinnerLabel, Switch, ToggleState, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::ResultExt as _;
 
@@ -317,7 +319,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-'", IncreaseEffort, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-\"", DecreaseEffort, Some(KEY_CONTEXT)),
         // Zed's keys for its model selector and favorites: ⌥⌘/ (Ctrl-Alt-/ on Linux) and ⌥⇥.
-        KeyBinding::new("secondary-alt-/", ToggleModelSelector, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("alt-/"), ToggleModelSelector, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-tab", CycleFavoriteModels, Some(KEY_CONTEXT)),
         KeyBinding::new("enter", menu::Confirm, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(RENAME_KEY_CONTEXT)),
@@ -328,7 +330,7 @@ pub fn init(cx: &mut App) {
             Some("AgentComposer && use_modifier_to_send > TextInput"),
         ),
         KeyBinding::new(
-            "secondary-enter",
+            secondary!("enter"),
             menu::Confirm,
             Some("AgentComposer && use_modifier_to_send > TextInput"),
         ),
@@ -338,7 +340,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("down", menu::SelectNext, Some("TextInput && menu")),
         KeyBinding::new("enter", menu::Confirm, Some("TextInput && menu")),
         // Zed's key for copying what's selected in a message.
-        KeyBinding::new("secondary-c", markdown::Copy, Some("Markdown")),
+        KeyBinding::new(secondary!("c"), markdown::Copy, Some("Markdown")),
         // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Ctrl on
         // macOS too, as in Zed.
         KeyBinding::new("ctrl--", OpenParentThread, Some(THREAD_KEY_CONTEXT)),
@@ -3509,7 +3511,7 @@ impl AgentView {
                 machine,
                 id: artifact.id.clone(),
                 kind: artifact.kind,
-                title: artifact.title.clone().into(),
+                title: artifact.title.into(),
                 detail: detail.into(),
             });
         }
@@ -4349,7 +4351,7 @@ impl AgentView {
                             .flex_1()
                             .min_h_0()
                             // A link scrolled from under the mouse no longer shows its image.
-                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            .on_scroll(cx.listener(|this, _, _, cx| {
                                 if this.hovered_image.take().is_some() {
                                     cx.notify();
                                 }
@@ -13224,7 +13226,7 @@ impl AgentView {
 
         h_flex()
             .key_context({
-                let mut context = gpui::KeyContext::new_with_defaults();
+                let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
                 context.add(KEY_CONTEXT);
                 if crate::app_settings::AppSettingsStore::global(cx)
                     .read(cx)
@@ -14416,7 +14418,7 @@ impl AgentView {
                             let row = row.clone();
                             let first = first.clone();
                             menu = menu
-                                .custom_entry_with_docs(
+                                .item(ContextMenuItem::custom_entry(
                                     move |_, cx| render_copy_row(&row, first.as_ref(), cx),
                                     move |_, cx| {
                                         view.update(cx, |view, cx| {
@@ -14425,7 +14427,7 @@ impl AgentView {
                                         .log_err();
                                     },
                                     aside,
-                                )
+                                ))
                                 .selectable(is_usable);
                         }
                         menu
@@ -21645,7 +21647,7 @@ mod tests {
         let mut before = tops(cx);
         // Past the 2048 pixels above the first view, which were measured with it.
         for step in 0..200 {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: gpui::point(px(400.), px(300.)),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(STEP))),
                 ..Default::default()
@@ -21703,7 +21705,7 @@ mod tests {
         };
         let mut before = tops(cx);
         for step in 0..120 {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: gpui::point(px(400.), px(300.)),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(STEP))),
                 ..Default::default()
@@ -21756,7 +21758,7 @@ mod tests {
         cx.run_until_parked();
 
         let scroll_at = |position: gpui::Point<Pixels>, delta: f32, cx: &mut VisualTestContext| {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position,
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
                 ..Default::default()

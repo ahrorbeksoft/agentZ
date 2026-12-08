@@ -11784,7 +11784,7 @@ mod tests {
             .expect("the first account is in view");
         assert!(cx.debug_bounds("account-line-100").is_none());
 
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: first.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100_000.))),
             ..Default::default()

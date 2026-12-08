@@ -12,8 +12,9 @@
 //! preceding each boundary into a [`FrameSnapshot`]. The sealer does not infer
 //! boundaries from elapsed time or from incidental event kinds such as draws.
 
+use gpui_util::collections::FxHashMap;
 use std::cell::{RefCell, UnsafeCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem::MaybeUninit;
 use std::sync::{
     Arc,
@@ -24,7 +25,7 @@ use std::time::Duration;
 use gpui_util::ResultExt;
 use scheduler::Instant;
 
-use super::{ActionTiming, FrameTiming, PresentTiming, TaskTiming};
+use super::{ActionTiming, FrameTiming, PresentTiming, TaskTiming, ViewTiming};
 use crate::{App, WindowId, WindowVisibility};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +85,8 @@ pub enum ForegroundEvent {
     Input(InputTiming),
     /// A completed window draw.
     Draw(FrameTiming),
+    /// One phase of drawing a view, recorded during the draw that contains it.
+    View(ViewTiming),
     /// Work spent submitting a frame to the platform.
     Present(PresentTiming),
     /// Aggregate of task polls below [`TASK_POLL_FLOOR`], flushed before the
@@ -100,6 +103,7 @@ impl ForegroundEvent {
             Self::Action(timing) => timing.start,
             Self::Input(timing) => timing.start,
             Self::Draw(timing) => timing.draw_start,
+            Self::View(timing) => timing.start,
             Self::Present(timing) => timing.present_start,
             Self::SmallPolls(flush) => flush.since,
         }
@@ -112,6 +116,7 @@ impl ForegroundEvent {
             Self::Action(timing) => timing.end,
             Self::Input(timing) => timing.end,
             Self::Draw(timing) => timing.draw_end,
+            Self::View(timing) => timing.end,
             Self::Present(timing) => timing.present_end,
             Self::SmallPolls(flush) => flush.until,
         }
@@ -161,6 +166,10 @@ pub enum FrameSkipReason {
     InactiveFrameRateLimit,
     /// Thermal throttling deferred drawing.
     ThermalFrameRateLimit,
+    /// Low power mode deferred drawing.
+    LowPowerFrameRateLimit,
+    /// A scene animation's frame rate cap deferred presenting.
+    AnimationFrameRateLimit,
 }
 
 /// A completed frame request that returned without drawing a new frame.
@@ -436,7 +445,7 @@ impl ForegroundRunnableCounter {
     fn finished(&self) {
         let _ = self
             .0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 count.checked_sub(1)
             });
     }
@@ -468,7 +477,7 @@ struct ForegroundJournalWriter {
     foreground_runnables: ForegroundRunnableCounter,
     publisher: JournalPublisher,
     turn_depth: usize,
-    windows: HashMap<WindowId, WindowFrameState>,
+    windows: FxHashMap<WindowId, WindowFrameState>,
     power: PowerState,
     power_changed_at: Option<Instant>,
     read_suspended_time: fn() -> Option<Duration>,
@@ -483,7 +492,7 @@ impl ForegroundJournalWriter {
             foreground_runnables,
             publisher,
             turn_depth: 0,
-            windows: HashMap::new(),
+            windows: FxHashMap::default(),
             power: PowerState::Awake,
             power_changed_at: None,
             read_suspended_time: system_suspended_time,
@@ -1036,6 +1045,10 @@ pub(crate) fn record_action(timing: ActionTiming) {
 
 pub(crate) fn record_input(timing: InputTiming) {
     with_journal(|journal| journal.record_event(ForegroundEvent::Input(timing)));
+}
+
+pub(crate) fn record_view(timing: ViewTiming) {
+    with_journal(|journal| journal.record_event(ForegroundEvent::View(timing)));
 }
 
 pub(crate) fn record_draw(timing: FrameTiming) {
@@ -1672,11 +1685,14 @@ mod tests {
         assert!(sealer.push_entries(entries).is_empty());
 
         let frame = FrameTiming {
+            refresh_interval: None,
+            signal_at: None,
             window_id,
             dirty_at: Some(start),
             invalidations: 1,
             draw_start: start,
             draw_end: start + Duration::from_millis(20),
+            phases: Default::default(),
         };
         record_draw(frame);
         record_present(presentation_timing(window_id, frame.draw_end), Some(frame));
@@ -1701,7 +1717,7 @@ mod tests {
         cx.update(|cx| {
             cx.system_wake_observers
                 .clone()
-                .retain(&(), |callback| callback(cx))
+                .retain(|callback| callback(cx))
         });
         cx.run_until_parked();
         handle
@@ -1851,11 +1867,14 @@ mod tests {
             caused_invalidation: true,
         };
         let frame = FrameTiming {
+            refresh_interval: None,
+            signal_at: None,
             window_id: WindowId::from(1),
             dirty_at: Some(input.start),
             invalidations: 1,
             draw_start: start + Duration::from_millis(3),
             draw_end: start + Duration::from_millis(4),
+            phases: Default::default(),
         };
         let presentation = PresentTiming {
             window_id: frame.window_id,
@@ -2698,6 +2717,7 @@ mod tests {
             ForegroundEvent::Draw(_) => 3,
             ForegroundEvent::Present(_) => 4,
             ForegroundEvent::SmallPolls(_) => 5,
+            ForegroundEvent::View(_) => 6,
         };
         NormalizedEvent {
             kind,
@@ -2947,7 +2967,7 @@ mod tests {
     struct ModelWriter {
         turn_depth: usize,
         runnables: usize,
-        pending_frames: HashMap<u64, u64>,
+        pending_frames: FxHashMap<u64, u64>,
         retained_since_boundary: bool,
         small_polls: Option<ModelSmallPolls>,
         entries: Vec<WriterEntry>,
@@ -3483,11 +3503,14 @@ mod tests {
 
     fn frame_timing(window_id: WindowId, dirty_at: Instant, draw_end: Instant) -> FrameTiming {
         FrameTiming {
+            refresh_interval: None,
+            signal_at: None,
             window_id,
             dirty_at: Some(dirty_at),
             invalidations: 1,
             draw_start: draw_end,
             draw_end,
+            phases: Default::default(),
         }
     }
 

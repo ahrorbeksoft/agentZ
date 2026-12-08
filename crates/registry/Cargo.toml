@@ -15,23 +15,26 @@ workspace = true
 [dependencies]
 agentz_protocol.workspace = true
 anyhow.workspace = true
+async-compression.workspace = true
+async-fs.workspace = true
+async-tar.workspace = true
 child_process.workspace = true
 collections.workspace = true
 futures.workspace = true
 hex.workspace = true
 gpui_shared_string.workspace = true
-http_client = { workspace = true, features = ["github-download"] }
+http_client.workspace = true
 log.workspace = true
 percent-encoding.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "rt", "sync", "time"] }
 url.workspace = true
 util.workspace = true
 
 [dev-dependencies]
 reqwest_client.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

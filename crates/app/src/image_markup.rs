@@ -10,11 +10,10 @@ use std::io::Cursor;
 use agentz_protocol::attachments::AttachmentId;
 use anyhow::Context as _;
 use gpui::{
-    App, DevicePixels, Entity, Focusable as _, FontWeight, Global, Hsla, MouseButton, PathBuilder,
-    PathStyle, Pixels, Point, StrokeOptions, Subscription, SvgRenderer, SvgSize, Window, canvas,
-    point, size,
+    App, DevicePixels, Entity, Focusable as _, FontWeight, Global, Hsla, LineCap, LineJoin,
+    MouseButton, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Subscription, SvgRenderer,
+    SvgSize, Window, canvas, point, size,
 };
-use lyon::tessellation::{LineCap, LineJoin};
 use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
@@ -935,10 +934,12 @@ impl Markup {
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         for (strokes, width, color) in lines {
-                            let options = StrokeOptions::default()
-                                .with_line_width(f32::from(width))
-                                .with_line_cap(LineCap::Round)
-                                .with_line_join(LineJoin::Round);
+                            let options = StrokeOptions {
+                                line_width: f32::from(width),
+                                line_cap: LineCap::Round,
+                                line_join: LineJoin::Round,
+                                ..StrokeOptions::default()
+                            };
                             let mut path =
                                 PathBuilder::stroke(width).with_style(PathStyle::Stroke(options));
                             for stroke in strokes {

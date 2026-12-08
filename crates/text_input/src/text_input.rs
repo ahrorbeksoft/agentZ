@@ -7,6 +7,30 @@
 //! holds chips: a piece of its text drawn as an outlined box with an icon, which the cursor steps
 //! over and Backspace removes whole (Zed's mention creases).
 
+/// A keystroke held with the platform's main modifier, Cmd on macOS and Ctrl elsewhere, for
+/// [`gpui::KeyBinding::new`]: `secondary!("shift-z")` is `"cmd-shift-z"` on macOS. GPUI resolves
+/// a `secondary-` keystroke only in [`gpui::KeyBinding::load`], at run time (for the web, where
+/// the host is only known then); agentZ runs on macOS and Linux, known when it's built.
+#[cfg(target_os = "macos")]
+#[macro_export]
+macro_rules! secondary {
+    ($keystroke:literal) => {
+        concat!("cmd-", $keystroke)
+    };
+}
+
+/// A keystroke held with the platform's main modifier, Cmd on macOS and Ctrl elsewhere, for
+/// [`gpui::KeyBinding::new`]: `secondary!("shift-z")` is `"ctrl-shift-z"` on Linux. GPUI resolves
+/// a `secondary-` keystroke only in [`gpui::KeyBinding::load`], at run time (for the web, where
+/// the host is only known then); agentZ runs on macOS and Linux, known when it's built.
+#[cfg(not(target_os = "macos"))]
+#[macro_export]
+macro_rules! secondary {
+    ($keystroke:literal) => {
+        concat!("ctrl-", $keystroke)
+    };
+}
+
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -17,10 +41,10 @@ use gpui::{
     Anchor, AnyElement, App, Axis, Bounds, ClipboardItem, ContentMask, Context, CursorStyle,
     ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, GlobalElementId, Hsla, ImageSource, Img, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollReach,
-    ScrollWheelEvent, SharedString, Size, Style, Subscription, TextAlign, TextRun,
-    TransformationMatrix, UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, anchored,
-    deferred, div, fill, img, point, prelude::*, px, quad, relative, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollEvent,
+    ScrollReach, SharedString, Size, Style, Subscription, TextAlign, TextRun, TransformationMatrix,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, anchored, deferred, div, fill,
+    img, point, prelude::*, px, quad, relative, size,
 };
 use theme::ActiveTheme as _;
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -82,10 +106,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, Some(KEY_CONTEXT)),
         KeyBinding::new("home", Home, Some(KEY_CONTEXT)),
         KeyBinding::new("end", End, Some(KEY_CONTEXT)),
-        KeyBinding::new("secondary-a", SelectAll, Some(KEY_CONTEXT)),
-        KeyBinding::new("secondary-v", Paste, Some(KEY_CONTEXT)),
-        KeyBinding::new("secondary-c", Copy, Some(KEY_CONTEXT)),
-        KeyBinding::new("secondary-x", Cut, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("a"), SelectAll, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("v"), Paste, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("c"), Copy, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("x"), Cut, Some(KEY_CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-left", Home, Some(KEY_CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -997,7 +1021,7 @@ impl TextInput {
 
     fn on_scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1589,14 +1613,6 @@ fn lay_out(
     }
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -2017,7 +2033,7 @@ impl Render for TextInput {
             .flex()
             .w_full()
             .key_context({
-                let mut context = gpui::KeyContext::new_with_defaults();
+                let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
                 context.add(KEY_CONTEXT);
                 if self.is_multi_line() {
                     context.add(MULTI_LINE_CONTEXT);
@@ -2059,7 +2075,7 @@ impl Render for TextInput {
                     cx.notify();
                 }
             }))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .on_scroll(cx.listener(Self::on_scroll_wheel))
             .child(TextElement { input: cx.entity() })
             .children(preview)
     }
@@ -2272,7 +2288,7 @@ mod tests {
 
         let over_input = cx.debug_bounds("input").expect("the input").center();
         let scroll = |delta: f32, cx: &mut VisualTestContext| {
-            cx.simulate_event(ScrollWheelEvent {
+            cx.simulate_event(ScrollEvent {
                 position: over_input,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
                 ..Default::default()

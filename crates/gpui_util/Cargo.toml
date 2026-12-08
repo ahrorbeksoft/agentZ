@@ -9,8 +9,9 @@ license = "Apache-2.0"
 doctest = false
 
 [dependencies]
-log.workspace = true
+log = { workspace = true, features = ["serde"] }
 anyhow.workspace = true
+rustc-hash.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 which.workspace = true
