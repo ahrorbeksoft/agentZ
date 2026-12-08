@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Serialize heavy build and test commands across parallel workspaces/subthreads.
+
+Uses an exclusive file lock (`flock`) so only one `cargo` build or test runs at a
+time, runs it at reduced CPU priority (`nice -n 10`), and caps `CARGO_BUILD_JOBS`
+to half the machine's cores when unset so the desktop stays responsive.
+"""
+
+import fcntl
+import os
+import subprocess
+import sys
+import time
+
+LOCK_PATH = os.environ.get("AGENTZ_CARGO_QUEUE_LOCK", "/tmp/agentz-cargo-queue.lock")
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        sys.stderr.write("usage: tooling/cargo-queue <command> [args...]\n")
+        return 2
+
+    cmd = sys.argv[1:]
+    lock_file = open(LOCK_PATH, "a+")
+    try:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock_file.seek(0)
+            holder = lock_file.read().strip() or "another job"
+            sys.stderr.write(f"[queue] waiting for {holder}...\n")
+            sys.stderr.flush()
+            start = time.monotonic()
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            waited = time.monotonic() - start
+            sys.stderr.write(f"[queue] acquired after {waited:.1f}s\n")
+            sys.stderr.flush()
+
+        lock_file.seek(0)
+        lock_file.truncate()
+        lock_file.write(f"pid={os.getpid()} cwd={os.getcwd()} cmd={' '.join(cmd)}\n")
+        lock_file.flush()
+
+        env = os.environ.copy()
+        if "CARGO_BUILD_JOBS" not in env:
+            cpus = os.cpu_count() or 4
+            env["CARGO_BUILD_JOBS"] = str(max(2, cpus // 2))
+
+        proc = subprocess.run(["nice", "-n", "10", *cmd], env=env)
+        return proc.returncode
+    finally:
+        try:
+            lock_file.seek(0)
+            lock_file.truncate()
+            lock_file.flush()
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            lock_file.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
