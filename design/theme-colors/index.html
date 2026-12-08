@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theme Colors Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="theme-colors" data-title="Theme Colors">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Theme Colors <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>From the user, December 8, 2026, with screenshots of Zed and agentZ in the same theme (JetBrains Dark): “most colors don’t match … in selections and stuff … i want our app match zed so zed themes look good in our app.”</p>
+<p>What differs: agentZ already reads theme tokens almost everywhere, but often <b>other tokens than Zed reads for the same part</b>, and in places <b>its own mixes</b> (the view switch is the text at 12%, your bubble is the panel 10% toward the text, tool card headers are tinted 2.5%, buttons are solid accent and red). Most visibly, Zed’s window is two-toned (docks and title bar in the panel color, the center in the editor color) while agentZ is nearly all the panel color. Text selection, menus and pickers already match Zed.</p>
+<p><a href="img/zed.png" target="_blank">Zed</a> (the other project’s file is blurred) · <a href="img/now-window.png" target="_blank">agentZ today</a>. Window mocks are JetBrains Dark; the others show each option in JetBrains Dark, One Dark and One Light side by side, with each theme’s real tokens. The thread panel is drawn docked, as picked in the Thread Panel round. Where topics meet, mocks show the recommended option of the other topic.</p>`;
+</script>
+<script src="mock-theme-colors.js"></script>
+<script src="topics-theme-colors.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
