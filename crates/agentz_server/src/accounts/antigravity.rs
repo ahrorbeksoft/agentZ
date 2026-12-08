@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
-use agentz_protocol::accounts::{AccountStatus, LimitPool, LimitWindow};
+use agentz_protocol::accounts::{AccountStatus, LimitWindow};
 use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use regex::Regex;
@@ -206,45 +206,21 @@ impl Cli {
     }
 }
 
-/// The quotas `agy usage` reports that agentZ shows, in OpenUsage's order: Gemini's, Argon's
-/// separate allowance on some plans, and the other models' (Claude's and GPT's).
-const QUOTAS: [Quota; 5] = [
-    Quota::new("gemini-5h", Pool::Gemini, Window::FiveHours),
-    Quota::new("gemini-weekly", Pool::Gemini, Window::Weekly),
-    Quota::new("gemini-argon-wtu-weekly", Pool::Argon, Window::Weekly),
-    Quota::new("3p-5h", Pool::Other, Window::FiveHours),
-    Quota::new("3p-weekly", Pool::Other, Window::Weekly),
+/// The quotas `agy usage` reports that agentZ shows: Gemini models' 5-hour and Weekly windows
+/// only (ignoring Argon and third-party Claude/GPT pools).
+const QUOTAS: [Quota; 2] = [
+    Quota::new("gemini-5h", Window::FiveHours),
+    Quota::new("gemini-weekly", Window::Weekly),
 ];
 
 struct Quota {
     id: &'static str,
-    pool: Pool,
     window: Window,
 }
 
 impl Quota {
-    const fn new(id: &'static str, pool: Pool, window: Window) -> Self {
-        Quota { id, pool, window }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Pool {
-    Gemini,
-    Argon,
-    Other,
-}
-
-impl Pool {
-    const ALL: [Pool; 3] = [Pool::Gemini, Pool::Argon, Pool::Other];
-
-    /// OpenUsage's names for them ("Gemini 5h", "Argon Weekly", "Other Weekly").
-    fn label(self) -> &'static str {
-        match self {
-            Pool::Gemini => "Gemini",
-            Pool::Argon => "Argon",
-            Pool::Other => "Other",
-        }
+    const fn new(id: &'static str, window: Window) -> Self {
+        Quota { id, window }
     }
 }
 
@@ -309,10 +285,9 @@ struct UsageBucket {
     reset_time: Option<String>,
 }
 
-/// The account's quotas in `agy usage --json`'s answer: Gemini's 5-hour and Weekly windows as
-/// the account's pool, and Argon's Weekly and the other models' 5-hour and Weekly as its other
-/// pools, each when reported. A known quota it can't read fails the read, as in OpenUsage, so
-/// a change in the CLI's answer shows rather than a quota quietly going missing.
+/// The account's Gemini quotas in `agy usage --json`'s answer: Gemini's 5-hour and Weekly
+/// windows only. A known Gemini quota it can't read fails the read, as in OpenUsage, so a change
+/// in the CLI's answer shows rather than a quota quietly going missing.
 fn usage(stdout: &[u8]) -> Result<AccountStatus> {
     let answer: UsageAnswer = serde_json::from_slice(stdout)
         .map_err(|_| anyhow!("the Antigravity CLI's usage isn't in the expected shape"))?;
@@ -352,29 +327,21 @@ fn usage(stdout: &[u8]) -> Result<AccountStatus> {
         );
         found.push((quota, window(quota, bucket)?));
     }
-    let mut pools = Pool::ALL.into_iter().filter_map(|pool| {
-        let windows: Vec<LimitWindow> = QUOTAS
-            .iter()
-            .filter(|quota| quota.pool == pool)
-            .filter_map(|quota| {
-                found
-                    .iter()
-                    .find(|(found, _)| found.id == quota.id)
-                    .map(|(_, window)| window.clone())
-            })
-            .collect();
-        (!windows.is_empty()).then(|| LimitPool {
-            label: pool.label().into(),
-            windows,
+    let windows: Vec<LimitWindow> = QUOTAS
+        .iter()
+        .filter_map(|quota| {
+            found
+                .iter()
+                .find(|(found, _)| found.id == quota.id)
+                .map(|(_, window)| window.clone())
         })
-    });
-    let main = pools
-        .next()
-        .context("the Antigravity CLI's usage has no quotas")?;
+        .collect();
+    ensure!(
+        !windows.is_empty(),
+        "the Antigravity CLI's usage has no Gemini quotas"
+    );
     Ok(AccountStatus {
-        windows: main.windows,
-        pool: Some(main.label),
-        other_pools: pools.collect(),
+        windows,
         ..AccountStatus::default()
     })
 }
@@ -459,19 +426,11 @@ mod tests {
         }
     }
 
-    fn labels(status: &AccountStatus) -> Vec<String> {
-        status
-            .pool
-            .iter()
-            .cloned()
-            .chain(status.other_pools.iter().map(|pool| pool.label.clone()))
-            .collect()
-    }
-
     #[test]
-    fn usage_gives_each_pool_its_windows() {
+    fn usage_reads_only_gemini_windows() {
         let status = usage(USAGE.as_bytes()).expect("parse");
-        assert_eq!(labels(&status), ["Gemini", "Other"]);
+        assert_eq!(status.pool, None);
+        assert!(status.other_pools.is_empty());
         // Nothing used yet, so no reset until the first use.
         assert_eq!(
             status.windows,
@@ -480,24 +439,15 @@ mod tests {
                 limit("Weekly", 25.0, at("2026-12-14T09:30:00Z")),
             ]
         );
-        let other = &status.other_pools[0].windows;
-        assert_eq!(
-            other[0],
-            limit("5-hour", 50.0, at("2026-12-08T11:02:03.123Z"))
-        );
-        assert_eq!(other[1].label, "Weekly");
-        assert!((other[1].used_percent - 5.5023).abs() < 1e-3);
-        assert_eq!(other[1].left_percent(), 94);
-        assert_eq!(other[1].resets_at, at("2026-12-14T05:30:00Z"));
         assert_eq!(status.email, None);
         assert_eq!(status.plan, None);
     }
 
     #[test]
-    fn argons_weekly_allowance_is_a_pool_of_its_own() {
+    fn non_gemini_and_disabled_quotas_are_ignored() {
         let status = usage(USAGE_ARGON.as_bytes()).expect("parse");
-        // Gemini's first, wherever the CLI puts it, and a disabled window is left out.
-        assert_eq!(labels(&status), ["Gemini", "Argon", "Other"]);
+        assert_eq!(status.pool, None);
+        assert!(status.other_pools.is_empty());
         assert_eq!(
             status.windows,
             [
@@ -505,20 +455,14 @@ mod tests {
                 limit("Weekly", 50.0, at("2026-12-14T09:30:00Z")),
             ]
         );
-        assert_eq!(
-            status.other_pools[0].windows,
-            [limit("Weekly", 75.0, at("2026-12-14T09:30:00Z"))]
-        );
-        assert_eq!(status.other_pools[1].windows, [limit("Weekly", 0.0, None)]);
 
-        // Argon's alone is the account's pool.
+        // With only Argon and no Gemini buckets, there are no Gemini quotas to read.
         let mut only_argon = json(USAGE_ARGON);
         only_argon["command"]["data"]["groups"]
             .as_array_mut()
             .expect("groups")
             .truncate(1);
-        let status = usage(only_argon.to_string().as_bytes()).expect("parse");
-        assert_eq!(labels(&status), ["Argon"]);
+        assert!(usage(only_argon.to_string().as_bytes()).is_err());
     }
 
     /// `USAGE` with `bucket` added to its first group.
@@ -531,12 +475,24 @@ mod tests {
         answer.to_string().into_bytes()
     }
 
+    /// `USAGE` with Gemini's `gemini-weekly` replaced by `bucket`.
+    fn replacing_gemini_weekly(bucket: serde_json::Value) -> Vec<u8> {
+        let mut answer = json(USAGE);
+        let buckets = answer["command"]["data"]["groups"][0]["buckets"]
+            .as_array_mut()
+            .expect("buckets");
+        buckets.retain(|b| b.get("id").and_then(|v| v.as_str()) != Some("gemini-weekly"));
+        buckets.push(bucket);
+        answer.to_string().into_bytes()
+    }
+
     #[test]
     fn unknown_and_disabled_quotas_are_left_out_and_known_ones_checked() {
         let expected = usage(USAGE.as_bytes()).expect("parse");
         for ignored in [
             r#"{"id": "future", "window": {}, "disabled": "unknown"}"#,
-            r#"{"id": "gemini-argon-wtu-weekly", "disabled": true, "remaining_fraction": "unavailable"}"#,
+            r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly", "remaining_fraction": 0.25}"#,
+            r#"{"id": "3p-5h", "window": "5h", "remaining_fraction": 0.5}"#,
         ] {
             assert_eq!(
                 usage(&with_bucket(json(ignored))).expect(ignored),
@@ -544,27 +500,29 @@ mod tests {
                 "{ignored}"
             );
         }
+        let disabled_weekly = usage(&replacing_gemini_weekly(json(
+            r#"{"id": "gemini-weekly", "disabled": true, "remaining_fraction": "unavailable"}"#,
+        )))
+        .expect("disabled gemini-weekly");
+        assert_eq!(disabled_weekly.windows, [limit("5-hour", 0.0, None)]);
+
         let gemini_5h = json(USAGE)["command"]["data"]["groups"][0]["buckets"][0].clone();
+        assert!(usage(&with_bucket(gemini_5h)).is_err());
         for invalid in [
-            // A second of one.
-            gemini_5h,
-            json(r#"{"id": "gemini-argon-wtu-weekly", "window": "5h", "remaining_fraction": 1}"#),
+            json(r#"{"id": "gemini-weekly", "window": "5h", "remaining_fraction": 1}"#),
+            json(r#"{"id": "gemini-weekly", "window": "weekly", "remaining_fraction": true}"#),
+            json(r#"{"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 1.01}"#),
+            json(r#"{"id": "gemini-weekly", "window": "weekly", "remaining_fraction": -0.1}"#),
+            json(r#"{"id": "gemini-weekly", "window": "weekly"}"#),
             json(
-                r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly", "remaining_fraction": true}"#,
-            ),
-            json(
-                r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly", "remaining_fraction": 1.01}"#,
-            ),
-            json(
-                r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly", "remaining_fraction": -0.1}"#,
-            ),
-            json(r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly"}"#),
-            json(
-                r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly", "remaining_fraction": 1, "disabled": "no"}"#,
+                r#"{"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 1, "disabled": "no"}"#,
             ),
             json(r#"{"window": "weekly", "remaining_fraction": 1}"#),
         ] {
-            assert!(usage(&with_bucket(invalid.clone())).is_err(), "{invalid}");
+            assert!(
+                usage(&replacing_gemini_weekly(invalid.clone())).is_err(),
+                "{invalid}"
+            );
         }
         for time in [
             "2026-02-31T10:30:00Z",
@@ -574,22 +532,22 @@ mod tests {
             "bad",
         ] {
             let bucket = serde_json::json!({
-                "id": "gemini-argon-wtu-weekly",
+                "id": "gemini-weekly",
                 "window": "weekly",
                 "remaining_fraction": 0,
                 "reset_time": time,
             });
-            assert!(usage(&with_bucket(bucket)).is_err(), "{time}");
+            assert!(usage(&replacing_gemini_weekly(bucket)).is_err(), "{time}");
         }
         let offset = serde_json::json!({
-            "id": "gemini-argon-wtu-weekly",
+            "id": "gemini-weekly",
             "window": "weekly",
             "remaining_fraction": 1,
             "reset_time": "2028-02-29T03:02:03.123456+02:00",
         });
-        let status = usage(&with_bucket(offset)).expect("parse");
+        let status = usage(&replacing_gemini_weekly(offset)).expect("parse");
         assert_eq!(
-            status.other_pools[0].windows[0].resets_at,
+            status.windows[1].resets_at,
             at("2028-02-29T01:02:03.123456Z")
         );
 
@@ -717,7 +675,15 @@ exit "${FAKE_STATUS:-0}"
         let found = read_with(fake.agent(Some(&home)), &fake.path("reader"), &fake.cli)
             .await
             .expect("read");
-        assert_eq!(labels(&found.status), ["Gemini", "Argon", "Other"]);
+        assert_eq!(
+            found.status.windows,
+            [
+                limit("5-hour", 100.0, None),
+                limit("Weekly", 50.0, at("2026-12-14T09:30:00Z")),
+            ]
+        );
+        assert_eq!(found.status.pool, None);
+        assert!(found.status.other_pools.is_empty());
         let log = fake.log();
         assert!(
             log.contains(&format!("\nHOME={}\nFILE=1\n", home.display())),

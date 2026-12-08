@@ -1744,11 +1744,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, a private CLI profile as each OpenUsage account has,
   which the user's keychain login never stands in for; the External account's is the user's
   own CLI. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
-  nothing, `NO_BROWSER`, and no auto-update. Gemini's 5-hour and Weekly windows are the
-  account's pool, and Argon's Weekly (a separate allowance on some plans) and the other
-  models' (Claude's and GPT's, "Other") 5-hour and Weekly its other pools, each when
-  reported; the CLI gives the epoch for an unused window's reset, read as none. An unknown or
-  disabled quota is left out, and a known one it can't read fails the read, as in OpenUsage.
+  nothing, `NO_BROWSER`, and no auto-update. Only Gemini's 5-hour and Weekly windows are read
+  (Argon and third-party Claude/GPT pools are ignored); the CLI gives the epoch for an unused
+  window's reset, read as none. An unknown or disabled quota is left out, and a known Gemini
+  quota it can't read fails the read, as in OpenUsage.
   A CLI that isn't signed in reads nothing (it says nothing of the ACP server's login), and
   one older than `usage` fails the read asking for 1.5.22. It gives no email or plan. Google
   asks that Antigravity's quota not be polled, so its description sets `no_usage_polling`.
