@@ -1074,21 +1074,31 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   lines and indentation, its `---` became a dash and its `-` lines bullets. A subagent's report,
   a plan, a fetched page's notes and reported findings are the texts drawn as markdown. Rows are
   one dim gray (`work_row_color`, t3code's secondary label: muted, a quarter of the way to the background) so they read apart
-  from messages (`design/thread-rows/`). A thought is a row too (t3code's reasoning row):
-  "Thinking", held still as Zed's, while the agent thinks, then "Thought", closed and opening to
-  the text on click (`design/chats-2/`, topic 6 A). Each turn's work folds into one group
-  over its reply (t3code's per-turn fold in `MessagesTimeline.logic.ts`; `work_group`,
-  `WorkGroup`, `render_work_run_header`): its thoughts, tool calls and the messages between
-  them, up to the turn's last message, are one muted line, "Worked for 7m 0s ›" ("Stopped
-  after 1m 12s" for a stopped turn, `format_work_duration`; turns from before they were
-  recorded say what they did, `summarize_work`), ruled off from the reply and ending in the
-  lines it changed (+7 −2) and "1 failed" in red. A click opens it to every row. While the
-  turn runs, the line is "Working for 12s", shimmering, with the tool call still running (else
-  the latest) under it (`WorkGroup::live`), and a message the agent is writing at the end stays
-  in view as the reply may be; the tail's own "Working for…" then hides. Delegations,
-  subagents, compactions and a tool call waiting for permission never fold. A turn of
-  messages alone has no group. A group opens with its rows as they first showed: rows opened
-  in it before it folded are closed again. Over a message whose turn went on with another model
+  from messages (`design/thread-rows/`). The conversation is t3code's timeline
+  (`design/thread-timeline/`; `agent_view/timeline.rs`, from `MessagesTimeline.logic.ts`):
+  `timeline::lay_out` turns the entries into rows once per change (`lay_out_rows`), and the
+  list draws rows, not entries, so a folded turn or a run of work is one row however much it
+  holds (each hidden entry used to be a zero-height row, which made scrolling past a long turn
+  slow). `entry_rows` maps each entry to the row drawing it or folding it (find, the turn rail,
+  remeasuring). A running turn is headed by "Working for 1m 56s" with a hairline under it
+  (`render_turn_head`) and shows as it happens: messages in full, each run of tool calls and
+  thoughts between two messages as one line in t3code's words ("Read 2 files, ran 1 command,
+  and performed 1 other action", `summarize_work`) with the icon of what it mostly did
+  (`group_icon`), opening to its steps, which scroll past 18 rem (`render_group`); a lone call
+  or thought is its own row. Its last run is a live line instead (`render_live_line`): the
+  call running now, shimmering, or the latest step, with the thought just before it, opening
+  on click; with nothing to show, "Thinking" with the brain ends the turn
+  (`render_thinking_row`, also "Starting Claude Agent…" and "Waiting on 2 subthreads"). Once
+  the turn ends, everything before its last message folds under "Worked for 7m 0s ›" ("You
+  stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
+  they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
+  the turn's messages and runs in order. Delegations, subagents, compactions and a tool call
+  waiting for permission never fold or group. A turn of messages alone has no fold. A thought
+  is t3code's row: the brain, "Thought" and its first words up to 4 lines (`thought_preview`),
+  opening to the whole thought; "Thinking" shimmers while it thinks. Tool calls get t3code's
+  icons by what they did (`tool_call_icon`: an eye for reads, a pen for edits, a terminal,
+  a magnifier, a globe, a wrench for others), the time they started on hover and a red ✕ when
+  they failed. Over a message whose turn went on with another modelOver a message whose turn went on with another model
   or effort of the same agent, t3code's model switch divider says only what changed ("Sonnet
   5.5 → Opus 5.5", "High → Low"; `ThreadView::model_switch`, `model_switch_label`). The
   conversation and composer are t3code's 46 rem column (`MAX_CONTENT_WIDTH`, 736 px); scrolled
@@ -1099,13 +1109,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
   23:30") and Copy on hover. The bubble is `element_background` (`user_message_background`,
-  `design/theme-colors` topic 5), which shows on the editor-colored thread. While a turn runs the footer says "Working for
-  12s", with t3code's shine (`shimmering_label`) sweeping across those words, also while a
-  permission request waits (`design/chats-2/`, topics 7 A and 8 B). Under each finished reply (the last agent message of its turn) is a clock with how
-  long the turn took (t3code's durations), then a generic agent icon whose tooltip lists the
-  turn's Agent, Account, Model and Effort in rows (`render_reply_footer`, picked in
-  `design/agent-switching/`, 4 C), then Copy and Fork from This Response (below), which show
-  on hover except under the latest reply. Both times come from the server (`ThreadState::sent_times` by entry, `finished_turns`
+  `design/theme-colors` topic 5), which shows on the editor-colored thread. Under each
+  finished reply (the last agent message of its turn) are t3code's buttons
+  (`render_reply_footer`, `design/thread-timeline` topic 8 B): Copy, Fork from This Response
+  (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
+  naming its first words), Start a Subchat, and Read Aloud (`read_aloud`: the system's voice,
+  `say` on macOS and `spd-say` on Linux, until it ends or is clicked again), then the time the
+  turn ended. Both times come from the server (`ThreadState::sent_times` by entry, `finished_turns`
   by each turn's entries, with who answered it), so they survive reopening the thread;
   messages and turns an agent replays from history have none, and turns from before agents
   were recorded have no Agent or Account.
@@ -1256,8 +1266,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   starts closed as any row and opens to the image at most 384 px wide and tall, in a thin
   border; its
   row is measured again once the image loads (`remeasure_loaded_images`), since its
-  height is known only then. Under a turn's work group line ("Worked for 7m 0s ›"), folded or
-  not, the images its tools viewed show in a row (`AgentView::render_viewed_images`,
+  height is known only then. At the end of each run of work, the images its tools viewed show
+  in a row, none while the turn is folded (`AgentView::render_viewed_images`,
   `viewed_work_images`; t3code's `ViewedImagesTimelineRow` and `workEntriesViewedImages`):
   each distinct image once, in viewing order, those tools gave back and the image files
   (`png`, `jpg`, `webp`, `svg`, …) a read or another tool's locations name, fetched from the
@@ -2338,13 +2348,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   opens to a row each, the first 6, then "Show 12 more". A row has the task's end
   ("Subthread finished: <title>"), the lines it changed, how long it ran and Open, and opens
   to its summary.
-- **Working while they work** (`subthreads_at_work`, `render_generating`;
+- **Working while they work** (`subthreads_at_work`, `render_thinking_row`;
   `design/subthreads-3` topic 1 B): once the parent's turn ends while subthreads it started
-  still work, its conversation goes on ending with "Working for 4m 12s · 3 subthreads
-  running" (queued ones count). The time is from the start of the turn that started them
-  until the turn that takes the last result ends: the store's `busy_since`, when the thread
-  last became working or waiting, which holds since a waiting parent goes on into the turn
-  their results start without a pause. The count goes once the last one ends. The composer
+  still work, its conversation goes on ending with the thinking row, "Waiting on 3
+  subthreads" (queued ones count), until the last one ends. The composer
   keeps Send.
 
 ### Agents' own subagents

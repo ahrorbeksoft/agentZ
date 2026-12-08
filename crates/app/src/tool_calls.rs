@@ -1577,6 +1577,24 @@ pub struct ActionLabel {
     pub detail: Option<String>,
 }
 
+impl ActionLabel {
+    /// The line as one run of words, for a line drawn in one style (the running turn's live
+    /// line, which shimmers).
+    pub fn plain_text(&self) -> String {
+        self.parts
+            .iter()
+            .map(|part| match part {
+                LabelPart::Words(text)
+                | LabelPart::Name(text)
+                | LabelPart::Code(text)
+                | LabelPart::Title(text) => text.as_str(),
+            })
+            .chain(self.detail.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum LabelPart {
     /// Words in the row's gray, never cut short.
