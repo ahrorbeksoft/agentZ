@@ -1711,9 +1711,9 @@ impl Sidebar {
         }
     }
 
-    /// t3code's thread card: the project and status on top, then the title, then the branch with
-    /// the agent's icon at the bottom right. `raised` is the copy held above the list while the
-    /// card is dragged, which only shows, with what letting go would do.
+    /// t3code's thread card: the project and status on top, then the title, then the machine
+    /// with the agent's icon at the bottom right. `raised` is the copy held above the list while
+    /// the card is dragged, which only shows, with what letting go would do.
     fn render_thread_card(
         &self,
         store: &Entity<ProjectStore>,
@@ -1762,10 +1762,6 @@ impl Sidebar {
         };
         let details = self.thread_details(machine, &thread, project.as_ref(), cx);
         let is_chat = thread.is_chat();
-        // A chat's folder is its own, with no branch to show, as a folder without git.
-        let checkout = (!is_chat)
-            .then(|| self.thread_checkout(machine, &thread, cx))
-            .flatten();
         let machines = self.machines.read(cx);
         // With one project or Chats selected, every card would repeat it, so the project line
         // goes and the status moves next to the title.
@@ -1794,16 +1790,6 @@ impl Sidebar {
             .filter(|_| !thread.has_custom_title)
             .map(SharedString::from)
             .unwrap_or_else(|| title.clone());
-        // The project line names the repository already; without it, a title that isn't the
-        // repository's name says which one the branch is in.
-        let branch_title = (!shows_all_projects).then_some(display_title.as_ref());
-        let (branch, checkout) = match &folder {
-            Some(folder) => (
-                folder_branch_label(folder, branch_title),
-                checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
-            ),
-            None => (checkout.as_ref().and_then(ThreadCheckout::branch), checkout),
-        };
         let (subthread_count, running_subthreads) = subthread_counts(store.read(cx), thread.id);
         let started_by = thread
             .created_by
@@ -2166,38 +2152,19 @@ impl Sidebar {
                                     .opacity(0.7)
                                     .child(machine_icon.size(IconSize::XSmall).color(Color::Muted)),
                             )
-                            // The branch says more about the thread than the machine, so the
-                            // machine's name gives way to it first.
                             .child(
                                 div()
                                     .debug_selector(|| {
                                         format!("thread-card-machine-{}", thread_id.thread.0)
                                     })
                                     .min_w_0()
-                                    .when(branch.is_some(), |this| this.max_w(relative(0.5)))
                                     .child(
                                         Label::new(machine_label)
                                             .size(LabelSize::Small)
                                             .color(Color::Muted)
                                             .truncate(),
                                     ),
-                            )
-                            .when(branch.is_some(), |this| {
-                                this.child(
-                                    Label::new("·")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Custom(faint_text)),
-                                )
-                            })
-                            .children(checkout.as_ref().and_then(|checkout| {
-                                render_checkout_marker(thread_id, checkout, faint_text)
-                            }))
-                            .children(branch.map(|branch| {
-                                Label::new(branch)
-                                    .size(LabelSize::Small)
-                                    .color(Color::Custom(faint_text))
-                                    .truncate_middle()
-                            })),
+                            ),
                     )
                     // t3code's subagents badge: a bot and how many run, in the line's muted
                     // text. The open thread's card keeps its count once they're done, as the
@@ -3016,33 +2983,14 @@ impl Sidebar {
             working = is_working;
             cards = rest;
         }
-        let mut rows = Vec::with_capacity(cards.len() + working.len() + 3);
+        let mut rows = Vec::with_capacity(cards.len() + 1);
         match drag {
             None => {
                 for (store, thread) in cards {
                     let project = store.read(cx).project(thread.project_id).cloned();
                     rows.push(self.render_thread_card(&store, thread, project, None, cx));
                 }
-                if !working.is_empty() {
-                    rows.push(Self::render_shelf_header(
-                        "working-group-toggle",
-                        "Working",
-                        working.len(),
-                        self.working_expanded,
-                        HeaderTone::Muted,
-                        |this, cx| {
-                            this.working_expanded = !this.working_expanded;
-                            cx.notify();
-                        },
-                        cx,
-                    ));
-                    if self.working_expanded {
-                        for (store, thread) in working {
-                            let project = store.read(cx).project(thread.project_id).cloned();
-                            rows.push(self.render_thread_card(&store, thread, project, None, cx));
-                        }
-                    }
-                } else if rows.is_empty() && snoozed_shelf.is_empty() {
+                if rows.is_empty() && working.is_empty() && snoozed_shelf.is_empty() {
                     rows.push(
                         h_flex()
                             .h_8()
@@ -3108,7 +3056,29 @@ impl Sidebar {
             }
         }
 
-        let mut shelf = snoozed_shelf;
+        // t3code's bottom shelves: Working leads the bottom block, above Snoozed and Archived.
+        let mut shelf = Vec::with_capacity(working.len() + snoozed_shelf.len() + 4);
+        if !working.is_empty() {
+            shelf.push(Self::render_shelf_header(
+                "working-group-toggle",
+                "Working",
+                working.len(),
+                self.working_expanded,
+                HeaderTone::Muted,
+                |this, cx| {
+                    this.working_expanded = !this.working_expanded;
+                    cx.notify();
+                },
+                cx,
+            ));
+            if self.working_expanded {
+                for (store, thread) in working {
+                    let project = store.read(cx).project(thread.project_id).cloned();
+                    shelf.push(self.render_thread_card(&store, thread, project, None, cx));
+                }
+            }
+        }
+        shelf.extend(snoozed_shelf);
         // Terminal threads running no agent CLI. One that starts an agent becomes a thread
         // card, and comes back here when it ends.
         let shells = self.machines.read(cx).shell_threads(cx);
@@ -4317,6 +4287,8 @@ mod view_tests {
             });
             cx.run_until_parked();
         };
+        let mut archived = thread(5, false, None);
+        archived.archived_at = Some(SystemTime::now());
         show_snapshot(
             &store,
             ProjectsSnapshot {
@@ -4325,6 +4297,7 @@ mod view_tests {
                     thread(2, false, None),
                     pinned(thread(3, false, None), "a"),
                     thread(4, false, None),
+                    archived,
                 ],
                 working_threads: vec![ThreadId(2), ThreadId(3), ThreadId(4)],
                 blocked_threads: vec![ThreadId(4)],
@@ -4346,16 +4319,21 @@ mod view_tests {
         set_grouping(true, cx);
         assert!(shown("working-group-toggle", cx));
         let header = bounds(cx, "working-group-toggle");
-        // Thread 2 works freely, so it's under the header; the others aren't.
+        let archived = bounds(cx, "archived-shelf-toggle");
+        // Thread 2 works freely, so it's in the bottom Working shelf above Archived; the others
+        // stay in the top list.
         assert!(bounds(cx, "thread-card-2").top() > header.top());
+        assert!(bounds(cx, "thread-card-2").bottom() <= archived.top());
         assert!(bounds(cx, "thread-card-1").top() < header.top());
         assert!(bounds(cx, "thread-card-3").top() < header.top());
         assert!(bounds(cx, "thread-card-4").top() < header.top());
 
-        // The group closes, and the thread is still its own card when its work is done.
+        // Collapsing shifts the bottom-anchored Working header down toward Archived.
         cx.simulate_click(header.center(), Modifiers::none());
         assert!(!shown("thread-card-2", cx));
-        cx.simulate_click(header.center(), Modifiers::none());
+        let collapsed_header = bounds(cx, "working-group-toggle");
+        assert!(collapsed_header.top() > header.top());
+        cx.simulate_click(collapsed_header.center(), Modifiers::none());
         assert!(shown("thread-card-2", cx));
         show_snapshot(
             &store,

@@ -176,12 +176,19 @@ impl Layout<'_> {
                 }
                 run_end += 1;
             }
-            // t3code's run is live while a call in it runs; one that ends in a thought is
-            // still thinking.
+            // Keep the running turn's last work run live while the turn works so `Row::Thinking`
+            // doesn't flash in and out between tool calls, while letting a single answered
+            // permission or question keep showing its answer line.
             let entries = self.inputs.entries;
+            let single_answered = steps == 1
+                && matches!(
+                    &entries[last_step],
+                    Entry::ToolCall(tool_call) if tool_call.answer.is_some()
+                );
             let is_live = is_running
                 && run_end == end
-                && (matches!(entries[last_step], Entry::AgentThought(_))
+                && ((self.inputs.thinks && !single_answered)
+                    || matches!(entries[last_step], Entry::AgentThought(_))
                     || entries[index..run_end].iter().any(|entry| {
                         matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running())
                     }));
@@ -376,7 +383,7 @@ mod tests {
                 Row::Tail
             ]
         );
-        // Between calls it's a run like any, and the turn thinks.
+        // Between calls, the run stays live so `Row::Thinking` doesn't flash in and out.
         entries[4] = call("b");
         let timeline = lay_out_entries(&entries, true, &[], &[]);
         assert_eq!(
@@ -385,13 +392,12 @@ mod tests {
                 Row::Group(Group {
                     entries: 2..5,
                     is_open: false,
-                    is_live: false,
+                    is_live: true,
                 }),
-                Row::Thinking,
                 Row::Tail
             ]
         );
-        // A thought at its end is still thinking.
+        // A thought at its end stays live too.
         entries.push(Entry::AgentThought("so".into()));
         let timeline = lay_out_entries(&entries, true, &[], &[]);
         assert!(timeline.rows.contains(&Row::Group(Group {
@@ -399,6 +405,7 @@ mod tests {
             is_open: false,
             is_live: true,
         })));
+        assert!(!timeline.rows.contains(&Row::Thinking));
         // Once it writes, the run is done, and nothing thinks while it writes.
         entries.push(Entry::AgentMessage("Found".into()));
         let timeline = lay_out_entries(&entries, true, &[], &[]);
@@ -437,7 +444,8 @@ mod tests {
             opened_turns: &opened,
             opened_groups: &opened,
         });
-        // The run is its two calls, and the turn thinks after them, not in a live thought.
+        // The hidden thought doesn't widen the group's steps, and the run stays live while
+        // working instead of flashing a separate `Row::Thinking` underneath.
         assert_eq!(
             &timeline.rows[3..],
             [
@@ -445,9 +453,8 @@ mod tests {
                 Row::Group(Group {
                     entries: 2..5,
                     is_open: false,
-                    is_live: false,
+                    is_live: true,
                 }),
-                Row::Thinking,
                 Row::Tail
             ]
         );

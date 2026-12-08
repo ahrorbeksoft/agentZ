@@ -6212,9 +6212,9 @@ impl AgentView {
         ))
     }
 
-    /// The thread's account's usage in the panel's foot, under Context
+    /// The thread's account's usage in the panel's foot, above Context
     /// (`design/thread-panel-2`, topic 4 A): the window the usage setting picks as a bar of
-    /// what's used, and what's left; a click opens the account's windows.
+    /// what's left; a click opens the account's windows.
     fn render_panel_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let window = self.gauged_window(cx)?;
         let agent_id = self.agent_id.clone()?;
@@ -6228,7 +6228,7 @@ impl AgentView {
         } else {
             status.success
         };
-        let used = 1. - (left as f32 / 100.).clamp(0., 1.);
+        let remaining = (left as f32 / 100.).clamp(0., 1.);
         let usage_page = self
             .registry
             .read(cx)
@@ -6240,7 +6240,7 @@ impl AgentView {
         let meter = ThreadInspector::render_meter(
             "panel-usage",
             window.label.clone().into(),
-            used,
+            remaining,
             fill,
             format!("{left}% left").into(),
             cx,
@@ -7151,31 +7151,52 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// The running turn's last run, folded to its latest step (t3code's `work-live` row): the
-    /// call running now, or else the latest step, with the thought just before it. A click
-    /// opens the run to all its steps.
+    /// The running turn's last run, folded to a single live line (t3code's `work-live` row): the
+    /// tool call running now, or else "Thinking" while the agent thinks between steps. Keeping it
+    /// to one row avoids height jumps as thoughts and tool calls alternate. A click opens the run
+    /// to all its steps.
     fn render_live_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
         let start = group.entries.start;
         let thread = self.thread.read(cx);
-        let steps: Vec<(usize, &Entry)> = thread.entries()[group.entries.clone()]
+        let running = thread.entries()[group.entries.clone()]
             .iter()
-            .enumerate()
-            .filter(|(_, entry)| self.draws_step(entry))
-            .map(|(offset, entry)| (start + offset, entry))
-            .collect();
-        let latest = steps
-            .iter()
-            .rposition(
-                |(_, entry)| matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running()),
-            )
-            .or_else(|| steps.len().checked_sub(1));
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::ToolCall(tool_call) if self.draws_step(entry) && tool_call.is_running() => {
+                    Some(tool_call)
+                }
+                _ => None,
+            });
         let color = work_row_color(cx);
         let muted = cx.theme().colors().text_muted;
-        let thought_line = |is_thinking: bool, cx: &App| {
-            let label = if is_thinking {
-                shimmering_label(("live-thinking", start), "Thinking", muted, cx).into_any_element()
+        let line = if let Some(tool_call) = running {
+            let (kind, sentence) = self.tool_call_kind(tool_call, cx);
+            let words = self
+                .tool_call_line(tool_call, &kind, sentence.as_ref(), cx)
+                .plain_text();
+            let label = shimmering_label(("live-step", start), words, color, cx);
+            h_flex()
+                .min_h(px(24.))
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .w(px(24.))
+                        .flex_none()
+                        .justify_center()
+                        .child(tool_call_icon(tool_call, &kind, cx)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .into_any_element()
+        } else {
+            let subthreads = self
+                .subthreads_at_work(cx)
+                .map_or(0, |(_, running)| running);
+            let text: SharedString = if subthreads == 1 {
+                "Waiting on 1 subthread".into()
+            } else if subthreads > 1 {
+                format!("Waiting on {subthreads} subthreads").into()
             } else {
-                div().child("Thought").into_any_element()
+                "Thinking".into()
             };
             h_flex()
                 .min_h(px(24.))
@@ -7187,48 +7208,14 @@ impl AgentView {
                             .color(Color::Custom(color)),
                     ),
                 )
-                .child(div().flex_none().child(label))
+                .child(div().flex_none().child(shimmering_label(
+                    ("live-thinking", start),
+                    text,
+                    muted,
+                    cx,
+                )))
+                .into_any_element()
         };
-        let mut lines = Vec::new();
-        if let Some(latest) = latest {
-            match steps[latest].1 {
-                Entry::AgentThought(_) => {
-                    lines.push(thought_line(true, cx).into_any_element());
-                }
-                Entry::ToolCall(tool_call) => {
-                    // The thought that led to it, while it's the latest.
-                    if let Some((_, Entry::AgentThought(_))) =
-                        latest.checked_sub(1).map(|before| steps[before])
-                    {
-                        lines.push(thought_line(false, cx).into_any_element());
-                    }
-                    let (kind, sentence) = self.tool_call_kind(tool_call, cx);
-                    let words = self
-                        .tool_call_line(tool_call, &kind, sentence.as_ref(), cx)
-                        .plain_text();
-                    let label = if tool_call.is_running() {
-                        shimmering_label(("live-step", start), words, color, cx).into_any_element()
-                    } else {
-                        div().child(words).into_any_element()
-                    };
-                    lines.push(
-                        h_flex()
-                            .min_h(px(24.))
-                            .gap_1p5()
-                            .child(
-                                h_flex()
-                                    .w(px(24.))
-                                    .flex_none()
-                                    .justify_center()
-                                    .child(tool_call_icon(tool_call, &kind, cx)),
-                            )
-                            .child(div().flex_1().min_w_0().truncate().child(label))
-                            .into_any_element(),
-                    );
-                }
-                _ => {}
-            }
-        }
         v_flex()
             .id(("work-live", start))
             .debug_selector(move || format!("work-live-{start}"))
@@ -7240,7 +7227,7 @@ impl AgentView {
             .text_color(color)
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(start, cx)))
-            .children(lines)
+            .child(line)
             .into_any_element()
     }
 
@@ -19193,6 +19180,11 @@ mod tests {
         };
         // The current session shows, though the weekly window has less left.
         assert_eq!(gauged(cx), Some(("5-hour".into(), 62)));
+        let session_fill = cx
+            .debug_bounds("panel-usage-fill")
+            .expect("the gauge fills proportionally to what's left")
+            .size
+            .width;
         let app_settings = cx.update(|_, cx| crate::app_settings::AppSettingsStore::global(cx));
         app_settings.update(cx, |store, cx| {
             store.update(
@@ -19200,7 +19192,14 @@ mod tests {
                 cx,
             )
         });
+        cx.run_until_parked();
         assert_eq!(gauged(cx), Some(("Weekly".into(), 9)));
+        let tight_fill = cx
+            .debug_bounds("panel-usage-fill")
+            .expect("the tightest window fills proportionally to what's left")
+            .size
+            .width;
+        assert!(tight_fill < session_fill);
         app_settings.update(cx, |store, cx| {
             store.update(
                 |settings| settings.usage_window = crate::app_settings::UsageWindow::Session,
@@ -21621,6 +21620,75 @@ mod tests {
         assert!(cx.debug_bounds("turn-head-1").is_some());
         assert!(cx.debug_bounds("work-group-1").is_none());
         assert!(cx.debug_bounds("agent-message-3").is_some());
+    }
+
+    /// A live work group always draws a single line — never stacking a Thought line above a
+    /// running tool call, and never flashing a separate Thinking row between completed tool calls.
+    #[gpui::test]
+    fn a_live_work_group_stays_one_line_across_thoughts_and_tools(cx: &mut TestAppContext) {
+        let (view, cx) = open(2, false, cx);
+        show_thinking(cx);
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Check the files".into()),
+                    Entry::AgentThought("Planning".into()),
+                ],
+                cx,
+            );
+            thread.set_working_for_test(true, cx);
+        });
+        cx.run_until_parked();
+        let thought_height = cx
+            .debug_bounds("work-live-1")
+            .expect("live work row while thinking")
+            .size
+            .height;
+        assert!(cx.debug_bounds("thinking-live").is_none());
+
+        let mut running = work("read-1", acp::ToolKind::Read, None);
+        if let Entry::ToolCall(tool_call) = &mut running {
+            tool_call.status = acp::ToolCallStatus::InProgress;
+        }
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Check the files".into()),
+                    Entry::AgentThought("Planning".into()),
+                    running,
+                ],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let running_height = cx
+            .debug_bounds("work-live-1")
+            .expect("live work row while tool runs")
+            .size
+            .height;
+        assert_eq!(running_height, thought_height);
+        assert!(cx.debug_bounds("thinking-live").is_none());
+
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Check the files".into()),
+                    Entry::AgentThought("Planning".into()),
+                    work("read-1", acp::ToolKind::Read, None),
+                ],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let between_tools_height = cx
+            .debug_bounds("work-live-1")
+            .expect("live work row stays live between tools")
+            .size
+            .height;
+        assert_eq!(between_tools_height, thought_height);
+        assert!(cx.debug_bounds("thinking-live").is_none());
+        assert!(cx.debug_bounds("work-group-1").is_none());
     }
 
     /// A run opens to its steps, closed until clicked; folded and opened again, they're as the
