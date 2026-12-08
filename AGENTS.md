@@ -176,7 +176,10 @@ From Zed's guidelines, which this code follows:
   `MOCK_ACP_V2` it speaks ACP v2 to a client that asks for it, as Claude Agent's v2 surface
   does, reporting its state before it answers `session/new` or `session/resume` (`reject`
   refuses v2 with `-32022`, as an agent of v1 only does, and `mislabeled` answers v2 with v1's
-  answer labeled version 2, as Antigravity 1.5.2 does). Its
+  answer labeled version 2, as Antigravity 1.5.2 does). With `MOCK_ANTIGRAVITY` (a version) it reports itself as
+  `agy acp`, with its four modes, refusing `yolo`; its `mode` prompt names its mode,
+  `interaction` asks an Antigravity question, and from 1.5.0 a prompt sent while `running`
+  runs steers the turn as `agy acp` does. Its
   `mcp-servers` prompt names the MCP servers its session got ("MCP servers: github,
   linear (http)"), and with `MOCK_MCP_HTTP` it announces that it takes HTTP ones. With
   `MOCK_MCP_ACP` it takes MCP servers on its ACP connection (MCP-over-ACP), and its `mcp`

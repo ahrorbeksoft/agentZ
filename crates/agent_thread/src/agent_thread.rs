@@ -202,11 +202,13 @@ enum MessageKind {
     LoggedOut(std::result::Result<(), agent_client_protocol::Error>),
     ConfigOptionSet {
         previous: Vec<acp::SessionConfigOption>,
+        previous_synthetic_yolo: bool,
         result:
             std::result::Result<acp::SetSessionConfigOptionResponse, agent_client_protocol::Error>,
     },
     ModeSet {
         previous_mode: acp::SessionModeId,
+        previous_synthetic_yolo: bool,
         result: std::result::Result<(), agent_client_protocol::Error>,
     },
     TitleSet(std::result::Result<acp::SetSessionTitleResponse, agent_client_protocol::Error>),
@@ -472,9 +474,19 @@ pub struct AgentThread {
     /// session is known only once it's answered, and v2 reports a resumed session's state
     /// before its answer (Zed's `PendingSessionUpdates`).
     opening_states: HashMap<String, AgentState>,
-    /// Messages sent into the turn on ACP v2, oldest first, until the agent answers them.
+    /// Messages sent into the turn, oldest first, until the agent answers them: on ACP v2, or
+    /// on v1 to an agent that steers with prompts ([`Self::steers_with_prompts`]).
     steered_prompts: VecDeque<SteeredPrompt>,
     next_steered_prompt: u64,
+    /// The agent on ACP v1 carries a running turn on under the next prompt sent into it, as
+    /// `agy acp` does from 1.5.0: its answer to the running prompt says the next was taken in
+    /// ([`Wire::steer_with_prompts`]).
+    steers_with_prompts: bool,
+    /// The agent is `agy acp`, which has no YOLO mode, so agentZ offers one: `agy acp` stays in
+    /// its `default` mode, which asks before acting, and agentZ allows what it asks.
+    synthesizes_yolo: bool,
+    /// The user chose agentZ's YOLO ([`Self::synthesizes_yolo`]).
+    synthetic_yolo: bool,
 }
 
 /// The agent's process id, and whether stopping the thread stops it.
@@ -879,6 +891,9 @@ impl AgentThread {
             opening_states: HashMap::new(),
             steered_prompts: VecDeque::new(),
             next_steered_prompt: 0,
+            steers_with_prompts: false,
+            synthesizes_yolo: false,
+            synthetic_yolo: false,
         };
         (this, inbox)
     }
@@ -1076,7 +1091,14 @@ impl AgentThread {
         match message.kind {
             MessageKind::Connected(Ok((command, connected))) => {
                 self.view.state.command = Some(command);
-                self.view.state.supports_steering = connected.wire.is_v2();
+                // `agy acp` steers on v1: it carries the turn on under the next prompt.
+                self.steers_with_prompts = !connected.wire.is_v2()
+                    && antigravity_steers_with_prompt(connected.agent_info.as_ref());
+                if self.steers_with_prompts {
+                    connected.wire.steer_with_prompts();
+                }
+                self.view.state.supports_steering =
+                    connected.wire.is_v2() || self.steers_with_prompts;
                 self.wire = Some(connected.wire);
                 self.process = Some(connected.process);
                 self.connection = Some(connected.connection);
@@ -1261,20 +1283,37 @@ impl AgentThread {
                         Some(format!("Couldn't log out: {}", error_message(&error)).into())
                 }
             },
-            MessageKind::ConfigOptionSet { previous, result } => match result {
-                Ok(response) => self.view.state.config_options = response.config_options,
+            MessageKind::ConfigOptionSet {
+                previous,
+                previous_synthetic_yolo,
+                result,
+            } => match result {
+                Ok(response) => {
+                    self.view.state.config_options = response.config_options;
+                    self.mode_option_reported();
+                }
                 Err(error) => {
                     log::error!("failed to change an agent setting: {error:?}");
                     self.view.state.config_options = previous;
+                    if self.synthesizes_yolo {
+                        self.synthetic_yolo = previous_synthetic_yolo;
+                        if let Some(mode) = chosen_mode(&self.view.state.config_options) {
+                            self.show_mode(&mode);
+                        }
+                    }
                 }
             },
             MessageKind::ModeSet {
                 previous_mode,
+                previous_synthetic_yolo,
                 result,
             } => {
                 if let Err(error) = result {
                     log::error!("failed to change the agent's mode: {error:?}");
-                    if let Some(modes) = &mut self.view.state.modes {
+                    if self.synthesizes_yolo {
+                        self.synthetic_yolo = previous_synthetic_yolo;
+                        self.show_mode(&previous_mode.0);
+                    } else if let Some(modes) = &mut self.view.state.modes {
                         modes.current_mode_id = previous_mode;
                     }
                 }
@@ -1326,15 +1365,18 @@ impl AgentThread {
                         self.turn_outcome = TurnOutcome::Failed;
                     }
                 }
-                // A finished turn can't still be waiting on a permission answer.
-                self.cancel_permission_requests();
-                self.cancel_elicitations(|elicitation| {
-                    !elicitation.opened
-                        && matches!(
-                            elicitation.request.scope(),
-                            acp::ElicitationScope::Session(_)
-                        )
-                });
+                // A finished turn can't still be waiting on a permission answer. One carried on
+                // under a message sent into it can: what the agent asks there may come first.
+                if !(self.steers_with_prompts && !self.steered_prompts.is_empty()) {
+                    self.cancel_permission_requests();
+                    self.cancel_elicitations(|elicitation| {
+                        !elicitation.opened
+                            && matches!(
+                                elicitation.request.scope(),
+                                acp::ElicitationScope::Session(_)
+                            )
+                    });
+                }
                 if self.turn_goes_on() {
                     self.go_on_past_prompt();
                 } else {
@@ -1996,6 +2038,15 @@ impl AgentThread {
                 self.fork_source = None;
                 self.view.state.config_options = setup.config_options;
                 self.view.state.modes = setup.modes;
+                self.synthesizes_yolo = is_antigravity(self.view.state.agent_info.as_ref())
+                    && !offers_yolo(
+                        self.view.state.modes.as_ref(),
+                        &self.view.state.config_options,
+                    );
+                // A YOLO chosen in an earlier session of the thread goes on in this one: the
+                // agent's own mode is `default` in both.
+                self.synthetic_yolo &= self.synthesizes_yolo;
+                self.offer_synthetic_yolo();
                 self.view.state.session_restore = Some(setup.restore);
                 self.session = Some(Session {
                     connection,
@@ -2417,10 +2468,26 @@ impl AgentThread {
         config_id: acp::SessionConfigId,
         value: acp::SessionConfigOptionValue,
     ) {
-        let Some(session) = &self.session else {
+        if self.session.is_none() {
             return;
-        };
+        }
         let previous = self.view.state.config_options.clone();
+        let previous_synthetic_yolo = self.synthetic_yolo;
+        let mut sent_value = value.clone();
+        if self.synthesizes_yolo
+            && let acp::SessionConfigOptionValue::ValueId { value: mode } = &value
+            && previous
+                .iter()
+                .any(|option| option.id == config_id && is_mode_option(option))
+        {
+            self.synthetic_yolo = &*mode.0 == YOLO_MODE;
+            if self.synthetic_yolo {
+                sent_value = acp::SessionConfigOptionValue::ValueId {
+                    value: acp::SessionConfigValueId::new(ANTIGRAVITY_ASKING_MODE),
+                };
+            }
+            self.show_mode(&mode.0);
+        }
         if let Some(option) = self
             .view
             .state
@@ -2444,12 +2511,19 @@ impl AgentThread {
                 _ => {}
             }
         }
-        let request =
-            acp::SetSessionConfigOptionRequest::new(session.session_id.clone(), config_id, value);
+        let Some(session) = &self.session else {
+            return;
+        };
+        let request = acp::SetSessionConfigOptionRequest::new(
+            session.session_id.clone(),
+            config_id,
+            sent_value,
+        );
         let response = session.connection.send_request(request).block_task();
         self.spawn(async move {
             MessageKind::ConfigOptionSet {
                 previous,
+                previous_synthetic_yolo,
                 result: response.await,
             }
         });
@@ -2472,14 +2546,114 @@ impl AgentThread {
             return;
         };
         let previous_mode = std::mem::replace(&mut modes.current_mode_id, mode_id.clone());
-        let request = acp::SetSessionModeRequest::new(session.session_id.clone(), mode_id);
-        let response = session.connection.send_request(request).block_task();
+        let session_id = session.session_id.clone();
+        let connection = session.connection.clone();
+        let previous_synthetic_yolo = self.synthetic_yolo;
+        let mut sent_mode = mode_id.clone();
+        if self.synthesizes_yolo {
+            self.synthetic_yolo = &*mode_id.0 == YOLO_MODE;
+            if self.synthetic_yolo {
+                sent_mode = acp::SessionModeId::new(ANTIGRAVITY_ASKING_MODE);
+            }
+            self.show_mode(&mode_id.0);
+        }
+        let request = acp::SetSessionModeRequest::new(session_id, sent_mode);
+        let response = connection.send_request(request).block_task();
         self.spawn(async move {
             MessageKind::ModeSet {
                 previous_mode,
+                previous_synthetic_yolo,
                 result: response.await.map(|_| ()),
             }
         });
+    }
+
+    /// Offers agentZ's YOLO beside `agy acp`'s modes, and shows it chosen while it is
+    /// ([`Self::synthesizes_yolo`]).
+    fn offer_synthetic_yolo(&mut self) {
+        if !self.synthesizes_yolo {
+            return;
+        }
+        if let Some(modes) = &mut self.view.state.modes
+            && !modes
+                .available_modes
+                .iter()
+                .any(|mode| &*mode.id.0 == YOLO_MODE)
+        {
+            modes.available_modes.push(
+                acp::SessionMode::new(YOLO_MODE, "YOLO").description("Auto-approve all tools"),
+            );
+        }
+        let yolo = acp::SessionConfigValueId::new(YOLO_MODE);
+        for option in &mut self.view.state.config_options {
+            if !is_mode_option(option) {
+                continue;
+            }
+            if let acp::SessionConfigKind::Select(select) = &mut option.kind
+                && !select_offers(select, &yolo)
+                && let acp::SessionConfigSelectOptions::Ungrouped(options) = &mut select.options
+            {
+                options.push(
+                    acp::SessionConfigSelectOption::new(YOLO_MODE, "YOLO")
+                        .description("Auto-approve all tools"),
+                );
+            }
+        }
+        if self.synthetic_yolo {
+            self.show_mode(YOLO_MODE);
+        }
+    }
+
+    /// Shows `mode` as the agent's mode, both in its modes and in its mode selector, which
+    /// `agy acp` both has.
+    fn show_mode(&mut self, mode: &str) {
+        if let Some(modes) = &mut self.view.state.modes
+            && modes
+                .available_modes
+                .iter()
+                .any(|offered| &*offered.id.0 == mode)
+        {
+            modes.current_mode_id = acp::SessionModeId::new(mode);
+        }
+        let value = acp::SessionConfigValueId::new(mode);
+        for option in &mut self.view.state.config_options {
+            if !is_mode_option(option) {
+                continue;
+            }
+            if let acp::SessionConfigKind::Select(select) = &mut option.kind
+                && select_offers(select, &value)
+            {
+                select.current_value = value.clone();
+            }
+        }
+    }
+
+    /// The agent reported its mode. While agentZ's YOLO is on, `agy acp` is in `default`, which
+    /// still shows as YOLO; a mode it switched to on its own (planning) ends YOLO. Otherwise
+    /// its modes and its mode selector show what it reported, which it may report in one only.
+    fn agent_mode_reported(&mut self, mode: Option<String>) {
+        if !self.synthesizes_yolo {
+            return;
+        }
+        if self.synthetic_yolo
+            && mode
+                .as_deref()
+                .is_some_and(|mode| mode != ANTIGRAVITY_ASKING_MODE && mode != YOLO_MODE)
+        {
+            self.synthetic_yolo = false;
+        }
+        self.offer_synthetic_yolo();
+        if !self.synthetic_yolo
+            && let Some(mode) = mode
+        {
+            self.show_mode(&mode);
+        }
+    }
+
+    /// The agent reported its settings, its mode selector among them.
+    fn mode_option_reported(&mut self) {
+        let mode = chosen_mode(&self.view.state.config_options);
+        self.agent_mode_reported(mode);
     }
 
     pub fn send(&mut self, text: String) {
@@ -2567,11 +2741,12 @@ impl AgentThread {
             .retain(|message| message.id != id);
     }
 
-    /// Sends the queued message `id` into the turn the agent is working on, on ACP v2
-    /// ([`ThreadState::supports_steering`]), as an ordinary prompt the agent takes in when it's
-    /// ready. It shows in the thread once the agent takes it, and as steering until then. On v1
-    /// it goes once the turn ends, and one sent while the agent isn't working goes at once, as
-    /// [`Self::send_message`] sends it.
+    /// Sends the queued message `id` into the turn the agent is working on, on ACP v2 or to an
+    /// agent that steers with prompts on v1 ([`ThreadState::supports_steering`]), as an
+    /// ordinary prompt the agent takes in when it's ready. It shows in the thread once the
+    /// agent takes it, and as steering until then. Otherwise on v1 it goes once the turn ends,
+    /// and one sent while the agent isn't working goes at once, as [`Self::send_message`]
+    /// sends it.
     pub fn steer_message(&mut self, id: u64, parts: Vec<MessagePart>) {
         let parts = trim_message(parts);
         if parts.is_empty() || self.runs_in_parent {
@@ -2583,7 +2758,12 @@ impl AgentThread {
             self.send_message(parts);
             return;
         }
-        let Some(session) = self.session.as_ref().filter(|_| self.is_v2()) else {
+        let is_v2 = self.is_v2();
+        let Some(session) = self
+            .session
+            .as_ref()
+            .filter(|_| is_v2 || self.steers_with_prompts)
+        else {
             self.after_turn.push_back(AfterTurn {
                 parts,
                 steering: Some(id),
@@ -2591,14 +2771,17 @@ impl AgentThread {
             });
             return;
         };
-        let request = acp::PromptRequest::new(
+        let mut request = acp::PromptRequest::new(
             session.session_id.clone(),
             self.content_blocks(parts.clone()),
-        )
-        .meta(acp::Meta::from_iter([(
-            STEERED_PROMPT_META.to_string(),
-            true.into(),
-        )]));
+        );
+        // The mark is for agentZ's v2 translation, which takes it out; a v1 agent would get it.
+        if is_v2 {
+            request = request.meta(acp::Meta::from_iter([(
+                STEERED_PROMPT_META.to_string(),
+                true.into(),
+            )]));
+        }
         let response = session.connection.send_request(request).block_task();
         self.next_steered_prompt += 1;
         let prompt_id = self.next_steered_prompt;
@@ -2964,11 +3147,12 @@ impl AgentThread {
     }
 
     /// Whether the turn whose prompt was just answered goes on: on ACP v2 the agent reports
-    /// that it works on, or has a message sent into the turn to take in.
+    /// that it works on, or has a message sent into the turn to take in. One that steers with
+    /// prompts on v1 goes on under the message sent into the turn.
     fn turn_goes_on(&self) -> bool {
         self.session.is_some()
             && self.view.state.status == ConnectionStatus::Ready
-            && self.is_v2()
+            && (self.is_v2() || self.steers_with_prompts)
             && self.goes_on_by_report()
     }
 
@@ -3045,12 +3229,14 @@ impl AgentThread {
     }
 
     /// Whether the agent on v2 works on, by what it reported: it's running, or it has yet to
-    /// take in a message sent into the turn.
+    /// take in a message sent into the turn. One that steers with prompts on v1 works on
+    /// until it answered every message sent into the turn, the last of which ends it.
     fn goes_on_by_report(&self) -> bool {
         matches!(
             self.agent_state,
             Some(AgentState::Running | AgentState::RequiresAction)
         ) || self.steered_prompts.iter().any(|prompt| !prompt.taken)
+            || (self.steers_with_prompts && !self.steered_prompts.is_empty())
     }
 
     fn is_own_session(&self, session: &str) -> bool {
@@ -3059,13 +3245,21 @@ impl AgentThread {
             .is_some_and(|open| &*open.session_id.0 == session)
     }
 
-    /// The agent on v2 took in a message sent into its turn: it shows in the thread now, in the
+    /// The agent took in a message sent into its turn: it shows in the thread now, in the
     /// turn it joined, or as a turn of its own once the one before it ended.
     fn steered_prompt_taken(&mut self, session: String) {
         if !self.is_own_session(&session) {
             return;
         }
-        let Some(prompt) = self.steered_prompts.iter_mut().find(|prompt| !prompt.taken) else {
+        let Some(index) = self.steered_prompts.iter().position(|prompt| !prompt.taken) else {
+            return;
+        };
+        self.show_steered_prompt(index);
+    }
+
+    /// Shows the message sent into the turn that the agent took in.
+    fn show_steered_prompt(&mut self, index: usize) {
+        let Some(prompt) = self.steered_prompts.get_mut(index) else {
             return;
         };
         prompt.taken = true;
@@ -3099,6 +3293,10 @@ impl AgentThread {
         else {
             return;
         };
+        if self.steers_with_prompts {
+            self.prompt_steered_finished(index, result);
+            return;
+        }
         let Some(prompt) = self.steered_prompts.remove(index) else {
             return;
         };
@@ -3111,6 +3309,65 @@ impl AgentThread {
             }
             return;
         }
+        self.steered_prompt_not_taken(prompt, result);
+    }
+
+    /// The agent that steers with prompts on v1 answered a message sent into its turn. It
+    /// answers one that carried the turn on once the next message carries it on, or at the
+    /// turn's end, which the last one's answer is.
+    fn prompt_steered_finished(
+        &mut self,
+        index: usize,
+        result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+    ) {
+        let answered = result
+            .as_ref()
+            .is_ok_and(|response| response.stop_reason != acp::StopReason::Cancelled);
+        // Answered before the prompt it was sent into, it was taken in all the same.
+        if answered
+            && self
+                .steered_prompts
+                .get(index)
+                .is_some_and(|prompt| !prompt.taken)
+        {
+            self.show_steered_prompt(index);
+        }
+        let Some(prompt) = self.steered_prompts.remove(index) else {
+            return;
+        };
+        if !prompt.taken {
+            self.steered_prompt_not_taken(prompt, result);
+            return;
+        }
+        match result {
+            Ok(response) => {
+                if response.stop_reason == acp::StopReason::Cancelled {
+                    self.stop_running_tool_calls();
+                    self.turn_outcome = TurnOutcome::Stopped;
+                }
+                self.view.state.last_stop_reason = Some(response.stop_reason);
+            }
+            Err(error) => {
+                log::error!(
+                    "the agent's turn with a message sent into it failed: {}",
+                    error_message(&error)
+                );
+                self.view.state.turn_error = Some(error_message(&error).into());
+                self.turn_outcome = TurnOutcome::Failed;
+            }
+        }
+        if self.working_on_its_own && !self.own_work_ending && !self.goes_on_by_report() {
+            self.end_own_work();
+        }
+    }
+
+    /// A message sent into the turn that the agent didn't take in (a stop ends it with
+    /// `-32800`) goes once the turn ends, as on v1.
+    fn steered_prompt_not_taken(
+        &mut self,
+        prompt: SteeredPrompt,
+        result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+    ) {
         if let Err(error) = &result {
             log::warn!(
                 "the agent didn't take a message into its turn: {}",
@@ -3418,10 +3675,18 @@ impl AgentThread {
                     None
                 };
                 let title = request.tool_call.fields.title.clone().unwrap_or_default();
+                // agentZ's YOLO allows what `agy acp` asks, but its questions are the user's.
+                let approval = if self.synthetic_yolo
+                    && !tool_call_id.0.starts_with(ANTIGRAVITY_QUESTION_PREFIX)
+                {
+                    yolo_approval(&request.options)
+                } else {
+                    None
+                };
                 self.permission_responders
                     .push((tool_call_id.clone(), responder));
                 self.view.state.permission_requests.push(PermissionRequest {
-                    tool_call_id,
+                    tool_call_id: tool_call_id.clone(),
                     title,
                     options: request
                         .options
@@ -3434,6 +3699,9 @@ impl AgentThread {
                         .collect(),
                     subagent_card,
                 });
+                if let Some(option_id) = approval {
+                    self.respond_to_permission(&tool_call_id, option_id);
+                }
             }
             Incoming::Elicitation(request, responder) => {
                 if let Err(message) = validate_elicitation(&request) {
@@ -3674,13 +3942,16 @@ impl AgentThread {
             acp::SessionUpdate::ConfigOptionUpdate(update) => {
                 let mode = self.view.mode_name();
                 self.view.state.config_options = update.config_options;
+                self.mode_option_reported();
                 self.note_mode_switch(mode);
             }
             acp::SessionUpdate::CurrentModeUpdate(update) => {
                 let mode = self.view.mode_name();
+                let reported = update.current_mode_id.0.to_string();
                 if let Some(modes) = &mut self.view.state.modes {
                     modes.current_mode_id = update.current_mode_id;
                 }
+                self.agent_mode_reported(Some(reported));
                 self.note_mode_switch(mode);
             }
             acp::SessionUpdate::UsageUpdate(update) => {
@@ -5194,6 +5465,104 @@ async fn open_session_with(
         } else {
             SessionRestore::New
         },
+    })
+}
+
+/// `agy acp`'s name in `initialize`.
+const ANTIGRAVITY_AGENT_NAME: &str = "antigravity-acp";
+/// The mode Antigravity's CLI has and `agy acp` (1.5) refuses. agentZ offers it there itself
+/// ([`AgentThread::synthesizes_yolo`]), as t3code does.
+const YOLO_MODE: &str = "yolo";
+/// The mode `agy acp` is in while agentZ's YOLO answers its requests: it asks before acting,
+/// and can be switched from without a new session.
+const ANTIGRAVITY_ASKING_MODE: &str = "default";
+/// Antigravity's own questions come as permission requests with tool call ids like this,
+/// and their choices are answers, not approvals (t3code's `isAntigravityUserInputRequest`).
+const ANTIGRAVITY_QUESTION_PREFIX: &str = "interaction_";
+/// `agy acp` 1.5.0 steers a running turn with the next prompt; 1.4 queues it.
+const ANTIGRAVITY_PROMPT_STEERING_RELEASE: [u64; 3] = [1, 5, 0];
+
+fn is_antigravity(agent_info: Option<&acp::Implementation>) -> bool {
+    agent_info.is_some_and(|info| info.name == ANTIGRAVITY_AGENT_NAME)
+}
+
+/// The version `agy acp` reports, as `1.5.2`, `v1.5.2` or `agy_acp_server_1.5.2` (t3code's
+/// `parseAntigravityVersion`).
+fn antigravity_version(version: &str) -> Option<[u64; 3]> {
+    fn number(digits: &str) -> Option<u64> {
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+    let version = version.trim();
+    let version = version
+        .strip_prefix("agy_acp_server_")
+        .or_else(|| version.strip_prefix('v'))
+        .unwrap_or(version);
+    let mut parts = version.splitn(3, '.');
+    let major = number(parts.next()?)?;
+    let minor = number(parts.next()?)?;
+    let rest = parts.next()?;
+    let end = rest
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let patch = number(&rest[..end])?;
+    Some([major, minor, patch])
+}
+
+/// Whether the agent is `agy acp` that steers a running turn with the next prompt, on ACP v1.
+fn antigravity_steers_with_prompt(agent_info: Option<&acp::Implementation>) -> bool {
+    agent_info
+        .filter(|info| info.name == ANTIGRAVITY_AGENT_NAME)
+        .and_then(|info| antigravity_version(&info.version))
+        .is_some_and(|version| version >= ANTIGRAVITY_PROMPT_STEERING_RELEASE)
+}
+
+/// Whether the option is the agent's mode selector.
+fn is_mode_option(option: &acp::SessionConfigOption) -> bool {
+    option.category == Some(acp::SessionConfigOptionCategory::Mode) || &*option.id.0 == "mode"
+}
+
+/// Whether the agent offers YOLO itself, as a mode or in its mode selector.
+fn offers_yolo(
+    modes: Option<&acp::SessionModeState>,
+    config_options: &[acp::SessionConfigOption],
+) -> bool {
+    let yolo = acp::SessionConfigValueId::new(YOLO_MODE);
+    modes.is_some_and(|modes| {
+        modes
+            .available_modes
+            .iter()
+            .any(|mode| &*mode.id.0 == YOLO_MODE)
+    }) || config_options.iter().filter(|option| is_mode_option(option)).any(|option| {
+        matches!(&option.kind, acp::SessionConfigKind::Select(select) if select_offers(select, &yolo))
+    })
+}
+
+/// The mode the agent's mode selector has chosen.
+fn chosen_mode(config_options: &[acp::SessionConfigOption]) -> Option<String> {
+    config_options.iter().find_map(|option| match &option.kind {
+        acp::SessionConfigKind::Select(select) if is_mode_option(option) => {
+            Some(select.current_value.0.to_string())
+        }
+        _ => None,
+    })
+}
+
+/// The option agentZ's YOLO answers a permission request with: allowed this once, since
+/// "always" can leave a rule with the agent that outlasts YOLO.
+fn yolo_approval(options: &[acp::PermissionOption]) -> Option<acp::PermissionOptionId> {
+    [
+        acp::PermissionOptionKind::AllowOnce,
+        acp::PermissionOptionKind::AllowAlways,
+    ]
+    .into_iter()
+    .find_map(|kind| {
+        options
+            .iter()
+            .find(|option| option.kind == kind)
+            .map(|option| option.option_id.clone())
     })
 }
 
@@ -7721,5 +8090,342 @@ mod tests {
             compaction.summary,
             "The user wants a checkout page. The cart summary is done."
         );
+    }
+
+    fn antigravity_mock_agent(version: &str) -> Option<AgentCommand> {
+        let mut command = mock_agent(&[])?;
+        command
+            .env
+            .insert("MOCK_ANTIGRAVITY".into(), version.into());
+        Some(command)
+    }
+
+    fn has_tool_call(thread: &AgentThread, id: &acp::ToolCallId) -> bool {
+        thread
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry, Entry::ToolCall(tool_call) if &tool_call.id == id))
+    }
+
+    fn current_mode(thread: &AgentThread) -> Option<String> {
+        thread
+            .modes()
+            .map(|modes| modes.current_mode_id.0.to_string())
+    }
+
+    fn mode_option_choices(thread: &AgentThread) -> Vec<String> {
+        thread
+            .config_options()
+            .iter()
+            .filter(|option| is_mode_option(option))
+            .flat_map(|option| match &option.kind {
+                acp::SessionConfigKind::Select(select) => match &select.options {
+                    acp::SessionConfigSelectOptions::Ungrouped(options) => options
+                        .iter()
+                        .map(|choice| choice.value.0.to_string())
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// Sends a prompt and waits for the turn it starts to end with `reply`.
+    async fn finish_turn(thread: &mut TestThread, prompt: &str, reply: &str) {
+        thread.update(|thread| thread.send(prompt.into()));
+        wait_for_reply(thread, reply).await;
+    }
+
+    /// Waits for the turn to end with `reply`. The mock's replies end the same tool call, so
+    /// one can go on with the message before it.
+    async fn wait_for_reply(thread: &mut TestThread, reply: &str) {
+        thread
+            .wait_until(|thread| {
+                !thread.is_working()
+                    && last_agent_message(thread).is_some_and(|message| message.ends_with(reply))
+            })
+            .await;
+    }
+
+    #[test]
+    fn reads_antigravity_versions() {
+        assert_eq!(antigravity_version("1.5.2"), Some([1, 5, 2]));
+        assert_eq!(antigravity_version(" v1.5.0-beta.1 "), Some([1, 5, 0]));
+        assert_eq!(
+            antigravity_version("agy_acp_server_1.4.10"),
+            Some([1, 4, 10])
+        );
+        assert_eq!(antigravity_version("1.5"), None);
+        assert_eq!(antigravity_version("+1.5.0"), None);
+        assert_eq!(antigravity_version("unknown"), None);
+        let agy = |version: &str| acp::Implementation::new(ANTIGRAVITY_AGENT_NAME, version);
+        assert!(antigravity_steers_with_prompt(Some(&agy("1.5.0"))));
+        assert!(antigravity_steers_with_prompt(Some(&agy(
+            "agy_acp_server_2.0.0"
+        ))));
+        assert!(!antigravity_steers_with_prompt(Some(&agy("1.4.9"))));
+        assert!(!antigravity_steers_with_prompt(Some(&agy(
+            "agy_acp_server_1.1.1"
+        ))));
+        assert!(!antigravity_steers_with_prompt(Some(
+            &acp::Implementation::new("mock-agent", "1.5.0")
+        )));
+        assert!(!antigravity_steers_with_prompt(None));
+    }
+
+    /// Agents write files themselves: `agy acp` sends its edits as diffs only to a client that
+    /// doesn't write them (t3code keeps `writeTextFile` off for it too).
+    #[test]
+    fn leaves_writing_files_to_the_agent() {
+        assert!(!client_capabilities(true).fs.write_text_file);
+    }
+
+    /// `agy acp` has no YOLO mode, so agentZ offers one: the agent stays in `default`, which
+    /// asks before acting, and agentZ allows what it asks, but not its questions.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn offers_yolo_to_antigravity() {
+        let Some(command) = antigravity_mock_agent("1.5.2") else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        let modes: Vec<String> = thread
+            .thread
+            .modes()
+            .map(|modes| {
+                modes
+                    .available_modes
+                    .iter()
+                    .map(|mode| mode.id.0.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(modes, ["default", "accept-edits", "auto", "plan", "yolo"]);
+        assert_eq!(
+            mode_option_choices(&thread.thread),
+            ["default", "accept-edits", "auto", "plan", "yolo"]
+        );
+
+        thread.update(|thread| thread.set_mode(acp::SessionModeId::new("yolo")));
+        assert!(thread.events.iter().any(|event| matches!(
+            event,
+            AgentThreadEvent::ModeChanged(mode) if &*mode.0 == "yolo"
+        )));
+        // The agent's reports of its `default` mode leave YOLO shown.
+        finish_turn(&mut thread, "mode", "Mode: default").await;
+        assert!(thread.thread.synthetic_yolo);
+        assert_eq!(current_mode(&thread.thread).as_deref(), Some("yolo"));
+        assert_eq!(
+            chosen_mode(thread.thread.config_options()).as_deref(),
+            Some("yolo")
+        );
+        assert_eq!(thread.thread.mode_name().as_deref(), Some("YOLO"));
+
+        finish_turn(&mut thread, "permission", " (chose allow)").await;
+        assert!(thread.thread.state.permission_requests.is_empty());
+
+        // Antigravity's own question is the user's to answer.
+        thread.update(|thread| thread.send("interaction".into()));
+        let question = acp::ToolCallId::new("interaction_1");
+        thread
+            .wait_until(|thread| thread.permission_request(&question).is_some())
+            .await;
+        thread.update(|thread| {
+            thread.respond_to_permission(&question, acp::PermissionOptionId::new("sqlite"))
+        });
+        wait_for_reply(&mut thread, " (chose sqlite)").await;
+
+        // A mode of the agent's own ends YOLO.
+        thread.update(|thread| thread.set_mode(acp::SessionModeId::new("plan")));
+        finish_turn(&mut thread, "mode", "Mode: plan").await;
+        assert!(!thread.thread.synthetic_yolo);
+        assert_eq!(current_mode(&thread.thread).as_deref(), Some("plan"));
+        assert_eq!(
+            chosen_mode(thread.thread.config_options()).as_deref(),
+            Some("plan")
+        );
+        thread.update(|thread| thread.send("permission".into()));
+        let tool_call_id = acp::ToolCallId::new("call-2");
+        thread
+            .wait_until(|thread| thread.permission_request(&tool_call_id).is_some())
+            .await;
+        thread.update(|thread| {
+            thread.respond_to_permission(&tool_call_id, acp::PermissionOptionId::new("deny"))
+        });
+        wait_for_reply(&mut thread, " (chose deny)").await;
+
+        // And so does its mode selector.
+        thread.update(|thread| {
+            thread.set_config_option(
+                acp::SessionConfigId::new("mode"),
+                acp::SessionConfigOptionValue::value_id("yolo"),
+            )
+        });
+        finish_turn(&mut thread, "mode", "Mode: default").await;
+        assert!(thread.thread.synthetic_yolo);
+        assert_eq!(current_mode(&thread.thread).as_deref(), Some("yolo"));
+        assert_eq!(
+            chosen_mode(thread.thread.config_options()).as_deref(),
+            Some("yolo")
+        );
+        thread.update(|thread| {
+            thread.set_config_option(
+                acp::SessionConfigId::new("mode"),
+                acp::SessionConfigOptionValue::value_id("accept-edits"),
+            )
+        });
+        finish_turn(&mut thread, "mode", "Mode: accept-edits").await;
+        assert!(!thread.thread.synthetic_yolo);
+        assert_eq!(
+            current_mode(&thread.thread).as_deref(),
+            Some("accept-edits")
+        );
+    }
+
+    /// A saved YOLO default applies to a new session of `agy acp`, as agentZ's own mode.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn applies_a_yolo_default_to_antigravity() {
+        for defaults in [
+            SessionDefaults {
+                mode: Some(acp::SessionModeId::new("yolo")),
+                config_options: Vec::new(),
+            },
+            SessionDefaults {
+                mode: None,
+                config_options: vec![(
+                    acp::SessionConfigId::new("mode"),
+                    acp::SessionConfigOptionValue::value_id("yolo"),
+                )],
+            },
+        ] {
+            let Some(command) = antigravity_mock_agent("1.5.2") else {
+                return;
+            };
+            let mut thread = start(command, None);
+            thread.update(|thread| thread.set_defaults(defaults));
+            thread
+                .wait_until(|thread| {
+                    thread.status() == &ConnectionStatus::Ready && thread.synthetic_yolo
+                })
+                .await;
+            finish_turn(&mut thread, "mode", "Mode: default").await;
+            assert_eq!(current_mode(&thread.thread).as_deref(), Some("yolo"));
+            finish_turn(&mut thread, "permission", " (chose allow)").await;
+        }
+    }
+
+    /// Only `agy acp` gets agentZ's YOLO.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn offers_no_yolo_to_other_agents() {
+        let Some(command) = mock_agent(&[]) else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        assert!(!thread.thread.synthesizes_yolo);
+        assert_eq!(mode_option_choices(&thread.thread), ["default", "plan"]);
+    }
+
+    /// `agy acp` 1.5 steers a running turn on ACP v1 with the next prompt: it answers the
+    /// running prompt and carries the turn on under the new one. That's one turn, with the
+    /// message shown where it was taken in.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn steers_a_message_into_an_antigravity_turn_on_v1() {
+        let Some(command) = antigravity_mock_agent("agy_acp_server_1.5.2") else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        assert!(!thread.thread.is_v2());
+        assert!(thread.thread.state.supports_steering);
+        thread.update(|thread| thread.send("running".into()));
+        let running = acp::ToolCallId::new("running-1");
+        thread
+            .wait_until(|thread| has_tool_call(thread, &running))
+            .await;
+        for (id, text) in [(1, "running"), (2, "hello")] {
+            thread.update(|thread| {
+                thread.show_steering(QueuedMessage {
+                    id,
+                    prompt: agentz_protocol::PromptPart::text(text),
+                });
+                thread.steer(id, text.into());
+            });
+            assert!(thread.thread.after_turn.is_empty());
+            let shown = id as usize + 1;
+            thread
+                .wait_until(|thread| user_messages(thread).len() == shown)
+                .await;
+        }
+        // Without agentZ's mark for v2, which the echo would name.
+        thread
+            .wait_until(|thread| {
+                !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+            })
+            .await;
+        assert_eq!(
+            user_messages(&thread.thread),
+            ["running", "running", "hello"]
+        );
+        assert!(thread.thread.state.steering_messages.is_empty());
+        assert!(thread.thread.steered_prompts.is_empty());
+        assert_eq!(thread.thread.state.finished_turns.len(), 1);
+        assert_eq!(
+            thread.thread.last_stop_reason(),
+            Some(&acp::StopReason::EndTurn)
+        );
+        // Each message shows before what the agent did under it.
+        let entries = thread.thread.entries();
+        let hello = entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "hello"));
+        let echo = entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::AgentMessage(text) if text == "Echo: hello"));
+        assert!(hello < echo, "{hello:?} {echo:?}");
+        thread.handle_messages_for(Duration::from_millis(300)).await;
+        assert!(!thread.thread.is_working());
+    }
+
+    /// `agy acp` before 1.5 queues a prompt sent into a running turn, so the message goes once
+    /// the turn ends, as on any agent of v1.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn steers_no_message_into_an_older_antigravity_turn() {
+        let Some(command) = antigravity_mock_agent("1.4.0") else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        assert!(!thread.thread.state.supports_steering);
+        thread.update(|thread| thread.send("running".into()));
+        let running = acp::ToolCallId::new("running-1");
+        thread
+            .wait_until(|thread| has_tool_call(thread, &running))
+            .await;
+        thread.update(|thread| {
+            thread.show_steering(QueuedMessage {
+                id: 1,
+                prompt: agentz_protocol::PromptPart::text("hello"),
+            });
+            thread.steer(1, "hello".into());
+        });
+        assert_eq!(thread.thread.after_turn.len(), 1);
+        thread.update(AgentThread::cancel);
+        thread
+            .wait_until(|thread| {
+                !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+            })
+            .await;
+        assert_eq!(user_messages(&thread.thread), ["running", "hello"]);
+        assert!(thread.thread.state.steering_messages.is_empty());
     }
 }

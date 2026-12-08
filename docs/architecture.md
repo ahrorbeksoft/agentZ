@@ -1193,7 +1193,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
   `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`). An agent
   on ACP v2 (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2).
-  On v1 agents take one prompt at a time, so Steer moves the message to the front and waits for the step
+  So does `agy acp` 1.5.0 or later on v1 (`antigravity_steers_with_prompt`, from its
+  `agentInfo.version`, as t3code's `antigravitySteersWithPrompt`): it answers the running prompt
+  `end_turn` and carries the turn on under the new one, so the wire
+  (`Wire::steer_with_prompts`) reports the new prompt taken in (`_agentz/prompt_taken`) right
+  after that answer, the prompt goes without v2's `agentz/steered` mark, and the turn ends
+  with the last such prompt's answer.
+  Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits for the step
   the agent is on (`ThreadState::steering_queued`): once no tool call since the last message is
   running (or it asks for permission), the server cancels the turn and the queue sends the
   message. Editing or removing the front message disarms it. A message sent into the turn stays in the queue,
@@ -1811,6 +1817,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   asks that Antigravity's quota not be polled, so its description sets `no_usage_polling`.
   Its key login is "Gemini API key" (`GEMINI_API_KEY`). Its answers in a new home, and the
   CLI's usage in the shape OpenUsage's tests give it, are in `accounts/antigravity_reads/`.
+  `agy acp` offers the modes `default`, `accept-edits`, `auto` and `plan` and refuses `yolo`,
+  so agentZ adds a YOLO of its own to its modes and mode selector
+  (`AgentThread::synthesizes_yolo`, t3code's `antigravitySessionMode`): chosen (or applied as a
+  default), `agy acp` is sent `default`, which asks before acting and can be switched from
+  without a new session, YOLO stays shown through its reports of `default`, and agentZ allows
+  each permission request once, but not Antigravity's own questions (tool call ids starting
+  `interaction_`). A mode `agy acp` switches to on its own, or one the user picks, ends it.
   Qoder's description (`accounts/qoder.rs`) moves its home, login (`.auth/`) included, with
   `QODER_CONFIG_DIR`. Its login check is a session, and it has no reader: its quota is only in
   its terminal UI, and its `status` renews an expired login itself, in a home a session may

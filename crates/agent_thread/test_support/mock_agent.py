@@ -144,6 +144,16 @@ a cancel ends it with -32800. Its work once a background task ended is `running`
 `idle`. With MOCK_ACP_V2=reject, it refuses v2 with -32022, as an agent of v1 only does, and
 with MOCK_ACP_V2=mislabeled it answers v2's `initialize` with v1's answer labeled version 2,
 as Antigravity 1.5.2 does.
+
+With MOCK_ANTIGRAVITY set to a version (such as "1.5.2" or "agy_acp_server_1.4.0"), it reports
+itself as `agy acp` does (`antigravity-acp`, of that version), with its modes `default`,
+`accept-edits`, `auto` and `plan`, both as modes and as the `mode` option, and refuses any
+other mode (`yolo`), as `agy acp` does. Its "mode" prompt names the mode it's in, and
+"interaction" asks a question as agy's native questions do, on the permission method with a
+tool call id that starts with `interaction_`. From version 1.5.0, a prompt sent while the
+"running" prompt runs steers its turn, as `agy acp` does: it answers the running prompt
+`end_turn` and carries the turn on under the new one. A prompt that came with agentZ's
+`agentz/steered` mark in its `_meta` names it in its echo, as it names context.
 """
 import json
 import os
@@ -369,6 +379,32 @@ def offered_models():
     return [model for model in models if model["value"] in offered] or models
 
 
+# `agy acp`'s name and version, with MOCK_ANTIGRAVITY.
+ANTIGRAVITY = os.environ.get("MOCK_ANTIGRAVITY")
+ANTIGRAVITY_MODES = [("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"),
+                     ("plan", "Plan")]
+
+
+def antigravity_steers():
+    version = (ANTIGRAVITY or "").removeprefix("agy_acp_server_").removeprefix("v")
+    try:
+        return tuple(int(part) for part in version.split(".")[:3]) >= (1, 5, 0)
+    except ValueError:
+        return False
+
+
+def mode_options():
+    if ANTIGRAVITY:
+        return [{"value": value, "name": name} for value, name in ANTIGRAVITY_MODES]
+    return [{"value": "default", "name": "Default"},
+            {"value": "plan", "name": "Plan", "description": "Plan before editing"}]
+
+
+def session_modes():
+    return {"currentModeId": settings["mode"],
+            "availableModes": [{"id": value, "name": name} for value, name in ANTIGRAVITY_MODES]}
+
+
 def config_options():
     models = offered_models()
     if settings["model"] not in [model["value"] for model in models]:
@@ -376,8 +412,7 @@ def config_options():
     return [
         {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
          "currentValue": settings["mode"],
-         "options": [{"value": "default", "name": "Default"},
-                     {"value": "plan", "name": "Plan", "description": "Plan before editing"}]},
+         "options": mode_options()},
         {"id": "model", "name": "Model", "category": "model", "type": "select",
          "currentValue": settings["model"],
          "options": models},
@@ -1128,10 +1163,13 @@ for message in incoming():
             session_capabilities["fork"] = {}
         if os.environ.get("MOCK_RESUME"):
             session_capabilities["resume"] = {}
+        agent_info = {"name": "mock-agent", "title": "Mock Agent", "version": "1.2.3"}
+        if ANTIGRAVITY:
+            agent_info = {"name": "antigravity-acp", "title": "Google Antigravity",
+                          "version": ANTIGRAVITY}
         send({"jsonrpc": "2.0", "id": message["id"],
               "result": {"protocolVersion": 1,
-                         "agentInfo": {"name": "mock-agent", "title": "Mock Agent",
-                                       "version": "1.2.3"},
+                         "agentInfo": agent_info,
                          "agentCapabilities": {
                              "loadSession": HISTORY_PATH is not None or SESSIONS_FILE is not None,
                              "sessionCapabilities": session_capabilities,
@@ -1160,8 +1198,10 @@ for message in incoming():
         session_cwd = message["params"].get("cwd", session_cwd)
         session_is_new = True
         send_state("session-1", "idle")
-        send({"jsonrpc": "2.0", "id": message["id"],
-              "result": {"sessionId": "session-1", "configOptions": config_options()}})
+        result = {"sessionId": "session-1", "configOptions": config_options()}
+        if ANTIGRAVITY:
+            result["modes"] = session_modes()
+        send({"jsonrpc": "2.0", "id": message["id"], "result": result})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1", "update": {
             "sessionUpdate": "available_commands_update", "availableCommands": [
                 {"name": "review", "description": "Review the current changes"},
@@ -1228,6 +1268,22 @@ for message in incoming():
         elif running_turn is not None:
             send({"jsonrpc": "2.0", "id": running_turn, "result": {"stopReason": "cancelled"}})
             running_turn = None
+    elif ((method == "session/set_mode" and message["params"]["modeId"]
+           not in [value for value, _ in ANTIGRAVITY_MODES])
+          or (method == "session/set_config_option" and ANTIGRAVITY
+              and message["params"]["configId"] == "mode"
+              and message["params"]["value"] not in [value for value, _ in ANTIGRAVITY_MODES])):
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32602, "message": "Invalid params",
+                        "data": "unknown mode"}})
+    elif method == "session/set_mode":
+        params = message["params"]
+        settings["mode"] = params["modeId"]
+        update(params["sessionId"], {"sessionUpdate": "current_mode_update",
+                                     "currentModeId": settings["mode"]})
+        update(params["sessionId"], {"sessionUpdate": "config_option_update",
+                                     "configOptions": config_options()})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif method == "session/set_config_option":
         params = message["params"]
         settings[params["configId"]] = params["value"]
@@ -1254,8 +1310,17 @@ for message in incoming():
                 prompt_resources.append(block["uri"])
             elif block.get("type") == "image":
                 prompt_resources.append(block["mimeType"])
+        # agentZ's mark for its own v2 translation, which no agent should get.
+        if "agentz/steered" in (params.get("_meta") or {}):
+            prompt_resources.append("agentz/steered")
         record(text_chunk("user_message_chunk", prompt_text))
         prompt_text = SCRIPTS.get(prompt_text, prompt_text)
+        if running_turn is not None and ANTIGRAVITY and antigravity_steers():
+            # `agy acp` carries the running turn on under the new prompt.
+            update(params["sessionId"], {"sessionUpdate": "tool_call_update",
+                                         "toolCallId": "running-1", "status": "completed"})
+            send({"jsonrpc": "2.0", "id": running_turn, "result": {"stopReason": "end_turn"}})
+            running_turn = None
         if stops_at_limit():
             send({"jsonrpc": "2.0", "id": message["id"],
                   "error": {"code": -32603, "message": "Usage limit reached"}})
@@ -1273,6 +1338,22 @@ for message in incoming():
                              "options": [
                                  {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
                                  {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+        elif prompt_text == "interaction":
+            next_request_id += 1
+            pending[next_request_id] = (message["id"], params["sessionId"], prompt_text)
+            send({"jsonrpc": "2.0", "id": next_request_id, "method": "session/request_permission",
+                  "params": {"sessionId": params["sessionId"],
+                             "toolCall": {"toolCallId": "interaction_1",
+                                          "title": "Which database?"},
+                             "options": [
+                                 {"optionId": "postgres", "name": "Postgres",
+                                  "kind": "allow_once"},
+                                 {"optionId": "sqlite", "name": "SQLite",
+                                  "kind": "allow_once"}]}})
+        elif prompt_text == "mode":
+            update(params["sessionId"], text_chunk("agent_message_chunk",
+                                                   "Mode: " + settings["mode"]))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "recall":
             update(params["sessionId"], text_chunk(
                 "agent_message_chunk",

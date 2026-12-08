@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::unix::pipe;
 use tokio::task::JoinHandle;
 
-use crate::acp_v2::Translator;
+use crate::acp_v2::{PROMPT_TAKEN_NOTIFICATION, Translator};
 
 /// The session of the message that marks where a pause took effect. No agent sends it; it
 /// goes through the SDK after every line the agent sent before the pause.
@@ -42,6 +42,17 @@ pub(crate) fn marker_line(session: &str) -> String {
     .to_string()
 }
 
+/// The notification that the agent took in the oldest prompt sent into the turn of `session`
+/// ([`PROMPT_TAKEN_NOTIFICATION`]).
+fn prompt_taken_line(session: &str) -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": PROMPT_TAKEN_NOTIFICATION,
+        "params": {"sessionId": session},
+    })
+    .to_string()
+}
+
 /// Lines for the SDK to read, from the agent's stdout.
 pub(crate) type IncomingLines = mpsc::UnboundedSender<std::io::Result<String>>;
 /// Lines the SDK writes, for the agent's stdin.
@@ -59,6 +70,21 @@ struct WireState {
     taken: HashSet<String>,
     /// Those answers, until the thread asks for them.
     answers: VecDeque<Value>,
+    /// Prompts sent to the agent and not yet answered, oldest first: their id and session.
+    prompts: Vec<(String, String)>,
+    /// The agent carries a running turn on under the next prompt sent into it, on ACP v1
+    /// ([`Wire::steer_with_prompts`]).
+    steers_with_prompts: bool,
+}
+
+/// What a line from the agent was.
+#[derive(Default)]
+struct Received {
+    /// Its answer was taken out, rather than going to the SDK.
+    taken: bool,
+    /// It answered a prompt the agent left for the next prompt of the session, which it took
+    /// in.
+    steered_session: Option<String>,
 }
 
 impl WireState {
@@ -71,31 +97,62 @@ impl WireState {
         };
         match message.get("method").and_then(Value::as_str) {
             Some(method) => {
+                if method == "session/prompt"
+                    && let Some(session) = message
+                        .get("params")
+                        .and_then(|params| params.get("sessionId"))
+                        .and_then(Value::as_str)
+                {
+                    self.prompts.push((id.clone(), session.to_string()));
+                }
                 self.sent.insert(id, method.to_string());
             }
             None => self.received.retain(|(received, _)| *received != id),
         }
     }
 
-    /// Notes a line from the agent. Returns whether the answer was taken out, rather than
-    /// going to the SDK.
-    fn note_received(&mut self, line: &str) -> bool {
+    /// Notes a line from the agent.
+    fn note_received(&mut self, line: &str) -> Received {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return false;
+            return Received::default();
         };
         let Some(id) = message.get("id").map(Value::to_string) else {
-            return false;
+            return Received::default();
         };
         if message.get("method").is_some() {
             self.received.push((id, line.to_string()));
-            return false;
+            return Received::default();
         }
         self.sent.remove(&id);
+        let steered_session = self.prompt_answered(&id, &message);
         if !self.taken.remove(&id) {
-            return false;
+            return Received {
+                taken: false,
+                steered_session,
+            };
         }
         self.answers.push_back(message);
-        true
+        Received {
+            taken: true,
+            steered_session,
+        }
+    }
+
+    /// The session whose next prompt the agent took in by answering the prompt `id`: one that
+    /// steers with prompts answers a running prompt when the next one comes, and carries the
+    /// turn on under it. A prompt it stopped carries nothing on.
+    fn prompt_answered(&mut self, id: &str, answer: &Value) -> Option<String> {
+        let index = self.prompts.iter().position(|(prompt, _)| prompt == id)?;
+        let (_, session) = self.prompts.remove(index);
+        let carried_on = answer
+            .get("result")
+            .and_then(|result| result.get("stopReason"))
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason != "cancelled");
+        let next_waits = self.prompts[index..]
+            .iter()
+            .any(|(_, waiting)| *waiting == session);
+        (self.steers_with_prompts && carried_on && next_waits).then_some(session)
     }
 }
 
@@ -218,6 +275,13 @@ impl Wire {
         state.taken.insert(id.to_string());
     }
 
+    /// The agent carries a running turn on under the next prompt sent into it, on ACP v1, as
+    /// `agy acp` does from 1.5.0. Its answer to the running prompt then says the next was
+    /// taken in ([`PROMPT_TAKEN_NOTIFICATION`]), in order with what the agent sends under it.
+    pub(crate) fn steer_with_prompts(&self) {
+        lock(&self.state).steers_with_prompts = true;
+    }
+
     pub(crate) fn taken_answer(&self) -> Option<Value> {
         lock(&self.state).answers.pop_front()
     }
@@ -234,7 +298,7 @@ impl Wire {
         };
         let mut state = lock(&self.state);
         for line in lines {
-            if !state.note_received(&line) {
+            if !state.note_received(&line).taken {
                 incoming.unbounded_send(Ok(line)).ok();
             }
         }
@@ -389,13 +453,18 @@ fn lock<State>(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
 
 /// Passes a line for the SDK on, unless its answer is taken out for the thread.
 fn pass_to_sdk(state: &Mutex<WireState>, incoming: &IncomingLines, line: String) {
-    let taken = lock(state).note_received(&line);
-    let line = if taken {
+    let received = lock(state).note_received(&line);
+    let line = if received.taken {
         marker_line(ANSWER_MARKER_SESSION)
     } else {
         line
     };
     incoming.unbounded_send(Ok(line)).ok();
+    if let Some(session) = received.steered_session {
+        incoming
+            .unbounded_send(Ok(prompt_taken_line(&session)))
+            .ok();
+    }
 }
 
 /// Writes the SDK's lines to the agent, one whole line at a time, until stopped.
@@ -487,5 +556,64 @@ async fn read_lines(
                 }
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prompt(id: u64, session: &str) -> String {
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": []}})
+        .to_string()
+    }
+
+    fn answer(id: u64, stop_reason: &str) -> String {
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": stop_reason}})
+            .to_string()
+    }
+
+    /// An agent that steers with prompts took in the next prompt of the session when it
+    /// answers the running one, unless it stopped.
+    #[test]
+    fn notes_the_next_prompt_taken_in() {
+        let mut state = WireState {
+            steers_with_prompts: true,
+            ..WireState::default()
+        };
+        state.note_sent(&prompt(1, "s"));
+        state.note_sent(&prompt(2, "other"));
+        state.note_sent(&prompt(3, "s"));
+        state.note_sent(&prompt(4, "s"));
+        assert_eq!(
+            state.note_received(&answer(1, "end_turn")).steered_session,
+            Some("s".to_string())
+        );
+        assert_eq!(
+            state.note_received(&answer(2, "end_turn")).steered_session,
+            None
+        );
+        assert_eq!(
+            state.note_received(&answer(3, "cancelled")).steered_session,
+            None
+        );
+        assert_eq!(
+            state.note_received(&answer(4, "end_turn")).steered_session,
+            None
+        );
+        assert!(state.prompts.is_empty());
+    }
+
+    /// Another agent queues a prompt sent into a running turn, or refuses it.
+    #[test]
+    fn notes_no_prompt_taken_in_by_other_agents() {
+        let mut state = WireState::default();
+        state.note_sent(&prompt(1, "s"));
+        state.note_sent(&prompt(2, "s"));
+        assert_eq!(
+            state.note_received(&answer(1, "end_turn")).steered_session,
+            None
+        );
     }
 }
