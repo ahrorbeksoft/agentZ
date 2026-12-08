@@ -1,0 +1,170 @@
+//! A thread's checkpoints, taken as its turns start and end: the diff of what it changed, and
+//! restoring its files to before a turn.
+
+use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
+use agentz_protocol::{ErrorResponse, Response, ServerMessage};
+use anyhow::{Context as _, Result};
+use projects::ThreadId;
+use util::ResultExt as _;
+
+use crate::checkpoints::Checkpoints;
+
+use super::{ClientId, Input, Server};
+
+impl Server {
+    /// The thread's checkpoints, in the folder it works in: a terminal thread's are where its
+    /// shell is, as the agent CLIs it runs work there.
+    pub(super) fn checkpoints(&self, thread_id: ThreadId) -> Option<Checkpoints> {
+        Some(Checkpoints::new(
+            self.terminal_folder(thread_id)
+                .or_else(|| self.projects.thread_folder(thread_id))?,
+            &self.machine.id,
+            thread_id,
+        ))
+    }
+
+    /// A checkpoint is the whole folder, so restoring is only for a thread alone in its own
+    /// worktree or pasture, with its own subthreads (t3code's isolation rule).
+    fn restore_availability(&self, thread_id: ThreadId) -> RestoreAvailability {
+        let Some(folder) = self.projects.thread_folder(thread_id) else {
+            return RestoreAvailability::Unavailable("There's no such thread.".into());
+        };
+        let Some(workspace) = self.projects.thread_workspace(thread_id) else {
+            return RestoreAvailability::Unavailable(
+                "Restoring files needs a thread in its own worktree or pasture. The project's \
+                 folder may hold changes from other threads and from you."
+                    .into(),
+            );
+        };
+        let is_shared = self
+            .projects
+            .threads_in_folder(&folder)
+            .into_iter()
+            .any(|other| other != thread_id && self.projects.root_thread(other) != thread_id);
+        if is_shared {
+            return RestoreAvailability::Unavailable(format!(
+                "Another thread works in this {} too, so its files may hold that thread's \
+                 changes.",
+                workspace.kind.label().to_lowercase()
+            ));
+        }
+        RestoreAvailability::Available
+    }
+
+    pub(super) fn restore_checkpoint(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        scope: DiffScope,
+    ) {
+        let prepared = (|| {
+            if let RestoreAvailability::Unavailable(reason) = self.restore_availability(thread_id) {
+                anyhow::bail!(reason);
+            }
+            let checkpoints = self.checkpoints(thread_id).context("no such thread")?;
+            let folder = self
+                .projects
+                .thread_folder(thread_id)
+                .context("no such thread")?;
+            anyhow::ensure!(
+                !self
+                    .projects
+                    .threads_in_folder(&folder)
+                    .into_iter()
+                    .any(|thread| self.projects.is_thread_working(thread)),
+                "a turn is running there; wait for it to end, or stop it"
+            );
+            Ok(checkpoints)
+        })();
+        let checkpoints = match prepared {
+            Ok(checkpoints) => checkpoints,
+            Err(error) => return self.respond(client, id, Err(error)),
+        };
+        self.spawn_then(
+            async move {
+                checkpoints.restore(scope).await?;
+                thread_diff(&checkpoints, scope, RestoreAvailability::Available).await
+            },
+            move |server, diff| server.respond(client, id, diff.map(Response::ThreadDiff)),
+        );
+    }
+
+    pub(super) fn delete_checkpoints(&self, threads: Vec<ThreadId>) {
+        let checkpoints: Vec<Checkpoints> = threads
+            .into_iter()
+            .filter_map(|thread_id| self.checkpoints(thread_id))
+            .collect();
+        self.runtime.spawn(async move {
+            for checkpoints in checkpoints {
+                checkpoints.delete().await.log_err();
+            }
+        });
+    }
+
+    pub(super) fn thread_diff(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        scope: DiffScope,
+    ) {
+        let Some(checkpoints) = self.checkpoints(thread_id) else {
+            let error = ErrorResponse {
+                message: "no such thread".into(),
+            };
+            self.send(
+                client,
+                ServerMessage::Response {
+                    id,
+                    result: Err(error),
+                },
+            );
+            return;
+        };
+        let restore = self.restore_availability(thread_id);
+        let inputs = self.inputs.clone();
+        self.runtime.spawn(async move {
+            let result = thread_diff(&checkpoints, scope, restore)
+                .await
+                .map(Response::ThreadDiff)
+                .map_err(|error| ErrorResponse {
+                    message: format!("{error:#}"),
+                });
+            inputs
+                .unbounded_send(Input::Respond { client, id, result })
+                .ok();
+        });
+    }
+}
+
+/// The thread's changes in the scope, with the patch parsed into files.
+async fn thread_diff(
+    checkpoints: &Checkpoints,
+    scope: DiffScope,
+    restore: RestoreAvailability,
+) -> Result<ThreadDiff> {
+    let diff = checkpoints.diff(scope).await?;
+    let files = agentz_protocol::diff::parse_patch(&diff.patch);
+    let (added, removed) = diff.totals.unwrap_or_else(|| {
+        files.iter().fold((0, 0), |(added, removed), file| {
+            (added + file.additions, removed + file.deletions)
+        })
+    });
+    Ok(ThreadDiff {
+        status: diff.status,
+        turns: diff.turns,
+        files,
+        truncated: diff.truncated,
+        // Only turns can be reverted.
+        restore: if scope.is_turns() {
+            restore
+        } else {
+            RestoreAvailability::Unavailable("Only turns' changes can be reverted.".into())
+        },
+        finished_turns: diff.finished_turns,
+        base_ref: diff.base_ref,
+        added,
+        removed,
+    })
+}

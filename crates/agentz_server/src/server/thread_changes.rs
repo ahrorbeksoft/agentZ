@@ -1,0 +1,249 @@
+//! What a thread's agent reports, applied to the projects and its account's settings.
+
+use agent_thread::AgentThreadEvent;
+use agentz_protocol::ConnectionId;
+use agentz_protocol::agents::{AgentId, AgentSettings};
+use util::ResultExt as _;
+
+use crate::continuations;
+
+use super::{Server, thread_title_from_prompt};
+
+impl Server {
+    /// Applies what the thread reports to the projects and its account's settings.
+    pub(super) fn thread_changed(&mut self, connection: ConnectionId) {
+        self.changed_connections.insert(connection);
+        // Set before a turn's end is applied, so it doesn't complete the thread; cleared after,
+        // once the thread's working is up to date.
+        let waiting = match connection {
+            ConnectionId::Thread(thread_id) => {
+                let waiting = self.is_waiting(thread_id);
+                if waiting {
+                    self.projects.set_thread_waiting(thread_id, true);
+                }
+                Some((thread_id, waiting))
+            }
+            ConnectionId::LoginSession(_) => None,
+        };
+        // A subagent's turn is its parent's agent's, which reads the account as it ends.
+        let mut runs_in_parent = false;
+        let (thread, agent_id, account) = match connection {
+            ConnectionId::Thread(thread_id) => {
+                let record = self.projects.thread(thread_id);
+                let agent_id = record
+                    .and_then(|thread| thread.agent_id.clone())
+                    .map(AgentId::new);
+                let account = record.and_then(|thread| thread.account);
+                runs_in_parent = record
+                    .and_then(|thread| thread.task.as_ref())
+                    .is_some_and(projects::Task::is_agents_own);
+                (self.threads.get_mut(&thread_id), agent_id, account)
+            }
+            ConnectionId::LoginSession(login_session_id) => {
+                match self.login_sessions.get_mut(&login_session_id) {
+                    Some(login_session) => (
+                        Some(&mut login_session.thread),
+                        Some(login_session.agent_id.clone()),
+                        login_session.account,
+                    ),
+                    None => (None, None, None),
+                }
+            }
+        };
+        let Some(thread) = thread else {
+            return;
+        };
+        let events = thread.take_events();
+        // What still waits, once a handoff went or was dropped, for its file.
+        let pending_handoffs = events
+            .iter()
+            .any(|event| {
+                matches!(
+                    event,
+                    AgentThreadEvent::HandoffSent | AgentThreadEvent::HandoffDropped
+                )
+            })
+            .then(|| thread.state.pending_handoffs.clone());
+        let mut paused = false;
+        let model = thread.model_name();
+        let config_options = thread.config_options().to_vec();
+        let modes = thread.modes().cloned();
+        // Known once it has started.
+        let mcp_capabilities = thread
+            .state
+            .command
+            .is_some()
+            .then(|| thread.state.capabilities.mcp_capabilities.clone());
+        let logged_in = thread.state.logged_in;
+        let turn_failed = thread.turn_error().is_some();
+        let mut logged_in_or_out = false;
+        let mut logged_in_here = false;
+        let mut reported_login = None;
+        let mut turn_ended = false;
+        let mut subagent_events = Vec::new();
+
+        for event in events {
+            match (connection, event) {
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::WorkingChanged(working)) => {
+                    self.projects.set_thread_working(thread_id, working);
+                    if working {
+                        self.turn_started(thread_id);
+                    }
+                    turn_ended |= !working;
+                }
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::SessionStarted(session)) => {
+                    self.projects
+                        .set_thread_session(thread_id, session.0.to_string())
+                }
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::SessionLogin(login)) => {
+                    self.projects.set_session_login(thread_id, login)
+                }
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::TitleChanged(title)) => {
+                    if self.takes_agents_title(thread_id) {
+                        self.projects
+                            .rename_thread(thread_id, thread_title_from_prompt(&title));
+                        self.name_branch_after_title(thread_id);
+                    }
+                }
+                // Its first message, sent or queued, makes a draft a thread.
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::FirstPrompt(title)) => {
+                    self.projects
+                        .rename_thread(thread_id, thread_title_from_prompt(&title));
+                    self.projects.set_draft(thread_id, false);
+                    self.draft_due.remove(&thread_id);
+                }
+                // As in Zed, the user's last choice becomes the default, here the account's.
+                (
+                    ConnectionId::Thread(_),
+                    AgentThreadEvent::ConfigOptionChanged(config_id, value),
+                ) => {
+                    if let Some(agent_id) = &agent_id {
+                        self.change_account_choices(agent_id, account, |settings| {
+                            settings
+                                .default_config_options
+                                .insert(config_id.0.to_string(), value);
+                        });
+                    }
+                }
+                (ConnectionId::Thread(_), AgentThreadEvent::ModeChanged(mode)) => {
+                    if let Some(agent_id) = &agent_id {
+                        self.change_account_choices(agent_id, account, |settings| {
+                            settings.default_mode = Some(mode)
+                        });
+                    }
+                }
+                // What agentZ logged in, until the agent is logged out or in again elsewhere.
+                (_, AgentThreadEvent::LoggedIn(method)) => {
+                    logged_in_or_out = true;
+                    logged_in_here = true;
+                    if let Some(agent_id) = &agent_id {
+                        self.update_account_settings(agent_id, account, |settings| {
+                            settings.logged_in(method.to_string())
+                        });
+                    }
+                }
+                (_, AgentThreadEvent::LoggedOut) => {
+                    logged_in_or_out = true;
+                    if let Some(agent_id) = &agent_id {
+                        self.update_account_settings(agent_id, account, AgentSettings::logged_out);
+                    }
+                }
+                (_, AgentThreadEvent::AccountReported(status)) => {
+                    reported_login = Some(status.is_logged_in());
+                    if let Some(agent_id) = &agent_id {
+                        self.update_account_settings(agent_id, account, |settings| {
+                            settings.account_reported(&status)
+                        });
+                    }
+                }
+                (ConnectionId::Thread(_), AgentThreadEvent::Paused) => paused = true,
+                (
+                    ConnectionId::Thread(_),
+                    AgentThreadEvent::HandoffSent | AgentThreadEvent::HandoffDropped,
+                ) => {}
+                // Unless more work was sent to it since: then its next end is told.
+                (ConnectionId::Thread(_), AgentThreadEvent::TaskNoticeSent(tasks)) => {
+                    for task in tasks {
+                        self.projects.update_task(task, |task| {
+                            if task.outcome.is_some() {
+                                task.delivered = true;
+                            }
+                        });
+                    }
+                }
+                (
+                    ConnectionId::Thread(_),
+                    event @ (AgentThreadEvent::SubagentStarted(_)
+                    | AgentThreadEvent::SubagentUpdate { .. }
+                    | AgentThreadEvent::SubagentPrompted { .. }
+                    | AgentThreadEvent::SubagentEnded { .. }),
+                ) => subagent_events.push(event),
+                (ConnectionId::LoginSession(_), _) => {}
+            }
+        }
+        if let ConnectionId::Thread(thread_id) = connection {
+            for event in subagent_events {
+                self.subagent_event(thread_id, event);
+            }
+            if let Some(pending_handoffs) = pending_handoffs {
+                continuations::save(&self.data_dir, thread_id, &pending_handoffs).log_err();
+            }
+        }
+        if let Some((thread_id, false)) = waiting {
+            self.projects.set_thread_waiting(thread_id, false);
+        }
+        if turn_ended
+            && !runs_in_parent
+            && let ConnectionId::Thread(thread_id) = connection
+        {
+            self.title_after_first_turn(thread_id);
+        }
+        #[cfg(unix)]
+        if paused && let ConnectionId::Thread(thread_id) = connection {
+            self.thread_paused(thread_id);
+        }
+        #[cfg(not(unix))]
+        let _ = paused;
+
+        // Remembered so clients can name the model of threads that aren't open.
+        if let (ConnectionId::Thread(thread_id), Some(model)) = (connection, model) {
+            self.projects.set_thread_model(thread_id, model);
+        }
+        // The same for every account, so it's kept in the agent's own settings.
+        if let (Some(agent_id), Some(capabilities)) = (&agent_id, mcp_capabilities) {
+            self.agent_settings.update(agent_id, |settings| {
+                settings.mcp_capabilities = Some(capabilities)
+            });
+        }
+        // And so the account's settings can list its options without starting it.
+        if let Some(agent_id) = &agent_id
+            && (!config_options.is_empty() || modes.is_some())
+        {
+            self.update_account_settings(agent_id, account, |settings| {
+                settings.learn_offers(config_options, modes)
+            });
+        }
+        if let Some(agent_id) = &agent_id {
+            if logged_in_here {
+                self.keep_key_of_login(connection, agent_id, account);
+                // The new login has its own identity and limits, and with a key, maybe its
+                // own reader.
+                self.read_account_if_it_can(agent_id, account);
+            }
+            self.thread_login_changed(
+                agent_id,
+                account,
+                logged_in,
+                logged_in_or_out,
+                reported_login,
+            );
+            // The turn moved its account's limits.
+            if turn_ended && !runs_in_parent {
+                if turn_failed && let ConnectionId::Thread(thread_id) = connection {
+                    self.turn_failed(thread_id, agent_id, account);
+                }
+                self.read_account_if_it_can(agent_id, account);
+            }
+        }
+    }
+}

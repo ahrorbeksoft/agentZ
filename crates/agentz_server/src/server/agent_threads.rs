@@ -1,0 +1,320 @@
+//! Threads' agents: started when a thread is first used, changed through their connection,
+//! moved between the Workspaces view and the Agents list, and deleted with what they kept.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use agent_client_protocol::v1::schema as acp;
+use agent_thread::{AgentThread, Attachments};
+use agentz_protocol::ConnectionId;
+use agentz_protocol::accounts::AgentAccount;
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
+use agentz_protocol::thread::ThreadAgent;
+use anyhow::{Context as _, Result, anyhow};
+use futures::FutureExt as _;
+use projects::ThreadId;
+use util::ResultExt as _;
+
+use crate::checkpoints::Checkpoints;
+use crate::continuations;
+use crate::mcp_servers;
+use crate::transcripts;
+
+use super::{Input, Server};
+
+impl Server {
+    pub(super) fn delete_attachments(&self, threads: Vec<ThreadId>) {
+        if threads.is_empty() {
+            return;
+        }
+        let attachments: Vec<Attachments> = threads
+            .into_iter()
+            .map(|thread_id| Attachments::for_thread(&self.data_dir, thread_id))
+            .collect();
+        self.runtime.spawn_blocking(move || {
+            for attachments in attachments {
+                attachments.remove_all().log_err();
+            }
+        });
+    }
+
+    pub(super) fn existing_thread(&self, thread_id: ThreadId) -> Result<()> {
+        self.projects
+            .thread(thread_id)
+            .map(|_| ())
+            .context("no such thread")
+    }
+
+    pub(super) fn move_to_agents(&mut self, thread_id: ThreadId) -> Result<()> {
+        let thread = self.projects.thread(thread_id).context("no such thread")?;
+        anyhow::ensure!(
+            thread.in_workspaces(),
+            "the thread is already in the Agents list"
+        );
+        let folder = self
+            .projects
+            .thread_folder(thread_id)
+            .context("the thread has no folder")?;
+        let project_id = match self.projects.thread_project(thread_id) {
+            Some(project_id) => project_id,
+            None => {
+                anyhow::ensure!(folder.is_dir(), "{} was removed", folder.display());
+                let project_id = self.projects.add_project(folder);
+                self.refresh_repositories();
+                project_id
+            }
+        };
+        self.projects.move_thread_to_project(thread_id, project_id);
+        Ok(())
+    }
+
+    /// Changes a connection's agent thread, starting a thread's agent if it isn't running.
+    pub(super) fn update_thread<R>(
+        &mut self,
+        connection: ConnectionId,
+        change: impl FnOnce(&mut AgentThread) -> R,
+    ) -> Result<R> {
+        let thread = match connection {
+            ConnectionId::Thread(thread_id) => {
+                // What's sent to it now would be lost with this server.
+                if self
+                    .threads
+                    .get(&thread_id)
+                    .is_some_and(AgentThread::is_paused)
+                {
+                    return Err(anyhow!(
+                        "agentZ is updating its server; try again in a moment"
+                    ));
+                }
+                if !self.threads.contains_key(&thread_id) {
+                    let thread = self.start_thread(thread_id)?;
+                    self.threads.insert(thread_id, thread);
+                }
+                self.threads.get_mut(&thread_id).context("no such thread")?
+            }
+            ConnectionId::LoginSession(login_session_id) => {
+                &mut self
+                    .login_sessions
+                    .get_mut(&login_session_id)
+                    .context("no such login session")?
+                    .thread
+            }
+        };
+        let result = change(thread);
+        self.thread_changed(connection);
+        Ok(result)
+    }
+
+    pub(super) fn start_thread(&mut self, thread_id: ThreadId) -> Result<AgentThread> {
+        let thread = self.projects.thread(thread_id).context("no such thread")?;
+        let cwd = self
+            .projects
+            .thread_folder(thread_id)
+            .context("no such project")?;
+        // Older builds saved a session for every new thread, even before its first prompt. An
+        // untitled thread never got one, so the agent has nothing to load.
+        let never_prompted = !thread.has_custom_title && thread.title == projects::NEW_THREAD_TITLE;
+        let previous_session = thread
+            .session_id
+            .clone()
+            .filter(|_| !never_prompted)
+            .map(acp::SessionId::new);
+        let session_login = thread.session_login.clone();
+        if let Some(task) = thread.task.as_ref().filter(|task| task.is_agents_own()) {
+            let running = task.outcome.is_none();
+            let agent_name = thread
+                .agent_id
+                .clone()
+                .map(|agent_id| self.agent_name(&AgentId::new(agent_id)))
+                .unwrap_or_else(|| "Agent".into());
+            let agent_thread = self.restored_subagent_thread(thread_id, agent_name, cwd, running);
+            self.saved_transcripts.remove(&thread_id);
+            if let Some(revision) = agent_thread.conversation_revision() {
+                self.saved_transcripts.insert(thread_id, revision);
+            }
+            return Ok(agent_thread);
+        }
+        if thread.terminal.is_some() {
+            return Ok(AgentThread::failed(
+                "Terminal".into(),
+                "This thread runs a terminal, not an agent.",
+            ));
+        }
+        if let Some(runs_on) = thread.runs_on() {
+            return Ok(AgentThread::failed(
+                "Agent".into(),
+                format!(
+                    "This task runs on {} as thread {} there.",
+                    runs_on.machine, runs_on.thread.0
+                ),
+            ));
+        }
+        let Some(agent_id) = thread.agent_id.clone().map(AgentId::new) else {
+            return Ok(AgentThread::failed(
+                "Agent".into(),
+                "This thread has no agent.",
+            ));
+        };
+        let mut account = thread.account;
+        let is_draft = thread.is_draft;
+        // A draft has nothing of a login's yet, so one made while the agent had no account
+        // takes the account for new threads once there is one.
+        if account.is_none() && is_draft {
+            account = self.accounts.get(&agent_id).new_thread_account();
+            self.projects.set_thread_account(thread_id, account);
+        }
+        if let Some(reason) = self.kept_to_read(&agent_id, account, is_draft) {
+            let agent_thread = AgentThread::read_only(self.agent_name(&agent_id), cwd, reason);
+            return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
+        }
+        if self.workspace_is_gone(thread_id) {
+            let agent_thread = AgentThread::without_agent(self.agent_name(&agent_id), cwd);
+            return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
+        }
+        let mut command = self.agent_command(&agent_id, account, true);
+        let session_account = AgentAccount {
+            agent_id: agent_id.clone(),
+            account,
+        };
+        let mut mcp_servers = Vec::new();
+        if let Some(control) = self.agent_control.clone() {
+            if mcp_servers::gives_agentz(&self.mcp_servers, &session_account) {
+                let token = uuid::Uuid::new_v4().to_string();
+                self.tool_sessions.insert(token.clone(), thread_id);
+                // Agents that take MCP servers on their ACP connection get this one in place
+                // of the bridge.
+                mcp_servers.push(acp::McpServer::Acp(acp::McpServerAcp::new(
+                    AGENTZ_SERVER_NAME,
+                    token.clone(),
+                )));
+                mcp_servers.push(acp::McpServer::Stdio(
+                    acp::McpServerStdio::new(AGENTZ_SERVER_NAME, &control.executable)
+                        .args(vec!["mcp-bridge".into()])
+                        .env(vec![
+                            acp::EnvVariable::new(
+                                "AGENTZ_SOCKET",
+                                control.socket.to_string_lossy().into_owned(),
+                            ),
+                            acp::EnvVariable::new("AGENTZ_MCP_TOKEN", token),
+                        ]),
+                ));
+            }
+            // For agents without MCP, which can still run the CLI from their shell tool, as
+            // herdr's `HERDR_*` variables allow.
+            command = async move {
+                let mut command = command.await?;
+                command.env.extend([
+                    (
+                        "AGENTZ_BIN_PATH".to_string(),
+                        control.executable.to_string_lossy().into_owned(),
+                    ),
+                    (
+                        "AGENTZ_SOCKET".to_string(),
+                        control.socket.to_string_lossy().into_owned(),
+                    ),
+                    ("AGENTZ_THREAD_ID".to_string(), thread_id.0.to_string()),
+                ]);
+                Ok(command)
+            }
+            .boxed();
+        }
+        let command = self.with_browser_programs(command, ConnectionId::Thread(thread_id));
+        let (mut agent_thread, inbox) = AgentThread::start(
+            self.runtime.clone(),
+            self.agent_name(&agent_id),
+            command,
+            cwd.clone(),
+            previous_session,
+            Some(self.agent_terminal_host(thread_id)),
+            Some(self.agent_mcp_host()),
+            self.acp_v2,
+        );
+        agent_thread.set_session_login(session_login);
+        agent_thread.set_agent(ThreadAgent {
+            agent_id: agent_id.0.to_string(),
+            name: self.agent_name(&agent_id).to_string(),
+            account,
+        });
+        if let Some(handoffs) = continuations::load(&self.data_dir, thread_id).log_err() {
+            agent_thread.set_handoffs(handoffs);
+        }
+        if let Some(transcript) = transcripts::load(&self.data_dir, thread_id)
+            .log_err()
+            .flatten()
+        {
+            agent_thread.restore_transcript(transcript);
+        }
+        self.end_subagent_cards(thread_id, &mut agent_thread);
+        self.saved_transcripts.remove(&thread_id);
+        if let Some(revision) = agent_thread.conversation_revision() {
+            self.saved_transcripts.insert(thread_id, revision);
+        }
+        mcp_servers.extend(mcp_servers::for_session(
+            &self.mcp_servers,
+            &session_account,
+        ));
+        agent_thread.set_mcp_servers(mcp_servers);
+        agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
+        agent_thread.set_attachments(Attachments::for_thread(&self.data_dir, thread_id));
+        let (queued_messages, steering) = self.queues.state(thread_id);
+        agent_thread.set_queued_messages(queued_messages, steering);
+        agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
+        agent_thread.set_defaults(self.account_settings(&agent_id, account).session_defaults());
+        if let Some(key_login) = self.key_login(&agent_id, account) {
+            agent_thread.set_key_method(acp::AuthMethodId::new(key_login.method));
+        }
+        let connection = ConnectionId::Thread(thread_id);
+        self.forward(inbox, move |message| Input::Thread(connection, message));
+        Ok(agent_thread)
+    }
+
+    /// Runs the `terminal/*` requests of a thread's agent.
+    pub(super) fn agent_terminal_host(&self, thread_id: ThreadId) -> agent_thread::TerminalHost {
+        let inputs = self.inputs.clone();
+        Arc::new(move |request| {
+            inputs
+                .unbounded_send(Input::AgentTerminal(thread_id, request))
+                .ok();
+        })
+    }
+
+    /// Takes a checkpoint as each of a thread's turns starts and ends.
+    pub(super) fn turn_hook(&self, cwd: PathBuf, thread_id: ThreadId) -> agent_thread::TurnHook {
+        let checkpoints = Checkpoints::new(cwd, &self.machine.id, thread_id);
+        Arc::new(move |point| {
+            let checkpoints = checkpoints.clone();
+            async move { checkpoints.on_turn(point).await }.boxed()
+        })
+    }
+
+    /// Removes the thread, its subthreads, and what they kept: their transcripts, checkpoints,
+    /// attachments, queued messages, and any conversation waiting to go with a first message.
+    /// A chat's folder goes too. Their agents stop with the next changes.
+    pub(super) fn delete_thread(&mut self, thread_id: ThreadId) {
+        let chat_folder = self
+            .projects
+            .thread(thread_id)
+            .filter(|thread| thread.is_chat() && thread.task.is_none())
+            .and_then(|thread| thread.workspace.clone());
+        let threads = self.projects.thread_and_subthreads(thread_id);
+        for thread_id in &threads {
+            self.draft_due.remove(thread_id);
+            self.branches_to_name.remove(thread_id);
+            self.drop_workspace_setup(*thread_id);
+            continuations::remove(&self.data_dir, *thread_id).log_err();
+            transcripts::remove(&self.data_dir, *thread_id).log_err();
+            self.saved_transcripts.remove(thread_id);
+            self.queues.remove(*thread_id);
+        }
+        self.delete_attachments(threads.clone());
+        self.delete_checkpoints(threads);
+        let workspaces = self.note_deleted_workspaces(thread_id);
+        self.projects.delete_thread(thread_id);
+        self.thread_deleted(workspaces);
+        self.forget_thread_storage();
+        if let Some(folder) = chat_folder {
+            self.remove_chat_folder(folder);
+        }
+    }
+}
