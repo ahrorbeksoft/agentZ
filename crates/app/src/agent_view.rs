@@ -1416,51 +1416,26 @@ impl AgentView {
         cards
     }
 
-    /// How the subthread's task ended, or `None` while it runs.
-    fn subthread_end(&self, cx: &App) -> Option<TaskEnd> {
-        let thread = self.store.read(cx).thread(self.thread_id)?;
-        Some(thread.task.as_ref()?.outcome.as_ref()?.end)
-    }
-
-    /// Whether the subthread runs and has Stop. The parent's agent runs its own subagents, so
-    /// one of those has it only when that agent lets agentZ stop it.
-    fn can_stop_subthread(&self, cx: &App) -> bool {
+    /// Whether the header shows Stop: only an agent's own subagent (which has no composer)
+    /// when that agent lets agentZ stop it.
+    fn can_stop_own_subagent(&self, cx: &App) -> bool {
         self.store
             .read(cx)
             .thread(self.thread_id)
             .and_then(|thread| thread.task.as_ref())
-            .is_none_or(projects::Task::can_stop)
+            .is_some_and(|task| task.is_agents_own() && task.can_stop())
     }
 
-    /// t3code's breadcrumb for a subthread or subchat (`ChatHeader`'s parent link): the parent,
-    /// which a click (or Ctrl-−) goes back to, then its own title marked Subthread or Subchat.
-    /// A subthread then says what runs it and for how long, as `ProviderSubagentBar` does, and
-    /// has Stop while it runs.
+    /// Breadcrumb for a subthread or subchat: the parent, which a click (or Ctrl-−) goes back to,
+    /// then its own title. Subchats keep their Subchat pill; an agent's own stoppable subagent
+    /// (which has no composer) keeps Stop while it runs.
     fn render_lineage_crumbs(&self, parent: ThreadKey, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let hover = colors.ghost_element_hover;
         let stored = self.store.read(cx).thread(self.thread_id);
         let is_subthread = stored.is_some_and(|thread| thread.task.is_some());
-        let model = self
-            .thread
-            .read(cx)
-            .model_name()
-            .or_else(|| stored.and_then(|thread| thread.model.clone()))
-            .unwrap_or_else(|| self.agent_name(cx).to_string());
-        let started_at = stored.and_then(|thread| thread.created_at);
-        let outcome = stored
-            .and_then(|thread| thread.task.as_ref())
-            .and_then(|task| task.outcome.as_ref());
-        let status = subthread_status(started_at, outcome, SystemTime::now());
-        let end = self.subthread_end(cx);
-        let is_stopped_or_failed = matches!(
-            end,
-            Some(TaskEnd::Failed | TaskEnd::Cancelled | TaskEnd::Interrupted)
-        );
-        let is_done = end.is_some() && !is_stopped_or_failed;
-        let can_stop = is_subthread && self.can_stop_subthread(cx);
+        let can_stop = self.can_stop_own_subagent(cx);
         let focus_handle = self.focus_handle.clone();
-        let kind = if is_subthread { "Subthread" } else { "Subchat" };
         h_flex()
             .debug_selector(|| "thread-lineage-crumbs".into())
             .w_full()
@@ -1506,50 +1481,19 @@ impl AgentView {
                             .truncate(),
                     ),
             )
-            .child(
-                div()
-                    .debug_selector(|| "thread-header-child-kind".into())
-                    .flex_none()
-                    .px_1p5()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(colors.border)
-                    .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
-            )
-            .when(is_done, |this| {
+            .when(!is_subthread, |this| {
                 this.child(
                     div()
-                        .debug_selector(|| "subthread-done".into())
+                        .debug_selector(|| "thread-header-child-kind".into())
                         .flex_none()
+                        .px_1p5()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(colors.border)
                         .child(
-                            Icon::new(IconName::Check)
-                                .size(IconSize::Small)
-                                .color(Color::Success),
-                        ),
-                )
-            })
-            .when(is_stopped_or_failed, |this| {
-                this.child(
-                    Icon::new(IconName::Close)
-                        .size(IconSize::Small)
-                        .color(Color::Error),
-                )
-            })
-            .when(is_subthread, |this| {
-                this.child(
-                    h_flex()
-                        .debug_selector(|| "subthread-status".into())
-                        .min_w_0()
-                        .gap_1()
-                        .pl_1()
-                        .child(self.thread_agent_icon(cx).size(IconSize::XSmall))
-                        .child(
-                            div().min_w_0().child(
-                                Label::new(format!("{model} · {status}"))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted)
-                                    .truncate(),
-                            ),
+                            Label::new("Subchat")
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted),
                         ),
                 )
             })
@@ -10100,52 +10044,58 @@ impl AgentView {
                 }
             }
             _ => {
-                let folder = folder.map(|folder| format!("{}/", folder.display()));
-                let relative = |text: &str| -> String {
-                    match &folder {
-                        Some(folder) => text.replace(folder.as_str(), ""),
-                        None => text.to_string(),
-                    }
-                };
-                let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
-                let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
-                    let verb = if tool_call.is_running() {
-                        "Running"
-                    } else if denied {
-                        "Run"
-                    } else {
-                        "Ran"
-                    };
-                    (Some(verb), Some(command_text(tool_call)))
-                } else if let [diff] = tool_call.diffs.as_slice() {
-                    (
-                        Some(if denied { "Edit" } else { "Edited" }),
-                        Some(relative(&diff.path.display().to_string())),
-                    )
-                } else if tool_call.diffs.len() > 1 {
-                    (
-                        None,
-                        Some(format!(
-                            "{} {} files",
-                            if denied { "Edit" } else { "Edited" },
-                            tool_call.diffs.len()
-                        )),
-                    )
+                if tool_call.diffs.len() <= 1
+                    && let Some(label) = tool_calls::plain_label(tool_call, folder.as_deref())
+                {
+                    label
                 } else {
-                    (None, Some(relative(&tool_call.title)))
-                };
-                let subject = one_line(&subject.unwrap_or_default());
-                let mut parts: Vec<LabelPart> = verb
-                    .map(|verb| LabelPart::Words(verb.to_string()))
-                    .into_iter()
-                    .collect();
-                parts.push(match verb {
-                    Some(_) => LabelPart::Code(subject),
-                    None => LabelPart::Name(subject),
-                });
-                ActionLabel {
-                    parts,
-                    detail: None,
+                    let folder = folder.map(|folder| format!("{}/", folder.display()));
+                    let relative = |text: &str| -> String {
+                        match &folder {
+                            Some(folder) => text.replace(folder.as_str(), ""),
+                            None => text.to_string(),
+                        }
+                    };
+                    let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
+                    let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
+                        let verb = if tool_call.is_running() {
+                            "Running"
+                        } else if denied {
+                            "Run"
+                        } else {
+                            "Ran"
+                        };
+                        (Some(verb), Some(command_text(tool_call)))
+                    } else if let [diff] = tool_call.diffs.as_slice() {
+                        (
+                            Some(if denied { "Edit" } else { "Edited" }),
+                            Some(relative(&diff.path.display().to_string())),
+                        )
+                    } else if tool_call.diffs.len() > 1 {
+                        (
+                            None,
+                            Some(format!(
+                                "{} {} files",
+                                if denied { "Edit" } else { "Edited" },
+                                tool_call.diffs.len()
+                            )),
+                        )
+                    } else {
+                        (None, Some(relative(&tool_call.title)))
+                    };
+                    let subject = one_line(&subject.unwrap_or_default());
+                    let mut parts: Vec<LabelPart> = verb
+                        .map(|verb| LabelPart::Words(verb.to_string()))
+                        .into_iter()
+                        .collect();
+                    parts.push(match verb {
+                        Some(_) => LabelPart::Code(subject),
+                        None => LabelPart::Name(subject),
+                    });
+                    ActionLabel {
+                        parts,
+                        detail: None,
+                    }
                 }
             }
         };
@@ -16864,36 +16814,6 @@ pub(crate) fn format_elapsed(duration: Duration) -> String {
         format!("{seconds}s")
     } else {
         format_duration(Duration::from_secs(seconds))
-    }
-}
-
-/// t3code's `formatProviderSubagentStatus`, with "Done" for its "Completed": "Working 1m 20s"
-/// from when the task was delegated, "Done in 2m 14s", or how else it ended.
-pub(crate) fn subthread_status(
-    started_at: Option<SystemTime>,
-    outcome: Option<&projects::TaskOutcome>,
-    now: SystemTime,
-) -> String {
-    // Whole seconds and at least one, as t3code's, so a ticking label doesn't flicker.
-    let elapsed = |until: SystemTime| {
-        started_at
-            .and_then(|started_at| until.duration_since(started_at).ok())
-            .map(|duration| format_elapsed(duration.max(Duration::from_secs(1))))
-    };
-    match outcome {
-        None => match elapsed(now) {
-            Some(elapsed) => format!("Working {elapsed}"),
-            None => "Working".to_string(),
-        },
-        Some(outcome) => match outcome.end {
-            TaskEnd::Completed => match elapsed(outcome.ended_at) {
-                Some(elapsed) => format!("Done in {elapsed}"),
-                None => "Done".to_string(),
-            },
-            TaskEnd::Failed => "Failed".to_string(),
-            TaskEnd::Cancelled => "Cancelled".to_string(),
-            TaskEnd::Interrupted => "Stopped".to_string(),
-        },
     }
 }
 
@@ -24778,14 +24698,22 @@ mod tests {
             "thread-lineage-crumbs",
             "thread-header-parent",
             "thread-header-child-title",
-            "thread-header-child-kind",
-            "subthread-stop",
-            "subthread-status",
             "parent-divider",
             "folded-message-0",
             "composer",
         ] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+        }
+        for selector in [
+            "thread-header-child-kind",
+            "subthread-status",
+            "subthread-stop",
+            "subthread-done",
+        ] {
+            assert!(
+                cx.debug_bounds(selector).is_none(),
+                "{selector} is not shown on a subthread"
+            );
         }
         // The divider is above the task, and opens the parent.
         assert!(
@@ -24797,7 +24725,6 @@ mod tests {
         let opened = opened_threads(&view, cx);
         click_on("parent-divider-pill", cx);
         assert_eq!(opened.borrow().len(), 1);
-        assert!(cx.debug_bounds("subthread-done").is_none());
         let crumbs = cx
             .debug_bounds("thread-lineage-crumbs")
             .expect("the breadcrumb");
@@ -24812,7 +24739,6 @@ mod tests {
             store.set_snapshot(subthreads_snapshot(&[]), cx)
         });
         cx.run_until_parked();
-        assert!(cx.debug_bounds("subthread-done").is_some());
         assert!(cx.debug_bounds("subthread-stop").is_none());
         // Ended, it still takes messages.
         assert!(cx.debug_bounds("composer").is_some());
@@ -26384,38 +26310,6 @@ mod tests {
         click("waiting-pill", cx);
         assert!(cx.debug_bounds("permission-buttons-1").is_some());
         assert!(cx.debug_bounds("waiting-pill").is_none());
-    }
-
-    #[test]
-    fn a_subthreads_status_reads_like_t3codes() {
-        let started_at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
-        let ended = |end, seconds| projects::TaskOutcome {
-            end,
-            summary: None,
-            ended_at: started_at + Duration::from_secs(seconds),
-        };
-        let now = started_at + Duration::from_secs(80);
-        assert_eq!(
-            subthread_status(Some(started_at), None, now),
-            "Working 1m 20s"
-        );
-        assert_eq!(subthread_status(None, None, now), "Working");
-        assert_eq!(
-            subthread_status(Some(started_at), None, started_at),
-            "Working 1s"
-        );
-        assert_eq!(
-            subthread_status(Some(started_at), Some(&ended(TaskEnd::Completed, 134)), now),
-            "Done in 2m 14s"
-        );
-        assert_eq!(
-            subthread_status(Some(started_at), Some(&ended(TaskEnd::Failed, 9)), now),
-            "Failed"
-        );
-        assert_eq!(
-            subthread_status(Some(started_at), Some(&ended(TaskEnd::Interrupted, 9)), now),
-            "Stopped"
-        );
     }
 
     #[test]

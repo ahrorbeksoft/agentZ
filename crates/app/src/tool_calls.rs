@@ -1691,10 +1691,6 @@ pub fn display_path(path: &str, folder: Option<&Path>) -> String {
 /// tools ("Running view_file", "Run run_command?") and the MCP tools it reaches through
 /// `call_mcp_tool`: what it did, from its input, as other agents' titles say it ("Read
 /// sidebar.rs", "Ran cargo test"). `None` for any other call, whose title already says it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "agent_view's plain rows don't ask for it yet")
-)]
 pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<ActionLabel> {
     if let Some(proxied) = ProxiedMcpCall::of(tool_call) {
         // agentZ's own tools are rows of their own ([`ToolCallKind::Own`]).
