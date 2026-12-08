@@ -799,7 +799,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   on, deleting a thread says its worktree or pasture goes too
   (`ProjectStore::workspace_removed_on_delete`).
 - **Themes** (`app_settings.rs`, `theme_json`): System/Light/Dark with one theme for each, Zed's.
-  Bundled in `assets/themes`, as Zed theme files: One, Ayu, Gruvbox, JetBrains and Catppuccin.
+  Bundled in `assets/themes`, as Zed theme files: One and JetBrains (light and dark), and
+  t3themes.com's T3 Soft, Vesper (dark only), Whirl, Claude Soft and Claude, the user's picks of
+  December 8, 2026. Those are T3 Code palettes, converted to Zed's keys (`assets/themes/t3/`):
+  the canvas is the panel and editor background, the sidebar color the title bar's, the
+  overlay surface the popovers', the sidebar's row colors the ghost elements', and their
+  syntax, terminal ANSI and collaborator colors, which T3 Code's palettes lack, are One's.
 - **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
   iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
   picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a
@@ -861,8 +866,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`AgentView::tool_call_line`), and the plan section's steps. Matches are painted in the
   theme's search colors, the current one in its active color (Markdown's search highlights,
   `StyledText` in lines and steps). Enter and ⇧Enter, or ⌘G and ⌘⇧G (F3 and Shift-F3) from
-  anywhere in the thread, go between them, wrapping. Going to one opens what holds it (a folded
-  run, the live line, a proposed plan's card, the plan section) and scrolls it 96 px below the
+  anywhere in the thread, go between them, wrapping. Going to one opens what holds it (the
+  turn's work group, a proposed plan's card, the plan section) and scrolls it 96 px below the
   top (`MATCH_TOP_OFFSET`; a line asks the list itself once it's laid out). While find is
   open the conversation doesn't follow the end, and the thread is searched again at most every
   150 ms as it changes, keeping the current match. Esc, in the bar or in the composer (before
@@ -934,22 +939,42 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  context ring opens a menu with its numbers and Compact Context, which sends `/compact`; the
-  ring otherwise only has its tooltip. `agentz_thread_read` reports compactions with the
+  details card's context bar sends `/compact` (in a workspace pane, which has no card, the
+  composer's context ring opens a menu with Compact Context); otherwise they only have their
+  tooltip. `agentz_thread_read` reports compactions with the
   activity.
+- **Details card** (`thread_inspector.rs`, t3code's `ThreadDetailsCard` and
+  `ThreadRelationshipsControl`, built from the user's screenshots of December 8, 2026 without
+  a design round): a rounded card floating at the top right of a thread (not in a workspace
+  pane), 272 px wide (`INSPECTOR_WIDTH`). Its rows: the machine, with the folder's Reveal in
+  Finder (this Mac only); the branch, whose menu lists the checkout's branches
+  (`Request::ListBranches`) to switch to, with a field that makes a new one
+  (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or commits and
+  pushes (`Request::GitCommit`), saying how it went under the row; "Changes vs origin/main"
+  with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
+  which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
+  `DiffPanel::set_scope`); the lineage: the parent, the subthreads (their state, title, role,
+  model and time, Stop while they run) and subchats, each opening full screen, and New
+  Subchat (`Request::ForkSubchat`), which opens the new one; and t3code's context bar, "Context
+  ─── 170k / 1m", accent, amber from 80% and red from 90%. Beside the conversation the column
+  centers in what the card leaves; where that would be narrower than 560 px
+  (`MIN_INSPECTOR_CONVERSATION_WIDTH`) the card hides, and the header's details button floats
+  it over the conversation. The button (`agent::ToggleThreadDetails`) otherwise shows or hides
+  it. Start Subchat (`agent::StartSubchat`) is also in the title's menu and under each finished
+  reply.
 - **Composer** (`agent_view.rs`, `text_input`'s several-line mode; picked in `design/composer/`
   and `design/composer-2/`): Zed's message editor, in a card (rounded, outlined, with a
   shadow) in a sent thread as on the new thread screen, 16 px in from the thread's sides
   (`render_thread_composer`, composer-2 topic 1 B, from t3code's context strip). The card holds
   what's sent and who answers: the text, then + with the agent picker (an agent's accounts in
   its submenu) and a sent thread's usage gauge (`render_who_answers`; the user moved them back into the card
-  from the strip), and at the right the context ring (back where it was before the strip, on
-  the user's word), the agent's settings and Send. Under it the strip
-  (`render_composer_strip`) says where the thread works: at the left the checkout and machine
-  pickers on the new thread screen, or in a sent thread the machine as a label, since a
-  thread can't move; at the right the branch. A sent thread's picker
-  menus open upward. The branch is in the strip, so the header shows it only where there's no
-  composer (an archived thread, a subthread, a machine offline). The activity bar sits on the card's top edge as a tab. Send is
+  from the strip), and at the right the agent's settings and Send. A sent thread's machine,
+  branch and context are in its details card (t3code's compact composer, the user's
+  screenshots of December 8, 2026), so its composer is the card alone; in a workspace pane,
+  which has no details card, the context ring sits before the settings and the strip under the
+  card says where the thread works. On the new thread screen the strip
+  (`render_composer_strip`) has the checkout and machine pickers at the left and the branch at
+  the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send is
   t3code's round button (topic 3 A): gray with nothing to send, filled with the accent color
   once there is; Stop is red with a white square, and Queue keeps the round shape with the list
   icon. The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
@@ -1046,17 +1071,24 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   one dim gray (`work_row_color`, t3code's secondary label: muted, a quarter of the way to the background) so they read apart
   from messages (`design/thread-rows/`). A thought is a row too (t3code's reasoning row):
   "Thinking", held still as Zed's, while the agent thinks, then "Thought", closed and opening to
-  the text on click (`design/chats-2/`, topic 6 A). Each run of two or more tool
-  calls and thoughts folds into one line that opens to them once the agent writes a message
-  after it, also mid-turn (t3code's work groups, `AgentView::folded_run`), saying what it did in
-  t3code's words (`summarize_work`: "Ran 5 commands", "Read 2 files, changed 2 files, and
-  performed 2 other actions"), ending in the lines it changed (+7 −2) and "1 failed" in red
-  when a call failed, and a lone call stays a row. While the turn runs, its last run is
-  one live line (t3code's `work-live` row, `AgentView::live_line`): the row of the tool call
-  awaiting confirmation, with its buttons, else of the latest entry still running, else of the
-  latest one; clicking it opens the run, and the run folds as usual when a message follows or
-  the turn ends. A run opens with its rows as they first showed: rows opened in it before it
-  folded are closed again. The
+  the text on click (`design/chats-2/`, topic 6 A). Each turn's work folds into one group
+  over its reply (t3code's per-turn fold in `MessagesTimeline.logic.ts`; `work_group`,
+  `WorkGroup`, `render_work_run_header`): its thoughts, tool calls and the messages between
+  them, up to the turn's last message, are one muted line, "Worked for 7m 0s ›" ("Stopped
+  after 1m 12s" for a stopped turn, `format_work_duration`; turns from before they were
+  recorded say what they did, `summarize_work`), ruled off from the reply and ending in the
+  lines it changed (+7 −2) and "1 failed" in red. A click opens it to every row. While the
+  turn runs, the line is "Working for 12s", shimmering, with the tool call still running (else
+  the latest) under it (`WorkGroup::live`), and a message the agent is writing at the end stays
+  in view as the reply may be; the tail's own "Working for…" then hides. Delegations,
+  subagents, compactions and a tool call waiting for permission never fold. A turn of
+  messages alone has no group. A group opens with its rows as they first showed: rows opened
+  in it before it folded are closed again. Over a message whose turn went on with another model
+  or effort of the same agent, t3code's model switch divider says only what changed ("Sonnet
+  5.5 → Opus 5.5", "High → Low"; `ThreadView::model_switch`, `model_switch_label`). The
+  conversation and composer are t3code's 46 rem column (`MAX_CONTENT_WIDTH`, 736 px); scrolled
+  up from the end, t3code's Scroll to end pill over the composer goes back down and follows the
+  end again (`render_scroll_to_end_pill`). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
   23:30") and Copy on hover. The bubble is the thread's background a tenth of the way toward its
   text (`user_message_background`), so it shows in every theme: most themes give
@@ -2291,25 +2323,27 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   parent's card. The count on the card folds the rows ("Hide Subthreads"): they show while
   one runs and fold once the last one ends, and what the user chose holds until another
   starts or the last one ends (`SubthreadFold`).
-- **An open subthread**: the header is its parent's (`header_thread`: the title and its
-  menu act on the parent), with Zed's subagent title bar under it, which holds everything
-  (`render_subthread_title_bar`, picked in `design/subthreads-3/`, topic 4 D): ↳, its title,
-  a check or cross once it ended, then muted, t3code's words from `ProviderSubagentBar`: the
-  agent's icon and "Opus 5.5 · Working 1m 20s" or "· Done in 2m 14s" (`subthread_status`,
-  from the subthread's `created_at`, when it was delegated, to now or its task's
-  `ended_at`), then Stop while it runs, and – (Minimize to the parent). Its first message,
+- **An open subthread** opens full screen, with t3code's breadcrumb in the header
+  (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, built from the user's screenshots
+  without a design round): the project, the parent's title, which a click opens, "/", its own
+  title marked Subthread, a check or cross once it ended, then muted, t3code's words from
+  `ProviderSubagentBar`: the agent's icon and "Opus 5.5 · Working 1m 20s" or "· Done in 2m
+  14s" (`subthread_status`, from the subthread's `created_at`, when it was delegated, to now
+  or its task's `ended_at`), then Stop while it runs. A subchat has the same breadcrumb,
+  marked Subchat, and keeps its composer. Its first message,
   the task, is a card ("Task from “…”" and the role) instead of a bubble
   (`render_task_card`). The task and the parent's later messages show their first four
   lines, fading out, with Show more for the rest (`render_folded_message`,
   `FOLDED_MESSAGE_LINES`). It has no composer: the conversation runs to the bottom. Ctrl-−
-  (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread,
-  which the command palette lists there, and Minimize shows it in its tooltip.
+  (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
+  subchat, which the command palette lists there, and the parent's crumb shows it in its
+  tooltip.
 - **On another machine** (`Machines::working_thread`, `Machines::root_thread`): a task
   delegated to another machine is a row like any other, with the machine after its model.
   Opening it opens its thread on that machine, with the sidebar marking the parent. Its Stop,
   its changes and its permission requests go to that thread there
   (`AgentView::working_thread`). That thread opens under its parent's header from the other
-  machine (`header_parent`), and Minimize goes back to the parent there
+  machine (`header_parent`), and its parent's crumb goes back to the parent there
   (`AgentViewEvent::OpenThreadOn`).
 - **Where it started** (`render_delegation_batch`, picked in `design/subthreads-machines/`):
   the subthreads a `delegate_tasks` call started, or `delegate_task` calls one after

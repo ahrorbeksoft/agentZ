@@ -1,0 +1,1126 @@
+//! The thread's details card, floating at the right of its conversation (t3code's
+//! `ThreadDetailsCard`): where the thread works (its machine and folder), its branch, which
+//! switches or makes another, Commit, its changes against the base branch, its lineage (its
+//! parent, the subthreads it delegated and its subchats, with New Subchat) and how full the
+//! agent's context is.
+
+use std::time::SystemTime;
+
+use agentz_protocol::diff::DiffScope;
+use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, Focusable as _, KeyBinding, Pixels, Stateful,
+    Subscription, Task, Window, px,
+};
+use projects::{TaskEnd, ThreadId};
+use text_input::TextInput;
+use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use util::ResultExt as _;
+
+use crate::agent_view::{diff_stat, humanize_token_count, subthread_status};
+use crate::machines::{MachineId, Machines};
+use crate::project_info::workspace_icon;
+use crate::project_store::ProjectStore;
+use crate::server_client::ServerClient;
+use crate::thread_entity::AgentThread;
+
+/// t3code's card is 17rem wide.
+pub(crate) const INSPECTOR_WIDTH: Pixels = px(272.);
+/// Between the card and the window's edge, and between the card and the conversation.
+pub(crate) const INSPECTOR_GAP: Pixels = px(12.);
+
+const KEY_CONTEXT: &str = "ThreadInspector";
+
+/// The branches the menu lists at most before it scrolls.
+const BRANCH_LIST_HEIGHT: Pixels = px(176.);
+/// The lineage's rows scroll past this height, as t3code's lineage panel does.
+const LINEAGE_LIST_HEIGHT: Pixels = px(220.);
+
+/// t3code's context bar turns amber at 80% and red at 90%.
+const CONTEXT_WARNING: f32 = 0.8;
+const CONTEXT_ERROR: f32 = 0.9;
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+    ]);
+}
+
+pub enum ThreadInspectorEvent {
+    /// Show a thread of the lineage full screen: the parent, a subthread or a subchat.
+    OpenThread(ThreadId),
+    /// The subthread's Stop.
+    StopSubthread(ThreadId),
+    /// The changes row: show the diff panel against the base branch.
+    OpenChangesAgainstBase,
+    /// The context bar, with the agent's own compact command: compact the context.
+    CompactContext,
+}
+
+/// What the thread's checkout changed against its base branch (`DiffScope::AgainstBase`).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct BaseChanges {
+    base_ref: Option<String>,
+    additions: usize,
+    deletions: usize,
+}
+
+/// The local branches, as `Request::ListBranches` answers.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Branches {
+    current: Option<String>,
+    branches: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InspectorMenu {
+    Branches,
+    Commit,
+}
+
+/// How the last branch switch, commit or subchat went, under the row that made it.
+#[derive(Clone, Debug, PartialEq)]
+enum GitOutcome {
+    Done(SharedString),
+    Failed(SharedString),
+}
+
+pub struct ThreadInspector {
+    client: Entity<ServerClient>,
+    store: Entity<ProjectStore>,
+    thread: Entity<AgentThread>,
+    thread_id: ThreadId,
+    open_menu: Option<InspectorMenu>,
+    branches: Option<Branches>,
+    branch_input: Entity<TextInput>,
+    commit_input: Entity<TextInput>,
+    base_changes: Option<BaseChanges>,
+    /// The turn completion the changes were last asked for: they're asked again as each turn
+    /// ends.
+    base_changes_asked_for: Option<Option<SystemTime>>,
+    outcome: Option<(InspectorMenu, GitOutcome)>,
+    /// A branch switch, a commit or a new subchat on its way.
+    busy: Option<Task<()>>,
+    creating_subchat: Option<Task<()>>,
+    subchat_error: Option<SharedString>,
+    _base_changes_load: Task<()>,
+    _branches_load: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ThreadInspectorEvent> for ThreadInspector {}
+
+impl ThreadInspector {
+    pub fn new(
+        client: Entity<ServerClient>,
+        thread: Entity<AgentThread>,
+        thread_id: ThreadId,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let store = client.read(cx).projects().clone();
+        let branch_input = cx.new(|cx| TextInput::new("New branch name", cx));
+        let commit_input = cx.new(|cx| TextInput::new("Commit message", cx));
+        let subscriptions = vec![
+            cx.observe(&store, |this, _, cx| {
+                this.load_base_changes(cx);
+                cx.notify();
+            }),
+            cx.observe(&thread, |_, _, cx| cx.notify()),
+        ];
+        let mut this = Self {
+            client,
+            store,
+            thread,
+            thread_id,
+            open_menu: None,
+            branches: None,
+            branch_input,
+            commit_input,
+            base_changes: None,
+            base_changes_asked_for: None,
+            outcome: None,
+            busy: None,
+            creating_subchat: None,
+            subchat_error: None,
+            _base_changes_load: Task::ready(()),
+            _branches_load: Task::ready(()),
+            _subscriptions: subscriptions,
+        };
+        this.load_base_changes(cx);
+        this
+    }
+
+    fn machine(&self, cx: &App) -> MachineId {
+        self.client.read(cx).machine()
+    }
+
+    fn is_chat(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(|thread| thread.project_id == projects::ProjectId::CHATS)
+    }
+
+    /// Asks what the checkout changed against its base, once and again after each turn.
+    fn load_base_changes(&mut self, cx: &mut Context<Self>) {
+        if self.is_chat(cx) {
+            return;
+        }
+        let completed_at = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .and_then(|thread| thread.completed_at);
+        if self.base_changes_asked_for == Some(completed_at) {
+            return;
+        }
+        let client = self.client.read(cx);
+        if !client.has_capability(CAPABILITY_THREAD_DIFF) {
+            return;
+        }
+        self.base_changes_asked_for = Some(completed_at);
+        let request = client.request(Request::ThreadDiff {
+            thread_id: self.thread_id,
+            scope: DiffScope::AgainstBase,
+        });
+        self._base_changes_load = cx.spawn(async move |this, cx| {
+            let changes = match request.await {
+                Ok(Response::ThreadDiff(diff)) => BaseChanges {
+                    base_ref: diff.base_ref,
+                    additions: diff.files.iter().map(|file| file.additions as usize).sum(),
+                    deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
+                },
+                Ok(response) => {
+                    log::error!("expected a diff, got {response:?}");
+                    return;
+                }
+                Err(error) => {
+                    log::warn!("couldn't load the changes against the base: {error:#}");
+                    return;
+                }
+            };
+            this.update(cx, |this, cx| {
+                if this.base_changes.as_ref() != Some(&changes) {
+                    this.base_changes = Some(changes);
+                    cx.notify();
+                }
+            })
+            .log_err();
+        });
+    }
+
+    /// The changes are asked for again: after a commit or a switch of branch.
+    fn reload_base_changes(&mut self, cx: &mut Context<Self>) {
+        self.base_changes_asked_for = None;
+        self.load_base_changes(cx);
+    }
+
+    fn load_branches(&mut self, cx: &mut Context<Self>) {
+        let request = self.client.read(cx).request(Request::ListBranches {
+            thread_id: self.thread_id,
+        });
+        self._branches_load = cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(Response::Branches {
+                        current, branches, ..
+                    }) => this.branches = Some(Branches { current, branches }),
+                    Ok(response) => {
+                        log::error!("expected branches, got {response:?}");
+                    }
+                    Err(error) => {
+                        this.outcome = Some((
+                            InspectorMenu::Branches,
+                            GitOutcome::Failed(format!("{error:#}").into()),
+                        ));
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        });
+    }
+
+    fn toggle_menu(&mut self, menu: InspectorMenu, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_menu == Some(menu) {
+            self.open_menu = None;
+        } else {
+            self.open_menu = Some(menu);
+            self.outcome = None;
+            match menu {
+                InspectorMenu::Branches => {
+                    self.load_branches(cx);
+                }
+                InspectorMenu::Commit => {
+                    window.focus(&self.commit_input.focus_handle(cx), cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn switch_branch(&mut self, branch: String, create: bool, cx: &mut Context<Self>) {
+        if self.busy.is_some() || branch.trim().is_empty() {
+            return;
+        }
+        let branch = branch.trim().to_string();
+        let request = self.client.read(cx).request(Request::SwitchBranch {
+            thread_id: self.thread_id,
+            branch: branch.clone(),
+            create,
+        });
+        self.busy = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                match result {
+                    Ok(_) => {
+                        this.open_menu = None;
+                        this.branches = None;
+                        this.branch_input
+                            .update(cx, |input, cx| input.set_text("", cx));
+                        let done = if create {
+                            format!("Created {branch}")
+                        } else {
+                            format!("Switched to {branch}")
+                        };
+                        this.outcome =
+                            Some((InspectorMenu::Branches, GitOutcome::Done(done.into())));
+                        this.reload_base_changes(cx);
+                    }
+                    Err(error) => {
+                        this.outcome = Some((
+                            InspectorMenu::Branches,
+                            GitOutcome::Failed(format!("{error:#}").into()),
+                        ));
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    fn commit(&mut self, push: bool, cx: &mut Context<Self>) {
+        let message = self.commit_input.read(cx).plain_text();
+        if self.busy.is_some() || message.trim().is_empty() {
+            return;
+        }
+        let request = self.client.read(cx).request(Request::GitCommit {
+            thread_id: self.thread_id,
+            message: message.trim().to_string(),
+            push,
+        });
+        self.busy = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                let outcome = match result {
+                    Ok(Response::GitCommitted { sha, pushed }) => {
+                        this.commit_input
+                            .update(cx, |input, cx| input.set_text("", cx));
+                        this.reload_base_changes(cx);
+                        let short: String = sha.chars().take(7).collect();
+                        GitOutcome::Done(if pushed {
+                            format!("Committed and pushed {short}").into()
+                        } else {
+                            format!("Committed {short}").into()
+                        })
+                    }
+                    Ok(response) => {
+                        GitOutcome::Failed(format!("Unexpected answer: {response:?}").into())
+                    }
+                    Err(error) => GitOutcome::Failed(format!("{error:#}").into()),
+                };
+                this.outcome = Some((InspectorMenu::Commit, outcome));
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    /// New Subchat (t3code's side chat): a conversation beside this thread, which opens full
+    /// screen.
+    pub fn new_subchat(&mut self, cx: &mut Context<Self>) {
+        if self.creating_subchat.is_some() {
+            return;
+        }
+        self.subchat_error = None;
+        let request = self.client.read(cx).request(Request::ForkSubchat {
+            thread_id: self.thread_id,
+            prompt: None,
+            draft: None,
+        });
+        self.creating_subchat = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                this.creating_subchat = None;
+                match result {
+                    Ok(Response::ThreadCreated(subchat)) => {
+                        cx.emit(ThreadInspectorEvent::OpenThread(subchat))
+                    }
+                    Ok(response) => {
+                        log::error!("unexpected answer to a subchat: {response:?}");
+                        this.subchat_error = Some("Couldn't start a subchat".into());
+                    }
+                    Err(error) => {
+                        this.subchat_error =
+                            Some(format!("Couldn't start a subchat: {error:#}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
+        match self.open_menu {
+            Some(InspectorMenu::Branches) => {
+                let branch = self.branch_input.read(cx).plain_text();
+                self.switch_branch(branch, true, cx);
+            }
+            Some(InspectorMenu::Commit) => self.commit(false, cx),
+            None => {}
+        }
+    }
+
+    fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.open_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The branch the thread works on and its icon: a worktree's or pasture's mark.
+    fn branch(&self, cx: &App) -> Option<(SharedString, IconName)> {
+        let store = self.store.read(cx);
+        let folder = store.thread_folder(self.thread_id)?;
+        let workspace = store.thread_workspace(self.thread_id).cloned();
+        let branch = store
+            .git_head(&folder)
+            .map(|head| head.branch.clone())
+            .or_else(|| workspace.as_ref()?.branch.clone())?;
+        let icon = workspace.as_ref().map_or(IconName::GitBranch, |workspace| {
+            workspace_icon(workspace.kind)
+        });
+        Some((branch.into(), icon))
+    }
+
+    fn render_row(id: &'static str, cx: &App) -> Stateful<Div> {
+        h_flex()
+            .id(id)
+            .debug_selector(move || id.into())
+            .min_h(px(30.))
+            .px_2()
+            .gap_2()
+            .rounded_md()
+            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+    }
+
+    fn render_section(cx: &App) -> Div {
+        v_flex()
+            .p_1()
+            .border_t_1()
+            .border_color(cx.theme().colors().border_variant)
+    }
+
+    fn render_machine_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let machine = self.machine(cx);
+        let machines = Machines::global(cx).read(cx);
+        let label = machines.label(machine, cx);
+        let icon = machines.machine_icon(machine, cx);
+        let folder = self.store.read(cx).thread_folder(self.thread_id);
+        let is_local = machine == MachineId::Local;
+        h_flex()
+            .debug_selector(|| "inspector-machine".into())
+            .min_h(px(34.))
+            .pl_3()
+            .pr_1()
+            .gap_2()
+            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+            .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
+            .children(folder.map(|folder| {
+                let path: SharedString = folder.display().to_string().into();
+                div()
+                    .debug_selector(|| "inspector-reveal-folder".into())
+                    .child(
+                        IconButton::new("inspector-reveal-folder", IconName::Folder)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Muted)
+                            .disabled(!is_local)
+                            .tooltip(move |_, cx| {
+                                let title = if is_local {
+                                    "Reveal in Finder"
+                                } else {
+                                    "On another machine"
+                                };
+                                Tooltip::with_meta(title, None, path.clone(), cx)
+                            })
+                            .on_click(move |_, _, cx| cx.reveal_path(&folder)),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    fn render_outcome(&self, menu: InspectorMenu) -> Option<AnyElement> {
+        let (outcome_menu, outcome) = self.outcome.as_ref()?;
+        if *outcome_menu != menu {
+            return None;
+        }
+        let (text, color) = match outcome {
+            GitOutcome::Done(text) => (text.clone(), Color::Muted),
+            GitOutcome::Failed(text) => (text.clone(), Color::Error),
+        };
+        Some(
+            div()
+                .debug_selector(|| "inspector-git-outcome".into())
+                .px_2()
+                .pb_1()
+                .child(Label::new(text).size(LabelSize::XSmall).color(color))
+                .into_any_element(),
+        )
+    }
+
+    fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let branches = self.branches.clone();
+        v_flex()
+            .debug_selector(|| "inspector-branch-menu".into())
+            .mx_1()
+            .mb_1()
+            .p_1()
+            .gap_1()
+            .rounded_md()
+            .bg(colors.element_background)
+            .map(|menu| match branches {
+                None => menu.child(
+                    h_flex()
+                        .px_1()
+                        .gap_1()
+                        .child(
+                            Icon::new(IconName::LoadCircle)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted)
+                                .with_rotate_animation(2),
+                        )
+                        .child(
+                            Label::new("Loading branches…")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
+                ),
+                Some(branches) => menu.child(
+                    v_flex()
+                        .id("inspector-branch-list")
+                        .max_h(BRANCH_LIST_HEIGHT)
+                        .overflow_y_scroll()
+                        .children(branches.branches.into_iter().enumerate().map(
+                            |(index, branch)| {
+                                let is_current = branches.current.as_deref() == Some(&*branch);
+                                h_flex()
+                                    .id(("inspector-branch", index))
+                                    .debug_selector(move || format!("inspector-branch-{index}"))
+                                    .h(px(24.))
+                                    .px_1()
+                                    .gap_1p5()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(colors.ghost_element_hover))
+                                    .child(div().w_3().flex_none().when(is_current, |this| {
+                                        this.child(
+                                            Icon::new(IconName::Check)
+                                                .size(IconSize::XSmall)
+                                                .color(Color::Accent),
+                                        )
+                                    }))
+                                    .child(
+                                        div().min_w_0().child(
+                                            Label::new(branch.clone())
+                                                .size(LabelSize::Small)
+                                                .truncate(),
+                                        ),
+                                    )
+                                    .when(!is_current, |row| {
+                                        row.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.switch_branch(branch.clone(), false, cx)
+                                        }))
+                                    })
+                            },
+                        )),
+                ),
+            })
+            .child(
+                h_flex()
+                    .key_context(KEY_CONTEXT)
+                    .on_action(cx.listener(Self::confirm))
+                    .on_action(cx.listener(Self::cancel))
+                    .debug_selector(|| "inspector-new-branch".into())
+                    .px_1()
+                    .gap_1p5()
+                    .border_t_1()
+                    .border_color(colors.border_variant)
+                    .pt_1()
+                    .child(
+                        Icon::new(IconName::GitBranchPlus)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ui_sm(cx)
+                            .child(self.branch_input.clone()),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_commit_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let is_busy = self.busy.is_some();
+        let is_empty = self.commit_input.read(cx).text().trim().is_empty();
+        v_flex()
+            .debug_selector(|| "inspector-commit-menu".into())
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::cancel))
+            .mx_1()
+            .mb_1()
+            .p_1p5()
+            .gap_1p5()
+            .rounded_md()
+            .bg(colors.element_background)
+            .child(
+                div()
+                    .px_1()
+                    .py_0p5()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(colors.border_variant)
+                    .bg(colors.editor_background)
+                    .text_ui_sm(cx)
+                    .child(self.commit_input.clone()),
+            )
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_1()
+                    .child(
+                        Button::new("inspector-commit-push", "Commit & Push")
+                            .style(ButtonStyle::Subtle)
+                            .label_size(LabelSize::Small)
+                            .disabled(is_busy || is_empty)
+                            .on_click(cx.listener(|this, _, _, cx| this.commit(true, cx))),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "inspector-commit-confirm".into())
+                            .child(
+                                Button::new("inspector-commit-confirm", "Commit")
+                                    .style(ButtonStyle::Filled)
+                                    .label_size(LabelSize::Small)
+                                    .disabled(is_busy || is_empty)
+                                    .on_click(cx.listener(|this, _, _, cx| this.commit(false, cx))),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_git_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_chat(cx) {
+            return None;
+        }
+        let (branch, branch_icon) = self.branch(cx)?;
+        let is_busy = self.busy.is_some();
+        let chevron = |open: bool| {
+            Icon::new(if open {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            })
+            .size(IconSize::XSmall)
+            .color(Color::Muted)
+        };
+        let branches_open = self.open_menu == Some(InspectorMenu::Branches);
+        let commit_open = self.open_menu == Some(InspectorMenu::Commit);
+        let changes = self.base_changes.clone();
+        let base = changes
+            .as_ref()
+            .and_then(|changes| changes.base_ref.clone())
+            .unwrap_or_else(|| "base".to_string());
+        Some(
+            Self::render_section(cx)
+                .child(
+                    Self::render_row("inspector-branch", cx)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_menu(InspectorMenu::Branches, window, cx)
+                        }))
+                        .child(
+                            Icon::new(branch_icon)
+                                .size(IconSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Label::new(branch).truncate()),
+                        )
+                        .when(is_busy && branches_open, |row| {
+                            row.child(
+                                Icon::new(IconName::LoadCircle)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted)
+                                    .with_rotate_animation(2),
+                            )
+                        })
+                        .child(chevron(branches_open)),
+                )
+                .when(branches_open, |section| {
+                    section.child(self.render_branch_menu(cx))
+                })
+                .children(self.render_outcome(InspectorMenu::Branches))
+                .child(
+                    Self::render_row("inspector-commit", cx)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_menu(InspectorMenu::Commit, window, cx)
+                        }))
+                        .child(
+                            Icon::new(IconName::GitCommit)
+                                .size(IconSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Label::new("Commit").color(Color::Muted)),
+                        )
+                        .when(is_busy && commit_open, |row| {
+                            row.child(
+                                Icon::new(IconName::LoadCircle)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted)
+                                    .with_rotate_animation(2),
+                            )
+                        })
+                        .child(chevron(commit_open)),
+                )
+                .when(commit_open, |section| {
+                    section.child(self.render_commit_menu(cx))
+                })
+                .children(self.render_outcome(InspectorMenu::Commit))
+                .child(
+                    Self::render_row("inspector-changes", cx)
+                        .cursor_pointer()
+                        .tooltip(Tooltip::text(format!("Show Changes vs {base}")))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)
+                        }))
+                        .child(
+                            Icon::new(IconName::FileDiff)
+                                .size(IconSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(Label::new("Changes"))
+                                .child(
+                                    div().min_w_0().child(
+                                        Label::new(format!("vs {base}"))
+                                            .color(Color::Muted)
+                                            .truncate(),
+                                    ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "inspector-changes-stat".into())
+                                .flex_none()
+                                .child(diff_stat(
+                                    changes.as_ref().map_or(0, |changes| changes.additions),
+                                    changes.as_ref().map_or(0, |changes| changes.deletions),
+                                )),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// t3code's lineage: the parent, the subthreads this thread delegated, and its subchats
+    /// with New Subchat.
+    fn render_lineage_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let thread = store.thread(self.thread_id);
+        let parent = thread
+            .and_then(|thread| thread.parent())
+            .and_then(|parent| store.thread(parent))
+            .map(|parent| (parent.id, parent.title.clone()));
+        let is_subchat = thread.is_some_and(|thread| thread.is_subchat());
+        let now = SystemTime::now();
+        let subthreads: Vec<SubthreadRow> = store
+            .subthreads(self.thread_id)
+            .into_iter()
+            .filter_map(|thread| {
+                let task = thread.task.as_ref()?;
+                task.is_listed().then(|| SubthreadRow {
+                    id: thread.id,
+                    title: thread.title.clone().into(),
+                    detail: {
+                        let status =
+                            subthread_status(thread.created_at, task.outcome.as_ref(), now);
+                        let mut parts: Vec<String> = Vec::new();
+                        parts.extend(task.role.clone());
+                        parts.extend(thread.model.clone());
+                        parts.push(status);
+                        parts.join(" · ").into()
+                    },
+                    end: task.outcome.as_ref().map(|outcome| outcome.end),
+                    is_queued: task.is_queued(),
+                    can_stop: task.can_stop(),
+                })
+            })
+            .collect();
+        let subchats: Vec<(ThreadId, SharedString)> = store
+            .subchats(self.thread_id)
+            .map(|subchat| (subchat.id, subchat.title.clone().into()))
+            .collect();
+        let running = subthreads.iter().filter(|row| row.end.is_none()).count();
+        let creating = self.creating_subchat.is_some();
+        let heading = |label: SharedString| {
+            div().px_2().pt_1().pb_0p5().child(
+                Label::new(label)
+                    .size(LabelSize::XSmall)
+                    .color(Color::Muted),
+            )
+        };
+        Self::render_section(cx)
+            .debug_selector(|| "inspector-lineage".into())
+            .children(parent.map(|(parent, title)| {
+                Self::render_row("inspector-parent", cx)
+                    .cursor_pointer()
+                    .tooltip(Tooltip::text(if is_subchat {
+                        "Back to the Thread This Subchat Is Beside"
+                    } else {
+                        "Open Parent Thread"
+                    }))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ThreadInspectorEvent::OpenThread(parent))
+                    }))
+                    .child(
+                        Icon::new(IconName::ArrowUpLeft)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(div().flex_1().min_w_0().child(Label::new(title).truncate()))
+            }))
+            .when(!subthreads.is_empty(), |section| {
+                section.child(heading(match running {
+                    0 => "Subthreads".into(),
+                    running => format!("Subthreads · {running} running").into(),
+                }))
+            })
+            .child(
+                v_flex()
+                    .id("inspector-lineage-list")
+                    .max_h(LINEAGE_LIST_HEIGHT)
+                    .overflow_y_scroll()
+                    .children(
+                        subthreads
+                            .into_iter()
+                            .map(|row| self.render_subthread_row(row, cx)),
+                    )
+                    .when(!subchats.is_empty(), |list| {
+                        list.child(heading("Subchats".into()))
+                    })
+                    .children(subchats.into_iter().map(|(id, title)| {
+                        h_flex()
+                            .id(("inspector-subchat", id.0))
+                            .debug_selector(move || format!("inspector-subchat-{}", id.0))
+                            .min_h(px(28.))
+                            .px_2()
+                            .gap_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ThreadInspectorEvent::OpenThread(id))
+                            }))
+                            .child(
+                                Icon::new(IconName::Chat)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Label::new(title).size(LabelSize::Small).truncate()),
+                            )
+                    })),
+            )
+            .when(!is_subchat, |section| {
+                section.child(
+                    Self::render_row("inspector-new-subchat", cx)
+                        .cursor_pointer()
+                        .when(!creating, |row| {
+                            row.on_click(cx.listener(|this, _, _, cx| this.new_subchat(cx)))
+                        })
+                        .child(
+                            Icon::new(if creating {
+                                IconName::LoadCircle
+                            } else {
+                                IconName::Plus
+                            })
+                            .size(IconSize::Small)
+                            .color(Color::Muted)
+                            .when(creating, |icon| icon.with_rotate_animation(2)),
+                        )
+                        .child(Label::new("New Subchat").color(Color::Muted)),
+                )
+            })
+            .children(self.subchat_error.clone().map(|error| {
+                div().px_2().pb_1().child(
+                    Label::new(error)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Error),
+                )
+            }))
+            .into_any_element()
+    }
+
+    fn render_subthread_row(&self, row: SubthreadRow, cx: &mut Context<Self>) -> AnyElement {
+        let SubthreadRow {
+            id,
+            title,
+            detail,
+            end,
+            is_queued,
+            can_stop,
+        } = row;
+        let state: AnyElement = match end {
+            None if is_queued => Icon::new(IconName::Circle)
+                .size(IconSize::XSmall)
+                .color(Color::Muted)
+                .into_any_element(),
+            None => Icon::new(IconName::LoadCircle)
+                .size(IconSize::XSmall)
+                .color(Color::Accent)
+                .with_rotate_animation(2)
+                .into_any_element(),
+            Some(TaskEnd::Completed) => Icon::new(IconName::Check)
+                .size(IconSize::XSmall)
+                .color(Color::Success)
+                .into_any_element(),
+            Some(TaskEnd::Failed) => Icon::new(IconName::XCircle)
+                .size(IconSize::XSmall)
+                .color(Color::Error)
+                .into_any_element(),
+            Some(TaskEnd::Cancelled | TaskEnd::Interrupted) => Icon::new(IconName::Close)
+                .size(IconSize::XSmall)
+                .color(Color::Muted)
+                .into_any_element(),
+        };
+        h_flex()
+            .id(("inspector-subthread", id.0))
+            .debug_selector(move || format!("inspector-subthread-{}", id.0))
+            .min_h(px(36.))
+            .px_2()
+            .gap_2()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ThreadInspectorEvent::OpenThread(id))))
+            .child(h_flex().w_3().flex_none().justify_center().child(state))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(title).size(LabelSize::Small).truncate())
+                    .child(
+                        Label::new(detail)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+            )
+            .when(can_stop && end.is_none(), |row| {
+                row.child(
+                    div()
+                        .debug_selector(move || format!("inspector-subthread-stop-{}", id.0))
+                        .child(
+                            IconButton::new(("inspector-subthread-stop", id.0), IconName::Stop)
+                                .icon_size(IconSize::XSmall)
+                                .icon_color(Color::Error)
+                                .tooltip(Tooltip::text("Stop Subthread"))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(ThreadInspectorEvent::StopSubthread(id))
+                                })),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// t3code's context bar: how much of the agent's context the thread fills. With the
+    /// agent's own compact command, a click compacts it.
+    fn render_context_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.thread.read(cx);
+        let usage = thread.context_usage()?;
+        let can_compact = thread
+            .available_commands()
+            .iter()
+            .any(|command| command.name == "compact");
+        let ratio = context_ratio(usage.used, usage.size);
+        let colors = cx.theme().colors();
+        let status = cx.theme().status();
+        let fill = if ratio >= CONTEXT_ERROR {
+            status.error
+        } else if ratio >= CONTEXT_WARNING {
+            status.warning
+        } else {
+            colors.text_accent
+        };
+        let label = format!(
+            "{} / {}",
+            humanize_token_count(usage.used),
+            humanize_token_count(usage.size)
+        );
+        Some(
+            h_flex()
+                .id("inspector-context")
+                .debug_selector(|| "inspector-context".into())
+                .min_h(px(34.))
+                .px_3()
+                .gap_3()
+                .border_t_1()
+                .border_color(colors.border_variant)
+                .tooltip(Tooltip::text(format!(
+                    "Context: {}% used{}",
+                    (ratio * 100.).round() as u32,
+                    if can_compact {
+                        " · Click to Compact"
+                    } else {
+                        ""
+                    }
+                )))
+                .when(can_compact, |row| {
+                    row.cursor_pointer()
+                        .hover(|style| style.bg(colors.ghost_element_hover))
+                        .on_click(
+                            cx.listener(|_, _, _, cx| {
+                                cx.emit(ThreadInspectorEvent::CompactContext)
+                            }),
+                        )
+                })
+                .child(
+                    Label::new("Context")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(colors.element_background)
+                        .child(
+                            div()
+                                .debug_selector(|| "inspector-context-fill".into())
+                                .h_full()
+                                .rounded_full()
+                                .bg(fill)
+                                .w(gpui::relative(ratio)),
+                        ),
+                )
+                .child(Label::new(label).size(LabelSize::Small))
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+impl ThreadInspector {
+    /// The changes against the base, as the server would answer them: a test client has no
+    /// connection, so no capabilities to ask with.
+    pub(crate) fn set_base_changes_for_test(
+        &mut self,
+        base_ref: Option<&str>,
+        additions: usize,
+        deletions: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.base_changes = Some(BaseChanges {
+            base_ref: base_ref.map(str::to_string),
+            additions,
+            deletions,
+        });
+        cx.notify();
+    }
+}
+
+struct SubthreadRow {
+    id: ThreadId,
+    title: SharedString,
+    detail: SharedString,
+    end: Option<TaskEnd>,
+    is_queued: bool,
+    can_stop: bool,
+}
+
+/// How full the context is, from 0 to 1.
+fn context_ratio(used: u64, size: u64) -> f32 {
+    if size == 0 {
+        return 0.;
+    }
+    (used as f32 / size as f32).clamp(0., 1.)
+}
+
+impl Render for ThreadInspector {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        // Opaque, as the panel's background is see-through over a blurred window and the
+        // conversation would show through.
+        let mut background = colors.elevated_surface_background;
+        background.a = 1.;
+        v_flex()
+            .id("thread-inspector")
+            .debug_selector(|| "thread-inspector".into())
+            .w(INSPECTOR_WIDTH)
+            .rounded_xl()
+            .border_1()
+            .border_color(colors.border_variant)
+            .bg(background)
+            .shadow_md()
+            .overflow_hidden()
+            // Its clicks stay in the card, not the conversation under it.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.render_machine_row(cx))
+            .children(self.render_git_section(cx))
+            .child(self.render_lineage_section(cx))
+            .children(self.render_context_bar(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_ratio;
+
+    #[test]
+    fn the_context_ratio_stays_between_empty_and_full() {
+        assert_eq!(context_ratio(0, 0), 0.);
+        assert_eq!(context_ratio(170_000, 1_000_000), 0.17);
+        assert_eq!(context_ratio(2, 1), 1.);
+    }
+}

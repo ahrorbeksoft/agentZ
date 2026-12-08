@@ -8,6 +8,7 @@ use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::artifacts::{Artifact, ArtifactId, PageTheme};
 use agentz_protocol::cloud::CloudState;
+use agentz_protocol::diff::DiffScope;
 use agentz_protocol::layout::Node;
 use agentz_protocol::workspace::WorkspaceChoice;
 use anyhow::Result;
@@ -1051,6 +1052,24 @@ impl Shell {
         }
     }
 
+    /// Shows the thread with its diff panel open at its changes against the base branch, from
+    /// the details card.
+    fn open_diff_against_base(
+        &mut self,
+        thread: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_thread != Some(thread) || self.view != MainView::Agents {
+            self.open_thread(thread, window, cx);
+        }
+        self.update_diff_layout(|layout| layout.is_shown = true);
+        self.sync_diff_panel(cx);
+        if let Some(panel) = &self.diff_panel {
+            panel.update(cx, |panel, cx| panel.set_scope(DiffScope::AgainstBase, cx));
+        }
+    }
+
     fn handle_diff_panel_event(
         &mut self,
         _: Entity<DiffPanel>,
@@ -1385,6 +1404,9 @@ impl Shell {
                 AgentViewEvent::OpenThreadOn(other) => this.open_thread(*other, window, cx),
                 AgentViewEvent::OpenDiffFile(path) => {
                     this.open_diff_file(key, path.clone(), window, cx)
+                }
+                AgentViewEvent::OpenChangesAgainstBase => {
+                    this.open_diff_against_base(key, window, cx)
                 }
                 AgentViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)
@@ -2347,7 +2369,7 @@ impl Focusable for Shell {
 }
 
 /// The view switch's selected side: the theme's text, faint, over the title bar. Themes may
-/// give elements the title bar's own color (Catppuccin does), but their text always stands
+/// give elements the title bar's own color, but their text always stands
 /// out from it.
 fn view_switch_selected_background(colors: &ThemeColors) -> Hsla {
     colors.text.opacity(0.12)
@@ -2785,14 +2807,14 @@ mod tests {
     }
 
     /// The view switch's selected side stands out from the title bar in every bundled theme,
-    /// Catppuccin's too, whose element background is its title bar's color.
+    /// also one whose element background is near its title bar's color (as Catppuccin's was).
     #[gpui::test]
     fn the_selected_view_shows_in_every_theme(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
             let registry = theme::ThemeRegistry::global(cx);
             let names = registry.list_names();
-            assert!(names.iter().any(|name| name.starts_with("Catppuccin")));
+            assert!(names.iter().any(|name| name.starts_with("T3 Soft")));
             for name in names {
                 let theme = registry.get(&name).expect("listed theme");
                 let colors = theme.colors();

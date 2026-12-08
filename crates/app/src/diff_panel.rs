@@ -181,7 +181,7 @@ impl DiffPanel {
         cx.notify();
     }
 
-    fn set_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
+    pub fn set_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
         if self.scope == scope {
             return;
         }

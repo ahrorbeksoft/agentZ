@@ -25,8 +25,9 @@ use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use agentz_protocol::thread::{
     Compaction, ConnectionStatus, DiffLineKind, Entry, FailedMessage, FileDiff, HandoffSource,
-    LostHistory, ModeSwitch, PendingHandoff, PermissionOption, PlanItem, QueuedMessage,
-    SessionRestore, ThreadAgent, ToolAnswer, ToolCall, TurnTime, without_handoff,
+    LostHistory, ModeSwitch, ModelSwitch, PendingHandoff, PermissionOption, PlanItem,
+    QueuedMessage, SessionRestore, ThreadAgent, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    without_handoff,
 };
 use agentz_protocol::workspace::{
     PastureSupport, ProjectGit, SetupStepKind, SetupStepState, WorkspaceChoice, WorkspaceSetup,
@@ -112,6 +113,9 @@ use crate::thread_find::{
     FindOptions, FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY, Searched, ThreadFind, find_matches,
     find_query, merge_ranges,
 };
+use crate::thread_inspector::{
+    INSPECTOR_GAP, INSPECTOR_WIDTH, ThreadInspector, ThreadInspectorEvent,
+};
 use crate::tool_calls::{
     self, ActionLabel, CallState, LabelPart, OwnPart, OwnResult, OwnTool, Sentence, SpanStyle,
     SubjectStyle, ThreadLine, ThreadState, ToolCallKind,
@@ -134,8 +138,14 @@ gpui::actions!(
     [
         /// Completes the highlighted slash command in the message editor.
         AcceptSlashCommand,
-        /// Opens the thread that delegated the open subthread.
+        /// Opens the thread that delegated the open subthread, or that the open subchat is
+        /// beside.
         OpenParentThread,
+        /// Starts a subchat beside the open thread (t3code's side chat), which opens full
+        /// screen.
+        StartSubchat,
+        /// Shows or hides the thread's details card.
+        ToggleThreadDetails,
         /// Answers the first permission request waiting with its first "allow once" choice.
         AllowOnce,
         /// Answers the first permission request waiting with its first "always allow" choice.
@@ -167,8 +177,8 @@ gpui::actions!(
         ToggleRegex,
     ]
 );
-/// Matches Zed's default `agent.max_content_width`.
-const MAX_CONTENT_WIDTH: Pixels = px(850.);
+/// t3code's conversation column, 46rem.
+const MAX_CONTENT_WIDTH: Pixels = px(736.);
 /// Every header along the top of a view: the thread, terminal and diff toolbars, the
 /// workspace tabs (`ui::Tab`) and pane headers, and the sidebars' search and settings
 /// rows, so their bottom borders line up.
@@ -205,6 +215,9 @@ const COMPACT_COMPOSER_WIDTH: Pixels = px(560.);
 /// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
+/// The narrowest the conversation gets beside the details card: narrower, the card floats
+/// over the conversation from the header's button instead.
+const MIN_INSPECTOR_CONVERSATION_WIDTH: Pixels = px(560.);
 
 /// The drawer's top edge, being dragged to resize it.
 struct DraggedDrawerEdge;
@@ -420,6 +433,8 @@ pub enum AgentViewEvent {
     OpenThread(ThreadId),
     /// Show a thread on another machine: the parent of a task delegated from there.
     OpenThreadOn(ThreadKey),
+    /// The details card's changes: show the diff panel against the base branch.
+    OpenChangesAgainstBase,
     /// A tool call's file header's Open: show this thread's changes to the file in the diff
     /// panel.
     OpenDiffFile(PathBuf),
@@ -603,14 +618,27 @@ pub struct AgentView {
     loading_images: Rc<RefCell<HashMap<(usize, ImagePlace), ImageSource>>>,
     /// Tool calls whose input the user opened under their output.
     expanded_tool_inputs: HashSet<acp::ToolCallId>,
-    /// Folded runs of work the user opened, by their first entry.
+    /// The turns' work groups the user opened, by the entry their line is drawn on
+    /// ([`WorkGroup::header`]).
     opened_runs: HashSet<usize>,
-    /// Whether the agent was working when the rows were last measured: a turn's last run folds
+    /// Whether the agent was working when the rows were last measured: a turn's group folds
     /// as it ends.
     synced_working: bool,
-    /// The running turn's folded last run and the entry its live line showed when the rows were
-    /// last measured.
-    synced_live_line: Option<LiveLine>,
+    /// The running turn's work group when the rows were last measured: its rows change as its
+    /// live row moves or its reply starts.
+    synced_live_group: Option<WorkGroup>,
+    /// Whether the conversation was scrolled to its end when it was last drawn, for the
+    /// Scroll to end pill.
+    drawn_at_end: bool,
+    /// The details card at the right of the conversation (t3code's): none in a workspace
+    /// pane, whose header has the thread's controls.
+    inspector: Option<Entity<ThreadInspector>>,
+    _inspector_events: Option<Subscription>,
+    /// Whether the card shows beside the conversation, which the header's button toggles.
+    is_inspector_open: bool,
+    /// Where the view is too narrow for the card beside the conversation, whether it floats
+    /// over it, opened from the header's button.
+    is_inspector_floating: bool,
     toggled_thoughts: HashSet<usize>,
     /// The compactions whose summary is open.
     expanded_compactions: HashSet<usize>,
@@ -871,7 +899,12 @@ impl AgentView {
             expanded_tool_inputs: HashSet::default(),
             opened_runs: HashSet::default(),
             synced_working: false,
-            synced_live_line: None,
+            synced_live_group: None,
+            drawn_at_end: true,
+            inspector: None,
+            _inspector_events: None,
+            is_inspector_open: true,
+            is_inspector_floating: false,
             toggled_thoughts: HashSet::default(),
             expanded_compactions: HashSet::default(),
             tall_messages: HashSet::default(),
@@ -940,6 +973,7 @@ impl AgentView {
             _subscriptions: subscriptions,
             _elapsed_refresh: elapsed_refresh,
         };
+        this.make_inspector(cx);
         let unsent = this
             .store
             .read(cx)
@@ -1371,16 +1405,15 @@ impl AgentView {
             .is_none_or(projects::Task::can_stop)
     }
 
-    /// Zed's subagent title bar, under the parent's header, with t3code's words: the
-    /// subthread's title and how it ended, what runs it and for how long, Stop while it runs,
-    /// and Minimize, which opens the parent.
-    fn render_subthread_title_bar(
-        &self,
-        parent: Option<ThreadKey>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// t3code's breadcrumb for a subthread or subchat (`ChatHeader`'s parent link): the parent,
+    /// which a click (or Ctrl-−) goes back to, then its own title marked Subthread or Subchat.
+    /// A subthread then says what runs it and for how long, as `ProviderSubagentBar` does, and
+    /// has Stop while it runs.
+    fn render_lineage_crumbs(&self, parent: ThreadKey, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
+        let hover = colors.ghost_element_hover;
         let stored = self.store.read(cx).thread(self.thread_id);
+        let is_subthread = stored.is_some_and(|thread| thread.task.is_some());
         let model = self
             .thread
             .read(cx)
@@ -1393,120 +1426,192 @@ impl AgentView {
             .and_then(|task| task.outcome.as_ref());
         let status = subthread_status(started_at, outcome, SystemTime::now());
         let end = self.subthread_end(cx);
-        let is_done = end.is_some();
         let is_stopped_or_failed = matches!(
             end,
             Some(TaskEnd::Failed | TaskEnd::Cancelled | TaskEnd::Interrupted)
         );
-        let can_stop = self.can_stop_subthread(cx);
+        let is_done = end.is_some() && !is_stopped_or_failed;
+        let can_stop = is_subthread && self.can_stop_subthread(cx);
         let focus_handle = self.focus_handle.clone();
+        let kind = if is_subthread { "Subthread" } else { "Subchat" };
         h_flex()
-            .debug_selector(|| "subthread-title-bar".into())
+            .debug_selector(|| "thread-lineage-crumbs".into())
             .w_full()
-            .h(TOOLBAR_HEIGHT)
-            .flex_none()
-            .border_b_1()
-            .when(is_stopped_or_failed, |this| this.border_dashed())
-            .border_color(colors.border)
-            .bg(colors.editor_background.opacity(0.2))
+            .min_w_0()
+            .gap_1()
             .child(
                 h_flex()
-                    .size_full()
-                    .max_w(MAX_CONTENT_WIDTH)
-                    .mx_auto()
-                    .pl_2()
-                    .pr_1()
-                    .justify_between()
-                    .gap_1()
+                    .id("thread-header-parent")
+                    .debug_selector(|| "thread-header-parent".into())
+                    .min_w(px(48.))
+                    .max_w(px(240.))
+                    .px_1()
+                    .py_0p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
                     .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .child(
-                                Icon::new(IconName::ForwardArrowUp)
-                                    .size(IconSize::Small)
-                                    .color(Color::Muted),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .child(Label::new(self.title.clone()).truncate()),
-                            )
-                            .when(is_stopped_or_failed, |this| {
-                                this.child(Icon::new(IconName::Close).color(Color::Error))
-                            })
-                            .when(is_done && !is_stopped_or_failed, |this| {
-                                this.child(
-                                    div()
-                                        .debug_selector(|| "subthread-title-bar-done".into())
-                                        .child(Icon::new(IconName::Check).color(Color::Success)),
-                                )
-                            }),
+                        div().min_w_0().child(
+                            Label::new(self.parent_title(cx))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .truncate(),
+                        ),
                     )
+                    .tooltip(move |_, cx| {
+                        Tooltip::for_action_in(
+                            "Open Parent Thread",
+                            &OpenParentThread,
+                            &focus_handle,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx))),
+            )
+            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
+            .child(
+                div()
+                    .debug_selector(|| "thread-header-child-title".into())
+                    .min_w(px(48.))
                     .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_0p5()
-                            .child(
-                                h_flex()
-                                    .debug_selector(|| "subthread-title-bar-status".into())
-                                    .gap_1()
-                                    .pr_1p5()
-                                    .child(self.thread_agent_icon(cx).size(IconSize::Small))
-                                    .child(
-                                        Label::new(format!("{model} · {status}"))
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted),
-                                    ),
-                            )
-                            .when(can_stop, |this| {
-                                this.child(
-                                    div()
-                                        .debug_selector(|| "subthread-title-bar-stop".into())
-                                        .child(
-                                            IconButton::new(
-                                                "stop-subthread-title-bar",
-                                                IconName::Stop,
-                                            )
-                                            .icon_size(IconSize::Small)
-                                            .icon_color(Color::Error)
-                                            .tooltip(Tooltip::text("Stop Subthread"))
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.thread
-                                                        .update(cx, |thread, cx| thread.cancel(cx))
-                                                }),
-                                            ),
-                                        ),
-                                )
-                            })
-                            .when_some(parent, |this, parent| {
-                                this.child(
-                                    div().debug_selector(|| "minimize-subthread".into()).child(
-                                        IconButton::new("minimize-subthread", IconName::Dash)
-                                            .icon_size(IconSize::Small)
-                                            .tooltip(move |_, cx| {
-                                                Tooltip::for_action_in(
-                                                    "Minimize Subthread",
-                                                    &OpenParentThread,
-                                                    &focus_handle,
-                                                    cx,
-                                                )
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_thread(parent, cx)
-                                            })),
-                                    ),
-                                )
-                            }),
+                        Label::new(self.title.clone())
+                            .size(LabelSize::Small)
+                            .truncate(),
                     ),
             )
+            .child(
+                div()
+                    .debug_selector(|| "thread-header-child-kind".into())
+                    .flex_none()
+                    .px_1p5()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(colors.border_variant)
+                    .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
+            )
+            .when(is_done, |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "subthread-done".into())
+                        .flex_none()
+                        .child(
+                            Icon::new(IconName::Check)
+                                .size(IconSize::Small)
+                                .color(Color::Success),
+                        ),
+                )
+            })
+            .when(is_stopped_or_failed, |this| {
+                this.child(
+                    Icon::new(IconName::Close)
+                        .size(IconSize::Small)
+                        .color(Color::Error),
+                )
+            })
+            .when(is_subthread, |this| {
+                this.child(
+                    h_flex()
+                        .debug_selector(|| "subthread-status".into())
+                        .min_w_0()
+                        .gap_1()
+                        .pl_1()
+                        .child(self.thread_agent_icon(cx).size(IconSize::XSmall))
+                        .child(
+                            div().min_w_0().child(
+                                Label::new(format!("{model} · {status}"))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
+                        ),
+                )
+            })
+            .when(can_stop, |this| {
+                this.child(
+                    div().debug_selector(|| "subthread-stop".into()).child(
+                        IconButton::new("stop-subthread", IconName::Stop)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Error)
+                            .tooltip(Tooltip::text("Stop Subthread"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.thread.update(cx, |thread, cx| thread.cancel(cx))
+                            })),
+                    ),
+                )
+            })
             .into_any_element()
+    }
+
+    fn make_inspector(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let thread = self.thread.clone();
+        let thread_id = self.thread_id;
+        let inspector = cx.new(|cx| ThreadInspector::new(client, thread, thread_id, cx));
+        self._inspector_events = Some(cx.subscribe(&inspector, |this, _, event, cx| match event {
+            ThreadInspectorEvent::OpenThread(thread) => {
+                let key = ThreadKey {
+                    machine: this.client.read(cx).machine(),
+                    thread: *thread,
+                };
+                this.is_inspector_floating = false;
+                this.open_thread(key, cx);
+            }
+            ThreadInspectorEvent::StopSubthread(thread) => this.stop_subthread(*thread, cx),
+            ThreadInspectorEvent::OpenChangesAgainstBase => {
+                cx.emit(AgentViewEvent::OpenChangesAgainstBase)
+            }
+            ThreadInspectorEvent::CompactContext => this.compact_context(cx),
+        }));
+        self.inspector = Some(inspector);
+    }
+
+    /// The header's details button: shows or hides the card, or where the view is too narrow
+    /// for it beside the conversation, floats it over the conversation.
+    fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.is_inspector_inline() || !self.is_inspector_open {
+            self.is_inspector_open = !self.is_inspector_open;
+            self.is_inspector_floating = false;
+        } else {
+            self.is_inspector_floating = !self.is_inspector_floating;
+        }
+        cx.notify();
+    }
+
+    /// Whether the view is wide enough for the card beside a conversation of at least
+    /// `MIN_INSPECTOR_CONVERSATION_WIDTH`.
+    fn is_inspector_inline(&self) -> bool {
+        !self.is_narrower_than(
+            MIN_INSPECTOR_CONVERSATION_WIDTH + INSPECTOR_WIDTH + INSPECTOR_GAP * 2.,
+        )
+    }
+
+    /// Whether the card shows, beside the conversation or over it.
+    fn shows_inspector(&self) -> bool {
+        self.inspector.is_some()
+            && self.is_inspector_open
+            && (self.is_inspector_inline() || self.is_inspector_floating)
+    }
+
+    /// Subchats open beside a top-level thread with a conversation: not beside a subthread or
+    /// another subchat, a draft, or an archived thread.
+    fn can_start_subchat(&self, cx: &App) -> bool {
+        self.inspector.is_some()
+            && self.parent(cx).is_none()
+            && !self.is_archived
+            && !self.is_draft(cx)
+    }
+
+    /// Starts a subchat beside this thread (t3code's side chat), which opens full screen.
+    fn start_subchat(&mut self, cx: &mut Context<Self>) {
+        if let Some(inspector) = &self.inspector {
+            inspector.update(cx, |inspector, cx| inspector.new_subchat(cx));
+        }
     }
 
     pub fn show_in_pane(&mut self, cx: &mut Context<Self>) {
         self.is_in_pane = true;
+        self.inspector = None;
+        self._inspector_events = None;
         self._changed_files_load = Task::ready(());
         cx.notify();
     }
@@ -1782,38 +1887,21 @@ impl AgentView {
                 continue;
             };
             changed.push(index);
-            let is_new = self.synced_revisions.get(index).is_none();
             self.sync_entry(index, &entry, cx);
             self.list_state.remeasure_items(index + 1..index + 2);
-            // A tool call that changed the agent's mode leaves its run, splitting it in two.
-            if !is_new
-                && matches!(&entry, Entry::ToolCall(tool_call) if tool_call.mode_switch.is_some())
-            {
-                let entries = self.thread.read(cx).entries();
-                for neighbor in [index.checked_sub(1), Some(index + 1)]
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(run) = work_run(entries, neighbor) {
-                        self.list_state.remeasure_items(run.start + 1..run.end + 1);
-                    }
-                }
-            }
-            // A message after a run of work folds the run, also while the turn goes on.
-            if is_new
-                && !is_work(&entry)
-                && let Some(run) = index
-                    .checked_sub(1)
-                    .and_then(|previous| work_run(self.thread.read(cx).entries(), previous))
-            {
-                self.list_state.remeasure_items(run.start + 1..run.end + 1);
-            }
         }
         self.synced_revisions = revisions;
         if !changed.is_empty() {
             self.sync_delegated_summaries(cx);
         }
-        // As a turn starts or ends, its runs of work open or fold.
+        // A turn's rows fold into its work group, which every entry of the turn can change:
+        // a new message becomes its reply, and the work before it folds.
+        if let Some(first) = changed.first() {
+            let turn_start = turn_start_of(self.thread.read(cx).entries(), *first);
+            self.list_state
+                .remeasure_items(turn_start + 1..entry_count + 1);
+        }
+        // As a turn starts or ends, its group opens to its live row or folds.
         let is_working = self.thread.read(cx).is_working();
         if is_working != self.synced_working {
             self.synced_working = is_working;
@@ -1821,27 +1909,13 @@ impl AgentView {
             self.list_state
                 .remeasure_items(turn_start + 1..entry_count + 1);
         }
-        // The live line draws in its run's first row whichever entry it shows: that row follows
-        // every entry of the run, and all of the run's rows change as the line moves to another
-        // entry, or the run grows, folds or ends.
-        let live_line = self.live_line(cx);
-        if live_line != self.synced_live_line {
-            for line in [self.synced_live_line.take(), live_line.clone()]
-                .into_iter()
-                .flatten()
-            {
-                let end = line.run.end.min(entry_count);
-                if line.run.start < end {
-                    self.list_state.remeasure_items(line.run.start + 1..end + 1);
-                }
-            }
-        } else if let Some(line) = &live_line
-            && changed.iter().any(|index| line.run.contains(index))
-        {
+        let live_group = self.live_group(cx);
+        if live_group != self.synced_live_group {
+            let turn_start = current_turn_start(self.thread.read(cx).entries());
             self.list_state
-                .remeasure_items(line.run.start + 1..line.run.start + 2);
+                .remeasure_items(turn_start + 1..entry_count + 1);
         }
-        self.synced_live_line = live_line;
+        self.synced_live_group = live_group;
         // The head and tail follow the thread's state.
         self.list_state.remeasure_items(0..1);
         self.list_state
@@ -2313,16 +2387,13 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Opens the folded run, or the running turn's live line, that `entry` is in.
+    /// Opens the turn's work group that hides `entry`.
     fn open_run_for_find(&mut self, entry: usize, cx: &mut Context<Self>) {
-        let run = match self.live_line(cx).filter(|line| line.run.contains(&entry)) {
-            Some(line) => Some(line.run),
-            None => self.folded_run(entry, cx),
-        };
-        if let Some(run) = run
-            && !self.opened_runs.contains(&run.start)
+        if let Some(group) = self.work_group(entry, cx)
+            && group.hides(entry)
+            && !self.opened_runs.contains(&group.header)
         {
-            self.toggle_run(run, cx);
+            self.toggle_run(&group, cx);
         }
     }
 
@@ -3748,16 +3819,28 @@ impl AgentView {
             let Some(entry) = self.thread.read(cx).entries().get(index - 1).cloned() else {
                 return div().into_any_element();
             };
-            let element = self.render_entry(index - 1, &entry, index == entry_count, window, cx);
-            let dividers = self.render_fork_dividers(index - 1, cx);
-            if dividers.is_empty() {
-                element
-            } else {
-                v_flex()
+            let entry_index = index - 1;
+            // The turn's work folds under its group's line, drawn over its first entry.
+            let group = self.work_group(entry_index, cx);
+            let is_open = group
+                .as_ref()
+                .is_some_and(|group| self.opened_runs.contains(&group.header));
+            let header = group
+                .as_ref()
+                .filter(|group| group.header == entry_index)
+                .map(|group| self.render_work_run_header(group, is_open, cx));
+            let is_hidden = !is_open && group.is_some_and(|group| group.hides(entry_index));
+            let element = (!is_hidden)
+                .then(|| self.render_entry(entry_index, &entry, index == entry_count, window, cx));
+            let dividers = self.render_fork_dividers(entry_index, cx);
+            match (header, element) {
+                (None, Some(element)) if dividers.is_empty() => element,
+                (header, element) => v_flex()
                     .w_full()
-                    .child(element)
+                    .children(header)
+                    .children(element)
                     .children(dividers)
-                    .into_any_element()
+                    .into_any_element(),
             }
         } else {
             v_flex()
@@ -4189,8 +4272,64 @@ impl AgentView {
         )
     }
 
+    /// Whether the conversation is scrolled up from its end. Unknown (all of it fits, or it
+    /// isn't measured yet) counts as at the end.
+    fn is_scrolled_up(list_state: &ListState) -> bool {
+        list_state.is_scrolled_to_end() == Some(false)
+    }
+
+    /// t3code's Scroll to end: while the conversation is scrolled up from its end, a pill over
+    /// the composer that goes back down and follows the end again.
+    fn render_scroll_to_end_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.drawn_at_end {
+            return None;
+        }
+        let colors = cx.theme().colors();
+        // Opaque, as the panel's background is see-through over a blurred window.
+        let mut background = colors.elevated_surface_background;
+        background.a = 1.;
+        Some(
+            h_flex()
+                .absolute()
+                .bottom_2()
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .id("scroll-to-end")
+                        .debug_selector(|| "scroll-to-end".into())
+                        .h(px(26.))
+                        .pl_2()
+                        .pr_3()
+                        .gap_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(colors.border_variant)
+                        .bg(background)
+                        .shadow_md()
+                        .text_size(rems_from_px(12_f32))
+                        .text_color(colors.text)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.list_state.set_follow_mode(FollowMode::Tail);
+                            this.drawn_at_end = true;
+                            cx.notify();
+                        }))
+                        .child(
+                            Icon::new(IconName::ChevronDown)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child("Scroll to end"),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Measures the conversation, whose width places the turn rail, and draws it again when
-    /// that changes, or when the rows laid out after the rail was drawn put other turns in
+    /// that changes, when it's scrolled to its end or away from it, or when the rows laid out after the rail was drawn put other turns in
     /// view (as after a jump to a turn whose rows weren't measured yet), or move the request
     /// waiting on the user into view or out of it.
     fn render_conversation_measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4201,16 +4340,20 @@ impl AgentView {
         let drawn_turns = TurnsInView::of(&list_state, &turns);
         let waiting_row = self.waiting_row(cx);
         let drawn_waiting = Self::waiting_out_of_view(&list_state, waiting_row);
+        let drawn_at_end = self.drawn_at_end;
         canvas(
             move |bounds, window, cx| {
                 let width = bounds.size.width;
+                let is_at_end = !Self::is_scrolled_up(&list_state);
                 if width != drawn_width
                     || TurnsInView::of(&list_state, &turns) != drawn_turns
                     || Self::waiting_out_of_view(&list_state, waiting_row) != drawn_waiting
+                    || is_at_end != drawn_at_end
                 {
                     window.defer(cx, move |_, cx| {
                         view.update(cx, |view, cx| {
                             view.conversation_width = width;
+                            view.drawn_at_end = is_at_end;
                             cx.notify();
                         })
                         .log_err();
@@ -4235,142 +4378,172 @@ impl AgentView {
             has_rows,
             is_connecting,
             needs_login,
-            parent,
             is_subthread,
             is_drawer_full_screen,
             shows_new_thread_screen,
         } = layout;
         // The branch is in the strip under the composer, and in the header only while
         // there's none.
+        // A sent thread's machine and branch are in its details card, when it has one.
         let shows_composer_strip = !is_drawer_full_screen
             && (shows_new_thread_screen
-                || (!is_subthread && !self.is_archived && self.client.read(cx).is_online()));
+                || (self.inspector.is_none()
+                    && !is_subthread
+                    && !self.is_archived
+                    && self.client.read(cx).is_online()));
+        let header_has_branch = !shows_composer_strip && self.inspector.is_none();
         v_flex()
             .size_full()
             .relative()
             .when(!self.is_in_pane, |this| {
-                this.child(self.render_toolbar(!shows_composer_strip, cx))
-            })
-            .when(is_subthread, |this| {
-                this.child(self.render_subthread_title_bar(parent, cx))
+                this.child(self.render_toolbar(header_has_branch, cx))
             })
             .when(!is_drawer_full_screen && shows_new_thread_screen, |this| {
                 this.child(self.render_new_thread(window, cx))
             })
             // A full-screen terminal hides the conversation and the composer.
             .when(!is_drawer_full_screen && !shows_new_thread_screen, |this| {
-                this.children(self.render_find_bar(cx))
-                    .children(self.render_restore_notice(cx))
-                    .child(
-                        // Only the rows in view are drawn, so long threads stay quick (Zed's list).
-                        v_flex()
-                            .id("agent-conversation")
-                            .debug_selector(|| "agent-conversation".into())
-                            .flex_1()
-                            .min_h_0()
-                            // A link scrolled from under the mouse no longer shows its image.
-                            .on_scroll(cx.listener(|this, _, _, cx| {
-                                if this.hovered_image.take().is_some() {
-                                    cx.notify();
-                                }
-                            }))
-                            .when(!has_rows, |this| this.pt_2().pb_4())
-                            .relative()
-                            .items_center()
-                            .when(has_rows, |this| {
-                                this.child(
-                                    list(
-                                        self.list_state.clone(),
-                                        cx.processor(|this, index: usize, window, cx| {
-                                            this.render_conversation_row(index, window, cx)
-                                        }),
+                // The details card floats at the right: beside the conversation, which centers
+                // in what it leaves, or where that's too narrow, over it.
+                let inspector = self
+                    .shows_inspector()
+                    .then(|| self.inspector.clone())
+                    .flatten();
+                let insets_conversation = inspector.is_some() && self.is_inspector_inline();
+                this.child(
+                    v_flex()
+                        .debug_selector(|| "thread-canvas".into())
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .when(insets_conversation, |this| {
+                            this.pr(INSPECTOR_WIDTH + INSPECTOR_GAP * 2.)
+                        })
+                        .children(self.render_find_bar(cx))
+                        .children(self.render_restore_notice(cx))
+                        .child(
+                            // Only the rows in view are drawn, so long threads stay quick (Zed's list).
+                            v_flex()
+                                .id("agent-conversation")
+                                .debug_selector(|| "agent-conversation".into())
+                                .flex_1()
+                                .min_h_0()
+                                // A link scrolled from under the mouse no longer shows its image.
+                                .on_scroll(cx.listener(|this, _, _, cx| {
+                                    if this.hovered_image.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }))
+                                .when(!has_rows, |this| this.pt_2().pb_4())
+                                .relative()
+                                .items_center()
+                                .when(has_rows, |this| {
+                                    this.child(
+                                        list(
+                                            self.list_state.clone(),
+                                            cx.processor(|this, index: usize, window, cx| {
+                                                this.render_conversation_row(index, window, cx)
+                                            }),
+                                        )
+                                        .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
+                                        .flex_1()
+                                        .w_full(),
                                     )
-                                    .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-                                    .flex_1()
-                                    .w_full(),
-                                )
-                                .child(self.render_conversation_measure(cx))
-                                .children(self.render_turn_rail(window, cx))
-                                .children(self.render_waiting_pill(cx))
-                                .vertical_scrollbar_for(
-                                    &self.list_state,
-                                    window,
-                                    cx,
-                                )
-                            })
-                            .when(!has_rows && is_connecting, |this| {
-                                // Zed's loading state: while the agent starts and the session (and its
-                                // history) loads, not the empty-thread prompt.
-                                this.child(
-                                    v_flex()
-                                        .flex_1()
-                                        .w_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            Label::new("Loading…")
-                                                .color(Color::Muted)
-                                                .with_animation(
-                                                    "loading-agent-label",
-                                                    Animation::new(Duration::from_secs(2))
-                                                        .repeat()
-                                                        .with_max_fps(LOOPING_ANIMATION_FPS)
-                                                        .with_easing(pulsating_between(0.3, 0.7)),
-                                                    |label, delta| label.alpha(delta),
-                                                ),
-                                        ),
-                                )
-                            })
-                            .when(!has_rows && !is_connecting && !needs_login, |this| {
-                                let prompt =
-                                    format!("Start a conversation with {}.", self.agent_name(cx));
-                                this.child(
-                                    div()
-                                        .w_full()
-                                        .max_w(MAX_CONTENT_WIDTH)
-                                        .px_5()
-                                        .py_8()
-                                        .child(Label::new(prompt).color(Color::Muted)),
-                                )
-                            })
-                            // The login's card takes the empty thread's middle. After a message,
-                            // a line over the composer opens it in a dialog.
-                            .when(needs_login && !has_rows, |this| {
-                                this.child(
-                                    v_flex()
-                                        .debug_selector(|| "thread-login".into())
-                                        .w_full()
-                                        .max_w(MAX_CONTENT_WIDTH)
-                                        .px_5()
-                                        .py_8()
-                                        .items_center()
-                                        .flex_1()
-                                        .justify_center()
-                                        .child(self.login.clone()),
-                                )
-                            }),
-                    )
-                    .children(self.render_request_elicitations(cx))
-                    .children(self.render_limit_notice(cx))
-                    .children(self.render_login_notice(has_rows, cx))
-                    .children(self.render_lost_history_notice(cx))
-                    .children(self.render_session_notices(cx))
-                    .children(self.render_errors(cx))
-                    .children(self.render_snooze_notice(cx))
-                    .children(self.render_activity_bar(window, cx))
-                    .map(|this| {
-                        // A subthread's messages come from its parent's agent, so it has no
-                        // composer and its conversation runs to the bottom.
-                        if is_subthread {
-                            this
-                        } else if self.is_archived {
-                            this.child(self.render_archived_notice(cx))
-                        } else if !self.client.read(cx).is_online() {
-                            this.child(self.render_offline_notice(cx))
-                        } else {
-                            this.child(self.render_thread_composer(window, cx))
-                        }
-                    })
+                                    .child(self.render_conversation_measure(cx))
+                                    .children(self.render_turn_rail(window, cx))
+                                    .map(|this| match self.render_waiting_pill(cx) {
+                                        // The request's pill scrolls down too.
+                                        Some(pill) => this.child(pill),
+                                        None => this.children(self.render_scroll_to_end_pill(cx)),
+                                    })
+                                    .vertical_scrollbar_for(&self.list_state, window, cx)
+                                })
+                                .when(!has_rows && is_connecting, |this| {
+                                    // Zed's loading state: while the agent starts and the session (and its
+                                    // history) loads, not the empty-thread prompt.
+                                    this.child(
+                                        v_flex()
+                                            .flex_1()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                Label::new("Loading…")
+                                                    .color(Color::Muted)
+                                                    .with_animation(
+                                                        "loading-agent-label",
+                                                        Animation::new(Duration::from_secs(2))
+                                                            .repeat()
+                                                            .with_max_fps(LOOPING_ANIMATION_FPS)
+                                                            .with_easing(pulsating_between(
+                                                                0.3, 0.7,
+                                                            )),
+                                                        |label, delta| label.alpha(delta),
+                                                    ),
+                                            ),
+                                    )
+                                })
+                                .when(!has_rows && !is_connecting && !needs_login, |this| {
+                                    let prompt = format!(
+                                        "Start a conversation with {}.",
+                                        self.agent_name(cx)
+                                    );
+                                    this.child(
+                                        div()
+                                            .w_full()
+                                            .max_w(MAX_CONTENT_WIDTH)
+                                            .px_5()
+                                            .py_8()
+                                            .child(Label::new(prompt).color(Color::Muted)),
+                                    )
+                                })
+                                // The login's card takes the empty thread's middle. After a message,
+                                // a line over the composer opens it in a dialog.
+                                .when(needs_login && !has_rows, |this| {
+                                    this.child(
+                                        v_flex()
+                                            .debug_selector(|| "thread-login".into())
+                                            .w_full()
+                                            .max_w(MAX_CONTENT_WIDTH)
+                                            .px_5()
+                                            .py_8()
+                                            .items_center()
+                                            .flex_1()
+                                            .justify_center()
+                                            .child(self.login.clone()),
+                                    )
+                                }),
+                        )
+                        .children(self.render_request_elicitations(cx))
+                        .children(self.render_limit_notice(cx))
+                        .children(self.render_login_notice(has_rows, cx))
+                        .children(self.render_lost_history_notice(cx))
+                        .children(self.render_session_notices(cx))
+                        .children(self.render_errors(cx))
+                        .children(self.render_snooze_notice(cx))
+                        .children(self.render_activity_bar(window, cx))
+                        .map(|this| {
+                            // A subthread's messages come from its parent's agent, so it has no
+                            // composer and its conversation runs to the bottom.
+                            if is_subthread {
+                                this
+                            } else if self.is_archived {
+                                this.child(self.render_archived_notice(cx))
+                            } else if !self.client.read(cx).is_online() {
+                                this.child(self.render_offline_notice(cx))
+                            } else {
+                                this.child(self.render_thread_composer(window, cx))
+                            }
+                        })
+                        .children(inspector.map(|inspector| {
+                            div()
+                                .absolute()
+                                .top(INSPECTOR_GAP)
+                                .right(INSPECTOR_GAP)
+                                .child(inspector)
+                        })),
+                )
             })
             .children(self.render_drawer(cx))
             .children(self.render_image_hover(cx))
@@ -4799,7 +4972,11 @@ impl AgentView {
         let folder = (project.is_none() && !is_chat)
             .then(|| store.thread_folder(self.thread_id))
             .flatten();
-        let title = if self.renaming {
+        // A subthread or subchat shows where it is, as t3code's breadcrumb: its parent, which
+        // a click goes back to, then its own title.
+        let title = if let Some(parent) = self.parent(cx) {
+            self.render_lineage_crumbs(parent, cx)
+        } else if self.renaming {
             self.render_rename_input(cx)
         } else {
             self.render_title_menu(cx)
@@ -4995,6 +5172,8 @@ impl AgentView {
                 .log_err();
         });
         let rename_from_menu = rename.clone();
+        let subchat_view = cx.weak_entity();
+        let can_start_subchat = self.can_start_subchat(cx);
         PopoverMenu::new("thread-title-menu")
             .with_handle(self.title_menu.clone())
             // As wide as the header leaves it, so a long title truncates rather than running
@@ -5005,6 +5184,7 @@ impl AgentView {
                 let title = title.clone();
                 let rename = rename_from_menu.clone();
                 let client = client.clone();
+                let subchat_view = subchat_view.clone();
                 // Drafts, Workspaces threads and agents' subthreads aren't pinned.
                 let is_pinned = store
                     .read(cx)
@@ -5070,6 +5250,19 @@ impl AgentView {
                         );
                     if !is_draft {
                         menu = crate::sidebar::with_regenerate_title(menu, &client, thread_id, cx);
+                    }
+                    if can_start_subchat {
+                        let subchat_view = subchat_view.clone();
+                        menu = menu.item(
+                            ContextMenuEntry::new("Start Subchat")
+                                .icon(IconName::Chat)
+                                .icon_color(Color::Muted)
+                                .handler(move |_, cx| {
+                                    subchat_view
+                                        .update(cx, |view, cx| view.start_subchat(cx))
+                                        .log_err();
+                                }),
+                        );
                     }
                     menu.separator()
                         .when(can_archive, |menu| {
@@ -5767,19 +5960,24 @@ impl AgentView {
         is_compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let details = self.render_details_toggle(cx);
         if is_compact {
             let items = self.compact_header_items(is_chat, has_branch, cx);
             return h_flex()
                 .flex_none()
+                .children(details)
                 .child(self.render_options_menu(Some(items), cx));
         }
         if is_chat {
-            return h_flex().child(self.render_agent_options(cx));
+            return h_flex()
+                .children(details)
+                .child(self.render_agent_options(cx));
         }
         h_flex()
             .flex_none()
             .gap_1p5()
             .children(self.render_open_in_editor(cx))
+            .children(details)
             .child(
                 div()
                     .debug_selector(|| "thread-header-changes".into())
@@ -5814,6 +6012,35 @@ impl AgentView {
                     })
             })
             .child(self.render_agent_options(cx))
+    }
+
+    /// The header's button for the details card, beside Changes and Terminal.
+    fn render_details_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.inspector.as_ref()?;
+        let is_shown = self.shows_inspector();
+        Some(
+            div()
+                .debug_selector(|| "thread-header-details".into())
+                .child(
+                    IconButton::new(
+                        "toggle-thread-details",
+                        if is_shown {
+                            IconName::ThreadsSidebarRightOpen
+                        } else {
+                            IconName::ThreadsSidebarRightClosed
+                        },
+                    )
+                    .icon_size(IconSize::Small)
+                    .toggle_state(is_shown)
+                    .tooltip(Tooltip::text(if is_shown {
+                        "Hide Thread Details"
+                    } else {
+                        "Show Thread Details"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// What a narrow header moves into its ⋯ menu.
@@ -6166,7 +6393,8 @@ impl AgentView {
                             )
                             .children(self.render_not_sent(index, cx)),
                     );
-                let dividers = self.render_handoff_dividers(index, cx);
+                let mut dividers = self.render_handoff_dividers(index, cx);
+                dividers.extend(self.render_model_switch_divider(index, cx));
                 if dividers.is_empty() {
                     message.into_any_element()
                 } else {
@@ -6219,6 +6447,7 @@ impl AgentView {
                     }
                 }
                 v_flex()
+                    .debug_selector(move || format!("agent-message-{index}"))
                     .group(group.clone())
                     .w_full()
                     .child(
@@ -6240,11 +6469,11 @@ impl AgentView {
                 self.render_subagent(index, tool_call, window, cx)
             }
             Entry::ToolCall(tool_call) if !is_work(entry) => {
-                self.render_tool_call(index, tool_call, None, window, cx)
+                self.render_tool_call(index, tool_call, window, cx)
             }
             Entry::Compaction(compaction) => self.render_compaction(index, compaction, window, cx),
             Entry::AgentThought(_) | Entry::ToolCall(_) | Entry::Plan => {
-                self.render_work_entry(index, entry, is_last, window, cx)
+                self.render_work_row(index, entry, is_last, window, cx)
             }
         }
     }
@@ -6467,141 +6696,40 @@ impl AgentView {
     /// folds into one line, as t3code folds a work group: the line draws at the run's first
     /// entry, and the rest draw nothing until it's opened. While the turn runs, its last run
     /// folds into a live line instead, t3code's `work-live` row.
-    fn render_work_entry(
-        &self,
-        index: usize,
-        entry: &Entry,
-        is_last: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let live_line = self.live_line(cx).filter(|line| line.run.contains(&index));
-        let run = match &live_line {
-            Some(line) => Some(line.run.clone()),
-            None => self.folded_run(index, cx),
-        };
-        let is_open = run
-            .as_ref()
-            .is_none_or(|run| self.opened_runs.contains(&run.start));
-        let element =
-            is_open.then(|| self.render_work_row(index, entry, is_last, None, window, cx));
-        match run {
-            Some(run) if run.start == index => {
-                // Open, a live run reads as any other: what it did, then its rows.
-                let header = match live_line {
-                    Some(line) if !is_open => {
-                        let entries = self.thread.read(cx).entries();
-                        let is_last = line.entry + 1 == entries.len();
-                        match entries.get(line.entry).cloned() {
-                            Some(entry) => self.render_work_row(
-                                line.entry,
-                                &entry,
-                                is_last,
-                                Some(run),
-                                window,
-                                cx,
-                            ),
-                            None => div().into_any_element(),
-                        }
-                    }
-                    _ => self.render_work_run_header(run, is_open, cx),
-                };
-                v_flex()
-                    .w_full()
-                    .child(header)
-                    .children(element)
-                    .into_any_element()
-            }
-            _ => element.unwrap_or_else(|| div().into_any_element()),
-        }
-    }
-
-    /// A thought's or a tool call's own row. As a live line, it stands for `live_run`, and
-    /// clicking it opens the run instead of the entry.
+    /// A thought's or a tool call's own row.
     fn render_work_row(
         &self,
         index: usize,
         entry: &Entry,
         is_last: bool,
-        live_run: Option<Range<usize>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match entry {
-            Entry::AgentThought(_) => {
-                self.render_thinking_block(index, is_last, live_run, window, cx)
-            }
-            Entry::ToolCall(tool_call) => {
-                self.render_tool_call(index, tool_call, live_run, window, cx)
-            }
+            Entry::AgentThought(_) => self.render_thinking_block(index, is_last, window, cx),
+            Entry::ToolCall(tool_call) => self.render_tool_call(index, tool_call, window, cx),
             // In Zed the plan lives in the activity bar above the message editor.
             _ => div().into_any_element(),
         }
     }
 
-    /// The run of work `index` is in, if it folds: a run of at least two tool calls or thoughts
-    /// that a message follows, or that ended its turn. A lone one stays as it is, as in t3code.
-    /// The running turn's last run folds into its live line instead (`live_line`).
-    fn folded_run(&self, index: usize, cx: &App) -> Option<Range<usize>> {
+    /// The work group of the turn `index` is in (t3code's per-turn fold), if it has work to
+    /// fold.
+    fn work_group(&self, index: usize, cx: &App) -> Option<WorkGroup> {
         let thread = self.thread.read(cx);
-        let entries = thread.entries();
-        let run = work_run(entries, index)?;
-        if thread.is_working() && run.end == entries.len() {
-            return None;
-        }
-        let needs_confirmation = run.clone().any(|index| self.awaits_confirmation(index, cx));
-        (shown_work(&entries[run.clone()]) >= 2 && !needs_confirmation).then_some(run)
+        work_group(thread.entries(), index, thread.is_working(), |index| {
+            self.awaits_confirmation(index, cx)
+        })
     }
 
-    /// The running turn's last run of work, when it has two tool calls or thoughts, folded into
-    /// one live line, as t3code's `activeWorkRow`: the line shows the tool call awaiting
-    /// confirmation, with its buttons, or else the latest entry still running, or else the
-    /// latest one.
-    fn live_line(&self, cx: &App) -> Option<LiveLine> {
+    /// The running turn's work group.
+    fn live_group(&self, cx: &App) -> Option<WorkGroup> {
         let thread = self.thread.read(cx);
-        let entries = thread.entries();
-        let last = entries.len().checked_sub(1)?;
-        let run = work_run(entries, last).filter(|_| thread.is_working())?;
-        if shown_work(&entries[run.clone()]) < 2 {
+        if !thread.is_working() {
             return None;
         }
-        let awaiting: Vec<usize> = run
-            .clone()
-            .filter(|&index| self.awaits_confirmation(index, cx))
-            .collect();
-        // A tool call asking the agent's own questions has no row while its card shows them.
-        let is_asking = |index: usize| {
-            matches!(&entries[index], Entry::ToolCall(tool_call)
-                if self.is_asking_questions(tool_call, cx))
-        };
-        let entry = match awaiting.as_slice() {
-            [] => run
-                .clone()
-                .rev()
-                .find(|&index| match &entries[index] {
-                    Entry::ToolCall(tool_call) => {
-                        matches!(
-                            tool_call.status,
-                            acp::ToolCallStatus::InProgress | acp::ToolCallStatus::Pending
-                        ) && !is_asking(index)
-                    }
-                    Entry::AgentThought(_) => index == last,
-                    _ => false,
-                })
-                .or_else(|| {
-                    run.clone()
-                        .rev()
-                        .find(|&index| draws_row(&entries[index]) && !is_asking(index))
-                })?,
-            [entry] => *entry,
-            // One line can't hold several requests' buttons, so the rows show.
-            _ => return None,
-        };
-        Some(LiveLine {
-            run,
-            entry,
-            awaits_confirmation: !awaiting.is_empty(),
-        })
+        let last = thread.entries().len().checked_sub(1)?;
+        self.work_group(last, cx).filter(|group| group.is_running)
     }
 
     fn awaits_confirmation(&self, index: usize, cx: &App) -> bool {
@@ -6610,12 +6738,11 @@ impl AgentView {
             if thread.permission_request(&tool_call.id).is_some())
     }
 
-    /// Opens or folds a run of work.
-    fn toggle_run(&mut self, run: Range<usize>, cx: &mut Context<Self>) {
-        let Range { start, end } = run;
-        if !self.opened_runs.remove(&start) {
-            // Its rows open as they first showed, also those opened before it folded on its
-            // own as the agent wrote after them.
+    /// Opens or folds a turn's work group.
+    fn toggle_run(&mut self, group: &WorkGroup, cx: &mut Context<Self>) {
+        let Range { start, end } = group.region.clone();
+        if !self.opened_runs.remove(&group.header) {
+            // Its rows open as they first showed, also those opened before it last folded.
             let entries = self.thread.read(cx).entries();
             for (index, entry) in entries.iter().enumerate().take(end).skip(start) {
                 match entry {
@@ -6628,24 +6755,27 @@ impl AgentView {
                     _ => {}
                 }
             }
-            self.opened_runs.insert(start);
+            self.opened_runs.insert(group.header);
         }
         self.list_state.remeasure_items(start + 1..end + 1);
         cx.notify();
     }
 
-    /// t3code's work group header: what the run did, opening to its rows.
+    /// t3code's work group line, over the turn's reply: "Working for 12s" while the turn runs,
+    /// then "Worked for 7m 0s", or "Stopped after 1m 12s", opening to everything the turn did
+    /// before its reply.
     fn render_work_run_header(
         &self,
-        run: Range<usize>,
+        group: &WorkGroup,
         is_open: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let color = work_row_color(cx);
-        let entries = &self.thread.read(cx).entries()[run.clone()];
-        let summary = summarize_work(entries);
+        let colors = cx.theme().colors();
+        let muted = colors.text_muted;
+        let thread = self.thread.read(cx);
+        let entries = &thread.entries()[group.region.clone()];
         let tool_calls = entries.iter().filter_map(|entry| match entry {
-            Entry::ToolCall(tool_call) => Some(tool_call),
+            Entry::ToolCall(tool_call) if is_work(entry) => Some(tool_call),
             _ => None,
         });
         let failed = tool_calls
@@ -6658,48 +6788,88 @@ impl AgentView {
             .fold((0, 0), |(added, removed), (more_added, more_removed)| {
                 (added + more_added, removed + more_removed)
             });
-        let start = run.start;
-        let toggle =
-            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.toggle_run(run.clone(), cx));
+        let label: SharedString = if group.is_running {
+            let started_at = thread
+                .turn_started_at()
+                .or_else(|| {
+                    group
+                        .region
+                        .start
+                        .checked_sub(1)
+                        .and_then(|message| thread.sent_time(message))
+                })
+                .unwrap_or_else(SystemTime::now);
+            format!(
+                "Working for {}",
+                format_work_duration(started_at.elapsed().unwrap_or_default())
+            )
+            .into()
+        } else {
+            match thread.turn_record(group.header) {
+                Some(turn) if turn.outcome == TurnOutcome::Stopped => {
+                    format!("Stopped after {}", format_work_duration(turn.duration)).into()
+                }
+                Some(turn) => format!("Worked for {}", format_work_duration(turn.duration)).into(),
+                // Turns from before they were recorded say what they did.
+                None => summarize_work(entries).into(),
+            }
+        };
+        let header = group.header;
+        let toggle = {
+            let group = group.clone();
+            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.toggle_run(&group, cx))
+        };
+        let label_element = if group.is_running {
+            shimmering_label("work-group-shimmer", label, muted, cx).into_any_element()
+        } else {
+            div().child(label).into_any_element()
+        };
+        // Folded, a finished turn's line is ruled off from its reply, as in t3code.
+        let is_ruled = !is_open && !group.is_running;
         div()
             .mx_5()
-            .py_1()
+            .pt_2()
+            .pb_1()
+            .when(is_ruled, |this| {
+                this.mb_1()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(colors.border_variant)
+            })
             .child(
                 h_flex()
-                    .id(("work-run", start))
-                    .debug_selector(|| format!("work-run-{start}"))
+                    .id(("work-run", header))
+                    .debug_selector(move || format!("work-run-{header}"))
                     .min_h(px(24.))
-                    .gap_1p5()
+                    .gap_1()
                     .px_0p5()
                     .rounded_md()
                     .cursor_pointer()
-                    .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
                     .on_click(toggle)
                     .child(
-                        h_flex().w(px(24.)).flex_none().justify_center().child(
-                            Icon::new(if is_open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(IconSize::XSmall)
-                            .color(Color::Custom(color)),
-                        ),
-                    )
-                    .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_size(rems_from_px(13_f32))
-                            .text_color(color)
-                            .child(summary),
+                            .text_color(muted)
+                            .hover(|style| style.text_color(colors.text))
+                            .child(label_element),
+                    )
+                    .child(
+                        Icon::new(if is_open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
                     )
                     .when(failed > 0, |this| {
                         this.child(
                             div()
                                 .flex_none()
-                                .debug_selector(move || format!("work-run-failed-{start}"))
+                                .ml_1()
+                                .debug_selector(move || format!("work-run-failed-{header}"))
                                 .child(
                                     Label::new(format!("{failed} failed"))
                                         .size(LabelSize::Small)
@@ -6711,7 +6881,7 @@ impl AgentView {
                         this.child(
                             div()
                                 .flex_none()
-                                .debug_selector(move || format!("work-run-stat-{start}"))
+                                .debug_selector(move || format!("work-run-stat-{header}"))
                                 .ml_1()
                                 .child(diff_stat(added, removed)),
                         )
@@ -6817,6 +6987,22 @@ impl AgentView {
                                             this.fork_from(index, cx)
                                         }),
                                     ),
+                                ),
+                        )
+                    })
+                    .when(self.can_start_subchat(cx), |actions| {
+                        actions.child(
+                            div()
+                                .debug_selector(move || format!("subchat-reply-{index}"))
+                                .child(
+                                    IconButton::new(
+                                        ("subchat-agent-response", index),
+                                        IconName::Chat,
+                                    )
+                                    .icon_size(IconSize::XSmall)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text("Start a Subchat Beside This Thread"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.start_subchat(cx))),
                                 ),
                         )
                     }),
@@ -6957,13 +7143,11 @@ impl AgentView {
         &self,
         index: usize,
         is_last: bool,
-        live_run: Option<Range<usize>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_thinking = is_last && self.thread.read(cx).is_working();
-        let is_live = live_run.is_some();
-        let is_open = !is_live && self.toggled_thoughts.contains(&index);
+        let is_open = self.toggled_thoughts.contains(&index);
         let color = work_row_color(cx);
         let row_group = SharedString::from(format!("thinking-row-{index}"));
         let label = if is_thinking { "Thinking" } else { "Thought" };
@@ -6977,14 +7161,11 @@ impl AgentView {
             .rounded_md()
             .cursor_pointer()
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
-            .on_click(cx.listener(move |this, _, _, cx| match &live_run {
-                Some(run) => this.toggle_run(run.clone(), cx),
-                None => {
-                    if !this.toggled_thoughts.remove(&index) {
-                        this.toggled_thoughts.insert(index);
-                    }
-                    cx.notify();
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.toggled_thoughts.remove(&index) {
+                    this.toggled_thoughts.insert(index);
                 }
+                cx.notify();
             }))
             .child(
                 h_flex().w(px(24.)).flex_none().justify_center().child(
@@ -7003,7 +7184,7 @@ impl AgentView {
             )
             .child(
                 div().flex_none().visible_on_hover(row_group).child(
-                    Icon::new(if is_open && !is_live {
+                    Icon::new(if is_open {
                         IconName::ChevronUp
                     } else {
                         IconName::ChevronDown
@@ -7041,12 +7222,11 @@ impl AgentView {
         &self,
         index: usize,
         tool_call: &ToolCall,
-        live_run: Option<Range<usize>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // While its card asks the agent's own questions, the card is their one title.
-        if live_run.is_none() && self.is_asking_questions(tool_call, cx) {
+        if self.is_asking_questions(tool_call, cx) {
             return div().into_any_element();
         }
         let needs_confirmation = self
@@ -7054,8 +7234,7 @@ impl AgentView {
             .read(cx)
             .permission_request(&tool_call.id)
             .is_some();
-        if live_run.is_none()
-            && !needs_confirmation
+        if !needs_confirmation
             && let Some(batch) = self.delegation_batch(index)
             && self.knows_a_subthread(batch.clone(), cx)
         {
@@ -7066,8 +7245,7 @@ impl AgentView {
         }
         // A publish's row is the artifact's card, or for a page it later republished a line
         // (design/artifacts, topics 1 and 2).
-        if live_run.is_none()
-            && !needs_confirmation
+        if !needs_confirmation
             && let Some((artifact, version)) = tool_calls::published_artifact(tool_call)
             && let Some(card) = self.render_published_artifact(index, artifact, version, cx)
         {
@@ -7093,10 +7271,8 @@ impl AgentView {
             || !tool_call.terminals.is_empty()
             || !tool_call.images.is_empty()
             || tool_call.raw_input.is_some();
-        let is_live = live_run.is_some();
-        let is_openable = is_live || (has_content && !needs_confirmation);
-        let is_open =
-            needs_confirmation || (!is_live && self.toggled_tool_calls.contains(&tool_call.id));
+        let is_openable = has_content && !needs_confirmation;
+        let is_open = needs_confirmation || self.toggled_tool_calls.contains(&tool_call.id);
         let (added, removed) = tool_call.diffs.iter().map(FileDiff::line_counts).fold(
             (0, 0),
             |(added, removed), (more_added, more_removed)| {
@@ -7131,14 +7307,11 @@ impl AgentView {
         let row_group = SharedString::from(format!("tool-call-row-{index}"));
         let toggle = {
             let tool_call_id = tool_call.id.clone();
-            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| match &live_run {
-                Some(run) => this.toggle_run(run.clone(), cx),
-                None => {
-                    if !this.toggled_tool_calls.remove(&tool_call_id) {
-                        this.toggled_tool_calls.insert(tool_call_id.clone());
-                    }
-                    cx.notify();
+            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                if !this.toggled_tool_calls.remove(&tool_call_id) {
+                    this.toggled_tool_calls.insert(tool_call_id.clone());
                 }
+                cx.notify();
             })
         };
         let opens = sentence.as_ref().and_then(|sentence| sentence.opens);
@@ -7292,7 +7465,7 @@ impl AgentView {
             .when(is_openable, |this| {
                 this.child(
                     div().flex_none().visible_on_hover(row_group).child(
-                        Icon::new(if is_open && !is_live {
+                        Icon::new(if is_open {
                             IconName::ChevronUp
                         } else {
                             IconName::ChevronDown
@@ -7881,7 +8054,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ToolCallKind::Subagent(subagent) = ToolCallKind::of(tool_call) else {
-            return self.render_tool_call(index, tool_call, None, window, cx);
+            return self.render_tool_call(index, tool_call, window, cx);
         };
         let colors = cx.theme().colors();
         let is_running = tool_call.is_running();
@@ -9769,6 +9942,11 @@ impl AgentView {
         } else {
             None
         };
+        // The turn's work group already says how long it has worked.
+        let group_says_it = self.live_group(cx).is_some();
+        if group_says_it && status_label.is_none() && running_label.is_none() {
+            return None;
+        }
 
         Some(
             h_flex()
@@ -9795,18 +9973,20 @@ impl AgentView {
                 )
                 // The shimmer goes on while a permission request waits, so the line looks the
                 // same through the turn (`design/chats-2/`, topic 8 B).
-                .child(
-                    div()
-                        .debug_selector(|| "working-elapsed".into())
-                        .text_ui_sm(cx)
-                        .text_color(cx.theme().colors().text_muted)
-                        .child(shimmering_label(
-                            "working-shimmer",
-                            elapsed_label,
-                            cx.theme().colors().text_muted,
-                            cx,
-                        )),
-                )
+                .when(!group_says_it, |this| {
+                    this.child(
+                        div()
+                            .debug_selector(|| "working-elapsed".into())
+                            .text_ui_sm(cx)
+                            .text_color(cx.theme().colors().text_muted)
+                            .child(shimmering_label(
+                                "working-shimmer",
+                                elapsed_label,
+                                cx.theme().colors().text_muted,
+                                cx,
+                            )),
+                    )
+                })
                 .children(running_label.map(|label| {
                     div().debug_selector(|| "subthreads-running".into()).child(
                         Label::new(label)
@@ -12306,6 +12486,32 @@ impl AgentView {
 
     /// t3code's divider where the thread went on with another agent or account: Context
     /// handoff, from → to, before the first message the new one got with what it hadn't seen.
+    /// t3code's model switch divider, over the message whose turn went on with another model
+    /// or effort of the same agent: only what changed, "Sonnet 5.5 → Opus 5.5" or
+    /// "High → Low".
+    fn render_model_switch_divider(&self, index: usize, cx: &App) -> Option<AnyElement> {
+        let ModelSwitch { from, to } = self.thread.read(cx).model_switch(index)?;
+        let label = model_switch_label(&from, &to)?;
+        let border = cx.theme().colors().border_variant;
+        let line = || div().flex_1().min_w_4().h_px().bg(border);
+        Some(
+            h_flex()
+                .debug_selector(move || format!("model-switch-divider-{index}"))
+                .w_full()
+                .px_5()
+                .pt_3()
+                .gap_3()
+                .child(line())
+                .child(
+                    div()
+                        .flex_none()
+                        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted)),
+                )
+                .child(line())
+                .into_any_element(),
+        )
+    }
+
     fn render_switch_divider(
         &self,
         index: usize,
@@ -12895,7 +13101,10 @@ impl AgentView {
                                     .flex_wrap()
                                     .justify_end()
                                     .gap_1()
-                                    .children(self.render_context_usage(cx))
+                                    // The details card has the context bar.
+                                    .when(self.inspector.is_none(), |this| {
+                                        this.children(self.render_context_usage(cx))
+                                    })
                                     .children(settings_loading)
                                     .children(self.render_session_settings(cx))
                                     .child(send_button),
@@ -12906,7 +13115,7 @@ impl AgentView {
     }
 
     /// The composer at the end of a sent thread: the card, 16 px in from the thread's sides,
-    /// and the strip under it.
+    /// and in a pane, which has no details card, the strip under it.
     fn render_thread_composer(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .w_full()
@@ -12920,7 +13129,9 @@ impl AgentView {
                     .min_w_0()
                     .gap_1p5()
                     .child(self.render_message_editor(ComposerStyle::Thread, window, cx))
-                    .child(self.render_composer_strip(ComposerStyle::Thread, cx)),
+                    .when(self.inspector.is_none(), |this| {
+                        this.child(self.render_composer_strip(ComposerStyle::Thread, cx))
+                    }),
             )
             .into_any_element()
     }
@@ -15412,7 +15623,6 @@ struct ContentsLayout {
     has_rows: bool,
     is_connecting: bool,
     needs_login: bool,
-    parent: Option<ThreadKey>,
     is_subthread: bool,
     is_drawer_full_screen: bool,
     shows_new_thread_screen: bool,
@@ -15469,7 +15679,6 @@ impl Render for AgentView {
             has_rows,
             is_connecting,
             needs_login,
-            parent,
             is_subthread,
             is_drawer_full_screen,
             shows_new_thread_screen,
@@ -15495,6 +15704,16 @@ impl Render for AgentView {
                 this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
             }))
             .on_action(cx.listener(Self::find_in_thread))
+            .when(self.inspector.is_some(), |this| {
+                this.on_action(
+                    cx.listener(|this, _: &ToggleThreadDetails, _, cx| this.toggle_inspector(cx)),
+                )
+                .when(self.can_start_subchat(cx), |this| {
+                    this.on_action(
+                        cx.listener(|this, _: &StartSubchat, _, cx| this.start_subchat(cx)),
+                    )
+                })
+            })
             .when(self.find.is_some(), |this| {
                 this.on_action(cx.listener(Self::dismiss_thread_search))
                     .on_action(cx.listener(Self::select_next_thread_match))
@@ -15719,7 +15938,7 @@ fn setting_tooltip(
 }
 
 /// Like Zed: `950`, `1.2k`, `45k`, `1.5M`.
-fn humanize_token_count(count: u64) -> String {
+pub(crate) fn humanize_token_count(count: u64) -> String {
     match count {
         0..=999 => count.to_string(),
         1_000..=9_999 => {
@@ -16125,7 +16344,7 @@ pub(crate) fn format_elapsed(duration: Duration) -> String {
 
 /// t3code's `formatProviderSubagentStatus`, with "Done" for its "Completed": "Working 1m 20s"
 /// from when the task was delegated, "Done in 2m 14s", or how else it ended.
-fn subthread_status(
+pub(crate) fn subthread_status(
     started_at: Option<SystemTime>,
     outcome: Option<&projects::TaskOutcome>,
     now: SystemTime,
@@ -16153,7 +16372,7 @@ fn subthread_status(
     }
 }
 
-fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
+pub(crate) fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
     h_flex()
         .gap_1()
         .child(
@@ -16533,7 +16752,7 @@ fn work_row_color(cx: &App) -> Hsla {
 }
 
 /// The soft background of the user's bubble: the thread's background a tenth of the way toward
-/// its text, so it shows in light and dark themes alike. Most themes (One, Ayu, Gruvbox) give
+/// its text, so it shows in light and dark themes alike. Many themes (One among them) give
 /// elements the panel's background or one shade off it, so `element_background` would vanish.
 fn user_message_background(cx: &App) -> Hsla {
     let colors = cx.theme().colors();
@@ -16672,25 +16891,135 @@ fn is_work(entry: &Entry) -> bool {
     }
 }
 
-/// The run of work the entry at `index` is in: every entry between the messages around it.
-fn work_run(entries: &[Entry], index: usize) -> Option<Range<usize>> {
-    if !entries.get(index).is_some_and(is_work) {
-        return None;
-    }
-    let start = entries[..index]
-        .iter()
-        .rposition(|entry| !is_work(entry))
-        .map_or(0, |position| position + 1);
-    let end = entries[index..]
-        .iter()
-        .position(|entry| !is_work(entry))
-        .map_or(entries.len(), |position| index + position);
-    Some(start..end)
+/// A turn's work group (t3code's `Worked for` fold): everything the turn did before its reply,
+/// folded under one line over the reply.
+#[derive(Clone, Debug, PartialEq)]
+struct WorkGroup {
+    /// The turn's entries before its reply, or while it runs, before the message the agent is
+    /// writing.
+    region: Range<usize>,
+    /// The first entry it folds, whose row the group's line is drawn over.
+    header: usize,
+    /// The entries it folds: the work and the messages between it. Delegations, subagents,
+    /// compactions and tool calls waiting on the user stay in view.
+    folded: Vec<usize>,
+    is_running: bool,
+    /// While the turn runs, the folded entry that stays in view under the line: the tool call
+    /// still running, or else the latest.
+    live: Option<usize>,
 }
 
-/// How many of a run's entries draw a row: the plan's marker doesn't.
-fn shown_work(entries: &[Entry]) -> usize {
-    entries.iter().filter(|entry| draws_row(entry)).count()
+impl WorkGroup {
+    /// Whether the group, folded, hides the entry at `index`.
+    fn hides(&self, index: usize) -> bool {
+        self.live != Some(index) && self.folded.binary_search(&index).is_ok()
+    }
+}
+
+/// The work group of the turn the entry at `index` is in. `keeps` says which entries stay in
+/// view anyway: those waiting on the user.
+fn work_group(
+    entries: &[Entry],
+    index: usize,
+    is_working: bool,
+    keeps: impl Fn(usize) -> bool,
+) -> Option<WorkGroup> {
+    if matches!(entries.get(index)?, Entry::UserMessage(_)) {
+        return None;
+    }
+    let turn_start = turn_start_of(entries, index);
+    let turn_end = entries[turn_start..]
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(_)))
+        .map_or(entries.len(), |offset| turn_start + offset);
+    let is_running = is_working && turn_end == entries.len();
+    let reply = entries[turn_start..turn_end]
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::AgentMessage(_)))
+        .map(|offset| turn_start + offset);
+    // A running turn's message being written may be its reply, so it stays in view, and so
+    // does the work after it.
+    let region_end = match reply {
+        Some(reply) if !is_running || reply + 1 == turn_end => reply,
+        _ => turn_end,
+    };
+    let folded: Vec<usize> = (turn_start..region_end)
+        .filter(|&index| {
+            let entry = &entries[index];
+            (is_work(entry) || matches!(entry, Entry::AgentMessage(_))) && !keeps(index)
+        })
+        .collect();
+    // Messages alone aren't work, and a plan's marker draws no row.
+    if !folded
+        .iter()
+        .any(|&index| is_work(&entries[index]) && draws_row(&entries[index]))
+    {
+        return None;
+    }
+    // Once the agent writes what may be its reply, the line alone says it's working.
+    let live = (is_running && region_end == turn_end)
+        .then(|| {
+            let work = folded
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&index| is_work(&entries[index]) && draws_row(&entries[index]));
+            work.clone()
+                .find(|&index| {
+                    matches!(&entries[index], Entry::ToolCall(tool_call) if tool_call.is_running())
+                })
+                .or_else(|| work.clone().next())
+        })
+        .flatten();
+    Some(WorkGroup {
+        region: turn_start..region_end,
+        header: folded[0],
+        folded,
+        is_running,
+        live,
+    })
+}
+
+/// What a model switch changed, as t3code's divider says it: each side names the model only
+/// when it changed, and the effort only when it changed. `None` when nothing did.
+fn model_switch_label(
+    from: &agentz_protocol::thread::ModelChoice,
+    to: &agentz_protocol::thread::ModelChoice,
+) -> Option<String> {
+    let model_changed = from.model != to.model;
+    let effort_changed = from.effort != to.effort;
+    if !model_changed && !effort_changed {
+        return None;
+    }
+    let describe = |choice: &agentz_protocol::thread::ModelChoice| {
+        [
+            model_changed.then(|| choice.model.clone()).flatten(),
+            effort_changed.then(|| choice.effort.clone()).flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+    };
+    Some(format!("{} → {}", describe(from), describe(to)))
+}
+
+/// The first entry of the turn `index` is in: the one after its message.
+fn turn_start_of(entries: &[Entry], index: usize) -> usize {
+    entries[..index.min(entries.len())]
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
+        .map_or(0, |position| position + 1)
+}
+
+/// How long a turn worked, as t3code's work group says it: "42s", "7m 0s", "1h 3m".
+fn format_work_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3_600 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3_600, (seconds % 3_600) / 60),
+    }
 }
 
 /// Whether a work entry draws a row of its own: the plan's marker, which the plan bar shows,
@@ -16709,17 +17038,6 @@ struct SubthreadCard {
     can_stop: bool,
     is_waiting: bool,
     question: Option<AnyElement>,
-}
-
-/// The running turn's last run of work, folded into the row of one of its entries.
-#[derive(Clone, Debug, PartialEq)]
-struct LiveLine {
-    run: Range<usize>,
-    /// The entry whose row the line is.
-    entry: usize,
-    /// Whether that entry shows a permission request's buttons, which a request's coming and
-    /// going doesn't mark as a change to the entry.
-    awaits_confirmation: bool,
 }
 
 /// The space left of the conversation's text, for the turn rail: beside the centered column,
@@ -17366,6 +17684,22 @@ mod tests {
         assert!(view.read_with(cx, |view, _| !view.is_drawer_open));
     }
 
+    /// Opens every turn's work group, for tests of the rows folded in them.
+    fn open_work(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
+        view.update(cx, |view, cx| {
+            let count = view.thread.read(cx).entries().len();
+            for index in 0..count {
+                if let Some(group) = view.work_group(index, cx)
+                    && group.header == index
+                    && !view.opened_runs.contains(&index)
+                {
+                    view.toggle_run(&group, cx);
+                }
+            }
+        });
+        cx.run_until_parked();
+    }
+
     fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
         let bounds = cx
             .debug_bounds(selector)
@@ -17920,15 +18254,19 @@ mod tests {
                 cx,
             )
         });
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         cx.run_until_parked();
-        // The ring is in the card, before the agent's settings, as before the strip.
-        let ring = cx.debug_bounds("context-usage").expect("the context ring");
-        let controls = cx
-            .debug_bounds("composer-controls")
-            .expect("the composer's controls");
-        assert!(controls.contains(&ring.center()));
-        click_on("context-usage", cx);
-        click_on("MENU_ITEM-Compact Context", cx);
+        // The context is a bar in the details card, not a ring in the composer, and with the
+        // agent's compact command, a click on it compacts.
+        assert!(cx.debug_bounds("context-usage").is_none());
+        let bar = cx
+            .debug_bounds("inspector-context")
+            .expect("the context bar");
+        let card = cx
+            .debug_bounds("thread-inspector")
+            .expect("the details card");
+        assert!(card.contains(&bar.center()));
+        click_on("inspector-context", cx);
         assert!(sent(&client, cx).iter().any(|request| matches!(
             request,
             Request::Prompt { prompt, .. } if *prompt == PromptPart::text("/compact")
@@ -18502,8 +18840,7 @@ mod tests {
     /// As the thread narrows, its header gives way in order (`design/thread-narrow`, topic
     /// 2C): under 480 the changes and Terminal move into ⋯, and ⋯ takes Terminal's running
     /// dot; at 360 and under the project shows only its icon. The title keeps at least 120 px.
-    /// The branch isn't in the header: it's in the strip under the composer
-    /// (`design/composer-2`, topic 1 B).
+    /// The branch isn't in the header, nor under the composer: it's in the details card.
     #[gpui::test]
     fn a_narrow_header_gives_way_in_order(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(Some("Fix the login"));
@@ -18544,17 +18881,32 @@ mod tests {
             cx.run_until_parked();
         };
 
-        // Wide enough for Open in Editor's button too.
-        resize(800., cx);
+        // Wide enough for the details card beside the conversation.
+        resize(1000., cx);
         let project_name = width_of("thread-header-project-name", cx).expect("the name is shown");
         assert!(cx.debug_bounds("thread-header-branch").is_none());
-        let strip = cx
-            .debug_bounds("composer-strip")
-            .expect("the strip is shown");
+        assert!(cx.debug_bounds("composer-strip").is_none());
+        let card = cx
+            .debug_bounds("thread-inspector")
+            .expect("the card is shown");
         let branch = cx
-            .debug_bounds("thread-branch")
-            .expect("the strip has the branch");
-        assert!(strip.contains(&branch.center()));
+            .debug_bounds("inspector-branch")
+            .expect("the card has the branch");
+        assert!(card.contains(&branch.center()));
+        assert!(cx.debug_bounds("thread-header-details").is_some());
+        // Too narrow for it beside the conversation, the card hides until its button floats it.
+        resize(800., cx);
+        assert!(cx.debug_bounds("thread-inspector").is_none());
+        click("thread-header-details", cx);
+        let card = cx
+            .debug_bounds("thread-inspector")
+            .expect("the card floats");
+        let conversation = cx
+            .debug_bounds("agent-conversation")
+            .expect("the conversation");
+        assert!(conversation.contains(&card.center()));
+        click("thread-header-details", cx);
+        assert!(cx.debug_bounds("thread-inspector").is_none());
         assert!(cx.debug_bounds("thread-header-changes").is_some());
         assert!(cx.debug_bounds("thread-header-terminal").is_some());
         assert!(cx.debug_bounds("thread-options-running").is_none());
@@ -18605,10 +18957,9 @@ mod tests {
         }
     }
 
-    /// Without a composer (an archived thread), there's no strip, and the branch stays in the
-    /// header.
+    /// Without a composer (an archived thread), the branch is in the details card too.
     #[gpui::test]
-    fn an_archived_thread_keeps_its_branch_in_the_header(cx: &mut TestAppContext) {
+    fn an_archived_thread_keeps_its_branch_in_the_details_card(cx: &mut TestAppContext) {
         let mut snapshot = snapshot(Some("Fix the login"));
         snapshot.git_heads = vec![(
             "/tmp/demo".into(),
@@ -18618,10 +18969,11 @@ mod tests {
             },
         )];
         let (_, cx) = open_in(snapshot, 2, true, cx);
-        cx.simulate_resize(gpui::size(px(800.), px(700.)));
+        cx.simulate_resize(gpui::size(px(1000.), px(700.)));
         cx.run_until_parked();
         assert!(cx.debug_bounds("composer-strip").is_none());
-        assert!(cx.debug_bounds("thread-header-branch").is_some());
+        assert!(cx.debug_bounds("thread-header-branch").is_none());
+        assert!(cx.debug_bounds("inspector-branch").is_some());
     }
 
     const SHOW_FOLDER: &str = if cfg!(target_os = "macos") {
@@ -18864,8 +19216,8 @@ mod tests {
         assert_eq!(note(cx), None);
     }
 
-    /// The agent and account are in the card, beside +, and the strip under it has the
-    /// machine. Under 560 px they show only their icon and avatar (`design/thread-narrow`,
+    /// The agent and account are in the card, beside +; the machine is in the details card.
+    /// Under 560 px they show only their icon and avatar (`design/thread-narrow`,
     /// topic 3B), and when the composer's controls wrap, they keep to the right, so Send stays
     /// in the corner.
     #[gpui::test]
@@ -18912,11 +19264,8 @@ mod tests {
         let footer = bounds_of("composer-footer", cx);
         assert!(footer.contains(&bounds_of("thread-agent", cx).center()));
         assert!(cx.debug_bounds("thread-account").is_none());
-        let strip = bounds_of("composer-strip", cx);
-        assert!(strip.top() > footer.bottom());
-        let machine = bounds_of("thread-machine", cx);
-        assert!(strip.contains(&machine.center()));
-        assert!(machine.left() - strip.left() < px(8.));
+        // The machine is in the details card, not in a strip under the composer.
+        assert!(cx.debug_bounds("composer-strip").is_none());
 
         let at_the_right = |cx: &mut VisualTestContext| {
             let footer = bounds_of("composer-footer", cx);
@@ -19877,6 +20226,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         let row = cx
             .debug_bounds("tool-call-row-1")
             .expect("the tool call's row");
@@ -19957,6 +20307,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         let row = cx
             .debug_bounds("tool-call-row-1")
             .expect("the tool call's row");
@@ -20026,6 +20377,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         for selector in ["tool-call-result-1", "tool-call-result-3"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
         }
@@ -20405,6 +20757,7 @@ mod tests {
         }
         thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
         cx.run_until_parked();
+        open_work(&view, cx);
         let opened_files: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
         cx.update(|_, cx| {
             let opened_files = opened_files.clone();
@@ -20495,6 +20848,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         assert!(cx.debug_bounds("tool-call-status-1").is_some());
         click("tool-call-row-1", cx);
         assert!(cx.debug_bounds("tool-call-card-1").is_some());
@@ -20654,10 +21008,10 @@ mod tests {
         );
     }
 
-    /// The thread round's fold: while the turn runs, a run shows only its latest row, and once
-    /// the agent writes after it, or the turn ends, it folds into a line that opens to its rows.
+    /// t3code's per-turn fold: everything a finished turn did before its reply is one line over
+    /// the reply, and so are messages between its work; the line opens to all of it.
     #[gpui::test]
-    fn work_folds_into_a_line_once_a_message_follows(cx: &mut TestAppContext) {
+    fn a_turns_work_folds_under_one_line_over_its_reply(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
         thread.update(cx, |thread, cx| {
@@ -20665,118 +21019,52 @@ mod tests {
                 vec![
                     Entry::UserMessage("Run the tests".into()),
                     work("run-1", acp::ToolKind::Execute, None),
-                    work("run-2", acp::ToolKind::Execute, None),
+                    Entry::AgentMessage("One fails; fixing it.".into()),
+                    work("edit-1", acp::ToolKind::Edit, Some("/tmp/demo/a.ts")),
+                    Entry::AgentThought("Now they pass.".into()),
+                    Entry::AgentMessage("Fixed and passing.".into()),
                 ],
                 cx,
-            );
-            thread.set_working_for_test(true, cx);
+            )
         });
         cx.run_until_parked();
-        assert!(cx.debug_bounds("work-run-1").is_none());
-        assert!(cx.debug_bounds("tool-call-row-1").is_none());
-        assert!(cx.debug_bounds("tool-call-row-2").is_some());
-
-        // Mid-turn, a message folds the run before it.
-        thread.update(cx, |thread, cx| {
-            thread.push_entry_for_test(Entry::AgentMessage("They pass.".into()), cx)
-        });
-        cx.run_until_parked();
-        let header = cx.debug_bounds("work-run-1").expect("the folded run");
-        assert!(cx.debug_bounds("tool-call-row-1").is_none());
-        assert!(cx.debug_bounds("tool-call-row-2").is_none());
-
-        cx.simulate_click(header.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("tool-call-row-1").is_some());
-        assert!(cx.debug_bounds("tool-call-row-2").is_some());
-
-        // The run after it shows its latest row until the turn ends.
-        thread.update(cx, |thread, cx| {
-            thread.push_entry_for_test(work("run-3", acp::ToolKind::Execute, None), cx);
-            thread.push_entry_for_test(work("run-4", acp::ToolKind::Execute, None), cx);
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("work-run-4").is_none());
-        assert!(cx.debug_bounds("tool-call-row-4").is_none());
-        assert!(cx.debug_bounds("tool-call-row-5").is_some());
-        thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("work-run-4").is_some());
-        assert!(cx.debug_bounds("tool-call-row-5").is_none());
-    }
-
-    /// A run opens with its rows closed, also those the user opened before it folded.
-    #[gpui::test]
-    fn a_run_opens_with_its_rows_closed(cx: &mut TestAppContext) {
-        let (view, cx) = open(2, false, cx);
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let command = |id: &str| {
-            let mut entry = tool_call(acp::ToolCallStatus::Completed);
-            if let Entry::ToolCall(tool_call) = &mut entry {
-                tool_call.id = acp::ToolCallId::new(id.to_string());
-            }
-            entry
-        };
-        let click = |name: &'static str, cx: &mut VisualTestContext| {
-            let bounds = cx.debug_bounds(name).expect(name);
-            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-            cx.run_until_parked();
-        };
-        thread.update(cx, |thread, cx| {
-            thread.set_entries_for_test(
-                vec![
-                    Entry::UserMessage("Run the tests".into()),
-                    command("run-1"),
-                    command("run-2"),
-                    Entry::AgentThought("Both pass.".into()),
-                ],
-                cx,
-            );
-            thread.set_working_for_test(true, cx);
-        });
-        cx.run_until_parked();
-
-        // Opened from the live line, its rows opened, and then the agent writes: the run stays
-        // open as it folds, and opens again with its rows closed.
-        click("thinking-row-3", cx);
         assert!(cx.debug_bounds("work-run-1").is_some());
-        click("tool-call-row-1", cx);
-        click("thinking-row-3", cx);
-        assert!(cx.debug_bounds("tool-call-output-1").is_some());
-        assert!(cx.debug_bounds("thinking-content-3").is_some());
-        thread.update(cx, |thread, cx| {
-            thread.push_entry_for_test(Entry::AgentMessage("They pass.".into()), cx)
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("tool-call-output-1").is_some());
-        click("work-run-1", cx);
-        assert!(cx.debug_bounds("tool-call-row-1").is_none());
-        click("work-run-1", cx);
-        assert!(cx.debug_bounds("tool-call-row-1").is_some());
-        assert!(cx.debug_bounds("tool-call-output-1").is_none());
-        assert!(cx.debug_bounds("thinking-content-3").is_none());
+        for hidden in [
+            "tool-call-row-1",
+            "agent-message-2",
+            "tool-call-row-3",
+            "thinking-row-4",
+        ] {
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden} is folded");
+        }
+        assert!(cx.debug_bounds("agent-message-5").is_some());
+        let header = cx.debug_bounds("work-run-1").expect("the group's line");
+        let reply = cx.debug_bounds("agent-message-5").expect("the reply");
+        assert!(header.bottom() <= reply.top());
 
-        // Opened inside the open run, which is then folded and opened again.
-        click("tool-call-row-2", cx);
-        assert!(cx.debug_bounds("tool-call-output-2").is_some());
-        click("work-run-1", cx);
-        assert!(cx.debug_bounds("tool-call-row-2").is_none());
-        click("work-run-1", cx);
-        assert!(cx.debug_bounds("tool-call-row-2").is_some());
-        assert!(cx.debug_bounds("tool-call-output-2").is_none());
+        click_on("work-run-1", cx);
+        for shown in [
+            "tool-call-row-1",
+            "agent-message-2",
+            "tool-call-row-3",
+            "thinking-row-4",
+        ] {
+            assert!(
+                cx.debug_bounds(shown).is_some(),
+                "{shown} shows once opened"
+            );
+        }
+        click_on("work-run-1", cx);
+        assert!(cx.debug_bounds("tool-call-row-1").is_none());
     }
 
-    /// t3code's `work-live` row: the running turn's last run is one line, the tool call awaiting
-    /// confirmation, else the latest one running, else the latest entry; it opens to the run.
+    /// While the turn runs, the line works ("Working for…") with the latest tool call under it,
+    /// and the turn's message being written stays in view; a request for permission is never
+    /// folded away.
     #[gpui::test]
-    fn the_running_turns_last_run_is_one_live_line(cx: &mut TestAppContext) {
+    fn a_running_turn_keeps_its_live_row_and_requests_in_view(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
         let thread = view.read_with(cx, |view, _| view.thread.clone());
-        let click = |name: &'static str, cx: &mut VisualTestContext| {
-            let bounds = cx.debug_bounds(name).expect(name);
-            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-            cx.run_until_parked();
-        };
         let mut running = work("run-1", acp::ToolKind::Execute, None);
         if let Entry::ToolCall(tool_call) = &mut running {
             tool_call.status = acp::ToolCallStatus::InProgress;
@@ -20793,26 +21081,12 @@ mod tests {
             thread.set_working_for_test(true, cx);
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("work-run-1").is_some());
         assert!(cx.debug_bounds("tool-call-row-1").is_some());
         assert!(cx.debug_bounds("tool-call-row-2").is_none());
+        // The line says how long it has worked, so the tail doesn't too.
+        assert!(cx.debug_bounds("working-elapsed").is_none());
 
-        // Open, it's the run's line and its rows; folded again, the live line.
-        click("tool-call-row-1", cx);
-        assert!(cx.debug_bounds("work-run-1").is_some());
-        assert!(cx.debug_bounds("tool-call-row-2").is_some());
-        click("work-run-1", cx);
-        assert!(cx.debug_bounds("work-run-1").is_none());
-        assert!(cx.debug_bounds("tool-call-row-2").is_none());
-
-        // A thought as the latest entry is the agent thinking.
-        thread.update(cx, |thread, cx| {
-            thread.push_entry_for_test(Entry::AgentThought("Next, the build.".into()), cx)
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("thinking-row-3").is_some());
-        assert!(cx.debug_bounds("tool-call-row-1").is_none());
-
-        // A request for permission shows its buttons on the line.
         thread.update(cx, |thread, cx| {
             thread.set_permission_requests_for_test(
                 vec![agentz_protocol::thread::PermissionRequest {
@@ -20831,7 +21105,371 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("tool-call-row-2").is_some());
         assert!(cx.debug_bounds("permission-buttons-2").is_some());
-        assert!(cx.debug_bounds("thinking-row-3").is_none());
+
+        // Once the agent writes, its message shows under the line, and the work folds.
+        thread.update(cx, |thread, cx| {
+            thread.set_permission_requests_for_test(Vec::new(), cx);
+            thread.push_entry_for_test(Entry::AgentMessage("They pass.".into()), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("agent-message-3").is_some());
+        assert!(cx.debug_bounds("tool-call-row-1").is_none());
+        assert!(cx.debug_bounds("tool-call-row-2").is_none());
+        thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("work-run-1").is_some());
+        assert!(cx.debug_bounds("agent-message-3").is_some());
+    }
+
+    /// A group opens with its rows closed, also those the user opened before it folded.
+    #[gpui::test]
+    fn a_group_opens_with_its_rows_closed(cx: &mut TestAppContext) {
+        let (view, cx) = open(2, false, cx);
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Run the tests".into()),
+                    tool_call(acp::ToolCallStatus::Completed),
+                    Entry::AgentThought("Both pass.".into()),
+                    Entry::AgentMessage("They pass.".into()),
+                ],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        click_on("work-run-1", cx);
+        click_on("tool-call-row-1", cx);
+        click_on("thinking-row-2", cx);
+        assert!(cx.debug_bounds("tool-call-output-1").is_some());
+        assert!(cx.debug_bounds("thinking-content-2").is_some());
+        click_on("work-run-1", cx);
+        click_on("work-run-1", cx);
+        assert!(cx.debug_bounds("tool-call-row-1").is_some());
+        assert!(cx.debug_bounds("tool-call-output-1").is_none());
+        assert!(cx.debug_bounds("thinking-content-2").is_none());
+    }
+
+    /// t3code's Scroll to end: scrolled up from the end, a pill over the composer goes back
+    /// down and follows the end again; at the end there's none.
+    #[gpui::test]
+    fn scrolled_up_a_pill_scrolls_to_the_end(cx: &mut TestAppContext) {
+        let (view, cx) = open(2, false, cx);
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        let mut entries = vec![Entry::UserMessage("Go".into())];
+        entries.extend((0..80).map(|index| Entry::AgentMessage(format!("Message {index}"))));
+        thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("scroll-to-end").is_none());
+
+        for _ in 0..10 {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(400.), px(300.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(120.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        let pill = cx.debug_bounds("scroll-to-end").expect("the pill");
+        let composer = cx.debug_bounds("composer").expect("the composer");
+        assert!(pill.bottom() <= composer.top());
+
+        click_on("scroll-to-end", cx);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.list_state.is_following_tail()));
+        assert!(cx.debug_bounds("scroll-to-end").is_none());
+        assert!(cx.debug_bounds("conversation-row-81").is_some());
+    }
+
+    /// t3code's model switch divider, over the message whose turn went on with another model.
+    #[gpui::test]
+    fn a_model_switch_shows_a_divider_over_its_turn(cx: &mut TestAppContext) {
+        let (view, cx) = open(2, false, cx);
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        let agent = ThreadAgent {
+            agent_id: "mock".into(),
+            name: "Mock".into(),
+            account: None,
+        };
+        let turn = |range: Range<usize>, model: &str| TurnTime {
+            entries_start: range.start,
+            entries_end: range.end,
+            duration: Duration::from_secs(3),
+            agent: Some(agent.clone()),
+            model: Some(model.into()),
+            effort: None,
+            outcome: TurnOutcome::Completed,
+        };
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Plan it".into()),
+                    Entry::AgentMessage("Planned.".into()),
+                    Entry::UserMessage("Build it".into()),
+                    Entry::AgentMessage("Built.".into()),
+                ],
+                cx,
+            );
+            thread.update_state_for_test(
+                |state| {
+                    state.finished_turns = vec![turn(0..2, "Sonnet 5.5"), turn(2..4, "Opus 5.5")]
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("model-switch-divider-0").is_none());
+        let divider = cx
+            .debug_bounds("model-switch-divider-2")
+            .expect("the divider");
+        let message = cx
+            .debug_bounds("conversation-row-3")
+            .expect("the message's row");
+        assert!(message.contains(&divider.center()));
+    }
+
+    /// The details card beside the conversation (t3code's): the machine and folder, the branch,
+    /// Commit, the changes against the base, the lineage with New Subchat, and the context.
+    #[gpui::test]
+    fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+
+        let mut snapshot = subthreads_snapshot(&[10]);
+        snapshot.git_heads = vec![(
+            "/tmp/demo".into(),
+            projects::GitHead {
+                branch: "main".into(),
+                worktree: None,
+            },
+        )];
+        let mut subchat = thread(12, Some("side"));
+        subchat.title = "A tangent".into();
+        subchat.subchat = Some(projects::Subchat {
+            parent: ThreadId(2),
+            entries: 1,
+        });
+        snapshot.threads.push(subchat);
+        let (view, cx) = open_parent(snapshot, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        let client = view.read_with(cx, |view, _| view.client.clone());
+        let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+        client.update(cx, |client, _| {
+            let requests = requests.clone();
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::ListBranches { .. } => Some(Response::Branches {
+                        current: Some("main".into()),
+                        base_ref: Some("origin/main".into()),
+                        branches: vec!["main".into(), "fix-login".into()],
+                    }),
+                    Request::SwitchBranch { .. } => Some(Response::Ok),
+                    Request::GitCommit { .. } => Some(Response::GitCommitted {
+                        sha: "abcdef1234".into(),
+                        pushed: false,
+                    }),
+                    Request::ForkSubchat { .. } => Some(Response::ThreadCreated(ThreadId(13))),
+                    _ => None,
+                }
+            });
+        });
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.usage = Some(agentz_protocol::thread::ContextUsage {
+                        used: 170_000,
+                        size: 1_000_000,
+                    })
+                },
+                cx,
+            )
+        });
+        let inspector = view
+            .read_with(cx, |view, _| view.inspector.clone())
+            .expect("the card");
+        inspector.update(cx, |inspector, cx| {
+            inspector.set_base_changes_for_test(Some("origin/main"), 12, 3, cx)
+        });
+        cx.run_until_parked();
+
+        let card = cx.debug_bounds("thread-inspector").expect("the card");
+        for row in [
+            "inspector-machine",
+            "inspector-reveal-folder",
+            "inspector-branch",
+            "inspector-commit",
+            "inspector-changes",
+            "inspector-changes-stat",
+            "inspector-lineage",
+            "inspector-subthread-10",
+            "inspector-subthread-stop-10",
+            "inspector-subthread-11",
+            "inspector-subchat-12",
+            "inspector-new-subchat",
+            "inspector-context",
+            "inspector-context-fill",
+        ] {
+            let bounds = cx
+                .debug_bounds(row)
+                .unwrap_or_else(|| panic!("{row} is shown"));
+            assert!(card.contains(&bounds.center()), "{row} is in the card");
+        }
+        // The card sits beside the conversation, which centers in what it leaves.
+        let conversation = cx
+            .debug_bounds("agent-conversation")
+            .expect("the conversation");
+        assert!(conversation.right() <= card.left());
+        let fill = cx.debug_bounds("inspector-context-fill").expect("the fill");
+        let bar_width = cx
+            .debug_bounds("inspector-context")
+            .expect("the bar")
+            .size
+            .width;
+        assert!(fill.size.width < bar_width * 0.3);
+
+        // The branch's menu lists the branches; picking one switches to it.
+        click_on("inspector-branch", cx);
+        click_on("inspector-branch-1", cx);
+        assert!(requests.borrow().iter().any(|request| matches!(
+            request,
+            Request::SwitchBranch { branch, create: false, .. } if branch == "fix-login"
+        )));
+        assert!(cx.debug_bounds("inspector-git-outcome").is_some());
+
+        // Commit takes a message.
+        click_on("inspector-commit", cx);
+        cx.simulate_input("Fix the login");
+        click_on("inspector-commit-confirm", cx);
+        assert!(requests.borrow().iter().any(|request| matches!(
+            request,
+            Request::GitCommit { message, push: false, .. } if message == "Fix the login"
+        )));
+
+        // The lineage opens its threads full screen, and New Subchat opens the new one.
+        let opened = opened_threads(&view, cx);
+        click_on("inspector-subchat-12", cx);
+        click_on("inspector-subthread-10", cx);
+        click_on("inspector-new-subchat", cx);
+        assert_eq!(
+            *opened.borrow(),
+            vec![ThreadId(12), ThreadId(10), ThreadId(13)]
+        );
+        assert!(
+            requests
+                .borrow()
+                .iter()
+                .any(|request| matches!(request, Request::ForkSubchat { .. }))
+        );
+
+        // The header's button hides it, and the conversation takes the room.
+        click_on("thread-header-details", cx);
+        assert!(cx.debug_bounds("thread-inspector").is_none());
+        let wider = cx
+            .debug_bounds("agent-conversation")
+            .expect("the conversation");
+        assert!(wider.size.width > conversation.size.width);
+    }
+
+    /// A subchat opens full screen with t3code's breadcrumb: its parent, which a click goes back
+    /// to, then its own title marked Subchat; it keeps its composer.
+    #[gpui::test]
+    fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
+        let mut snapshot = subthreads_snapshot(&[]);
+        let mut subchat = thread(12, Some("side"));
+        subchat.title = "A tangent".into();
+        subchat.subchat = Some(projects::Subchat {
+            parent: ThreadId(2),
+            entries: 1,
+        });
+        snapshot.threads.push(subchat);
+        let (view, cx) = open_in(snapshot, 12, false, cx);
+        view.update(cx, |view, cx| {
+            view.title = "A tangent".into();
+            cx.notify();
+        });
+        let thread = view.read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(vec![Entry::UserMessage("What about this?".into())], cx)
+        });
+        cx.run_until_parked();
+        for selector in [
+            "thread-lineage-crumbs",
+            "thread-header-parent",
+            "thread-header-child-title",
+            "thread-header-child-kind",
+            "composer",
+        ] {
+            assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+        }
+        assert!(cx.debug_bounds("subthread-status").is_none());
+        let opened = opened_threads(&view, cx);
+        click_on("thread-header-parent", cx);
+        assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
+    }
+
+    /// Which entries a turn's group folds, from the entries alone.
+    #[test]
+    fn work_groups_fold_the_turns_work_before_its_reply() {
+        let entries = vec![
+            Entry::UserMessage("Go".into()),
+            work("run-1", acp::ToolKind::Execute, None),
+            Entry::AgentMessage("Halfway.".into()),
+            work("run-2", acp::ToolKind::Execute, None),
+            Entry::AgentMessage("Done.".into()),
+            Entry::UserMessage("Thanks".into()),
+            Entry::AgentMessage("You're welcome.".into()),
+        ];
+        let group = work_group(&entries, 3, false, |_| false).expect("the first turn's group");
+        assert_eq!(group.region, 1..4);
+        assert_eq!(group.header, 1);
+        assert_eq!(group.folded, vec![1, 2, 3]);
+        assert!(!group.hides(4));
+        // A turn of messages alone has nothing to fold.
+        assert!(work_group(&entries, 6, false, |_| false).is_none());
+        // What waits on the user stays out of it.
+        let group = work_group(&entries, 1, false, |index| index == 3).expect("the group");
+        assert_eq!(group.folded, vec![1, 2]);
+        // While the turn runs, its message being written ends the group.
+        let running = &entries[..5];
+        let group = work_group(running, 1, true, |_| false).expect("the running group");
+        assert!(group.is_running);
+        assert_eq!(group.region, 1..4);
+        assert_eq!(group.live, None);
+        let group = work_group(&entries[..4], 1, true, |_| false).expect("the running group");
+        assert_eq!(group.live, Some(3));
+        assert!(!group.hides(3));
+        assert!(group.hides(2));
+    }
+
+    #[test]
+    fn work_durations_read_as_t3codes() {
+        assert_eq!(format_work_duration(Duration::from_secs(42)), "42s");
+        assert_eq!(format_work_duration(Duration::from_secs(420)), "7m 0s");
+        assert_eq!(format_work_duration(Duration::from_secs(72)), "1m 12s");
+        assert_eq!(format_work_duration(Duration::from_secs(3_780)), "1h 3m");
+    }
+
+    /// t3code's model switch divider names only what changed.
+    #[test]
+    fn a_model_switch_names_what_changed() {
+        use agentz_protocol::thread::ModelChoice;
+        let choice = |model: &str, effort: &str| ModelChoice {
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+        };
+        assert_eq!(
+            model_switch_label(&choice("Sonnet 5.5", "High"), &choice("Opus 5.5", "High")),
+            Some("Sonnet 5.5 → Opus 5.5".into())
+        );
+        assert_eq!(
+            model_switch_label(&choice("Opus 5.5", "High"), &choice("Opus 5.5", "Low")),
+            Some("High → Low".into())
+        );
+        assert_eq!(
+            model_switch_label(&choice("Opus 5.5", "High"), &choice("Opus 5.5", "High")),
+            None
+        );
     }
 
     /// The rows above the view are measured before they're drawn, while their messages may
@@ -20849,15 +21487,15 @@ mod tests {
              the echoed command before the pid was printed, so it's rerun to see whether it's \
              flaky, and the rest of the suite runs once it passes.",
         ];
-        let mut entries = vec![Entry::UserMessage("Go".into())];
+        let mut entries = Vec::new();
         let mut headers = Vec::new();
         for run in 0..80 {
-            entries.push(Entry::AgentMessage(messages[run % messages.len()].into()));
+            entries.push(Entry::UserMessage(format!("Go {run}")));
             headers.push(&*format!("work-run-{}", entries.len()).leak());
             entries.push(work(&format!("run-{run}"), acp::ToolKind::Execute, None));
             entries.push(work(&format!("read-{run}"), acp::ToolKind::Read, None));
+            entries.push(Entry::AgentMessage(messages[run % messages.len()].into()));
         }
-        entries.push(Entry::AgentMessage("Done.".into()));
         thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
         cx.run_until_parked();
 
@@ -20902,23 +21540,30 @@ mod tests {
         };
         screenshot.text.clear();
         screenshot.images = vec![image_id()];
-        // Opened, as the user left it.
-        view.update(cx, |view, _| {
-            view.toggled_tool_calls.insert(screenshot.id.clone());
-        });
+        let screenshot_id = screenshot.id.clone();
+        // The messages are a turn of their own, so the screenshot's turn folds only it.
         let mut entries = vec![
             Entry::UserMessage("Take a screenshot".into()),
             Entry::ToolCall(screenshot),
+            Entry::UserMessage("Go on".into()),
         ];
         entries.extend((0..30).map(|index| Entry::AgentMessage(format!("Message {index}"))));
         thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+        cx.run_until_parked();
+        open_work(&view, cx);
+        // Opened, as the user left it (opening its group leaves its rows as they first were).
+        view.update(cx, |view, cx| {
+            view.toggled_tool_calls.insert(screenshot_id);
+            view.list_state.remeasure();
+            cx.notify();
+        });
         cx.run_until_parked();
         assert!(
             cx.debug_bounds("tool-image-1-0").is_none(),
             "above the view"
         );
 
-        let rows: Vec<&'static str> = (1..=32)
+        let rows: Vec<&'static str> = (1..=33)
             .map(|row| &*format!("conversation-row-{row}").leak())
             .collect();
         let tops = |cx: &mut VisualTestContext| -> Vec<Option<f32>> {
@@ -20974,6 +21619,7 @@ mod tests {
         entries.push(Entry::AgentMessage("Done.".into()));
         thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
         cx.run_until_parked();
+        open_work(&view, cx);
         let row = cx
             .debug_bounds("tool-call-row-31")
             .expect("the tool call's row");
@@ -21065,6 +21711,7 @@ mod tests {
             thread.set_entries_for_test(vec![Entry::UserMessage("Read it".into()), read], cx)
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         let row = cx
             .debug_bounds("tool-call-row-1")
             .expect("the tool call's row");
@@ -22355,6 +23002,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         assert!(cx.debug_bounds("tool-image-1-0").is_none());
         let row = cx
             .debug_bounds("tool-call-row-1")
@@ -22839,6 +23487,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
+        open_work(&view, cx);
         let row = cx
             .debug_bounds("tool-call-row-1")
             .expect("the tool call's row");
@@ -23023,9 +23672,9 @@ mod tests {
         opened
     }
 
-    /// An open subthread: the parent's header, Zed's subagent bar under it with the model and
-    /// how long it works, its task as a card, and no composer: the conversation runs to the
-    /// bottom.
+    /// An open subthread, full screen: t3code's breadcrumb in the header (the project, the
+    /// parent, then the subthread, marked, with the model, how long it works and Stop), its task
+    /// as a card, and no composer: the conversation runs to the bottom.
     #[gpui::test]
     fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
@@ -23047,21 +23696,27 @@ mod tests {
             assert_eq!(view.header_title(cx).as_ref(), "Spawn some subthreads");
         });
         for selector in [
-            "subthread-title-bar",
-            "subthread-title-bar-stop",
-            "minimize-subthread",
+            "thread-lineage-crumbs",
+            "thread-header-parent",
+            "thread-header-child-title",
+            "thread-header-child-kind",
+            "subthread-stop",
             "subthread-task",
             "subthread-task-role",
-            "subthread-title-bar-status",
+            "subthread-status",
         ] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
         }
-        assert!(cx.debug_bounds("subthread-title-bar-done").is_none());
-        let bar = cx.debug_bounds("subthread-title-bar").expect("the bar");
-        let header = cx
+        assert!(cx.debug_bounds("subthread-done").is_none());
+        let crumbs = cx
+            .debug_bounds("thread-lineage-crumbs")
+            .expect("the breadcrumb");
+        let project = cx
             .debug_bounds("thread-header-project")
             .expect("the header");
-        assert!(header.bottom() <= bar.top());
+        let parent = cx.debug_bounds("thread-header-parent").expect("the parent");
+        assert!(project.right() <= parent.left());
+        assert!(crumbs.top() < project.bottom());
         let conversation = cx
             .debug_bounds("agent-conversation")
             .expect("the conversation");
@@ -23073,8 +23728,8 @@ mod tests {
             store.set_snapshot(subthreads_snapshot(&[]), cx)
         });
         cx.run_until_parked();
-        assert!(cx.debug_bounds("subthread-title-bar-done").is_some());
-        assert!(cx.debug_bounds("subthread-title-bar-stop").is_none());
+        assert!(cx.debug_bounds("subthread-done").is_some());
+        assert!(cx.debug_bounds("subthread-stop").is_none());
     }
 
     /// A subthread's long task folds to its first four lines, and Show more opens the rest.
@@ -23444,7 +24099,7 @@ mod tests {
             assert_eq!(view.header_title(cx).as_ref(), "Spawn some subthreads");
             assert_eq!(view.parent_title(cx).as_ref(), "Spawn some subthreads");
         });
-        for selector in ["subthread-title-bar", "minimize-subthread"] {
+        for selector in ["thread-lineage-crumbs", "thread-header-parent"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
         }
 
@@ -23458,7 +24113,7 @@ mod tests {
             })
             .detach();
         });
-        let minimize = cx.debug_bounds("minimize-subthread").expect("Minimize");
+        let minimize = cx.debug_bounds("thread-header-parent").expect("Minimize");
         cx.simulate_click(minimize.center(), gpui::Modifiers::none());
         assert_eq!(
             *opened.borrow(),
@@ -23657,8 +24312,8 @@ mod tests {
     #[gpui::test]
     fn an_agents_own_subagent_has_no_stop(cx: &mut TestAppContext) {
         let (_, cx) = open_in(subagent_snapshot(true), 12, false, cx);
-        assert!(cx.debug_bounds("subthread-title-bar").is_some());
-        assert!(cx.debug_bounds("subthread-title-bar-stop").is_none());
+        assert!(cx.debug_bounds("thread-lineage-crumbs").is_some());
+        assert!(cx.debug_bounds("subthread-stop").is_none());
     }
 
     /// [`subagent_snapshot`] of a running subagent whose agent lets agentZ stop it (ACP's
@@ -23677,7 +24332,7 @@ mod tests {
     #[gpui::test]
     fn the_subthread_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
         let (_, cx) = open_in(stoppable_subagent_snapshot(), 12, false, cx);
-        assert!(cx.debug_bounds("subthread-title-bar-stop").is_some());
+        assert!(cx.debug_bounds("subthread-stop").is_some());
     }
 
     /// And its card in the parent has Stop while it runs, which asks its server to stop it.
@@ -23736,7 +24391,9 @@ mod tests {
         });
         cx.simulate_keystrokes("ctrl--");
         assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
-        let minimize = cx.debug_bounds("minimize-subthread").expect("the way back");
+        let minimize = cx
+            .debug_bounds("thread-header-parent")
+            .expect("the way back");
         cx.simulate_click(minimize.center(), gpui::Modifiers::none());
         assert_eq!(*opened.borrow(), vec![ThreadId(2); 2]);
     }
@@ -23754,7 +24411,7 @@ mod tests {
                     .any(|action| action.name() == "agent::OpenParentThread")
             );
         });
-        assert!(cx.debug_bounds("subthread-title-bar").is_none());
+        assert!(cx.debug_bounds("thread-lineage-crumbs").is_none());
     }
 
     /// Claude Agent's choices for running `npm test`.
@@ -24234,8 +24891,8 @@ mod tests {
         assert!(composer_is_focused(&view, cx));
     }
 
-    /// t3code's: going to a match far up scrolls it into view, in a message or a folded run's
-    /// line, and one in the plan section opens it.
+    /// t3code's: going to a match far up scrolls it into view, opening the turn's work group
+    /// it's folded in, and one in the plan section opens it.
     #[gpui::test]
     fn find_shows_matches_out_of_view_and_in_the_plan(cx: &mut TestAppContext) {
         let (view, cx) = open(2, false, cx);
@@ -24244,6 +24901,8 @@ mod tests {
             Entry::UserMessage("Start".into()),
             Entry::AgentMessage("The needle is here.".into()),
             work("cargo test haystack", acp::ToolKind::Execute, None),
+            Entry::AgentMessage("Found it.".into()),
+            Entry::UserMessage("Go on".into()),
         ];
         entries.extend((0..300).map(|index| Entry::AgentMessage(format!("Message {index}"))));
         thread.update(cx, |thread, cx| {
@@ -24281,7 +24940,7 @@ mod tests {
             .expect("the match's row");
         assert!(row.top() >= conversation.top());
         assert!(row.top() < conversation.top() + MATCH_TOP_OFFSET + px(40.));
-        assert!(cx.debug_bounds("conversation-row-303").is_none());
+        assert!(cx.debug_bounds("conversation-row-305").is_none());
 
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

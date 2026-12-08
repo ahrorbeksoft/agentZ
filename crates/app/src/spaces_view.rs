@@ -1171,6 +1171,8 @@ impl SpacesView {
                         }
                         // A pane shows its own header, without the thread's project.
                         AgentViewEvent::NewThreadInProject(_) => {}
+                        // A pane has no details card.
+                        AgentViewEvent::OpenChangesAgainstBase => {}
                         // A pane holds threads of its own machine only.
                         AgentViewEvent::Replaced { thread, draft } if thread.machine == machine => {
                             this.replaced_composer_drafts.insert(*thread, draft.clone());

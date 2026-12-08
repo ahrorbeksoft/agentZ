@@ -50,6 +50,7 @@ mod terminal_thread_view;
 mod terminal_view;
 mod thread_entity;
 mod thread_find;
+mod thread_inspector;
 mod tool_calls;
 mod usage_limits;
 mod usage_timeline;
@@ -169,6 +170,7 @@ fn init_for_test(cx: &mut App) {
     text_input::init(cx);
     artifacts_list::init(cx);
     agent_view::init(cx);
+    thread_inspector::init(cx);
     agent_login::init(cx);
     elicitation_card::init(cx);
     terminal_view::init(cx);
@@ -294,6 +296,7 @@ fn main() {
             snooze::init(cx);
             project_icon_picker::init(cx);
             agent_view::init(cx);
+            thread_inspector::init(cx);
             agent_login::init(cx);
             elicitation_card::init(cx);
             sidebar::init(cx);
