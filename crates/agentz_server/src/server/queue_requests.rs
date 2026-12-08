@@ -85,6 +85,12 @@ impl Queues {
         self.queue(thread_id).is_some()
     }
 
+    pub(super) fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
     /// The queue's messages and whether the first steers, for the thread's clients.
     pub(super) fn state(&self, thread_id: ThreadId) -> (Vec<QueuedMessage>, bool) {
         self.queue(thread_id)

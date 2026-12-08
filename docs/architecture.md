@@ -2331,7 +2331,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   first after every batch as others end or the limit rises. Queued tasks stay queued across a
   restart; one cancelled never starts, and those of a parent that ended are cancelled with it.
 - **More work** (`task_send`, picked in `design/subthreads-machines/`): the parent sends a
-  task more work as a message from it, queued behind a running turn (or, for a queued task,
+  task more work as a message from it, steered directly into a running turn when its agent
+  supports steering (`AgentThread::steer_from`, `delivery: "steered"`, as `agentz_thread_send`
+  in `auto` mode also does), otherwise queued behind the running turn (or, for a queued task,
   behind its prompt), or starting one. An ended task runs again (`reopen_task`): its outcome
   and changes are cleared, and its parent is told again once it ends. `agentz_thread_send`
   refuses subthreads and points to `task_send`.

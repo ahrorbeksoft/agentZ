@@ -30,13 +30,14 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
+use agent_thread::QueuedMessage;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
 use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::subthread_roles::TaskRole;
 use agentz_protocol::thread::{ConnectionStatus, Entry};
-use agentz_protocol::{ConnectionId, ServerMessage, ToolCaller, ToolResult};
+use agentz_protocol::{ConnectionId, PromptPart, ServerMessage, ToolCaller, ToolResult};
 use collections::HashMap;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
@@ -2424,7 +2425,10 @@ impl Server {
             ));
         }
         self.reopen_task(task);
-        let delivery = if self.is_busy(task) {
+        let delivery = if self.can_steer_thread(task) {
+            self.steer_from_agent(task, follow_up.text, follow_up.from)?;
+            "steered"
+        } else if self.is_busy(task) {
             self.follow_ups
                 .entry(task)
                 .or_default()
@@ -2443,6 +2447,38 @@ impl Server {
             "status": self.task_status(task).0,
             "note": END_TURN_NOTE,
         })))
+    }
+
+    /// Whether a message from another agent can steer `thread_id`'s running turn directly,
+    /// without cutting in front of already queued follow-ups or a user prompt being read.
+    fn can_steer_thread(&self, thread_id: ThreadId) -> bool {
+        !self.has_waiting_prompt(thread_id)
+            && !self.follow_ups.contains_key(&thread_id)
+            && self.threads.get(&thread_id).is_some_and(|thread| {
+                thread.state.supports_steering
+                    && thread.is_working()
+                    && *thread.status() == ConnectionStatus::Ready
+            })
+    }
+
+    /// Sends an agent's message into a running turn as steering, keeping its creator attribution.
+    fn steer_from_agent(
+        &mut self,
+        thread_id: ThreadId,
+        text: String,
+        from: ThreadCreator,
+    ) -> Result<(), Failure> {
+        let id = self.queues.alloc_id();
+        let shown = QueuedMessage {
+            id,
+            prompt: PromptPart::text(text.clone()),
+        };
+        self.update_thread(ConnectionId::Thread(thread_id), |thread| {
+            thread.show_steering(shown);
+            thread.steer_from(id, text, from);
+        })
+        .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
+        Ok(())
     }
 
     /// Makes an ended task running again, as more work was sent to it: its parent waits for it
@@ -2706,9 +2742,15 @@ impl Server {
             .string("message", MAX_PROMPT_CHARS)?
             .ok_or_else(|| invalid("message is required."))?
             .to_string();
-        let restart = match arguments.string("mode", 16)? {
-            None | Some("auto") | Some("queue") => false,
-            Some("restart") => true,
+        enum SendMode {
+            Auto,
+            Queue,
+            Restart,
+        }
+        let mode = match arguments.string("mode", 16)? {
+            None | Some("auto") => SendMode::Auto,
+            Some("queue") => SendMode::Queue,
+            Some("restart") => SendMode::Restart,
             Some(mode) => return Err(invalid(format!("Unknown mode {mode}."))),
         };
         if caller.thread_id == Some(thread_id) {
@@ -2761,32 +2803,41 @@ impl Server {
             })
             .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
             "started"
-        } else if restart {
-            // A restart cancels the turn and sends the message once it has stopped (t3code's
-            // interrupt-and-restart).
-            self.follow_ups
-                .entry(thread_id)
-                .or_default()
-                .push_front(FollowUp {
-                    text: message,
-                    from,
-                    task: None,
-                    question: None,
-                });
-            self.update_thread(ConnectionId::Thread(thread_id), |thread| thread.cancel())
-                .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
-            "restarted"
         } else {
-            self.follow_ups
-                .entry(thread_id)
-                .or_default()
-                .push_back(FollowUp {
-                    text: message,
-                    from,
-                    task: None,
-                    question: None,
-                });
-            "queued"
+            match mode {
+                SendMode::Restart => {
+                    // A restart cancels the turn and sends the message once it has stopped
+                    // (t3code's interrupt-and-restart).
+                    self.follow_ups
+                        .entry(thread_id)
+                        .or_default()
+                        .push_front(FollowUp {
+                            text: message,
+                            from,
+                            task: None,
+                            question: None,
+                        });
+                    self.update_thread(ConnectionId::Thread(thread_id), |thread| thread.cancel())
+                        .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
+                    "restarted"
+                }
+                SendMode::Auto if self.can_steer_thread(thread_id) => {
+                    self.steer_from_agent(thread_id, message, from)?;
+                    "steered"
+                }
+                SendMode::Auto | SendMode::Queue => {
+                    self.follow_ups
+                        .entry(thread_id)
+                        .or_default()
+                        .push_back(FollowUp {
+                            text: message,
+                            from,
+                            task: None,
+                            question: None,
+                        });
+                    "queued"
+                }
+            }
         };
         Ok(Step::Done(json!({
             "threadId": thread_id.0,
@@ -3596,7 +3647,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "agentz_thread_send",
             "title": "Send to an agentZ thread",
-            "description": "Send a message to another agentZ thread in the calling project. mode='auto' (the default) starts an idle thread's turn or queues behind a running one; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. clientRequestId makes retries idempotent.",
+            "description": "Send a message to another agentZ thread in the calling project. mode='auto' (the default) starts an idle thread's turn, steers a running thread directly if its agent takes messages mid-turn (delivery='steered'), or queues behind the running turn; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3823,7 +3874,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "task_send",
             "title": "Send to a delegated task",
-            "description": "Send more work to a task this thread delegated, as a message from this thread. A running task gets it once its current turn ends; a queued one after its own task. An ended task runs again with it, and this thread is sent a message with its new result once it ends, so end the turn instead of waiting. clientRequestId makes retries idempotent.",
+            "description": "Send more work to a task this thread delegated, as a message from this thread. A running task gets it into its current turn if its agent takes messages mid-turn (delivery='steered'), and otherwise once its current turn ends (delivery='queued'); a queued task gets it after its own prompt. An ended task runs again with it, and this thread is sent a message with its new result once it ends, so end the turn instead of waiting. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

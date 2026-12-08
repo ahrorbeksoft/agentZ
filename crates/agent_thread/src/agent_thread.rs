@@ -268,7 +268,9 @@ struct AfterTurn {
     /// The queued message sent into the turn that it is, shown as steering until it goes
     /// ([`ThreadState::steering_messages`]).
     steering: Option<u64>,
-    /// The notice of ended tasks it is ([`AgentThread::steer_task_notice`]), marked as one once
+    /// The agent that sent it, when not the user (`prompts_from_agents`).
+    from: Option<projects::ThreadCreator>,
+    /// The notice of ended tasks it is ([`AgentThread::send_task_notice`]), marked as one once
     /// the agent has it.
     notice: Option<TaskNotice>,
 }
@@ -281,12 +283,14 @@ struct TaskNotice {
     tasks: Vec<projects::ThreadId>,
 }
 
-/// A message sent into the turn on ACP v2, as a prompt of its own.
+/// A message sent into the turn, as a prompt of its own.
 struct SteeredPrompt {
     id: u64,
     /// The queued message it is ([`ThreadState::steering_messages`]).
     steering: u64,
     parts: Vec<MessagePart>,
+    /// The agent that sent it, when not the user (`prompts_from_agents`).
+    from: Option<projects::ThreadCreator>,
     /// The agent took it in, and it shows in the thread.
     taken: bool,
 }
@@ -2723,6 +2727,11 @@ impl AgentThread {
         self.steer_message(id, vec![MessagePart::Text(text)]);
     }
 
+    /// Steers a message an agent wrote into the running turn, marked as coming from it.
+    pub fn steer_from(&mut self, id: u64, text: String, from: projects::ThreadCreator) {
+        self.steer_message_from(id, vec![MessagePart::Text(text)], Some(from));
+    }
+
     /// Shows a queued message sent into the turn as steering
     /// ([`ThreadState::steering_messages`]) until it shows in the thread, from before its
     /// mentions and images are read. [`Self::steer_message`] sends it, by its id.
@@ -2748,6 +2757,15 @@ impl AgentThread {
     /// and one sent while the agent isn't working goes at once, as [`Self::send_message`]
     /// sends it.
     pub fn steer_message(&mut self, id: u64, parts: Vec<MessagePart>) {
+        self.steer_message_from(id, parts, None);
+    }
+
+    fn steer_message_from(
+        &mut self,
+        id: u64,
+        parts: Vec<MessagePart>,
+        from: Option<projects::ThreadCreator>,
+    ) {
         let parts = trim_message(parts);
         if parts.is_empty() || self.runs_in_parent {
             self.steering_ended(id);
@@ -2755,7 +2773,13 @@ impl AgentThread {
         }
         if !self.is_working() {
             self.steering_ended(id);
+            let index = self.view.entries.len();
             self.send_message(parts);
+            if let Some(from) = from
+                && self.view.entries.len() > index
+            {
+                self.view.state.prompts_from_agents.push((index, from));
+            }
             return;
         }
         let is_v2 = self.is_v2();
@@ -2767,6 +2791,7 @@ impl AgentThread {
             self.after_turn.push_back(AfterTurn {
                 parts,
                 steering: Some(id),
+                from,
                 notice: None,
             });
             return;
@@ -2789,6 +2814,7 @@ impl AgentThread {
             id: prompt_id,
             steering: id,
             parts,
+            from,
             taken: false,
         });
         self.spawn(async move {
@@ -2804,6 +2830,7 @@ impl AgentThread {
         self.send_after(AfterTurn {
             parts,
             steering: None,
+            from: None,
             notice: None,
         });
     }
@@ -2823,10 +2850,12 @@ impl AgentThread {
         }
         let index = self.view.entries.len();
         self.send_message(message.parts);
-        if let Some(notice) = message.notice
-            && self.view.entries.len() > index
-        {
-            self.mark_task_notice(index, notice);
+        if self.view.entries.len() > index {
+            if let Some(notice) = message.notice {
+                self.mark_task_notice(index, notice);
+            } else if let Some(from) = message.from {
+                self.view.state.prompts_from_agents.push((index, from));
+            }
         }
     }
 
@@ -2882,6 +2911,7 @@ impl AgentThread {
         self.send_after(AfterTurn {
             parts: vec![MessagePart::Text(text)],
             steering: None,
+            from: None,
             notice: Some(TaskNotice { from, tasks }),
         });
     }
@@ -3265,12 +3295,20 @@ impl AgentThread {
         prompt.taken = true;
         let message = message_markdown(&prompt.parts);
         let steering = prompt.steering;
+        let from = prompt.from;
         self.steering_ended(steering);
+        let entry_index = self.view.entries.len();
         self.view
             .state
             .sent_times
-            .push((self.view.entries.len(), SystemTime::now()));
+            .push((entry_index, SystemTime::now()));
         self.push_entry(Entry::UserMessage(message));
+        if let Some(from) = from {
+            self.view
+                .state
+                .prompts_from_agents
+                .push((entry_index, from));
+        }
         // The reply to it is a message of its own.
         self.new_message_due = true;
         if !self.is_working() && self.view.state.status == ConnectionStatus::Ready {
@@ -3378,6 +3416,7 @@ impl AgentThread {
         self.send_after(AfterTurn {
             parts: prompt.parts,
             steering: Some(prompt.steering),
+            from: prompt.from,
             notice: None,
         });
         if !was_working {
