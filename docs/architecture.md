@@ -2223,11 +2223,15 @@ for `t3_`.
   `mcp_tools.rs` says, and run the same calls. Agents and terminals also get `AGENTZ_SOCKET`,
   `AGENTZ_THREAD_ID` and `AGENTZ_BIN_PATH`, for `agentz-server call <tool> [json]` (t3code's
   `acp-mcp-call`).
-- **Tools** (`server/tools.rs`): `orchestrator_capabilities`, `agentz_thread_list`/`_read`/
-  `_launch`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`, `create_threads`,
-  `delegate_task`, `delegate_tasks`, `task_status`, `task_send`, `task_cancel`,
-  `agentz_pending_request` (t3code's `t3_pending_request`: list, read and answer the questions a
-  thread's agent waits on, its form elicitations; never a permission); workspace tools (`tools/workspaces.rs`); terminal
+- **Tools** (`server/tools.rs`, which runs a call and checks its caller; their definitions in
+  `tools/definitions.rs`): `orchestrator_capabilities`, `agentz_thread_list`/`_read`/`_send`/
+  `_wait`/`_interrupt`/`_update`/`_organize`/`_diff` (`tools/threads.rs`),
+  `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
+  `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
+  (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question
+  (`tools/follow_ups.rs`), `agentz_pending_request` (`tools/pending_requests.rs`; t3code's
+  `t3_pending_request`: list, read and answer the questions a thread's agent waits on, its form
+  elicitations; never a permission); workspace tools (`tools/workspaces.rs`); terminal
   tools after herdr's `pane` commands (`tools/terminals.rs`), which also reach the Workspaces
   view's panes (`paneId`; `agentz_terminal_start` with `folder`, `workspaceId` or `paneId` opens
   a workspace, a tab or a split); `agentz_command_run` (`tools/commands.rs`), a one-off command
