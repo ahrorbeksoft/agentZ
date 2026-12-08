@@ -1,0 +1,165 @@
+//! The artifact store's tests: publishing, files, deleting and search, with the helpers that
+//! make documents and designs; designs' own are in `tests/designs.rs`.
+
+use agentz_protocol::artifacts::{DesignTopic, DesignVariant};
+
+use super::*;
+
+mod designs;
+
+fn document(title: &str, source: &str) -> Publish {
+    Publish {
+        id: None,
+        title: title.to_string(),
+        content: Content::Document {
+            source: source.to_string(),
+            files: Vec::new(),
+        },
+        thread_id: ThreadId(1),
+        project_id: ProjectId(7),
+        agent_id: None,
+    }
+}
+
+/// A file's name goes into the header it's served with, which a line break in it would
+/// end, and the sandbox after it would become the page.
+#[test]
+fn a_file_name_has_no_path_and_no_line_breaks() {
+    assert_eq!(file_name("../notes/a.png").expect("a name"), "a.png");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mut store = ArtifactStore::load(temp.path());
+    let mut publish = document("Report", "See the file.");
+    publish.content = Content::Document {
+        source: "See the file.".into(),
+        files: vec![(
+            "report\r\n\r\n<svg onload=alert(1)>\r\npreview.html".into(),
+            b"X".to_vec(),
+        )],
+    };
+    let error = store.publish(publish).expect_err("refused");
+    assert!(
+        format!("{error:#}").contains("control characters"),
+        "{error:#}"
+    );
+    assert!(file_name("tab\there.txt").is_err());
+}
+
+fn variant(name: &str, description: &str) -> DesignVariant {
+    DesignVariant {
+        name: name.to_string(),
+        description: description.to_string(),
+        picture: Some(format!("{name}.png")),
+        ..DesignVariant::default()
+    }
+}
+
+fn design(id: Option<ArtifactId>, variants: &[(&str, &str, &[u8])]) -> Publish {
+    let topic = DesignTopic {
+        title: "The plans page".to_string(),
+        variants: variants
+            .iter()
+            .map(|(name, description, _)| variant(name, description))
+            .collect(),
+        ..DesignTopic::default()
+    };
+    Publish {
+        id,
+        title: "Plans page".to_string(),
+        content: Content::Design {
+            design: Design {
+                intro: "Five ways to show the plans.".to_string(),
+                topics: vec![topic],
+                gone: Vec::new(),
+            },
+            files: variants
+                .iter()
+                .map(|(name, _, bytes)| (format!("{name}.png"), bytes.to_vec()))
+                .collect(),
+        },
+        thread_id: ThreadId(1),
+        project_id: ProjectId(7),
+        agent_id: None,
+    }
+}
+
+#[test]
+fn publishing_keeps_every_version() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = ArtifactStore::load(temp.path());
+    let (id, version) = store
+        .publish(document("Notes", "# Notes\n\nThe first lines.\n\n## More"))
+        .expect("publish");
+    assert_eq!(version, 1);
+    assert_eq!(
+        store.get(&id).expect("artifact").preview,
+        "The first lines."
+    );
+    let (again, version) = store
+        .publish(Publish {
+            id: Some(id.clone()),
+            ..document("Notes", "two")
+        })
+        .expect("republish");
+    assert_eq!((again, version), (id.clone(), 2));
+    assert_eq!(
+        store.read_source(&id, 1).expect("v1"),
+        "# Notes\n\nThe first lines.\n\n## More"
+    );
+    assert_eq!(store.read_source(&id, 2).expect("v2"), "two");
+
+    // A restart loads it.
+    let store = ArtifactStore::load(temp.path());
+    let artifact = store.get(&id).expect("artifact after reload");
+    assert_eq!(artifact.title, "Notes");
+    assert_eq!(artifact.thread_id, Some(ThreadId(1)));
+    assert_eq!(store.read_source(&id, 2).expect("v2 after reload"), "two");
+}
+
+#[test]
+fn files_come_back_and_names_are_safe() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = ArtifactStore::load(temp.path());
+    let (id, _) = store
+        .publish(Publish {
+            content: Content::Document {
+                source: "r".to_string(),
+                files: vec![("../report.csv".to_string(), b"a,b".to_vec())],
+            },
+            ..document("Report", "")
+        })
+        .expect("publish");
+    assert_eq!(store.read_file(&id, 1, "report.csv").expect("file"), b"a,b");
+    assert!(store.read_file(&id, 1, "../meta.json").is_err());
+}
+
+#[test]
+fn deleting_removes_the_folder() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = ArtifactStore::load(temp.path());
+    let (id, _) = store.publish(document("Notes", "one")).expect("publish");
+    store.delete(&id).expect("delete");
+    assert!(store.get(&id).is_none());
+    assert!(!temp.path().join("artifacts").join(&id.0).exists());
+}
+
+#[test]
+fn search_finds_words_inside() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut store = ArtifactStore::load(temp.path());
+    let (notes, _) = store
+        .publish(document(
+            "Notes",
+            "# Notes\n\nShow the **yearly** price first.",
+        ))
+        .expect("publish");
+    let (plans, _) = store
+        .publish(design(
+            None,
+            &[("Compare table", "Monthly and Yearly", b"b")],
+        ))
+        .expect("design");
+    let found = store.search("yearly");
+    assert!(found.contains(&(notes, "Show the yearly price first.".to_string())));
+    assert!(found.contains(&(plans, "A. Compare table: Monthly and Yearly".to_string())));
+    assert!(store.search("nothing like it").is_empty());
+}
