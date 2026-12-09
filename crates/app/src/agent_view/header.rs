@@ -59,6 +59,9 @@ impl AgentView {
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().colors().border)
+            // The top bar's color, as the sidebar and the panel beside it are, so the frame
+            // around the conversation is one color (the user's ask of December 10, 2026).
+            .bg(cx.theme().colors().title_bar_background)
             .when(is_chat, |toolbar| toolbar.child(self.render_chat_crumb(cx)))
             .children(project.map(|project| self.render_project_crumb(&project, cx)))
             .children(folder.map(render_folder_crumb))

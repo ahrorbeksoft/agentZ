@@ -200,6 +200,8 @@ impl TerminalThreadView {
             .gap_1p5()
             .border_b_1()
             .border_color(cx.theme().colors().border)
+            // As an agent thread's header: the top bar's color.
+            .bg(cx.theme().colors().title_bar_background)
             .child(
                 Icon::new(IconName::Terminal)
                     .size(IconSize::Small)

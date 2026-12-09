@@ -1309,7 +1309,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   up from the end, t3code's Scroll to end pill over the composer goes back down and follows the
   end again (`render_scroll_to_end_pill`). The thread is drawn as Zed's center pane,
   `editor_background`, between the sidebar and the thread panel in `panel_background`, as
-  Zed's docks (`design/theme-colors` topic 1), and its tool cards as Zed's: the border, the
+  Zed's docks (`design/theme-colors` topic 1), under a header in the top bar's
+  `title_bar_background` (the user's ask of December 10, 2026), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
   23:30") and Copy on hover. On a dark theme the bubble is the sidebar's selected row
