@@ -78,6 +78,7 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             changed_files: 0,
             has_own_commits: false,
             thread_deleted: false,
+            build_bytes: 0,
         };
         read_checkout(&mut storage, Some(&checkout.project_folder)).await;
         checkouts.push(storage);
@@ -93,27 +94,33 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             changed_files: 0,
             has_own_commits: false,
             thread_deleted: false,
+            build_bytes: 0,
         };
         read_checkout(&mut storage, None).await;
         checkouts.push(storage);
     }
 
-    let (checkout_sizes, agent_sizes): (HashMap<PathBuf, u64>, HashMap<AgentId, u64>) =
-        match &previous {
-            Some(previous) => (
-                previous
-                    .checkouts
-                    .iter()
-                    .map(|checkout| (checkout.path.clone(), checkout.bytes))
-                    .collect(),
-                previous
-                    .agents
-                    .iter()
-                    .map(|agent| (agent.agent_id.clone(), agent.bytes))
-                    .collect(),
-            ),
-            None => Default::default(),
-        };
+    type Sizes = (HashMap<PathBuf, (u64, u64)>, HashMap<AgentId, u64>);
+    let (checkout_sizes, agent_sizes): Sizes = match &previous {
+        Some(previous) => (
+            previous
+                .checkouts
+                .iter()
+                .map(|checkout| {
+                    (
+                        checkout.path.clone(),
+                        (checkout.bytes, checkout.build_bytes),
+                    )
+                })
+                .collect(),
+            previous
+                .agents
+                .iter()
+                .map(|agent| (agent.agent_id.clone(), agent.bytes))
+                .collect(),
+        ),
+        None => Default::default(),
+    };
     blocking(move || {
         let threads = threads
             .into_iter()
@@ -124,9 +131,10 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             .filter(|thread| thread.bytes > 0)
             .collect();
         for checkout in &mut checkouts {
-            checkout.bytes = match checkout_sizes.get(&checkout.path) {
-                Some(bytes) => *bytes,
-                None => disk_usage(&checkout.path),
+            (checkout.bytes, checkout.build_bytes) = match checkout_sizes.get(&checkout.path) {
+                Some(sizes) => *sizes,
+                None if checkout.kind == WorkspaceKind::Pasture => pasture_usage(&checkout.path),
+                None => (disk_usage(&checkout.path), 0),
             };
         }
         let agents = agents
@@ -240,14 +248,38 @@ fn folder_name(path: &Path) -> String {
 
 /// The room `path` takes on disk with everything in it. What can't be read counts as nothing.
 pub(crate) fn disk_usage(path: &Path) -> u64 {
+    walk(path, &mut HashSet::new())
+}
+
+/// The room a pasture takes, and how much of it is build output, in one walk.
+fn pasture_usage(pasture: &Path) -> (u64, u64) {
     let mut linked = HashSet::new();
+    let Ok(metadata) = std::fs::symlink_metadata(pasture) else {
+        return (0, 0);
+    };
+    let mut total = allocated(&metadata, &mut linked);
+    let mut build = 0;
+    for entry in std::fs::read_dir(pasture).into_iter().flatten().flatten() {
+        let bytes = walk(&entry.path(), &mut linked);
+        total += bytes;
+        if entry
+            .file_type()
+            .is_ok_and(|file_type| workspaces::is_build_output(&entry.file_name(), file_type))
+        {
+            build += bytes;
+        }
+    }
+    (total, build)
+}
+
+fn walk(path: &Path, linked: &mut HashSet<(u64, u64)>) -> u64 {
     let mut total = 0;
     let mut pending = vec![path.to_path_buf()];
     while let Some(path) = pending.pop() {
         let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        total += allocated(&metadata, &mut linked);
+        total += allocated(&metadata, linked);
         if metadata.is_dir()
             && let Ok(entries) = std::fs::read_dir(&path)
         {
@@ -359,6 +391,10 @@ mod tests {
         write(&pasture.join("checkout.rs"), 100);
         commit_all(&pasture, "Add checkout").await;
         write(&pasture.join("draft.rs"), 100);
+        // Its build output, which git ignores, and a link named as build output isn't.
+        std::fs::write(pasture.join(".git/info/exclude"), "target/\n.build\n").expect("write");
+        write(&pasture.join("target/debug/app"), 200_000);
+        std::os::unix::fs::symlink(&project, pasture.join(".build")).expect("symbolic link");
 
         let plan = StoragePlan {
             data_dir: data_dir.clone(),
@@ -420,7 +456,12 @@ mod tests {
         assert_eq!(kept.repository, "storefront");
         assert_eq!(kept.branch.as_deref(), Some("main"));
         assert_eq!((kept.changed_files, kept.has_own_commits), (1, true));
-        assert!(kept.has_changes() && kept.bytes > 0);
+        assert!(kept.has_changes() && kept.bytes > kept.build_bytes);
+        assert!(
+            (200_000..250_000).contains(&kept.build_bytes),
+            "{}",
+            kept.build_bytes
+        );
         let left_behind = &storage.checkouts[1];
         assert_eq!(left_behind.path, left);
         assert_eq!(left_behind.project_id, None);
@@ -428,6 +469,7 @@ mod tests {
         assert_eq!(left_behind.repository, "storefront");
         // origin has every commit it has.
         assert!(!left_behind.has_changes(), "{left_behind:?}");
+        assert_eq!(left_behind.build_bytes, 0);
 
         assert_eq!(storage.agents.len(), 1);
         assert!(storage.agents[0].bytes >= 50_000);

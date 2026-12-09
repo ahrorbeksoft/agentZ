@@ -9,7 +9,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::storage::{
     AgentStorage, CheckoutStorage, CleanupEntry, CleanupOutcome, CleanupReport, CleanupRules,
-    NodeStorage, ThreadStorage, WorkspaceCleanup,
+    IdleCleanup, NodeStorage, ThreadStorage, WorkspaceCleanup,
 };
 use agentz_protocol::workspace::WorkspaceRemoval;
 use agentz_protocol::{Request, Response};
@@ -47,6 +47,7 @@ fn checkout(path: &str, kind: WorkspaceKind, branch: &str, changed_files: u32) -
         changed_files,
         has_own_commits: false,
         thread_deleted: false,
+        build_bytes: 0,
     }
 }
 
@@ -358,6 +359,86 @@ fn cleanup_rules_change_at_once_and_run_when_asked(cx: &mut TestAppContext) {
         .debug_bounds("cleanup-entry-wip")
         .expect("the kept one is listed");
     assert!(done.top() < kept.top());
+    assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
+}
+
+/// Clean build output cleans every pasture and says what it freed; a pasture's broom, beside
+/// its trash, cleans that one, and a worktree has none. The idle rule is picked from its menu.
+#[gpui::test]
+fn build_output_is_cleaned_from_its_row_and_each_pasture(cx: &mut TestAppContext) {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let requests = requests.clone();
+        client.update(cx, |client, _| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                matches!(request, Request::CleanBuildOutput(_))
+                    .then_some(Response::BuildOutputCleaned(150 * 1024 * 1024))
+            })
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Storage, window, cx)
+    });
+    let mut storage = storage();
+    storage.checkouts[0].build_bytes = 10 * 1024 * 1024;
+    storage.checkouts[1].build_bytes = 100 * 1024 * 1024;
+    storage.checkouts[2].build_bytes = 50 * 1024 * 1024;
+    client.update(cx, |client, cx| client.set_storage_for_test(storage, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("storage-cleanup").is_some());
+
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click("clean-build-output", cx);
+    assert!(requests.borrow().contains(&Request::CleanBuildOutput(None)));
+    assert_eq!(
+        page.read_with(cx, |page, _| page
+            .storage_page
+            .build_output_freed
+            .get(&MachineId::Local)
+            .copied()),
+        Some(150 * 1024 * 1024)
+    );
+
+    // A pasture with changes can still lose its build output; a worktree has none to lose.
+    assert!(cx.debug_bounds("storage-clean-checkout-wip").is_some());
+    assert!(cx.debug_bounds("storage-clean-checkout-fix").is_none());
+    let row = cx.debug_bounds("storage-checkout-old").expect("the row");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    let broom = cx
+        .debug_bounds("storage-clean-checkout-old")
+        .expect("the broom");
+    let trash = cx
+        .debug_bounds("storage-delete-checkout-old")
+        .expect("the trash");
+    assert!(broom.right() <= trash.left());
+    assert_eq!(broom.top(), trash.top());
+    click("storage-clean-checkout-old", cx);
+    assert!(requests.borrow().contains(&Request::CleanBuildOutput(Some(
+        "/data/pastures/agentz/old".into()
+    ))));
+
+    click("cleanup-build-output", cx);
+    click("MENU_ITEM-After a week", cx);
+    let rules = client.read_with(cx, |client, _| client.storage().cleanup.rules.clone());
+    assert_eq!(rules.idle_build_output, IdleCleanup::AfterWeek);
     assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
 }
 

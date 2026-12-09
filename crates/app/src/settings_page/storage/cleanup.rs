@@ -1,12 +1,12 @@
 //! Storage's Cleanup section (design/storage): the rules that remove archived threads and
-//! finished checkouts after a while, Shared's or a machine's own, Clean Up Now, and what the last
-//! cleanup removed.
+//! finished checkouts after a while, Shared's or a machine's own, Clean build output, Clean Up
+//! Now, and what the last cleanup removed.
 
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::storage::{
-    ArchivedCleanup, CleanupEntry, CleanupOutcome, CleanupRules, WorkspaceCleanup,
+    ArchivedCleanup, CleanupEntry, CleanupOutcome, CleanupRules, IdleCleanup, WorkspaceCleanup,
 };
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
@@ -36,15 +36,17 @@ enum CleanupRule {
     Inactive,
     Merged,
     Unchanged,
+    BuildOutput,
 }
 
 impl CleanupRule {
-    const ALL: [CleanupRule; 5] = [
+    const ALL: [CleanupRule; 6] = [
         CleanupRule::Archived,
         CleanupRule::Deleted,
         CleanupRule::Inactive,
         CleanupRule::Merged,
         CleanupRule::Unchanged,
+        CleanupRule::BuildOutput,
     ];
 
     fn id(self) -> &'static str {
@@ -54,6 +56,7 @@ impl CleanupRule {
             CleanupRule::Inactive => "cleanup-inactive",
             CleanupRule::Merged => "cleanup-merged",
             CleanupRule::Unchanged => "cleanup-unchanged",
+            CleanupRule::BuildOutput => "cleanup-build-output",
         }
     }
 
@@ -64,6 +67,7 @@ impl CleanupRule {
             CleanupRule::Inactive => rules.inactive_days.is_some(),
             CleanupRule::Merged => rules.merged,
             CleanupRule::Unchanged => rules.unchanged,
+            CleanupRule::BuildOutput => rules.idle_build_output != IdleCleanup::Never,
         }
     }
 
@@ -71,6 +75,7 @@ impl CleanupRule {
     fn value(self, rules: &CleanupRules) -> SharedString {
         match self {
             CleanupRule::Archived => rules.archived.label().into(),
+            CleanupRule::BuildOutput => rules.idle_build_output.label().into(),
             CleanupRule::Inactive => match rules.inactive_days {
                 Some(1) => "1 day".into(),
                 Some(days) => format!("{days} days").into(),
@@ -84,13 +89,15 @@ impl CleanupRule {
 
 impl SettingsPage {
     /// Cleaning up (design/archive-cleanup): t3code's cleanup rules, every one off at first,
-    /// then Clean Up Now and what the last run did. With other machines, "Use shared settings"
-    /// comes first, and the rules show once the machine sets its own.
+    /// then Clean build output (design/planned-ui), Clean Up Now and what the last run did.
+    /// With other machines, "Use shared settings" comes first, and the rules show once the
+    /// machine sets its own.
     pub(super) fn render_cleanup(
         &self,
         machine: MachineId,
         client: &Entity<ServerClient>,
         cleanup: &WorkspaceCleanup,
+        build_bytes: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -127,6 +134,8 @@ impl SettingsPage {
             });
             rows.extend(self.render_cleanup_rules(&rules, set, false, window, cx));
         }
+
+        rows.push(self.render_clean_build_output(machine, client, build_bytes, cx));
 
         let is_running = cleanup.running || self.storage_page.cleaning_up.contains(&machine);
         let last_run = if !rules.any() {
@@ -370,6 +379,27 @@ impl SettingsPage {
                 .color(Color::Muted)
                 .into_any_element(),
         };
+        let idle_build_output = rules.idle_build_output;
+        let idle_menu = {
+            let set = set.clone();
+            ContextMenu::build(window, cx, move |mut menu, _, _| {
+                for value in IdleCleanup::ALL {
+                    let set = set.clone();
+                    let rules = CleanupRules {
+                        idle_build_output: value,
+                        ..rules
+                    };
+                    menu = menu.toggleable_entry(
+                        value.label(),
+                        idle_build_output == value,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| set(rules.clone(), cx),
+                    );
+                }
+                menu
+            })
+        };
         let inactive = h_flex()
             .gap_3()
             .child(inactive)
@@ -425,9 +455,10 @@ impl SettingsPage {
                 cx,
             ),
             render_row_with_note(
-                "Remove merged worktrees",
+                "Remove merged worktrees and pastures",
                 self.cleanup_set_on(CleanupRule::Merged, &rules, on_shared, cx),
-                "Removes worktrees whose branch is merged into the project’s default branch.",
+                "Removes worktrees and pastures whose branch is merged into the project’s \
+                 default branch.",
                 switch(
                     "cleanup-merged",
                     rules.merged,
@@ -451,6 +482,24 @@ impl SettingsPage {
                         ..rules
                     })),
                 ),
+                cx,
+            ),
+            render_row_with_note(
+                "Clean build output of idle pastures",
+                self.cleanup_set_on(CleanupRule::BuildOutput, &rules, on_shared, cx),
+                "Deletes target, .build, DerivedData and .turbo in a pasture whose thread has \
+                 been idle this long, keeping the pasture.",
+                div()
+                    .debug_selector(|| "cleanup-build-output".into())
+                    .child(
+                        DropdownMenu::new(
+                            "cleanup-build-output",
+                            idle_build_output.label(),
+                            idle_menu,
+                        )
+                        .settings_select(),
+                    )
+                    .into_any_element(),
                 cx,
             ),
         ]

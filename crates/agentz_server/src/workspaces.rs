@@ -31,8 +31,10 @@ pub(crate) use branches::{
 };
 pub(crate) use checkouts::{main_checkout, project_git, repository_and_base, repository_checkouts};
 pub(crate) use commits::{
-    changed_files, has_commit, has_own_commits, has_unpushed_commits, head_commit, unpushed_commits,
+    changed_files, has_commit, has_own_commits, has_unpushed_commits, head_commit,
+    pasture_unpushed_commits, unpushed_commits,
 };
+pub(crate) use pastures::{clean_build_output, is_build_output};
 use pastures::{copy_project, create_pasture, finish_pasture, switch_copy};
 pub(crate) use sync::{bring_back, sync};
 

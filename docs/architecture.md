@@ -800,6 +800,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   sidebar and Workspaces view do (`Request::DeleteThread`, `Request::RemoveWorkspace` without
   `force`). A working thread or chat, a checkout whose thread works, and one with uncommitted
   files or a pasture's own commits are listed with a Working or Has changes tag and no trash.
+  A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
+  top, measured in the same walk as its size: `CheckoutStorage::build_bytes`) also shows a
+  broom on hover, beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
+  it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
+  <pasture>`; `settings_page/storage/build_output.rs`, `server/build_output.rs`,
+  `workspaces::clean_build_output`, which deletes real folders only, never a link's target).
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
   (`Request::ClearStorage`). Only the cleanup rules (below) delete anything on their own. With
   more than one machine, a machine picker with Shared (above) sits in the header. The server
@@ -815,14 +821,26 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   first: remove archived threads' workspaces (Never, Right away, After a day, After a week,
   After a month), deleted threads' (once no other thread uses it), inactive threads' (a switch,
   then a number of days by the thread's last activity, 8 at first, 1 to 3650), merged
-  worktrees (the branch is in origin's default branch) and workspaces with nothing of their
-  own (no commits beyond it and no changes). A change shows at once and goes to the server
+  worktrees and pastures (`HEAD` is in origin's default branch: for a pasture, the commit it
+  has checked out now, as cow's `gc` checks the pasture's current branch; design/planned-ui
+  13), workspaces with nothing of their own (no commits beyond it and no changes), and
+  "Clean build output of idle pastures" (After a day, After a week, After a month or Never;
+  design/planned-ui 14 C), which deletes a pasture's build output, keeping it, once no thread
+  working there has had activity for that long (a pasture no thread works in has none to go
+  by and is left), at the end of each run. Then "Clean build output" (14 A, cow's `clean`):
+  "Deletes target, .build, DerivedData and .turbo in every pasture, keeping the pastures. 6.1
+  GB now." with Clean Now (`Request::CleanBuildOutput(None)`, answered with the bytes freed),
+  after which it reads "Freed 6.1 GB." while the page is open; a pasture whose thread is
+  working is skipped, as is one being removed. A change shows at once and goes to the server
   (`Request::SetCleanupRules`), which keeps the rules in `workspace-cleanup.json` and runs
   them as they change, every hour (first 5 minutes after it starts), when a thread is archived
   with Right away or deleted with the deleted rule, and with Clean Up Now (`Request::CleanUpNow`,
   answered once the run ends; off while every rule is). A workspace stays when it has
-  uncommitted changes or commits not pushed (or no remote), when two threads use it ("Shared
-  by 2 threads"), or while a thread there works or is open or a terminal is in it, checked
+  uncommitted changes or commits not pushed (or no remote; for a pasture, as the project's
+  remotes have them, fetched before the merged and unchanged rules look, since a pasture's
+  own remote branches stay as it was copied and a branch brought back and pushed from the
+  project would look unpushed: `workspaces::pasture_unpushed_commits`), when two threads
+  use it ("Shared by 2 threads"), or while a thread there works or is open or a terminal is in it, checked
   again just before it's removed. The merged and unchanged rules fetch the default branch once
   a project. Under the rules, "Last run 2 hours ago. 2.0 GB recovered." and a fold, "Last run:
   2 removed, 2 kept", list each workspace looked at with its thread, the reason ("Archived for
@@ -2808,7 +2826,8 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 - **Pastures** sync from the project (temporary remote, rebase or merge, abort on conflict) and
   bring their branch back (cow's `sync` and `extract`).
 - **Cleanup** rules remove them on their own, and a thread's next message makes its removed one
-  again (Settings › Storage's Cleaning up, above).
+  again (Settings › Storage's Cleaning up, above). Their build output can be deleted on its
+  own, keeping them (cow's `clean`, the same `BUILD_ARTIFACT_DIRS` a pasture's copy skips).
 - **Handoff** (`agentz_workspace_handoff`) moves a thread after its turn: the agent restarts in the
   new folder, with `session/load` when it can.
 - **UI**: the new thread screen's checkout picker (`agent_view/checkout_pickers.rs`), card markers, thread menu (Sync,

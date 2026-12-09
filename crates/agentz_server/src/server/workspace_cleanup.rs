@@ -3,7 +3,8 @@
 //! thread is archived, once it's deleted or inactive, when merged, or when they have nothing of
 //! their own. A workspace with changes or unpushed commits stays, as does one two threads use,
 //! and one a working or open thread or a terminal is in. The rules run every hour, as they
-//! change, and with Clean Up Now. A removed workspace stays one of its project's, so its
+//! change, and with Clean Up Now, which also cleans idle pastures' build output by its rule
+//! (`build_output.rs`). A removed workspace stays one of its project's, so its
 //! thread's next message makes it again ([`Server::remake_workspace`]).
 
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use projects::{ProjectId, Thread, ThreadId, Workspace, WorkspaceKind};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
+use super::build_output::{Cleaned, clean_pastures};
 use super::{ClientId, Server};
 use crate::agent_settings::{read_json, write_json};
 use crate::storage;
@@ -282,7 +284,7 @@ impl Server {
     }
 
     /// The threads working in the folder, each with its subthreads.
-    fn workspace_users(&self, path: &Path) -> Vec<ThreadId> {
+    pub(super) fn workspace_users(&self, path: &Path) -> Vec<ThreadId> {
         let mut users: Vec<ThreadId> = self
             .projects
             .threads()
@@ -346,7 +348,7 @@ impl Server {
                         let Some(thread) = self.projects.thread(*thread_id) else {
                             continue;
                         };
-                        let Some(verdict) = rule_verdict(rules, thread, workspace.kind, now) else {
+                        let Some(verdict) = rule_verdict(rules, thread, now) else {
                             continue;
                         };
                         candidate.thread_title = Some(thread.title.clone());
@@ -426,6 +428,7 @@ impl Server {
                 Err(reason) => entries.push(entry(&item, CleanupOutcome::Kept, reason)),
             }
         }
+        let idle = self.idle_pastures(&rules);
         let removing = async move {
             let mut results = Vec::new();
             for (item, reason) in removals {
@@ -433,10 +436,10 @@ impl Server {
                 let result = workspaces::remove(&candidate.repo, &candidate.workspace, false).await;
                 results.push((item, reason, result));
             }
-            results
+            (results, clean_pastures(idle).await)
         };
-        self.spawn_then(removing, move |server, results| {
-            server.finish_cleanup(entries, results)
+        self.spawn_then(removing, move |server, (results, cleaned)| {
+            server.finish_cleanup(entries, results, cleaned)
         });
     }
 
@@ -472,7 +475,9 @@ impl Server {
         &mut self,
         mut entries: Vec<CleanupEntry>,
         results: Vec<(Inspected, String, Result<WorkspaceRemoval>)>,
+        cleaned: Cleaned,
     ) {
+        self.build_output_cleaned(cleaned);
         let mut removed = Vec::new();
         let mut failed = Vec::new();
         for (item, reason, result) in results {
@@ -572,12 +577,7 @@ impl Server {
 
 /// What the time rules say about a thread's workspace, and whether its branch is to be checked;
 /// `None` when no rule is about such a workspace.
-fn rule_verdict(
-    rules: &CleanupRules,
-    thread: &Thread,
-    kind: WorkspaceKind,
-    now: SystemTime,
-) -> Option<Verdict> {
+fn rule_verdict(rules: &CleanupRules, thread: &Thread, now: SystemTime) -> Option<Verdict> {
     let days_since = |time: SystemTime| now.duration_since(time).unwrap_or_default();
     if let (Some(after), Some(archived_at)) = (rules.archived.after(), thread.archived_at) {
         let archived_for = days_since(archived_at);
@@ -600,7 +600,7 @@ fn rule_verdict(
             plural_days(idle_days)
         )));
     }
-    let checks_branch = rules.unchanged || (rules.merged && kind == WorkspaceKind::Worktree);
+    let checks_branch = rules.unchanged || rules.merged;
     let keep = if let Some(days) = rules.inactive_days {
         Some(format!(
             "Inactive for {} of {days} days",
@@ -687,7 +687,20 @@ async fn removal(
     if let Verdict::Keep(reason) = &candidate.verdict {
         return Err(reason.clone());
     }
-    if let Some(reason) = local_work(path).await {
+    // Fetched before its commits are looked at, so a pasture's merged since count as pushed.
+    let mut default = None;
+    if let Verdict::CheckBranch { .. } = &candidate.verdict {
+        let repo = &candidate.repo;
+        default = match defaults.get(repo) {
+            Some(default) => default.clone(),
+            None => {
+                let fetched = fetch_default_branch(repo).await;
+                defaults.insert(repo.clone(), fetched.clone());
+                fetched
+            }
+        };
+    }
+    if let Some(reason) = local_work(candidate).await {
         return Err(reason);
     }
     *head = workspaces::head_commit(path).await;
@@ -695,15 +708,6 @@ async fn removal(
         Verdict::Keep(reason) => Err(reason.clone()),
         Verdict::Remove(reason) => Ok(reason.clone()),
         Verdict::CheckBranch { keep } => {
-            let repo = &candidate.repo;
-            let default = match defaults.get(repo) {
-                Some(default) => default.clone(),
-                None => {
-                    let default = fetch_default_branch(repo).await;
-                    defaults.insert(repo.clone(), default.clone());
-                    default
-                }
-            };
             branch_removal(
                 rules,
                 candidate,
@@ -718,14 +722,19 @@ async fn removal(
 
 /// Why removing the folder would lose work: changes, or commits no remote has (or no remote
 /// to push them to).
-async fn local_work(path: &Path) -> Option<String> {
+async fn local_work(candidate: &Candidate) -> Option<String> {
+    let path = &candidate.workspace.path;
     match workspaces::changed_files(path).await {
         Ok(0) => {}
         Ok(1) => return Some("Has uncommitted changes (1 file)".into()),
         Ok(count) => return Some(format!("Has uncommitted changes ({count} files)")),
         Err(error) => return Some(format!("Couldn't read its changes: {error:#}")),
     }
-    match workspaces::unpushed_commits(path).await {
+    let unpushed = match candidate.workspace.kind {
+        WorkspaceKind::Worktree => workspaces::unpushed_commits(path).await,
+        WorkspaceKind::Pasture => workspaces::pasture_unpushed_commits(&candidate.repo, path).await,
+    };
+    match unpushed {
         Ok(Some(0)) => None,
         Ok(Some(1)) => Some("1 commit not pushed".into()),
         Ok(Some(count)) => Some(format!("{count} commits not pushed")),
@@ -750,7 +759,6 @@ async fn branch_removal(
     head: Option<&str>,
     keep: Option<String>,
 ) -> std::result::Result<String, String> {
-    let merged_rule = rules.merged && candidate.workspace.kind == WorkspaceKind::Worktree;
     let (Some(default), Some(head)) = (default, head) else {
         return Err(keep.unwrap_or_else(|| "The default branch is unknown".into()));
     };
@@ -762,7 +770,7 @@ async fn branch_removal(
         });
     }
     Err(keep.unwrap_or_else(|| {
-        if merged_rule {
+        if rules.merged {
             format!("Not merged into {default}")
         } else {
             format!("Has commits beyond {default}")

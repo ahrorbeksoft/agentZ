@@ -1,6 +1,7 @@
 //! Making a pasture, as cow's `create` does: a copy-on-write clone of the project (APFS's
 //! `clonefile`, or a reflink on Linux), put on its branch, its git fixed up and its runtime
-//! files removed, and whether this machine can make one.
+//! files removed, and whether this machine can make one; and deleting its build output, as
+//! cow's `clean` does.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,7 @@ use super::short_id;
 use crate::git::git;
 
 /// Never cloned into pastures (cow): build output the pasture rebuilds itself, whose clone would
-/// go stale as soon as the project rebuilt.
-#[cfg(target_os = "macos")]
+/// go stale as soon as the project rebuilt. Clean Build Output deletes them (cow's `clean`).
 const BUILD_ARTIFACT_DIRS: &[&str] = &["target", ".build", "DerivedData", ".turbo"];
 /// Runtime files a cloned project would otherwise appear to have open (cow).
 const RUNTIME_FILE_EXTENSIONS: &[&str] = &["pid", "sock", "socket"];
@@ -118,6 +118,31 @@ pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bo
     Ok(())
 }
 
+/// Whether a folder at a pasture's top is build output: a real folder, not a link to one.
+pub(crate) fn is_build_output(name: &std::ffi::OsStr, file_type: std::fs::FileType) -> bool {
+    file_type.is_dir() && BUILD_ARTIFACT_DIRS.iter().any(|build| name == *build)
+}
+
+/// Deletes the pasture's build output, as cow's `clean` does, and returns the room it took.
+/// Runs on a blocking thread.
+pub(crate) fn clean_build_output(pasture: &Path) -> Result<u64> {
+    let mut freed = 0;
+    for name in BUILD_ARTIFACT_DIRS {
+        let folder = pasture.join(name);
+        let Ok(metadata) = std::fs::symlink_metadata(&folder) else {
+            continue;
+        };
+        if !is_build_output(std::ffi::OsStr::new(name), metadata.file_type()) {
+            continue;
+        }
+        let bytes = crate::storage::disk_usage(&folder);
+        std::fs::remove_dir_all(&folder)
+            .with_context(|| format!("deleting {}", folder.display()))?;
+        freed += bytes;
+    }
+    Ok(freed)
+}
+
 #[cfg(target_os = "macos")]
 fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
     let has_artifacts = BUILD_ARTIFACT_DIRS
@@ -136,7 +161,7 @@ fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
         let entry = entry?;
         let file_type = entry.file_type()?;
         let name = entry.file_name();
-        if file_type.is_dir() && BUILD_ARTIFACT_DIRS.iter().any(|skipped| name == *skipped) {
+        if is_build_output(&name, file_type) {
             continue;
         }
         let target = destination.join(&name);

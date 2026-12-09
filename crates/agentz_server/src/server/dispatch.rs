@@ -170,6 +170,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::CleanBuildOutput(path),
+            } => self.clean_build_output(client, id, path),
+            Input::Request {
+                client,
+                id,
                 request:
                     request @ (Request::AddAttachment { .. }
                     | Request::Attachment { .. }
@@ -745,6 +750,9 @@ impl Server {
             }
             Request::ClearStorage(_) => Err(anyhow!("clearing storage is handled separately")),
             Request::CleanUpNow => Err(anyhow!("cleaning up is handled separately")),
+            Request::CleanBuildOutput(_) => {
+                Err(anyhow!("cleaning build output is handled separately"))
+            }
             Request::StopLocalServer { .. } => {
                 Err(anyhow!("stopping local servers is handled separately"))
             }

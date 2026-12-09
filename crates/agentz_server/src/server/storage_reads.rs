@@ -88,6 +88,12 @@ impl Server {
         });
     }
 
+    /// Worktrees and pastures are walked through again at the next measurement: something
+    /// deleted part of them.
+    pub(super) fn measure_checkouts_again(&mut self) {
+        self.storage_reads.fully_measured_at = None;
+    }
+
     fn storage_plan(&self, full: bool) -> StoragePlan {
         let data_dir = &self.data_dir;
         let threads = self
