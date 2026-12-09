@@ -13,9 +13,10 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::agent_view::{
-    self, AcceptSlashCommand, CycleFavoriteModels, DecreaseEffort, DismissThreadSearch,
-    FindInThread, IncreaseEffort, SelectNextThreadMatch, SelectPreviousThreadMatch,
-    ToggleCaseSensitive, ToggleModelSelector, ToggleRegex, ToggleWholeWord,
+    self, AcceptSlashCommand, CycleFavoriteModels, CycleModeSelector, DecreaseEffort,
+    DismissThreadSearch, FindInThread, IncreaseEffort, SelectNextThreadMatch,
+    SelectPreviousThreadMatch, ToggleCaseSensitive, ToggleModelSelector, ToggleRegex,
+    ToggleWholeWord,
 };
 use crate::spaces_view::{
     self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
@@ -164,6 +165,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Decrease Effort", &DecreaseEffort),
                 entry("Change Model", &ToggleModelSelector),
                 entry("Cycle Favorite Models", &CycleFavoriteModels),
+                entry("Cycle Through Modes", &CycleModeSelector),
                 entry("Find in Thread", &FindInThread),
             ],
         ));
@@ -493,6 +495,7 @@ mod tests {
         assert!(all.contains(&"Send Message"));
         assert!(all.contains(&"Increase Effort"));
         assert!(all.contains(&"Decrease Effort"));
+        assert!(all.contains(&"Cycle Through Modes"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
         assert!(!all.contains(&"Split Right"));

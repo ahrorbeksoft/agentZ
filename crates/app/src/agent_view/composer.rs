@@ -222,6 +222,7 @@ impl AgentView {
             .on_action(cx.listener(|this, _: &DecreaseEffort, _, cx| this.step_effort(false, cx)))
             .on_action(cx.listener(Self::toggle_model_selector))
             .on_action(cx.listener(Self::cycle_favorite_models))
+            .on_action(cx.listener(Self::cycle_mode))
             .w_full()
             .justify_center()
             .child(

@@ -1220,6 +1220,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   level; an on/off thinking setting flips. They're in the shortcut sheet and the command
   palette. A held key repeats, as Zed's does: GPUI's actions can't tell a repeat apart, so
   t3code's ignoring of repeats isn't ported.
+- **Mode key** (`AgentView::cycle_mode`; Zed's `CycleModeSelector`): in the composer,
+  Shift-Tab moves the thread to the agent's next mode, wrapping around: its mode setting (ACP's
+  `mode` category, as Zed's `cycle_category_option`) or, for an agent that reports its modes
+  separately, those (Zed's `ModeSelector::cycle_mode`). It's in the shortcut sheet ("Cycle
+  Through Modes", Zed's words) and the command palette. Zed ignores it while a turn runs;
+  agentZ's model and effort keys don't, so neither does this one.
 - **Mentions** (`mention_menu.rs`, `agent_view/mentions.rs`, `agent_view/attachments.rs`,
   `server/prompt_requests.rs`; Zed's mentions
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and

@@ -128,6 +128,8 @@ gpui::actions!(
         ToggleModelSelector,
         /// Moves the thread to the agent's next favorite model, in their order, wrapping around.
         CycleFavoriteModels,
+        /// Moves the thread to the agent's next mode, wrapping around.
+        CycleModeSelector,
         /// Finds text in the conversation, or, with find open, selects its query to type over.
         FindInThread,
         /// Goes to the next match in the conversation.
@@ -172,6 +174,8 @@ pub fn init(cx: &mut App) {
         // Zed's keys for its model selector and favorites: ⌥⌘/ (Ctrl-Alt-/ on Linux) and ⌥⇥.
         KeyBinding::new(secondary!("alt-/"), ToggleModelSelector, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-tab", CycleFavoriteModels, Some(KEY_CONTEXT)),
+        // Zed's key for its mode selector.
+        KeyBinding::new("shift-tab", CycleModeSelector, Some(KEY_CONTEXT)),
         KeyBinding::new("enter", menu::Confirm, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(RENAME_KEY_CONTEXT)),
         // Zed's `use_modifier_to_send`: Cmd-Enter sends and Enter makes a new line.
