@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usage and Stats Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="usage-stats" data-title="Usage and Stats">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Usage and Stats <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You asked for <b>Settings, Usage and Stats</b> as buttons at the bottom of the sidebar; <b>Usage</b> (every account's limits) moved out of Settings into a view of its own and redesigned; and a new <b>Stats</b> view of tokens, cost and cache over time, as <code>npx ccusage</code> prints for Claude Code, from every machine's history.</p>
+<p><b>t3code is the model</b>: its sidebar foot of icon buttons, and its Usage page, which opens over the window like its Settings, with Cost, Tokens and Limits, ranges of 24h, 7d, 30d and 90d, a line per provider, a daily chart, totals with cache, a breakdown by model, limits pooled across environments with the same login counted once, and costs at API prices. What the usage round picked (<code>design/usage</code>: the limit cell colored by pace, the table per agent, the timeline) still holds unless a topic here changes it. How the server finds and reads each agent's history, and how the app puts machines together, is in <code>design/usage-stats/plan.md</code>.</p>
+<p><b>External usage</b> is the history of agents run on their own logins outside agentZ (<code>~/.claude</code>, <code>~/.codex</code>, Devin's, Grok's and Antigravity's own homes: CLIs in a terminal, other apps, and agentZ's threads from before accounts). agentZ never runs agents on those logins; it would only read their history for numbers, off until you turn it on, and always kept apart from agentZ's accounts and labelled External per agent. Its section asks where the switch lives and how it shows.</p>
+<p>The mocks use made-up accounts on three machines (This Mac, devbox1, proton): Claude Agent with 3 accounts, Codex with 1 logged in on all three, Devin, Grok and Google Antigravity, and 30 days of made-up history ($1,284.37 at API prices, 1.86B tokens, 412 sessions). They're One Dark at the app's sizes, the sheets 980 × 620 as the Settings sheet you picked. Each Today image is today's app, rendered from its own code with the same made-up accounts. Options marked <b>new</b> come from neither Zed, t3code, herdr, cow nor OpenUsage.</p>`;
+</script>
+<script src="mock-usage-stats.js"></script>
+<script src="topics-open.js"></script>
+<script src="topics-usage.js"></script>
+<script src="topics-stats.js"></script>
+<script src="topics-external.js"></script>
+<script src="topics-both.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
