@@ -307,8 +307,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   connection status, and Agents | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
   side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
-  sidebar; the open thread or settings; the
-  diff panel; modals, which close on a press outside them. The connection status
+  sidebar; the open thread; the
+  diff panel; Settings as a sheet over them; modals, which close on a press outside them. The connection status
   (`Shell::render_connection_status`, the user's choice of designs) is each machine that can't
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
@@ -532,9 +532,48 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and Cmd-N start a chat (`Shell::new_thread`). They're pinned, arranged, snoozed and
   archived as threads are (the menu has no Project Settings), auto-archive takes them, and
   Archived lists them with the chat icon, only them under Chats.
+- **Settings sheet** (`shell/settings_sheet.rs`, `Shell::{open_settings, close_settings}` in
+  `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
+  sheet): Settings opens as a 980 × 620 sheet (smaller in a smaller window) centered over the
+  window below the title bar, which it dims at 45%; the sidebar, the thread and its Changes
+  panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
+  section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
+  project's Project Settings, Install an Agent…). × at its top right (`close-settings`),
+  Escape (`CloseSettings` in the page's key context, the search box included) and a press on
+  the dimmed app close it; a press on the title bar doesn't, so its tabs and status still
+  work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
+  closes (`settings_previous_focus`), or to the main area if that's gone meanwhile (the
+  thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
+  over it.
+- **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
+  `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
+  query. Each word of the query must begin a word (split at anything not a letter or digit)
+  of a setting's title or description, or of its page's or its group's name, as Zed's exact
+  matches; Zed's fuzzy matches aren't ported. The pages aren't indexed: while a page renders
+  under a search (`SearchScope`, a global set by `render_content`), `render_row` marks its row
+  with the words it matched (`searchable`, also used for the installed agents' rows by name),
+  `render_section` keeps the rows its title and the page's complete, or leaves the section
+  out, and the page keeps only the sections that matched, unless its title matches every
+  word (a section inside another element is kept with it through `wrap_section`). Rows built
+  otherwise (account cards, servers, storage lists) show only when their section's or page's
+  name matches. Each new query renders every page once to find those that match
+  (`SettingsPage::update_search`), again whenever the app's settings or machines change,
+  narrows the sections list to them (a heading only with pages under it), returns sub-pages
+  (an agent's, the registry, a form) to their top, and opens the page whose title matches the
+  most words, else the first, as Zed's `open_best_matching_nav_page`. With none, the page
+  says "No Results" and "No settings match "proxy"".
+- **Reset to Default** (`render_row_with_reset`, `settings_page/defaults.rs`; topic 2 B, Zed's
+  `render_settings_item_layout`): a muted ↶ after the title of a setting that differs from its
+  default, tooltip "Reset to Default", which puts the default back. agentZ knows the default of
+  the settings in its own settings file (`reset_app_setting!`, against `AppSettings::default()`:
+  General, Threads, Subthreads, Appearance, Notifications, Artifacts' auto-open and design
+  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Start at login, the
+  picture, Thread titles, Storage's rules, a project's own design defaults and the pages built
+  from data show none.
 - **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/rows.rs`, a module per
-  page beside them, t3code's layout; `design/settings-2` topic 1 A): the
-  sidebar's pages sit under small muted headings (`render_nav_heading`), in the sidebar's
+  page beside them, t3code's layout; `design/settings-2` topic 1 A): the sections list (226 px,
+  as Zed's) has Settings and the search at its top, then the
+  pages under small muted headings (`render_nav_heading`), in the sidebar's
   muted text, the open one (and the hovered one) in full text, as t3code's
   `SettingsSidebarNav`. Text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865):
   a section's title 16 px semibold (`render_section_title`), a row's title 14 px medium

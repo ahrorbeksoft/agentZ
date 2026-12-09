@@ -12,6 +12,7 @@ use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
+use super::super::search::wrap_section;
 use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, render_row, render_row_with_note, render_section_with_note};
 use super::{SIZE_WIDTH, format_size, long_ago, render_tag};
@@ -234,15 +235,15 @@ impl SettingsPage {
                 }
             }
         }
-        div()
-            .debug_selector(|| "storage-cleanup".into())
-            .child(render_section_with_note(
-                "Cleaning up",
-                rows,
-                NEVER_REMOVED,
-                cx,
-            ))
-            .into_any_element()
+        wrap_section(
+            render_section_with_note("Cleaning up", rows, NEVER_REMOVED, cx),
+            |section| {
+                div()
+                    .debug_selector(|| "storage-cleanup".into())
+                    .child(section)
+                    .into_any_element()
+            },
+        )
     }
 
     /// Shared's cleanup rules, which every machine that uses shared settings runs. Each runs
@@ -270,10 +271,15 @@ impl SettingsPage {
             note.push(' ');
             note.push_str(&own);
         }
-        div()
-            .debug_selector(|| "storage-cleanup".into())
-            .child(render_section_with_note("Cleaning up", rows, note, cx))
-            .into_any_element()
+        wrap_section(
+            render_section_with_note("Cleaning up", rows, note, cx),
+            |section| {
+                div()
+                    .debug_selector(|| "storage-cleanup".into())
+                    .child(section)
+                    .into_any_element()
+            },
+        )
     }
 
     /// The rules' rows, on Shared with "Set on Devbox 1" after a rule a machine sets

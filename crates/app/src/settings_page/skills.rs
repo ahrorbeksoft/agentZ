@@ -17,6 +17,7 @@ use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
 use super::rows::render_row_title;
+use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section_with_actions};
 use crate::machines::MachineId;
@@ -136,19 +137,22 @@ impl SettingsPage {
                 .map(|(index, skill)| self.render_shared_skill_row(index, skill, cx))
                 .collect()
         };
-        let list = v_flex()
-            .gap_2()
-            .child(render_section_with_actions(
-                "Every machine that uses shared settings loads these, for every agent and account.",
-                rows,
-                self.render_add_skill_menu(cx),
-                cx,
-            ))
-            .children(
-                self.own_note(SharedSection::Skills, cx)
-                    .map(|note| Label::new(note).size(LabelSize::Small).color(Color::Muted)),
-            )
-            .into_any_element();
+        let section = render_section_with_actions(
+            "Every machine that uses shared settings loads these, for every agent and account.",
+            rows,
+            self.render_add_skill_menu(cx),
+            cx,
+        );
+        let list = wrap_section(section, |section| {
+            v_flex()
+                .gap_2()
+                .child(section)
+                .children(
+                    self.own_note(SharedSection::Skills, cx)
+                        .map(|note| Label::new(note).size(LabelSize::Small).color(Color::Muted)),
+                )
+                .into_any_element()
+        });
         let error = self
             .skill_error
             .clone()

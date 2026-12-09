@@ -11,7 +11,8 @@ use ui::{
 };
 
 use super::SettingsPage;
-use super::rows::{render_row, render_section_with_note};
+use super::defaults::reset_app_setting;
+use super::rows::{ResetToDefault, render_row_with_reset, render_section_with_note};
 use crate::app_settings::ArtifactAutoOpen;
 use crate::machines::GroupKey;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -60,7 +61,7 @@ impl SettingsPage {
             }
             menu
         });
-        render_row(
+        render_row_with_reset(
             "Open in the browser",
             "When a page an agent publishes opens by itself. Otherwise its card's Open does it.",
             div()
@@ -70,6 +71,7 @@ impl SettingsPage {
                         .settings_select(),
                 )
                 .into_any_element(),
+            reset_app_setting!(self, cx, artifact_auto_open),
             cx,
         )
     }
@@ -200,14 +202,26 @@ impl SettingsPage {
                 defaults.variants_as = variants_as
             })))
         });
+        // A project's own defaults start as Settings › Artifacts', so only those have a default
+        // of their own to go back to.
+        let initial = DesignDefaults::default();
+        let reset = |differs: bool, put_back: fn(&mut DesignDefaults)| {
+            (project.is_none() && differs).then(|| -> ResetToDefault {
+                let put_back = change(Rc::new(put_back));
+                Box::new(move |_, cx| put_back(cx))
+            })
+        };
         vec![
-            render_row(
+            render_row_with_reset(
                 "Variants",
                 "How many variants a topic has.",
                 stepper.into_any_element(),
+                reset(defaults.variants != initial.variants, |defaults| {
+                    defaults.variants = DesignDefaults::default().variants
+                }),
                 cx,
             ),
-            render_row(
+            render_row_with_reset(
                 "Include today's",
                 "Today's version as a variant to keep.",
                 Switch::new(
@@ -216,9 +230,13 @@ impl SettingsPage {
                 )
                 .on_click(move |_, _, cx| include_today(cx))
                 .into_any_element(),
+                reset(
+                    defaults.include_today != initial.include_today,
+                    |defaults| defaults.include_today = DesignDefaults::default().include_today,
+                ),
                 cx,
             ),
-            render_row(
+            render_row_with_reset(
                 "Sizes",
                 if live_pages_only {
                     "Pictures only: a live page is one responsive page."
@@ -237,9 +255,12 @@ impl SettingsPage {
                         sizes,
                     ))
                     .into_any_element(),
+                reset(defaults.sizes != initial.sizes, |defaults| {
+                    defaults.sizes = DesignDefaults::default().sizes
+                }),
                 cx,
             ),
-            render_row(
+            render_row_with_reset(
                 "Variants as",
                 "Pictures, live pages, or both.",
                 segments(
@@ -251,6 +272,9 @@ impl SettingsPage {
                         .unwrap_or(0),
                     variants_as,
                 ),
+                reset(defaults.variants_as != initial.variants_as, |defaults| {
+                    defaults.variants_as = DesignDefaults::default().variants_as
+                }),
                 cx,
             ),
         ]

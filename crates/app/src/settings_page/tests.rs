@@ -38,6 +38,7 @@ mod accounts;
 mod agents;
 mod general;
 mod project_page;
+mod search;
 mod server_update;
 mod usage;
 

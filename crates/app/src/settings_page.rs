@@ -1,7 +1,8 @@
 //! The settings page, laid out like t3code's: a list of pages on the left under small headings
 //! (agentZ: General, Appearance, Notifications; Threads: Threads, Subthreads, Thread titles,
 //! Artifacts; Agents: Agents, Usage, Skills, MCP Servers; Machines: Machines, Storage; then one
-//! entry per project) and the chosen page's rows on the right.
+//! entry per project) under Zed's search, and the chosen page's rows on the right. The shell
+//! shows it as a sheet over the window.
 
 mod account_card;
 mod account_dialog;
@@ -19,6 +20,7 @@ mod agents_list;
 mod appearance;
 mod artifacts;
 mod custom_agent;
+mod defaults;
 mod general;
 mod machines_page;
 mod mcp_servers;
@@ -26,6 +28,7 @@ mod nav;
 mod notifications;
 mod project_page;
 mod rows;
+mod search;
 mod sharing;
 mod skills;
 mod storage;
@@ -43,7 +46,7 @@ use gpui::{
     UniformListScrollHandle, Window, actions, list,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{ScrollableHandle as _, WithScrollbar as _, prelude::*};
+use ui::{ScrollableHandle as _, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::confirm_dialog::ConfirmRequest;
@@ -83,6 +86,11 @@ const USAGE_COLUMN_GAP: Pixels = px(16.);
 /// An account's avatar in a menu and on its trigger.
 const MENU_AVATAR_SIZE: Pixels = px(16.);
 const CONTENT_WIDTH: Pixels = px(720.);
+/// The sections list, as wide as Zed's settings window's.
+const NAV_WIDTH: Pixels = px(226.);
+/// The sheet's corners, which the page rounds itself: an element's content isn't clipped to
+/// its rounded corners.
+pub const SETTINGS_CORNER_RADIUS: Pixels = px(12.);
 /// The space above each of a page's sections.
 const SECTION_SPACING: Rems = rems(1.5);
 /// The space between an agent's account cards.
@@ -194,6 +202,9 @@ pub struct SettingsPage {
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
     agent_search: Entity<TextInput>,
+    /// Zed's "Search settings…" atop the sections list.
+    search_input: Entity<TextInput>,
+    search: search::SearchState,
     /// Machines whose server is being updated, so a second click doesn't restart it midway.
     updating: HashSet<MachineId>,
     /// Whether this Mac's server has a launch agent, so it starts at login.
@@ -238,8 +249,11 @@ impl SettingsPage {
         let machines = Machines::global(cx);
         let app_settings = AppSettingsStore::global(cx);
         let name_input = cx.new(|cx| TextInput::new("", cx));
+        let search_input = cx.new(|cx| TextInput::new("Search settings…", cx));
         let mut subscriptions = vec![
+            cx.subscribe(&search_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
             cx.observe(&machines, |this, _, cx| {
+                this.search.pages_changed();
                 if let Section::Project(key) = this.section {
                     if this.project(key, cx).is_some() {
                         this.project_copies = this.copy_keys(key, cx);
@@ -265,7 +279,10 @@ impl SettingsPage {
                 }
                 cx.notify();
             }),
-            cx.observe(&app_settings, |_, _, cx| cx.notify()),
+            cx.observe(&app_settings, |this, _, cx| {
+                this.search.pages_changed();
+                cx.notify();
+            }),
             cx.subscribe(&name_input, |this, input, _: &TextInputEvent, cx| {
                 let Section::Project(key) = this.section else {
                     return;
@@ -305,6 +322,8 @@ impl SettingsPage {
             lists_shared: true,
             storage_shared: false,
             agent_search,
+            search_input,
+            search: search::SearchState::default(),
             updating: Default::default(),
             starts_at_login: crate::login_item::is_enabled(),
             agents_page: AgentsPage::Installed,
@@ -446,8 +465,30 @@ impl SettingsPage {
 }
 
 impl SettingsPage {
-    /// The open page's header, and its rows under it.
+    /// Where focus goes as Settings opens: its search, as in Zed.
+    pub fn search_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.search_input.focus_handle(cx)
+    }
+
+    #[cfg(test)]
+    pub fn shown_page_title(&self, cx: &App) -> SharedString {
+        self.page_title(self.section, cx)
+    }
+
+    /// The open page's header, and the rows under it the search keeps.
     fn render_content(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Vec<ContentRow>) {
+        self.begin_search_scope(cx);
+        let (header, mut rows) = self.render_page(window, cx);
+        rows.retain_mut(|row| row.is_kept(cx));
+        Self::end_search_scope(cx);
+        (header, rows)
+    }
+
+    fn render_page(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -575,22 +616,44 @@ impl SettingsPage {
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
-        let (header, rows) = self.render_content(window, cx);
-        let content = if self.section == Section::Agents
-            && matches!(self.agents_page, AgentsPage::Registry)
-        {
-            self.render_registry(header, window, cx)
+        self.update_search(window, cx);
+        let content = if self.shows_no_results() {
+            self.render_no_results()
         } else {
-            self.render_content_list(header, rows, window, cx)
+            let (header, rows) = self.render_content(window, cx);
+            if self.section == Section::Agents && matches!(self.agents_page, AgentsPage::Registry) {
+                self.render_registry(header, window, cx)
+            } else {
+                self.render_content_list(header, rows, window, cx)
+            }
         };
         h_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
+            .relative()
             .size_full()
+            .rounded(SETTINGS_CORNER_RADIUS)
+            .border_1()
+            .border_color(colors.border)
             .bg(colors.editor_background)
             .child(self.render_nav(window, cx))
             .child(content)
+            .child(
+                div()
+                    .debug_selector(|| "close-settings".into())
+                    .absolute()
+                    .top_2p5()
+                    .right_2p5()
+                    .child(
+                        IconButton::new("close-settings", IconName::Close)
+                            .icon_size(IconSize::Small)
+                            .tooltip(|_, cx| {
+                                Tooltip::for_action("Close Settings", &CloseSettings, cx)
+                            })
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::Close))),
+                    ),
+            )
     }
 }
 

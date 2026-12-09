@@ -43,6 +43,9 @@ mod drafts;
 mod modal_tests;
 mod modals;
 mod navigation;
+mod settings_sheet;
+#[cfg(test)]
+mod settings_sheet_tests;
 #[cfg(test)]
 mod tests;
 mod title_bar;
@@ -168,8 +171,10 @@ pub struct Shell {
     /// An agent's account dialog, over Settings. A confirmation it asks for shows in its place.
     account_dialog: Option<(Entity<AccountDialog>, Subscription)>,
     overlay: Option<Overlay>,
-    /// Shown in the main area in place of the thread while open.
+    /// Shown as a sheet over the window while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
+    /// What had focus as Settings opened, which gets it back as it closes.
+    settings_previous_focus: Option<FocusHandle>,
     open_threads: HashMap<ThreadKey, OpenThread>,
     active_thread: Option<ThreadKey>,
     /// The active thread's project, kept for after the thread is deleted.
@@ -284,7 +289,11 @@ impl Shell {
                 // New Thread would be dispatched from the window's root, above the shell's
                 // handlers, and do nothing.
                 if closed_active_thread {
-                    window.focus(&this.focus_handle, cx);
+                    // Settings keeps it, and gives it to the shell as it closes.
+                    match this.settings_page {
+                        Some(_) => this.settings_previous_focus = None,
+                        None => window.focus(&this.focus_handle, cx),
+                    }
                     this.sync_diff_panel(cx);
                     // As t3code after deleting the open thread: the project's next thread, or
                     // else a draft there. After the sidebar is told above.
@@ -399,6 +408,7 @@ impl Shell {
             account_dialog: None,
             overlay: None,
             settings_page: None,
+            settings_previous_focus: None,
             open_threads: HashMap::default(),
             active_thread: None,
             active_project: None,
@@ -521,9 +531,9 @@ impl Render for Shell {
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
-        let shows_workspaces = self.view == MainView::Workspaces && settings_page.is_none();
-        let no_thread = (!shows_workspaces && settings_page.is_none() && active_view.is_none())
-            .then(|| self.render_no_thread(cx));
+        let shows_workspaces = self.view == MainView::Workspaces;
+        let no_thread =
+            (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window.window_decorations();
         let picture = window_background::shown_picture(cx);
 
@@ -602,8 +612,7 @@ impl Render for Shell {
                     h_flex()
                         .flex_1()
                         .min_h_0()
-                        // Settings brings its own navigation in place of the thread list.
-                        .when(settings_page.is_none() && !is_sidebar_hidden(cx), |row| {
+                        .when(!is_sidebar_hidden(cx), |row| {
                             row.child(self.sidebar.clone())
                         })
                         .when(!is_diff_full_screen, |row| {
@@ -613,10 +622,9 @@ impl Render for Shell {
                                     .min_w(SIDEBAR_WIDTH)
                                     .h_full()
                                     .bg(main_background)
-                                    .map(|main| match (settings_page, active_view) {
-                                        (Some(page), _) => main.child(page),
-                                        (None, Some(view)) => main.child(view.into_any_element()),
-                                        (None, None) => main.children(no_thread),
+                                    .map(|main| match active_view {
+                                        Some(view) => main.child(view.into_any_element()),
+                                        None => main.children(no_thread),
                                     }),
                             )
                         })
@@ -663,6 +671,9 @@ impl Render for Shell {
                             )
                         }),
                 )
+            })
+            .when_some(settings_page, |shell, page| {
+                shell.child(self.render_settings_sheet(page, cx))
             })
             .when_some(
                 self.new_thread_modal

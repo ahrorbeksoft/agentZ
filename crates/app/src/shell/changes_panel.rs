@@ -65,7 +65,6 @@ impl Shell {
     pub(super) fn sync_diff_panel(&mut self, cx: &mut Context<Self>) {
         let thread_id = self.active_thread.filter(|key| {
             self.diff_layout().is_shown
-                && self.settings_page.is_none()
                 && self.view == MainView::Agents
                 && !self.thread(*key, cx).is_some_and(|thread| thread.is_chat())
         });
