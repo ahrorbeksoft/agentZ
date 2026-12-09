@@ -533,7 +533,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and Cmd-N start a chat (`Shell::new_thread`). They're pinned, arranged, snoozed and
   archived as threads are (the menu has no Project Settings), auto-archive takes them, and
   Archived lists them with the chat icon, only them under Chats.
-- **Settings sheet** (`shell/settings_sheet.rs`, `Shell::{open_settings, close_settings}` in
+- **Settings sheet** (`shell/sheets.rs`, `Shell::{open_settings, close_settings}` in
   `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
   sheet): Settings opens as a 980 × 620 sheet (smaller in a smaller window) centered over the
   window below the title bar, which it dims at 45%; the sidebar, the thread and its Changes
@@ -543,9 +543,53 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Escape (`CloseSettings` in the page's key context, the search box included) and a press on
   the dimmed app close it; a press on the title bar doesn't, so its tabs and status still
   work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
-  closes (`settings_previous_focus`), or to the main area if that's gone meanwhile (the
+  closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
+- **The sidebar's foot** (`sidebar/parts.rs` `render_sidebar_foot`; `design/usage-stats` topic
+  1 A, t3code's `SidebarUtilityItem`): the Agents and Workspaces sidebars end in a row of
+  three 28 px icon buttons at its left, Settings (`OpenSettings`), Usage (the gauge,
+  `OpenUsage`) and Stats (a bar chart, `OpenStats`), each named by its tooltip with its key.
+  The snooze notice stays over the row.
+- **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
+  open_stats, close_usage_sheet}`; topic 2 B): each opens its own sheet of the Settings
+  sheet's size and behavior (the same `render_sheet`: dimmed window, a press outside, × or
+  Escape closes it, focus given back). One sheet shows at a time: opening another closes the
+  one open (`replace_sheet`) and keeps the focus to give back from before the first. Both
+  headers are `sheet_header.rs`'s (topics 15 A, 18 B): the view's name, then t3code's
+  breadcrumb menus of ticks (`render_filter_menu`: All, a line, each machine with its icon and
+  state, Connecting…, Can't be reached, Update required, or Reading… while Usage's ↻ waits on
+  it; or each installed agent), controls at the right, ↻ (spinning while it works) and ×. A
+  menu keeps what it leaves out (`Filter`, t3code's hidden providers), so a machine added later
+  shows; the picks are in the app's settings (`AppSettings::{usage_filters, stats_filters}`,
+  topic 18 D), so the sheets open as they were left.
+- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, card}.rs`; topics 3 D, 4 A,
+  5 A, 14 B, 17 A): every account agentZ keeps on the machines shown, of each installed agent
+  whose limits are read (`accounts.reads_usage`), grouped by agent (by name), two cards to a
+  row. Each machine's server keeps its own accounts, so `usage_agents` merges them as t3code's
+  `accountKey` does: one card per agent, email (case aside) and plan, as Add Account tells
+  logins apart; one with no email is only itself. Accounts found logged out, or with no
+  window read, are left out, as on the page before. A card (the Account tab's) has the
+  avatar, name and color as its first machine has them (This Mac first), its plan and email,
+  its machines' tags, and "read 2m ago" from the newest of its machines' reads, whose
+  windows, resets and credits it shows; that label's tooltip names the machine and time
+  ("Read on devbox1 at 14:05"). Under the windows, limit resets with the ticket icon and Use
+  Reset (asking first in the shell's modal layer, then used on the machine whose read has
+  them), and usage credits with Manage ↗. A click elsewhere on the card opens the account's
+  agent page on its first machine (`UsageViewEvent::OpenAccount`). ↻ asks every logged-in
+  account shown to be read again (`Request::RefreshUsage`) and spins until each read comes in,
+  fails, or a minute passes. A line under the header says "Usage is partial while proton
+  connects." (or reads its accounts), and in yellow which machines can't be reached; a card's
+  figures are dimmed while it's read again or when none of its machines can be reached. The
+  External login isn't here (topic 14 B). The limit timeline (below) follows the cards; it
+  wasn't among the round's topics and was kept as it was under Settings' tables.
+- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, body}.rs`; topics 6 A, 8 A, 15 A,
+  18 B and D): its header has "All machines ⌄" and "All agents ⌄", the span ("Nov 11 – Dec
+  10"), the range (24h, 7d, 30d, 90d, named Past 24 hours … in their tooltips, 30d first), Cost
+  | Tokens (Cost first) and ↻. What the header picks is one struct, `StatsFilters` (range,
+  metric, machines, agents), kept in the app's settings. The body is `StatsBody`, handed the
+  filters each frame, with `refresh` and `is_refreshing` for ↻; until the servers keep a
+  history it says "No usage yet."
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
   query. Each word of the query must begin a word (split at anything not a letter or digit)
@@ -626,7 +670,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   combined by Merged projects (`Machines::project_groups`), by its name; one only on another
   machine adds " · Devbox 1". Its page shows one copy (`Section::Project` holds its
   `ProjectKey`): the one a thread's Project Settings came from, else the group's first (This
-  Mac's). With more than one copy, the Usage page's machine dropdown sits beside the title,
+  Mac's). With more than one copy, a machine dropdown sits beside the title,
   listing each copy's machine with its icon and a check on the one shown, two copies on one
   machine told apart by folder ("This Mac · ~/projects/agentZ-2", `copy_label`). Project
   (Name and Project Icon, from the group's first copy) and Repository apply to every copy;
@@ -653,7 +697,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`render_card_setting`). With several accounts (topic 5), they're lines instead, in the
   order they were added (`SettingsPage::render_account_lines`, each line a row of the page's
   list, drawn as one table): the avatar, name, tags ("Default" on the one new threads take),
-  email and plan, a cell per window as on the Usage page, and a chevron. A line opens an
+  email and plan, a cell per window (`render_limit_cell`), and a chevron. A line opens an
   `AccountDialog` in the shell's modal layer with the account's whole card
   (`CardPlace::Dialog`, 600 px) and ×; the settings page keeps what the dialog shows
   (`AgentPanel::dialog`) and draws it, and the dialog's release tells the page it closed. A
@@ -729,8 +773,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   picker sits in the header. Registry icons are single-color (`currentColor`), so they are
   drawn in the text color on a neutral tile.
 - **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
-  usage round topic 1): one window of an account in the Account tab, the gauge's popover and
-  (as a cell) the Usage page. A row has the window's name, "26% left" ("Used up" in red), a bar
+  usage round topic 1): one window of an account in the Account tab, the gauge's popover, the
+  Usage sheet's cards and (as a cell) the account lines. A row has the window's name, "26% left" ("Used up" in red), a bar
   of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
   "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
   "resetting" until the next read, with no percentage or fill, since the last read's is out of
@@ -744,29 +788,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tooltip adds OpenUsage's projection ("~20% left at reset", "~96% used at reset", "~12% over
   the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
   "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
-- **Settings › Usage** (`SettingsPage::render_usage`, usage round topic 2): each installed agent
-  whose accounts' limits are read (its listing's `accounts.reads_usage`), as a card with a
-  table (`UsageTable`): a column per window, by its name in the order they first appear, and a
-  row per account with a read, in the order they're listed: its avatar, name, plan (and email, when it's named otherwise), and a cell per
-  window. Accounts found logged out are left out, their last reads being out of date. With more
-  than one account, an "All N accounts" row comes first, with what's left of each window across
-  them (100 less the mean used, each account counting the same, as t3code's
-  `UsageLimitsPooled`), and the title says "N accounts". Clicking a row opens the agent's
-  Account tab (`show_agent_accounts`). With more than one machine, the Agents page's machine
-  picker sits in the header.
 - **The limit timeline** (`usage_timeline.rs`, CLIProxyAPI's quota chart;
-  `design/subscription-timeline/decisions.md`): under the Usage page's tables, "Limit windows"
+  `design/subscription-timeline/decisions.md`): under the Usage sheet's cards, "Limit windows"
   from today, two weeks a day a cell (Weekly) or three days six hours a cell (5-hour, only
   windows five hours long). A row with each agent's icon and name, then a lane per account in
-  the tables' order: its avatar, name, plan and the drawn window, which is its longest window
-  that fits (`lane_window`; a longer one, such as a monthly window, is left to the table). The current window is a bar
+  the cards' order: its avatar, name, plan and the drawn window, which is its longest window
+  that fits (`lane_window`; a longer one, such as a monthly window, is left to the card). The current window is a bar
   from when it opened to its reset, filled from the left with what's used and colored by pace
   (`usage_limits::pace`), labeled "13% left · resets in 2d 18h" (above it when it's too
   narrow); the ones to come follow it back to back, dashed, in the accent. A vertical line is
   now. A Codex account's limit resets put a yellow tick where the first expires. An account
   with no window counting down says "All left · no window counting down". The current bar's
   tooltip has the window's times, when it runs out at this pace and the projection; clicking
-  a lane opens the account, as the rows do. A legend and a sentence on what a bar is close it.
+  a lane opens the account, as the cards do. A legend and a sentence on what a bar is close it.
   The tracks' width is measured each frame (a canvas) so labels know whether they fit.
 - **Settings › Skills** (`settings_page/skills.rs`, `settings_page/skills/form.rs`,
   `settings_page/skills/changes.rs`, `agentz_server::skills`,
