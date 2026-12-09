@@ -1534,7 +1534,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`). An agent
   on ACP v2 (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2).
   So does `agy acp` 1.5.0 or later on v1 (`antigravity_steers_with_prompt`, from its
-  `agentInfo.version`, as t3code's `antigravitySteersWithPrompt`): it answers the running prompt
+  `agentInfo.version`, as t3code's `antigravitySteersWithPrompt`; `is_antigravity` knows it
+  by its `agentInfo.name`, "Antigravity ACP Server", or "antigravity-acp" before): it answers the running prompt
   `end_turn` and carries the turn on under the new one, so the wire
   (`Wire::steer_with_prompts`) reports the new prompt taken in (`_agentz/prompt_taken`) right
   after that answer, the prompt goes without v2's `agentz/steered` mark, and the turn ends

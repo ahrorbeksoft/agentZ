@@ -141,7 +141,8 @@ Its `agentInfo` says it's version 1.2.3, or the version in MOCK_AGENT_VERSION.
 Its settings are the process's: a new process's sessions, loaded ones too, start on its own,
 as Claude Agent's do. A prompt of "settings" replies "Settings: <model> <effort>", the ones
 the turn runs on. With MOCK_SLOW_MODEL set, it answers a change of model a moment late, while
-it answers other changes at once with the model as it was, as Claude Agent does.
+it answers other changes at once with the model as it was, as Claude Agent does. Changes of
+model go in the order they came, each once the one before is answered.
 
 With MOCK_RESUME set, it resumes sessions (`session/resume`) without replaying them, as agents
 that can't load sessions do. With MOCK_RESUME=fail, resuming fails.
@@ -166,7 +167,7 @@ with MOCK_ACP_V2=mislabeled it answers v2's `initialize` with v1's answer labele
 as Antigravity 1.5.2 does.
 
 With MOCK_ANTIGRAVITY set to a version (such as "1.5.2" or "agy_acp_server_1.4.0"), it reports
-itself as `agy acp` does (`antigravity-acp`, of that version), with its modes `default`,
+itself as `agy acp` does ("Antigravity ACP Server", of that version), with its modes `default`,
 `accept-edits`, `auto` and `plan`, both as modes and as the `mode` option, and refuses any
 other mode (`yolo`), as `agy acp` does. Its "mode" prompt names the mode it's in, and
 "interaction" asks a question as agy's native questions do, on the permission method with a
@@ -369,6 +370,9 @@ running_turn = None
 mcp_servers = []
 session_cwd = os.getcwd()
 settings = {"model": "sonnet", "effort": "medium", "mode": "default", "fast": False}
+# The last late change of model (MOCK_SLOW_MODEL), which the next one waits for: Claude Agent
+# applies a session's changes in the order they came (`serializeConfigurationChange`).
+late_model_change = None
 # Set by logout: sessions then need a login, until the process restarts.
 logged_out = False
 # Set once a "network-error" prompt has failed, so it goes through when sent again.
@@ -1247,7 +1251,7 @@ for message in incoming():
         agent_info = {"name": "mock-agent", "title": "Mock Agent",
                       "version": os.environ.get("MOCK_AGENT_VERSION", "1.2.3")}
         if ANTIGRAVITY:
-            agent_info = {"name": "antigravity-acp", "title": "Google Antigravity",
+            agent_info = {"name": "Antigravity ACP Server", "title": "Google Antigravity",
                           "version": ANTIGRAVITY}
         send({"jsonrpc": "2.0", "id": message["id"],
               "result": {"protocolVersion": 1,
@@ -1377,12 +1381,16 @@ for message in incoming():
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif (method == "session/set_config_option" and os.environ.get("MOCK_SLOW_MODEL")
           and message["params"]["configId"] == "model"):
-        def set_model_late(request_id, value):
+        def set_model_late(request_id, value, previous):
+            if previous is not None:
+                previous.join()
             time.sleep(0.3)
             settings["model"] = value
             send({"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": config_options()}})
-        threading.Thread(target=set_model_late,
-                         args=(message["id"], message["params"]["value"]), daemon=True).start()
+        late_model_change = threading.Thread(
+            target=set_model_late,
+            args=(message["id"], message["params"]["value"], late_model_change), daemon=True)
+        late_model_change.start()
     elif method == "session/set_config_option":
         params = message["params"]
         settings[params["configId"]] = params["value"]

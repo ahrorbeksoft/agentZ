@@ -95,9 +95,12 @@ async fn a_loaded_session_goes_on_with_the_threads_choices() {
             config_options: choose("opus", "high"),
         })
     });
+    // Until the agent answered the defaults, not just until they show: the model shows as
+    // soon as it's sent.
     first
         .wait_until(|thread| {
             thread.status() == &ConnectionStatus::Ready
+                && thread.choices_run.is_none()
                 && current(thread, "model").as_deref() == Some("opus")
         })
         .await;
