@@ -1,6 +1,10 @@
 //! Where the thread shows what its agent left running ([`crate::background_tasks`]): a section
 //! of the bar above the composer once the turn is over, and "· 1 shell" on the Working row,
-//! which opens them in a popover, while it runs.
+//! which opens them in a popover, while it runs. While the agent waits on a shell after its
+//! turn, it still works: the conversation ends with "Working for 2m 5s · 1 shell" in place
+//! of the section.
+
+use std::time::SystemTime;
 
 use gpui::{AnyElement, App, Context, Window};
 use ui::{Disclosure, PopoverMenu, ScrollAxes, prelude::*};
@@ -24,7 +28,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tasks = listed_background_tasks(&self.thread.read(cx).state.background_tasks);
-        if tasks.is_empty() || self.thread.read(cx).is_working() {
+        if tasks.is_empty() || self.thread.read(cx).is_working() || self.waits_since(cx).is_some() {
             return None;
         }
         let colors = cx.theme().colors();
@@ -70,6 +74,44 @@ impl AgentView {
                         cx,
                     ))
                 })
+                .into_any_element(),
+        )
+    }
+
+    /// Since when the agent, its turn over, waits on a shell it goes on with once it ends
+    /// ([`agentz_protocol::thread::BackgroundTask::holds_turn`]): its oldest.
+    fn waits_since(&self, cx: &App) -> Option<SystemTime> {
+        let thread = self.thread.read(cx);
+        if thread.is_working() {
+            return None;
+        }
+        listed_background_tasks(&thread.state.background_tasks)
+            .iter()
+            .filter(|task| task.holds_turn() && !task.stopping)
+            .map(|task| task.started_at)
+            .min()
+    }
+
+    /// The line ending the conversation while the agent waits on a shell, as a turn's
+    /// Working row: "Working for 2m 5s · 1 shell", the count opening the shells.
+    pub(super) fn render_background_wait_row(&self, cx: &App) -> Option<AnyElement> {
+        let since = self.waits_since(cx)?;
+        let colors = cx.theme().colors();
+        Some(
+            h_flex()
+                .debug_selector(|| "background-wait-row".into())
+                .mx_5()
+                .mt_1()
+                .min_h(px(24.))
+                .gap_1()
+                .px_1()
+                .text_size(rems_from_px(13_f32))
+                .text_color(colors.text_muted)
+                .child(div().min_w_0().truncate().child(format!(
+                    "Working for {}",
+                    super::work_groups::format_work_duration(since.elapsed().unwrap_or_default())
+                )))
+                .children(self.render_working_shells(cx))
                 .into_any_element(),
         )
     }

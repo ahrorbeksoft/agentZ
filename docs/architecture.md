@@ -1269,12 +1269,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back); a dev server
   doesn't. Subagents and other work hold. While anything holds, and for 15 seconds after the
   last of it ended by itself (the agent goes on with its result, `state_update: running`),
-  the thread is Waiting rather than done (`AgentThread::is_waiting`), and its card shows
-  t3code's grey Waiting pill in place of Completed (`ThreadStatus::Waiting`, below Working);
-  one the user stopped brings no result. A turn's Stop leaves listed tool calls running, as Zed does. They're
+  the thread is Waiting rather than done (`AgentThread::is_waiting`), which the app shows as
+  Working (its card, the Working shelf); one the user stopped brings no result. A turn's Stop leaves listed tool calls running, as Zed does. They're
   rows in the bar above the composer ("1 Background Task"), with their time, "Waiting" for
   those that hold, and Stop (`tool_call/cancel` or `terminal/cancel`), and "· 1 shell" on the
-  Working row opens them in a popover. Subagents show on their cards instead. Anything listed
+  Working row opens them in a popover. Once the turn is over, a shell the agent waits on keeps
+  that row at the end of the conversation ("Working for 2m 5s · 1 shell",
+  `render_background_wait_row`) in place of the panel. Subagents show on their cards instead. Anything listed
   keeps the agent from being stopped as idle.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
   behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.

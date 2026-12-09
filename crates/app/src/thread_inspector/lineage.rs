@@ -699,8 +699,7 @@ impl LineageState {
 /// A thread's state from its status.
 fn thread_state(status: Option<ThreadStatus>) -> LineageState {
     match status {
-        // Waiting on its background work, it goes on by itself.
-        Some(ThreadStatus::Working | ThreadStatus::Waiting) => LineageState::Running,
+        Some(ThreadStatus::Working) => LineageState::Running,
         Some(ThreadStatus::AwaitingInput | ThreadStatus::PendingApproval) => LineageState::Waiting,
         Some(ThreadStatus::Completed) => LineageState::Done,
         None => LineageState::Idle,

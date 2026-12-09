@@ -147,7 +147,8 @@ impl AgentView {
     /// call or from subthreads, requests for input, and the working indicator.
     pub(super) fn render_tail_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let entry_count = self.thread.read(cx).entries().len();
-        let mut rows = self.render_workspace_setup(cx);
+        let mut rows: Vec<AnyElement> = self.render_background_wait_row(cx).into_iter().collect();
+        rows.extend(self.render_workspace_setup(cx));
         let orphans: Vec<(acp::ToolCallId, String)> = self
             .thread
             .read(cx)

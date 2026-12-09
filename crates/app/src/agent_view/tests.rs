@@ -1,6 +1,7 @@
 //! Tests of the thread view, by feature in the modules below, with the snapshots, threads
 //! and helpers they share.
 
+mod background_tasks;
 mod composer;
 mod composer_images;
 mod conversation;
