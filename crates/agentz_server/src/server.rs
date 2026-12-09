@@ -307,6 +307,11 @@ pub(crate) struct Server {
     reading_task_changes: HashSet<ThreadId>,
     /// The questions of each running task its parent was woken to, or given by a wait.
     told_questions: HashMap<ThreadId, HashSet<u64>>,
+    /// Since when each running task's turn ended with a tool call left running, which holds
+    /// its end for a while (`Server::task_goes_on`).
+    left_running_since: HashMap<ThreadId, Instant>,
+    /// When unfinished tasks are next looked at, for a hold on their end that runs out.
+    tasks_looked_at: Option<Instant>,
     clients: HashMap<ClientId, Client>,
     // What session subscribers were last sent.
     projects_revision_sent: u64,

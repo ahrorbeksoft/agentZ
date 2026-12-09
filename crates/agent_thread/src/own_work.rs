@@ -50,6 +50,9 @@ impl AgentThread {
         }
         self.quiet_since = None;
         self.reopened_turn = None;
+        if self.working_on_its_own {
+            self.note_own_work_shown();
+        }
         self.emit(AgentThreadEvent::WorkingChanged(true));
     }
 

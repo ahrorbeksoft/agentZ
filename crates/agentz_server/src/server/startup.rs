@@ -216,6 +216,8 @@ impl Server {
             acp_v2,
             reading_task_changes: HashSet::default(),
             told_questions: HashMap::default(),
+            left_running_since: HashMap::default(),
+            tasks_looked_at: None,
             clients: HashMap::default(),
             registry_changed: false,
             changed_connections: HashSet::default(),
