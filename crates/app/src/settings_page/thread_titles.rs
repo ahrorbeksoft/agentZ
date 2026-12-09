@@ -11,6 +11,7 @@ use ui::{ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, Switch, prel
 
 use super::rows::{render_row_with_note, render_section_with_note};
 use super::{SettingsPage, sharing};
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::SharedSection;
 
 impl SettingsPage {
@@ -283,11 +284,10 @@ impl SettingsPage {
             provider_description,
             div()
                 .debug_selector(|| "title-provider".into())
-                .child(DropdownMenu::new(
-                    "title-provider",
-                    settings.provider.label(),
-                    menu,
-                ))
+                .child(
+                    DropdownMenu::new("title-provider", settings.provider.label(), menu)
+                        .settings_select(),
+                )
                 .into_any_element(),
             cx,
         ));
@@ -334,7 +334,9 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "title-model".into())
                 .child(
-                    DropdownMenu::new("title-model", model_label, menu).disabled(models.is_empty()),
+                    DropdownMenu::new("title-model", model_label, menu)
+                        .settings_select()
+                        .disabled(models.is_empty()),
                 )
                 .into_any_element(),
             cx,
@@ -375,11 +377,10 @@ impl SettingsPage {
                 "How much the model thinks before it writes a title.",
                 div()
                     .debug_selector(|| "title-effort".into())
-                    .child(DropdownMenu::new(
-                        "title-effort",
-                        effort_label(&current),
-                        menu,
-                    ))
+                    .child(
+                        DropdownMenu::new("title-effort", effort_label(&current), menu)
+                            .settings_select(),
+                    )
                     .into_any_element(),
                 cx,
             ));

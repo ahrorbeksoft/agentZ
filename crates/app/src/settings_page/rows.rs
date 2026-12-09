@@ -1,8 +1,11 @@
 //! The pieces every page is built of: sections with their headings, notes and actions, rows,
-//! status rows, and the list items the content list lays out a row at a time.
+//! status rows, selects, and the list items the content list lays out a row at a time.
+//!
+//! Their text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865): a section's title
+//! at 16 px semibold, a row's at 14 px medium, and descriptions at 12 px in the muted color.
 
-use gpui::{AnyElement, App, Context, WeakEntity, Window};
-use ui::prelude::*;
+use gpui::{AnyElement, App, Context, FontWeight, WeakEntity, Window};
+use ui::{DropdownMenu, DropdownStyle, prelude::*};
 use util::ResultExt as _;
 
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
@@ -46,7 +49,41 @@ pub(super) fn render_status_row(
         .into_any_element()
 }
 
-/// t3code's settings section: a small heading over a bordered group of rows.
+/// A section's title, as t3code's `SettingsSection` heading (`text-base font-semibold`).
+pub(super) fn render_section_title(title: impl Into<SharedString>) -> Label {
+    Label::new(title)
+        .size(LabelSize::Large)
+        .weight(FontWeight::SEMIBOLD)
+}
+
+/// A row's title, as t3code's `SettingsRow` heading (`text-sm font-medium`).
+pub(super) fn render_row_title(title: impl Into<SharedString>) -> Label {
+    Label::new(title).weight(FontWeight::MEDIUM)
+}
+
+/// A row's description, as t3code's (`text-xs text-muted-foreground`). t3code wraps it
+/// `text-pretty`, which GPUI's text has no equivalent of, so it wraps greedily.
+pub(super) fn render_row_description(description: impl Into<SharedString>) -> Label {
+    Label::new(description)
+        .size(LabelSize::Small)
+        .color(Color::Muted)
+}
+
+/// Every select and picker in Settings looks the same: framed in the theme's line color, with
+/// t3code's chevron (`selectTriggerVariants` and `SETTINGS_PICKER_TRIGGER_CLASSNAME`, which
+/// boxes its scope pickers like the selects beside them).
+pub(super) trait SettingsSelect {
+    fn settings_select(self) -> Self;
+}
+
+impl SettingsSelect for DropdownMenu {
+    fn settings_select(self) -> Self {
+        self.style(DropdownStyle::Bordered)
+            .trigger_icon(IconName::ChevronDown)
+    }
+}
+
+/// t3code's settings section: a heading over a bordered group of rows.
 pub(super) fn render_section(
     title: impl Into<SharedString>,
     rows: Vec<AnyElement>,
@@ -63,11 +100,12 @@ pub(super) fn render_section_with_actions(
     cx: &App,
 ) -> AnyElement {
     v_flex()
-        .gap_2()
+        .gap_2p5()
         .child(
             h_flex()
+                .min_h(rems(1.75))
                 .justify_between()
-                .child(Label::new(title).size(LabelSize::Small).color(Color::Muted))
+                .child(render_section_title(title))
                 .child(actions),
         )
         .child(render_rows(rows, cx))
@@ -103,11 +141,7 @@ pub(super) fn render_section_with_note(
     v_flex()
         .gap_2()
         .child(render_section(title, rows, cx))
-        .child(
-            Label::new(note.into())
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-        )
+        .child(render_row_description(note))
         .into_any_element()
 }
 
@@ -143,15 +177,11 @@ pub(super) fn render_row_with_note(
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(Label::new(title.into()))
+                        .child(render_row_title(title))
                         .children(note),
                 )
                 .when(!description.is_empty(), |column| {
-                    column.child(
-                        Label::new(description)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
+                    column.child(render_row_description(description))
                 }),
         )
         .child(div().flex_none().child(control))

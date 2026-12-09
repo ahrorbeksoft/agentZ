@@ -15,6 +15,7 @@ use super::agent_panel::{AccountView, offers_shared};
 use super::rows::{render_row, render_section, render_section_with_note};
 use super::{SettingsPage, skills};
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
     /// Zed's per-agent defaults, here the account's: what a new session starts with. Choosing a
@@ -203,7 +204,10 @@ impl SettingsPage {
                         let selector = selector.clone();
                         move || selector
                     })
-                    .child(DropdownMenu::new(SharedString::from(selector), label, menu))
+                    .child(
+                        DropdownMenu::new(SharedString::from(selector), label, menu)
+                            .settings_select(),
+                    )
                     .into_any_element(),
                 cx,
             ));
@@ -263,7 +267,9 @@ impl SettingsPage {
             rows.push(render_row(
                 "Mode",
                 "",
-                DropdownMenu::new("agent-default-mode", label, menu).into_any_element(),
+                DropdownMenu::new("agent-default-mode", label, menu)
+                    .settings_select()
+                    .into_any_element(),
                 cx,
             ));
         }

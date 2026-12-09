@@ -16,6 +16,7 @@ use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
+use super::rows::render_row_title;
 use super::sharing::{MachineScope, count_summary};
 use super::{SettingsPage, account_entry, account_tag, on_page, render_section_with_actions};
 use crate::machines::MachineId;
@@ -180,7 +181,7 @@ impl SettingsPage {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(Label::new(skill.name.clone()))
+                    .child(render_row_title(skill.name.clone()))
                     .child(
                         Label::new(skill.description.clone())
                             .size(LabelSize::Small)
@@ -285,7 +286,7 @@ impl SettingsPage {
                     .child(
                         h_flex()
                             .gap_1()
-                            .child(Label::new(skill.name.clone()))
+                            .child(render_row_title(skill.name.clone()))
                             .when(is_given, |title| {
                                 title.child(account_tag("Shared", Color::Muted, cx))
                             })

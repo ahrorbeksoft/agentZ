@@ -28,6 +28,7 @@ use crate::controls::{
     ACCOUNT_COLORS, ActionButton, ActionStyle, account_badge, account_color, avatar, color_hex,
 };
 use crate::machines::MachineId;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::sidebar::format_relative_time;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
 
@@ -562,11 +563,14 @@ impl SettingsPage {
         description.push_str(" Defaults this account doesn't offer are dropped.");
         let control = div()
             .debug_selector(move || format!("copy-settings-{account}"))
-            .child(DropdownMenu::new_with_element(
-                SharedString::from(format!("copy-settings-{account}")),
-                label,
-                menu,
-            ))
+            .child(
+                DropdownMenu::new_with_element(
+                    SharedString::from(format!("copy-settings-{account}")),
+                    label,
+                    menu,
+                )
+                .settings_select(),
+            )
             .into_any_element();
         let border = cx.theme().colors().border;
         match place {

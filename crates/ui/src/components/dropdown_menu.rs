@@ -9,6 +9,9 @@ pub enum DropdownStyle {
     #[default]
     Solid,
     Outlined,
+    /// Outlined in the theme's `border` over no fill, as t3code's selects
+    /// (`selectTriggerVariants`), where `border_variant` can stand out from the lines around it.
+    Bordered,
     Subtle,
     Ghost,
 }
@@ -172,11 +175,12 @@ impl Disableable for DropdownMenu {
 }
 
 impl RenderOnce for DropdownMenu {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let button_style = match self.style {
             DropdownStyle::Solid => ButtonStyle::Filled,
             DropdownStyle::Subtle => ButtonStyle::Subtle,
             DropdownStyle::Outlined => ButtonStyle::Outlined,
+            DropdownStyle::Bordered => ButtonStyle::OutlinedCustom(cx.theme().colors().border),
             DropdownStyle::Ghost => ButtonStyle::Transparent,
         };
 
@@ -257,11 +261,9 @@ impl RenderOnce for DropdownMenu {
                         .aria_expanded(expanded)
                         .child(element)
                         .style(button_style)
-                        .child(
-                            Icon::new(IconName::ChevronUpDown)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
+                        .when_some(self.trigger_icon, |this, icon| {
+                            this.child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+                        })
                         .when(full_width, |this| this.full_width())
                         .size(trigger_size)
                         .disabled(self.disabled)

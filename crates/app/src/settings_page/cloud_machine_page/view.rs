@@ -9,8 +9,7 @@ use agentz_protocol::cloud::{
 };
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window};
 use ui::{
-    ContextMenu, ContextMenuEntry, DropdownMenu, DropdownStyle, IconPosition, PopoverMenu, Tooltip,
-    prelude::*,
+    ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, PopoverMenu, Tooltip, prelude::*,
 };
 
 use super::super::cloud_providers::lifecycle_icon;
@@ -23,6 +22,7 @@ use crate::cloud_machines::{
 };
 use crate::controls::{ActionButton, icon_tile, status_badge};
 use crate::machines::Machines;
+use crate::settings_page::rows::SettingsSelect as _;
 
 /// "When idle"'s choices, in minutes; zero never stops.
 const IDLE_STOPS: [u64; 4] = [30, 60, 240, 0];
@@ -519,7 +519,7 @@ impl SettingsPage {
             .debug_selector(|| "machine-stop-when-idle".into())
             .child(
                 DropdownMenu::new("machine-stop-when-idle", short, menu)
-                    .style(DropdownStyle::Outlined)
+                    .settings_select()
                     .disabled(!can_act || setting),
             );
         render_value_row(

@@ -513,7 +513,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Archived lists them with the chat icon, only them under Chats.
 - **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/rows.rs`, a module per
   page beside them, t3code's layout; `design/settings-2` topic 1 A): the
-  sidebar's pages sit under small muted headings (`render_nav_heading`). agentZ: General
+  sidebar's pages sit under small muted headings (`render_nav_heading`), in the sidebar's
+  muted text, the open one (and the hovered one) in full text, as t3code's
+  `SettingsSidebarNav`. Text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865):
+  a section's title 16 px semibold (`render_section_title`), a row's title 14 px medium
+  (`render_row_title`), descriptions 12 px muted (`render_row_description`); t3code's
+  `text-pretty` wrapping has no GPUI equivalent, so descriptions wrap greedily. Every select
+  and picker, the machine and Shared pickers among them, is framed in the theme's line color
+  with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
+  `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
   (combining repositories, start at login, Experimental), Appearance (Zed's theme modes, a
   picture behind the window, and Zed's Reduce motion), Notifications (sounds and system
   notifications, see Attention states). Threads: Threads (order, sending, thinking, the
@@ -538,7 +546,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   keeps what it has as its own to change; back on, Shared's replace it. On Shared, a row some
   machine sets differently says "Set on Devbox 1" (or how many machines) after its title, as
   Zed's "Modified in", and its popover lists each machine's value, a click opening a machine
-  that sets its own (`render_set_on`); Shared's Storage holds only the cleanup rules. A machine
+  that sets its own (`render_set_on`); Shared's Storage holds only the cleanup rules. As
+  t3code marks a setting only where something overrides it (`SettingsRow`), the section's
+  note ("Devbox 1 sets its own.") names only machines whose titles or rules differ from
+  Shared's (`own_note`): switching "Use shared settings" off copies Shared's, which overrides
+  nothing yet. A machine's own skills and MCP servers always count. A machine
   added since takes everything from Shared (`MachineSharing::following`). One saved before
   Shared is decided the first time its session arrives: the first machine's titles and rules
   start Shared, and another whose differ keeps them as its own. Titles and rules are sent with
