@@ -162,6 +162,8 @@ pub enum Response {
     /// The ids of the editors installed on the machine ([`Request::ListEditors`]).
     Editors(Vec<String>),
     Artifact(ArtifactReply),
+    /// The bytes [`Request::CleanBuildOutput`] freed.
+    BuildOutputCleaned(u64),
     /// From a newer version.
     #[serde(untagged)]
     Unknown(serde_json::Value),

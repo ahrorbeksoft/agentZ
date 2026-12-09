@@ -615,6 +615,10 @@ pub enum Request {
     /// Settings › Storage's Clean Up Now. Answered once the run ends; its report is in
     /// [`Storage::cleanup`]. Refused while no rule is on.
     CleanUpNow,
+    /// Settings › Storage's Clean build output: deletes the build output of the pasture at
+    /// the path, or with `None` of every pasture, keeping the pastures. A pasture whose thread
+    /// is working is skipped, and refused when named. Answers [`Response::BuildOutputCleaned`].
+    CleanBuildOutput(Option<PathBuf>),
 
     /// Answers [`Response::Ok`] at once, to show the connection still carries messages, as
     /// herdr's heartbeat does after the Mac wakes.

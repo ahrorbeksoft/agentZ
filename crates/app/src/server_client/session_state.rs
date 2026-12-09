@@ -3,6 +3,7 @@
 //! view's spaces, and the threads and terminals open on it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use agentz_protocol::accounts::{AccountId, AgentAccount, AgentAccounts, SharedAccountSection};
 use agentz_protocol::agents::{AgentId, AgentSettings};
@@ -14,7 +15,9 @@ use agentz_protocol::spaces::{Pane, PaneAgentState, PaneContent, SpacesSnapshot}
 use agentz_protocol::storage::{CleanupRules, Storage, StorageCache};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
-use agentz_protocol::{AgentSettingsChange, ConnectionId, MachineIcon, MachineKind, Request};
+use agentz_protocol::{
+    AgentSettingsChange, ConnectionId, MachineIcon, MachineKind, Request, Response,
+};
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use projects::ThreadId;
@@ -404,6 +407,18 @@ impl ServerClient {
     pub fn clean_up_now(&self, cx: &App) -> Task<Result<()>> {
         let response = self.request(Request::CleanUpNow);
         cx.background_spawn(async move { response.await.map(|_| ()) })
+    }
+
+    /// Deletes the build output of the pasture at `path`, or of every pasture whose thread
+    /// isn't working. Resolves to the bytes freed.
+    pub fn clean_build_output(&self, path: Option<PathBuf>, cx: &App) -> Task<Result<u64>> {
+        let response = self.request(Request::CleanBuildOutput(path));
+        cx.background_spawn(async move {
+            match response.await? {
+                Response::BuildOutputCleaned(freed) => Ok(freed),
+                other => Err(anyhow::anyhow!("unexpected response: {other:?}")),
+            }
+        })
     }
 
     /// Chooses the machine's icon, for every client of its server. Choosing what was

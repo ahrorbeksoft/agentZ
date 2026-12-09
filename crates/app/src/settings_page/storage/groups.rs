@@ -12,7 +12,10 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::super::{SettingsPage, SettingsPageEvent};
-use super::{StorageRow, THREAD_INDENT, format_size, long_ago, render_storage_row, trash_button};
+use super::{
+    StorageRow, THREAD_INDENT, checkout_buttons, format_size, long_ago, render_storage_row,
+    trash_button,
+};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
@@ -263,17 +266,28 @@ impl SettingsPage {
             })
             .unwrap_or_default()
             .into();
-        let end = tag.is_none().then(|| {
+        let mut buttons = Vec::new();
+        if checkout.kind == WorkspaceKind::Pasture && !is_working && checkout.build_bytes > 0 {
+            buttons.push(self.render_clean_pasture_button(
+                client,
+                checkout.path.clone(),
+                name.clone(),
+                checkout.build_bytes,
+                cx,
+            ));
+        }
+        if tag.is_none() {
             let client = client.clone();
             let checkout = checkout.clone();
             let name = name.clone();
-            trash_button(
+            buttons.push(trash_button(
                 format!("storage-delete-checkout-{name}"),
                 cx.listener(move |this, _, _, cx| {
                     this.confirm_delete_checkout(&client, &checkout, &name, cx)
                 }),
-            )
-        });
+            ));
+        }
+        let end = Some(checkout_buttons(buttons));
         let row = render_storage_row(
             StorageRow {
                 selector: format!("storage-checkout-{name}"),

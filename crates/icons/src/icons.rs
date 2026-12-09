@@ -62,6 +62,7 @@ pub enum IconName {
     Box,
     BoxOpen,
     Brain,
+    Broom,
     CaseSensitive,
     Chat,
     Check,

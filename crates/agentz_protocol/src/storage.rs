@@ -34,6 +34,15 @@ pub struct Storage {
 }
 
 impl Storage {
+    /// The build output of every pasture, which Clean build output deletes.
+    pub fn build_output_bytes(&self) -> u64 {
+        self.checkouts
+            .iter()
+            .filter(|checkout| checkout.kind == WorkspaceKind::Pasture)
+            .map(|checkout| checkout.build_bytes)
+            .sum()
+    }
+
     pub fn thread(&self, thread_id: ThreadId) -> Option<&ThreadStorage> {
         self.threads
             .iter()
@@ -65,6 +74,10 @@ pub struct CheckoutStorage {
     /// The project keeps it for a thread that was deleted, rather than for no thread at all.
     #[serde(default)]
     pub thread_deleted: bool,
+    /// A pasture's build output (`target`, `.build`, `DerivedData` and `.turbo` at its top),
+    /// which Clean Build Output deletes, keeping the pasture.
+    #[serde(default)]
+    pub build_bytes: u64,
 }
 
 impl CheckoutStorage {
@@ -113,12 +126,16 @@ pub struct CleanupRules {
     /// Days without activity after which a thread's workspace is removed, archived or not.
     #[serde(default)]
     pub inactive_days: Option<u32>,
-    /// Worktrees whose branch is merged into the project's default branch.
+    /// Worktrees and pastures whose branch is merged into the project's default branch.
     #[serde(default)]
     pub merged: bool,
     /// Worktrees and pastures with no commits beyond the default branch and no changes.
     #[serde(default)]
     pub unchanged: bool,
+    /// How long a pasture's threads are idle before its build output is deleted, keeping the
+    /// pasture.
+    #[serde(default)]
+    pub idle_build_output: IdleCleanup,
 }
 
 impl CleanupRules {
@@ -132,6 +149,7 @@ impl CleanupRules {
             || self.inactive_days.is_some()
             || self.merged
             || self.unchanged
+            || self.idle_build_output != IdleCleanup::Never
     }
 }
 
@@ -174,6 +192,45 @@ impl ArchivedCleanup {
             ArchivedCleanup::AfterDay => Some(Duration::from_secs(DAY)),
             ArchivedCleanup::AfterWeek => Some(Duration::from_secs(7 * DAY)),
             ArchivedCleanup::AfterMonth => Some(Duration::from_secs(30 * DAY)),
+        }
+    }
+}
+
+/// How long a pasture's threads are idle before its build output goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdleCleanup {
+    AfterDay,
+    AfterWeek,
+    AfterMonth,
+    #[default]
+    Never,
+}
+
+impl IdleCleanup {
+    pub const ALL: [IdleCleanup; 4] = [
+        IdleCleanup::AfterDay,
+        IdleCleanup::AfterWeek,
+        IdleCleanup::AfterMonth,
+        IdleCleanup::Never,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            IdleCleanup::AfterDay => "After a day",
+            IdleCleanup::AfterWeek => "After a week",
+            IdleCleanup::AfterMonth => "After a month",
+            IdleCleanup::Never => "Never",
+        }
+    }
+
+    /// `None` for never.
+    pub fn after(self) -> Option<Duration> {
+        match self {
+            IdleCleanup::AfterDay => ArchivedCleanup::AfterDay.after(),
+            IdleCleanup::AfterWeek => ArchivedCleanup::AfterWeek.after(),
+            IdleCleanup::AfterMonth => ArchivedCleanup::AfterMonth.after(),
+            IdleCleanup::Never => None,
         }
     }
 }

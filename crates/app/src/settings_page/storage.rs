@@ -3,8 +3,9 @@
 //! each kind follows, biggest first: chats, threads by project, worktrees and pastures, agents,
 //! and Node.js and logs. A row that can go shows a trash button on hover, which asks first and
 //! deletes for good; a working thread's data and a checkout with changes are listed with why
-//! they stay.
+//! they stay. A pasture's row also shows a broom, which deletes its build output.
 
+mod build_output;
 mod cleanup;
 mod groups;
 
@@ -45,6 +46,10 @@ pub(super) struct StoragePage {
     report_open: bool,
     /// The machines whose Clean Up Now hasn't answered yet.
     cleaning_up: HashSet<MachineId>,
+    /// The machines whose Clean build output hasn't answered yet.
+    cleaning_build_output: HashSet<MachineId>,
+    /// What each machine's last Clean build output freed.
+    build_output_freed: HashMap<MachineId, u64>,
 }
 
 /// The kinds the bar and the groups show, in their order.
@@ -191,7 +196,14 @@ impl SettingsPage {
                 .child(render_error(error, "storage-error"))
                 .into_any_element()
         }));
-        sections.push(self.render_cleanup(machine, &client, &storage.cleanup, window, cx));
+        sections.push(self.render_cleanup(
+            machine,
+            &client,
+            &storage.cleanup,
+            storage.build_output_bytes(),
+            window,
+            cx,
+        ));
         if !chats.is_empty() {
             let rows = chats
                 .iter()
@@ -509,6 +521,17 @@ fn render_tag(text: &'static str, color: Color, cx: &App) -> Div {
         .rounded(px(4.))
         .bg(cx.theme().colors().ghost_element_selected)
         .child(Label::new(text).size(LabelSize::XSmall).color(color))
+}
+
+/// The end of a worktree's or pasture's row: room for a pasture's broom beside the trash, so
+/// sizes line up down the group.
+fn checkout_buttons(buttons: Vec<AnyElement>) -> AnyElement {
+    h_flex()
+        .w(SLOT_WIDTH * 2. + px(2.))
+        .gap_0p5()
+        .justify_end()
+        .children(buttons)
+        .into_any_element()
 }
 
 /// The trash button a row shows on hover.
