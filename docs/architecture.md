@@ -952,6 +952,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   mouse. A gutter narrower than 48 pixels shows the rail only under the mouse, one too narrow
   for the buttons leaves them out, and one with no room hides it. The rail is drawn again once
   the rows laid out after a jump put other turns in view.
+- **Message keys** (`AgentView::{scroll_to_previous_message, scroll_to_next_message}`; Zed's
+  `ScrollOutputToPreviousMessage` and `ScrollOutputToNextMessage`): Shift-PageUp and
+  Shift-PageDown, anywhere in the thread (a terminal keeps them for its scrollback), scroll to
+  the user's message above or below the conversation's top row, the rail's turns (so not a
+  task's notices). They're in the shortcut sheet ("Previous Message", "Next Message") and the
+  command palette.
 - **Find in a thread** (`thread_find.rs`, `agent_view/find.rs`'s `AgentView::{find_in_thread, search_thread,
   reveal_find_match, render_find_bar}`; Zed's thread search with t3code's keys, picked in
   `design/thread-search/`): ⌘F (Ctrl-F on Linux; a focused terminal keeps its own) opens a

@@ -36,6 +36,8 @@ fn the_composers_keys_are_in_the_command_palette(cx: &mut TestAppContext) {
         "agent::SendNextQueuedMessage",
         "agent::EditFirstQueuedMessage",
         "agent::ClearMessageQueue",
+        "agent::ScrollOutputToPreviousMessage",
+        "agent::ScrollOutputToNextMessage",
     ] {
         assert!(available.contains(&name), "{name} is available");
     }

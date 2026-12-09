@@ -15,8 +15,9 @@ use ui::{WithScrollbar as _, prelude::*};
 use crate::agent_view::{
     self, AcceptSlashCommand, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
     DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread, IncreaseEffort,
-    PasteRaw, SelectNextThreadMatch, SelectPreviousThreadMatch, SendNextQueuedMessage,
-    ToggleCaseSensitive, ToggleModelSelector, ToggleRegex, ToggleWholeWord,
+    PasteRaw, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage, SelectNextThreadMatch,
+    SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
+    ToggleRegex, ToggleWholeWord,
 };
 use crate::search_text::{SearchText as _, fold_search_text};
 use crate::spaces_view::{
@@ -174,6 +175,8 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Edit First Queued Message", &EditFirstQueuedMessage),
                 entry("Clear Queue", &ClearMessageQueue),
                 entry("Find in Thread", &FindInThread),
+                entry("Previous Message", &ScrollOutputToPreviousMessage),
+                entry("Next Message", &ScrollOutputToNextMessage),
             ],
         ));
     }
@@ -518,6 +521,8 @@ mod tests {
         assert!(all.contains(&"Send Next Queued Message"));
         assert!(all.contains(&"Edit First Queued Message"));
         assert!(all.contains(&"Clear Queue"));
+        assert!(all.contains(&"Previous Message"));
+        assert!(all.contains(&"Next Message"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
         assert!(!all.contains(&"Split Right"));

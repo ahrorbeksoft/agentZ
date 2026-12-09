@@ -139,6 +139,10 @@ gpui::actions!(
         EditFirstQueuedMessage,
         /// Clears every message from the queue.
         ClearMessageQueue,
+        /// Scrolls the conversation to the user's message before the one at its top.
+        ScrollOutputToPreviousMessage,
+        /// Scrolls the conversation to the user's next message below its top.
+        ScrollOutputToNextMessage,
         /// Finds text in the conversation, or, with find open, selects its query to type over.
         FindInThread,
         /// Goes to the next match in the conversation.
@@ -234,6 +238,18 @@ pub fn init(cx: &mut App) {
         // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Ctrl on
         // macOS too, as in Zed.
         KeyBinding::new("ctrl--", OpenParentThread, Some(THREAD_KEY_CONTEXT)),
+        // Zed's keys for going between the user's messages, from anywhere in the thread. A
+        // terminal keeps them for its scrollback.
+        KeyBinding::new(
+            "shift-pageup",
+            ScrollOutputToPreviousMessage,
+            Some(THREAD_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            "shift-pagedown",
+            ScrollOutputToNextMessage,
+            Some(THREAD_KEY_CONTEXT),
+        ),
         // Zed's thread search bar's keys.
         KeyBinding::new("enter", SelectNextThreadMatch, Some(FIND_KEY_CONTEXT)),
         KeyBinding::new(
