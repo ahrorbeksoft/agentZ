@@ -53,11 +53,13 @@ impl ThreadInspector {
         cx.notify();
     }
 
-    /// t3code's lineage (`ThreadRelationshipsControl`): "Lineage · 1 running" over the parent,
-    /// then the subthreads still working, then the finished ones folded under "Previous
-    /// agents"; and the subchats in a block of their own, "Chats". Each group shows six
-    /// rows, then twelve more a click. Nothing when the thread has none of them. Subchats
-    /// start from `/btw` in the composer (`design/thread-panel-2`, topic 6 A).
+    /// t3code's lineage (`ThreadRelationshipsControl`): "Lineage · 4 running · 2 queued" over
+    /// the parent, then the subthreads at work in two groups (`design/planned-ui`, topic 3 A):
+    /// Running, in the order they started, so rows don't jump, and Queued, in the order
+    /// they'll start; then the finished ones folded under "Previous agents"; and the subchats
+    /// in a block of their own, "Chats". Each group shows six rows, then twelve more a click.
+    /// Nothing when the thread has none of them. Subchats start from `/btw` in the composer
+    /// (`design/thread-panel-2`, topic 6 A).
     fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let project_store = self.store.read(cx);
         let store = project_store;
@@ -81,8 +83,8 @@ impl ThreadInspector {
             .into_iter()
             .collect();
         let now = SystemTime::now();
-        let (mut active, mut previous) = (Vec::new(), Vec::new());
-        // Newest first, as t3code orders them.
+        let (mut running, mut queued, mut previous) = (Vec::new(), Vec::new(), Vec::new());
+        // Newest first, as t3code orders them; the ones at work go by when they started.
         for thread in store.subthreads(self.thread_id) {
             let Some(task) = thread.task.as_ref().filter(|task| task.is_listed()) else {
                 continue;
@@ -103,12 +105,13 @@ impl ThreadInspector {
                 .agent_id
                 .as_ref()
                 .and_then(|agent| agent_icon(&AgentId::new(agent.clone()), cx));
+            let started_at = task.started_at(thread.created_at);
             let card = SubthreadCard {
                 title: thread.title.clone().into(),
                 icon: icon.clone(),
                 detail: thread.model.clone().unwrap_or_default().into(),
                 state,
-                elapsed: thread.created_at.and_then(|started_at| {
+                elapsed: started_at.and_then(|started_at| {
                     let until = outcome.map_or(now, |outcome| outcome.ended_at);
                     let elapsed = until.duration_since(started_at).ok()?;
                     Some(format_elapsed(elapsed.max(Duration::from_secs(1))))
@@ -123,7 +126,9 @@ impl ThreadInspector {
                 LineageState::Failed => Some(state.label().into()),
                 // Its time is the first run's.
                 _ if works_again => Some(state.label().into()),
-                _ => subthread_elapsed(thread.created_at, outcome, now),
+                // Its place is given once the queue's order is known.
+                LineageState::Queued => None,
+                _ => subthread_elapsed(started_at, outcome, now),
             };
             let row = LineageRow {
                 id: thread.id,
@@ -134,11 +139,21 @@ impl ThreadInspector {
                 card: Some(card),
                 can_stop: task.can_stop() && task.outcome.is_none(),
             };
-            if outcome.is_some() {
-                previous.push(row);
-            } else {
-                active.push(row);
+            match state {
+                _ if outcome.is_some() => previous.push(row),
+                LineageState::Queued => queued.push(row),
+                _ => running.push((started_at, row)),
             }
+        }
+        // Oldest first, as they started; the queued as the server starts them, oldest first.
+        running.sort_by_key(|(started_at, row)| (*started_at, row.id));
+        let running: Vec<LineageRow> = running.into_iter().map(|(_, row)| row).collect();
+        queued.sort_by_key(|row| row.id);
+        for (place, row) in queued.iter_mut().enumerate() {
+            row.trailing = Some(match place {
+                0 => "Next".to_string(),
+                place => format!("#{}", place + 1),
+            });
         }
         let mut chats: Vec<LineageRow> = store
             .subchats(self.thread_id)
@@ -159,37 +174,41 @@ impl ThreadInspector {
 
         LineageRows {
             related,
-            active,
+            running,
+            queued,
             previous,
             chats,
         }
     }
 
-    /// The lineage's block: the parent, the subthreads at work and the previous ones.
+    /// The lineage's block: the parent, the subthreads running and queued, and the previous
+    /// ones.
     pub(crate) fn render_lineage_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let LineageRows {
             related,
-            active,
+            running,
+            queued,
             previous,
             ..
         } = self.lineage_rows(cx);
-        if related.is_empty() && active.is_empty() && previous.is_empty() {
+        if related.is_empty() && running.is_empty() && queued.is_empty() && previous.is_empty() {
             return None;
         }
-        let running = active
-            .iter()
-            .filter(|row| row.state == LineageState::Running)
-            .count();
         // A lone "Previous agents" names itself; the heading comes back with more.
-        let shows_heading = running > 0 || !related.is_empty() || !active.is_empty();
+        let shows_heading = !related.is_empty() || !running.is_empty() || !queued.is_empty();
+        let heading = counted_heading("Lineage", running.len(), queued.len());
+        let group_heading = |label: &'static str, rows: &[LineageRow]| {
+            (!rows.is_empty()).then(|| lineage_heading(label))
+        };
         Some(
             v_flex()
                 .debug_selector(|| "inspector-lineage".into())
-                .when(shows_heading, |block| {
-                    block.child(lineage_heading("Lineage", running))
-                })
+                .when(shows_heading, |block| block.child(lineage_heading(heading)))
                 .children(self.render_lineage_group(LineageGroup::Related, related, cx))
-                .children(self.render_lineage_group(LineageGroup::Active, active, cx))
+                .children(group_heading("Running", &running))
+                .children(self.render_lineage_group(LineageGroup::Running, running, cx))
+                .children(group_heading("Queued", &queued))
+                .children(self.render_lineage_group(LineageGroup::Queued, queued, cx))
                 .children(self.render_previous_group(previous, cx))
                 .into_any_element(),
         )
@@ -210,7 +229,7 @@ impl ThreadInspector {
             v_flex()
                 .debug_selector(|| "inspector-chats".into())
                 .when(!chats.is_empty(), |block| {
-                    block.child(lineage_heading("Chats", running))
+                    block.child(lineage_heading(counted_heading("Chats", running, 0)))
                 })
                 .children(self.render_lineage_group(LineageGroup::Chats, chats, cx))
                 .children(error.map(|error| {
@@ -386,8 +405,11 @@ impl ThreadInspector {
         let colors = cx.theme().colors();
         let status = cx.theme().status();
         let hover = rows::row_hover(cx);
+        let is_queued = state == LineageState::Queued;
         let icon = match &kind {
             LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
+            // A clock while it waits its turn, without a dot.
+            LineageKind::Subthread { .. } if is_queued => Icon::new(IconName::Clock),
             LineageKind::Subthread { icon: Some(markup) } => Icon::from_svg_markup(markup.clone()),
             LineageKind::Subthread { icon: None } => Icon::new(IconName::Bot),
             LineageKind::Subchat => Icon::new(IconName::MessagesSquare),
@@ -442,17 +464,19 @@ impl ThreadInspector {
                     .flex_none()
                     .size(IconSize::Medium.rems())
                     .child(icon.size(IconSize::Medium).color(Color::Muted))
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(-3.))
-                            .bottom(px(-3.))
-                            .size(px(8.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(colors.panel_background)
-                            .bg(dot),
-                    ),
+                    .when(!is_queued, |icon| {
+                        icon.child(
+                            div()
+                                .absolute()
+                                .right(px(-3.))
+                                .bottom(px(-3.))
+                                .size(px(8.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(colors.panel_background)
+                                .bg(dot),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -471,7 +495,9 @@ impl ThreadInspector {
                 )
             })
             .children(trailing.map(|trailing| {
+                let selector = format!("inspector-trailing-{}-{trailing}", id.0);
                 div()
+                    .debug_selector(move || selector)
                     .flex_none()
                     .when(can_stop, |label| {
                         label.group_hover(group.clone(), |style| style.invisible())
@@ -510,22 +536,37 @@ impl ThreadInspector {
 /// The lineage's rows by group, and the subchats'.
 struct LineageRows {
     related: Vec<LineageRow>,
-    active: Vec<LineageRow>,
+    running: Vec<LineageRow>,
+    queued: Vec<LineageRow>,
     previous: Vec<LineageRow>,
     chats: Vec<LineageRow>,
 }
 
-/// A group's heading, with how many of its threads are running.
-fn lineage_heading(label: &str, running: usize) -> Div {
-    let label: SharedString = match running {
-        0 => label.to_string().into(),
-        running => format!("{label} · {running} running").into(),
-    };
-    h_flex().h(px(28.)).px(rows::ROW_PADDING).child(
-        Label::new(label)
-            .size(LabelSize::XSmall)
-            .color(Color::Muted),
-    )
+/// A heading with how many of its threads are running and queued: "Lineage · 4 running · 2
+/// queued".
+fn counted_heading(label: &str, running: usize, queued: usize) -> SharedString {
+    let mut heading = label.to_string();
+    for (count, state) in [(running, "running"), (queued, "queued")] {
+        if count > 0 {
+            heading.push_str(&format!(" · {count} {state}"));
+        }
+    }
+    heading.into()
+}
+
+/// A group's heading.
+fn lineage_heading(label: impl Into<SharedString>) -> Div {
+    let label = label.into();
+    let selector = format!("inspector-heading-{label}");
+    h_flex()
+        .debug_selector(move || selector)
+        .h(px(28.))
+        .px(rows::ROW_PADDING)
+        .child(
+            Label::new(label)
+                .size(LabelSize::XSmall)
+                .color(Color::Muted),
+        )
 }
 
 struct LineageRow {
@@ -667,7 +708,8 @@ fn render_card_beside(card: AnyElement) -> AnyElement {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LineageGroup {
     Related,
-    Active,
+    Running,
+    Queued,
     Previous,
     Chats,
 }
@@ -676,7 +718,8 @@ impl LineageGroup {
     fn show_more_id(self) -> &'static str {
         match self {
             Self::Related => "inspector-related-more",
-            Self::Active => "inspector-active-more",
+            Self::Running => "inspector-running-more",
+            Self::Queued => "inspector-queued-more",
             Self::Previous => "inspector-previous-more",
             Self::Chats => "inspector-chats-more",
         }

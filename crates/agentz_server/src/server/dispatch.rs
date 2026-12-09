@@ -499,6 +499,13 @@ impl Server {
                 }
                 Ok(Response::Ok)
             }
+            Request::CancelWithSubthreads(connection) => {
+                if let ConnectionId::Thread(thread_id) = connection {
+                    self.cancel_subthreads(thread_id);
+                }
+                self.update_thread(connection, |thread| thread.cancel())?;
+                Ok(Response::Ok)
+            }
             request @ (Request::QueueMessage { .. }
             | Request::RemoveQueuedMessage { .. }
             | Request::SteerQueuedMessage { .. }

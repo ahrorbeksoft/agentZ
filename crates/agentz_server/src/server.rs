@@ -292,8 +292,9 @@ pub(crate) struct Server {
     generated_titles: HashSet<ThreadId>,
     /// Days of inactivity after which threads are archived ([`Self::archive_stale_threads`]).
     auto_archive_days: Option<u32>,
-    /// How many delegated tasks a thread runs at once ([`Self::start_queued_tasks`]).
-    subthread_limit: u32,
+    /// How many delegated tasks a thread runs at once ([`Self::start_queued_tasks`]); `None`
+    /// runs every one at once.
+    subthread_limit: Option<u32>,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.

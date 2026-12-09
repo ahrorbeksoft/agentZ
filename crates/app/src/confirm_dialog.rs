@@ -1,15 +1,17 @@
 //! agentZ's own dialog for confirming a destructive action, such as logging out of an agent:
-//! an icon in the danger tint beside the question, what will happen, and Cancel beside a red
-//! button. It sits in the shell's modal layer, centered, as t3code's dialogs do.
+//! an icon in the danger tint beside the question, what will happen, an optional box, and
+//! Cancel beside a red button. It sits in the shell's modal layer, centered, as t3code's
+//! dialogs do.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use agentz_protocol::accounts::AccountStatus;
 use gpui::{
-    App, BoxShadow, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyBinding, SharedString, Window,
+    AnyElement, App, BoxShadow, Context, DismissEvent, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyBinding, SharedString, Window,
 };
-use ui::prelude::*;
+use ui::{Checkbox, ToggleState, prelude::*};
 
 use crate::controls::{ActionButton, ActionStyle};
 
@@ -30,6 +32,17 @@ pub struct ConfirmRequest {
     pub message: SharedString,
     pub confirm_label: SharedString,
     pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// A box under the message, which `on_confirm` reads.
+    pub check: Option<ConfirmCheck>,
+}
+
+/// A box in the dialog: its label, muted words after it, and whether it's ticked, which the
+/// dialog changes and the request's `on_confirm` reads.
+#[derive(Clone)]
+pub struct ConfirmCheck {
+    pub label: SharedString,
+    pub detail: Option<SharedString>,
+    pub ticked: Rc<Cell<bool>>,
 }
 
 impl ConfirmRequest {
@@ -43,6 +56,7 @@ impl ConfirmRequest {
                 .into(),
             confirm_label: "Log Out".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 
@@ -70,6 +84,7 @@ impl ConfirmRequest {
             message: message.into(),
             confirm_label: "Log Out".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 
@@ -120,6 +135,43 @@ impl ConfirmRequest {
             .into(),
             confirm_label: "Use Reset".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
+        }
+    }
+
+    /// Stop on a thread with subthreads running or queued (`design/planned-ui`, topic 6 A):
+    /// its turn stops, and with the box, ticked to start with, its subthreads too.
+    /// `on_confirm` is told whether the box was ticked.
+    pub fn stop_thread(
+        title: &str,
+        running: usize,
+        queued: usize,
+        on_confirm: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let label = match running + queued {
+            1 => "Also stop its subthread".to_string(),
+            count => format!("Also stop its {count} subthreads"),
+        };
+        let counts: Vec<String> = [(running, "running"), (queued, "queued")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, state)| format!("{count} {state}"))
+            .collect();
+        let ticked = Rc::new(Cell::new(true));
+        Self {
+            icon: IconName::Stop,
+            title: format!("Stop “{title}”?").into(),
+            message: "Its turn stops now.".into(),
+            confirm_label: "Stop".into(),
+            on_confirm: Rc::new({
+                let ticked = ticked.clone();
+                move |window, cx| on_confirm(ticked.get(), window, cx)
+            }),
+            check: Some(ConfirmCheck {
+                label: label.into(),
+                detail: Some(format!("({})", counts.join(", ")).into()),
+                ticked,
+            }),
         }
     }
 
@@ -136,6 +188,7 @@ impl ConfirmRequest {
                 .into(),
             confirm_label: "Remove Account".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 
@@ -156,6 +209,7 @@ impl ConfirmRequest {
             .into(),
             confirm_label: "Delete".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 
@@ -175,6 +229,7 @@ impl ConfirmRequest {
             .into(),
             confirm_label: "Delete".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 
@@ -191,6 +246,7 @@ impl ConfirmRequest {
             message: message.into(),
             confirm_label: "Delete".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 
@@ -206,6 +262,7 @@ impl ConfirmRequest {
             message: message.into(),
             confirm_label: "Clear".into(),
             on_confirm: Rc::new(on_confirm),
+            check: None,
         }
     }
 }
@@ -241,10 +298,53 @@ impl ConfirmDialog {
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
     }
+
+    fn render_check(check: &ConfirmCheck, cx: &mut Context<Self>) -> AnyElement {
+        let ticked = check.ticked.get();
+        h_flex()
+            .id("confirm-dialog-check")
+            .debug_selector(|| "confirm-dialog-check".into())
+            .gap_2()
+            .cursor_pointer()
+            .on_click(cx.listener({
+                let ticked = check.ticked.clone();
+                move |_, _, _, cx| {
+                    ticked.set(!ticked.get());
+                    cx.notify();
+                }
+            }))
+            .child(div().child(Checkbox::new(
+                "confirm-dialog-checkbox",
+                if ticked {
+                    ToggleState::Selected
+                } else {
+                    ToggleState::Unselected
+                },
+            )))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Label::new(check.label.clone())
+                            .size(LabelSize::Custom(rems_from_px(13_f32))),
+                    )
+                    .children(check.detail.clone().map(|detail| {
+                        Label::new(detail)
+                            .size(LabelSize::Custom(rems_from_px(13_f32)))
+                            .color(Color::Muted)
+                    })),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for ConfirmDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let check = self
+            .request
+            .check
+            .clone()
+            .map(|check| Self::render_check(&check, cx));
         let colors = cx.theme().colors();
         let status = cx.theme().status();
         v_flex()
@@ -293,7 +393,8 @@ impl Render for ConfirmDialog {
                         Label::new(self.request.message.clone())
                             .size(LabelSize::Custom(rems_from_px(13_f32)))
                             .color(Color::Muted),
-                    ),
+                    )
+                    .children(check),
             )
             .child(
                 h_flex()
@@ -358,5 +459,29 @@ mod tests {
         assert_eq!((dismissed.get(), confirmed.get()), (1, 0));
         cx.simulate_keystrokes("enter");
         assert_eq!((dismissed.get(), confirmed.get()), (2, 1));
+    }
+
+    /// The box shows under the message, ticked, and a click unticks it; Stop then says so.
+    #[gpui::test]
+    fn the_box_is_ticked_until_clicked(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+        });
+        let stopped = Rc::new(Cell::new(None));
+        let request = {
+            let stopped = stopped.clone();
+            ConfirmRequest::stop_thread("Speed up the checkout page", 4, 2, move |all, _, _| {
+                stopped.set(Some(all))
+            })
+        };
+        let (_dialog, cx) =
+            cx.add_window_view(|window, cx| ConfirmDialog::new(request, window, cx));
+        cx.run_until_parked();
+        let check = cx.debug_bounds("confirm-dialog-check").expect("the box");
+        cx.simulate_click(check.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(stopped.get(), Some(false));
     }
 }

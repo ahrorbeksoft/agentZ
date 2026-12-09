@@ -275,7 +275,7 @@ impl Server {
         prompt: String,
         folder: Option<Folder>,
     ) -> Result<ThreadId, Failure> {
-        let queue = self.running_tasks(parent) >= self.subthread_limit as usize;
+        let queue = self.at_subthread_limit(parent);
         let agent_id = spec.agent_id.0.to_string();
         let task = self
             .projects
@@ -482,6 +482,7 @@ impl Delegation {
             queued: None,
             can_delegate: self.can_delegate,
             changes: None,
+            started_at: None,
         }
     }
 }

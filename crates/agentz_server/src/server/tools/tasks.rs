@@ -243,6 +243,24 @@ impl Server {
         }
     }
 
+    /// Stops every task the thread delegated that hasn't ended, as t3code's Stop on a parent
+    /// stops its subagents (`cascadeTerminalizeRunOwnedSubagents`). The user stopped them, so
+    /// the parent isn't told.
+    pub(in crate::server) fn cancel_subthreads(&mut self, parent: ThreadId) {
+        let tasks: Vec<ThreadId> = self
+            .projects
+            .subthreads(parent)
+            .iter()
+            .map(|thread| thread.id)
+            .collect();
+        for task in tasks {
+            self.cancel_task(
+                task,
+                Some("Stopped with the thread that delegated it.".to_string()),
+            );
+        }
+    }
+
     /// A task the caller delegated.
     pub(super) fn task(&self, caller: Caller, task: Option<ThreadId>) -> Result<ThreadId, Failure> {
         let task = task.ok_or_else(|| invalid("taskId is required."))?;

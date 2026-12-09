@@ -108,11 +108,32 @@ fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnap
     snapshot
 }
 
-/// `design/subthreads-3/decisions.md`, topic 3: a card of 9 shows its first 6, running
-/// before ended, then "Show 3 more".
+/// A card of 9 keeps the agent's start order for good (`design/planned-ui/decisions.md`,
+/// topic 4 A): its first 6, then "Show 3 more", each row's state changing in place, and the
+/// header counts "· 7 running · 1 queued".
 #[gpui::test]
-fn a_card_of_many_subthreads_shows_6_then_more(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(many_subthreads_snapshot(12..=18), 2, false, cx);
+fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
+    let with_states = |running_10: bool| {
+        let mut snapshot = many_subthreads_snapshot(12..=18);
+        for thread in &mut snapshot.threads {
+            let Some(task) = thread.task.as_mut() else {
+                continue;
+            };
+            match thread.id.0 {
+                10 if !running_10 => {
+                    task.outcome = Some(projects::TaskOutcome {
+                        end: TaskEnd::Failed,
+                        summary: None,
+                        ended_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_095),
+                    })
+                }
+                13 => task.queued = Some(projects::QueuedStart::default()),
+                _ => {}
+            }
+        }
+        snapshot
+    };
+    let (view, cx) = open_in(with_states(true), 2, false, cx);
     let ids: Vec<u64> = [10, 11].into_iter().chain(12..=18).collect();
     let tasks: Vec<String> = ids.iter().map(|_| r#"{"task": "Do it"}"#.into()).collect();
     let results: Vec<String> = ids
@@ -134,25 +155,39 @@ fn a_card_of_many_subthreads_shows_6_then_more(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    for row in [
-        "subthread-batch-row-10",
-        "subthread-batch-row-12",
-        "subthread-batch-row-16",
-    ] {
-        assert!(cx.debug_bounds(row).is_some(), "{row} shows");
-    }
-    for row in ["subthread-batch-row-17", "subthread-batch-row-11"] {
+    let tops = |cx: &mut VisualTestContext, ids: &[u64]| -> Vec<gpui::Pixels> {
+        ids.iter()
+            .map(|id| {
+                cx.debug_bounds(format!("subthread-batch-row-{id}").leak())
+                    .unwrap_or_else(|| panic!("row {id} shows"))
+                    .top()
+            })
+            .collect()
+    };
+    let first_six = [10, 11, 12, 13, 14, 15];
+    let before = tops(cx, &first_six);
+    assert!(before.is_sorted(), "in the order the agent started them");
+    for row in ["subthread-batch-row-16", "subthread-batch-row-18"] {
         assert!(cx.debug_bounds(row).is_none(), "{row} is hidden");
     }
+    assert!(cx.debug_bounds("subthread-batch-1-7-running").is_some());
+    assert!(cx.debug_bounds("subthread-batch-1-1-queued").is_some());
+    assert!(cx.debug_bounds("subthread-batch-stop-10").is_some());
+    assert!(cx.debug_bounds("subthread-batch-ran-11").is_some());
+    assert!(cx.debug_bounds("subthread-batch-stop-13").is_none());
+
+    // 10 fails: it stays first, its Stop giving way to how it ended.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.set_snapshot(with_states(false), cx));
+    cx.run_until_parked();
+    assert_eq!(tops(cx, &first_six), before);
+    assert!(cx.debug_bounds("subthread-batch-stop-10").is_none());
+    assert!(cx.debug_bounds("subthread-batch-ran-10").is_some());
+    assert!(cx.debug_bounds("subthread-batch-1-6-running").is_some());
+
     click("subthread-batch-show-more-1", cx);
     assert!(cx.debug_bounds("subthread-batch-show-more-1").is_none());
-    let running = cx
-        .debug_bounds("subthread-batch-row-18")
-        .expect("the last running one");
-    let ended = cx
-        .debug_bounds("subthread-batch-row-11")
-        .expect("the ended one");
-    assert!(running.top() < ended.top());
+    assert!(tops(cx, &ids).is_sorted());
 }
 
 /// `design/subthreads-3/decisions.md`, topic 3: a row of 8 results opens to 6, then
@@ -435,4 +470,108 @@ fn a_task_folds_to_one_line(cx: &mut TestAppContext) {
     );
     click_on("folded-message-header-0", cx);
     assert!(cx.debug_bounds("folded-message-body-0").is_none());
+}
+
+/// Stop on a thread with subthreads running or queued asks first (`design/planned-ui`,
+/// topic 6 A), with the box ticked: ticked, its subthreads stop too; unticked, only its turn.
+/// Without subthreads at work, Stop doesn't ask.
+#[gpui::test]
+fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let with_queued = |running: &[u64]| {
+        let mut snapshot = subthreads_snapshot(running);
+        let mut queued = snapshot
+            .threads
+            .iter()
+            .find(|thread| thread.id == ThreadId(10))
+            .cloned()
+            .expect("subthread 10");
+        queued.id = ThreadId(12);
+        if let Some(task) = queued.task.as_mut() {
+            task.queued = (!running.is_empty()).then(projects::QueuedStart::default);
+        }
+        snapshot.threads.push(queued);
+        snapshot
+    };
+    let (view, cx) = open_parent(with_queued(&[10]), cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            Some(Response::Ok)
+        });
+    });
+    let confirms: Rc<RefCell<Vec<ConfirmRequest>>> = Rc::default();
+    cx.update(|_, cx| {
+        let confirms = confirms.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::Confirm(request) = event {
+                confirms.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    let stops = |requests: &RefCell<Vec<Request>>| -> Vec<Request> {
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::Cancel(_) | Request::CancelWithSubthreads(_)
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let parent = agentz_protocol::ConnectionId::Thread(ThreadId(2));
+
+    let ask = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        confirms.borrow_mut().pop().expect("Stop asks first")
+    };
+    let confirm = ask(cx);
+    assert!(stops(&requests).is_empty());
+    assert_eq!(confirm.title.as_ref(), "Stop “Spawn some subthreads”?");
+    assert_eq!(confirm.message.as_ref(), "Its turn stops now.");
+    assert_eq!(confirm.confirm_label.as_ref(), "Stop");
+    let check = confirm.check.clone().expect("the box");
+    assert_eq!(check.label.as_ref(), "Also stop its 2 subthreads");
+    assert_eq!(
+        check.detail.as_ref().map(|detail| detail.as_ref()),
+        Some("(1 running, 1 queued)")
+    );
+    assert!(check.ticked.get());
+    cx.update(|window, cx| (confirm.on_confirm)(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        stops(&requests),
+        vec![Request::CancelWithSubthreads(parent)]
+    );
+
+    // Unticked, only the turn stops.
+    let confirm = ask(cx);
+    confirm.check.as_ref().expect("the box").ticked.set(false);
+    cx.update(|window, cx| (confirm.on_confirm)(window, cx));
+    cx.run_until_parked();
+    assert_eq!(stops(&requests).last(), Some(&Request::Cancel(parent)));
+
+    // With every subthread ended, Stop stops at once.
+    requests.borrow_mut().clear();
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.set_snapshot(with_queued(&[]), cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(confirms.borrow().is_empty());
+    assert_eq!(stops(&requests), vec![Request::Cancel(parent)]);
 }

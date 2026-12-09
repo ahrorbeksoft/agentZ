@@ -257,9 +257,9 @@ pub struct AppSettings {
     pub working_group: bool,
     /// Threads left alone this long are archived, going by their last activity.
     pub auto_archive: AutoArchive,
-    /// How many subthreads a thread runs at once; more wait their turn. Given to every
-    /// machine's server.
-    pub subthread_limit: u32,
+    /// How many subthreads a thread runs at once; more wait their turn. `None` is no limit:
+    /// every one starts at once. Given to every machine's server.
+    pub subthread_limit: Option<u32>,
     /// Shared's model preferences for each agent: the models its pickers leave out, its
     /// favorites and their order (Settings › Agents › an agent › Models). Every machine's
     /// agent follows them, unless an account sets its own; given to every machine's server.
@@ -339,7 +339,7 @@ impl Default for AppSettings {
             chats: true,
             working_group: false,
             auto_archive: AutoArchive::default(),
-            subthread_limit: agentz_protocol::DEFAULT_SUBTHREAD_LIMIT,
+            subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
             model_preferences: Default::default(),
             acp_v2: false,
             artifact_auto_open: ArtifactAutoOpen::default(),

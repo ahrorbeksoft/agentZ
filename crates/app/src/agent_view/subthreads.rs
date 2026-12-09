@@ -14,6 +14,7 @@ use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::{Machines, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
@@ -293,6 +294,51 @@ impl AgentView {
             });
             self._subthread_change_loads.insert(thread_id, load);
         }
+    }
+
+    /// Stop, from the composer, its key or the command palette: with subthreads running or
+    /// queued it asks first, whether they stop too, ticked to start with
+    /// (`design/planned-ui`, topic 6 A); otherwise the turn stops at once.
+    pub(super) fn stop_turn(&mut self, cx: &mut Context<Self>) {
+        let (running, queued) = self.unfinished_subthreads(cx);
+        if running + queued == 0 || !self.thread.read(cx).is_working() {
+            self.thread.update(cx, |thread, cx| thread.cancel(cx));
+            return;
+        }
+        let title = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .map(|thread| thread.title.clone())
+            .unwrap_or_default();
+        let thread = self.thread.downgrade();
+        let request =
+            ConfirmRequest::stop_thread(&title, running, queued, move |with_subthreads, _, cx| {
+                thread
+                    .update(cx, |thread, cx| {
+                        if with_subthreads {
+                            thread.cancel_with_subthreads(cx)
+                        } else {
+                            thread.cancel(cx)
+                        }
+                    })
+                    .log_err();
+            });
+        cx.emit(AgentViewEvent::Confirm(request));
+    }
+
+    /// How many of the subthreads this thread delegated run, and how many wait their turn.
+    /// The agent's own subagents stop with its turn.
+    fn unfinished_subthreads(&self, cx: &App) -> (usize, usize) {
+        let store = self.store.read(cx);
+        let tasks: Vec<&projects::Task> = store
+            .subthreads(self.thread_id)
+            .into_iter()
+            .filter_map(|thread| thread.task.as_ref())
+            .filter(|task| task.outcome.is_none() && !task.is_agents_own())
+            .collect();
+        let queued = tasks.iter().filter(|task| task.is_queued()).count();
+        (tasks.len() - queued, queued)
     }
 
     /// Stops a subthread's turn from its row, as its own Stop does.

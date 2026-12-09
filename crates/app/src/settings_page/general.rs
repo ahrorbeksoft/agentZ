@@ -224,23 +224,22 @@ impl SettingsPage {
     }
 
     /// How many subthreads a thread runs at once, which every machine's server is given: a
-    /// stepper, as the design defaults' variants.
+    /// stepper, as the design defaults' variants, from 1 to 16 and then No limit
+    /// (`design/planned-ui`, topic 5 A); − from No limit goes back to 16.
     fn render_subthread_limit_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.app_settings.read(cx).settings().subthread_limit;
-        let change = |step: fn(u32) -> u32| {
+        let change = |step: fn(Option<u32>) -> Option<u32>| {
             let app_settings = self.app_settings.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 app_settings.update(cx, |store, cx| {
                     store.update(
-                        |settings| {
-                            settings.subthread_limit = step(settings.subthread_limit)
-                                .clamp(MIN_SUBTHREAD_LIMIT, MAX_SUBTHREAD_LIMIT)
-                        },
+                        |settings| settings.subthread_limit = step(settings.subthread_limit),
                         cx,
                     )
                 })
             }
         };
+        let value = current.map_or("No limit".to_string(), |limit| limit.to_string());
         let colors = cx.theme().colors().clone();
         let stepper = h_flex()
             .debug_selector(|| "subthread-limit".to_string())
@@ -257,16 +256,21 @@ impl SettingsPage {
                     .child(
                         IconButton::new("fewer-subthreads", IconName::Dash)
                             .icon_size(IconSize::Small)
-                            .disabled(current <= MIN_SUBTHREAD_LIMIT)
-                            .on_click(change(|limit| limit.saturating_sub(1))),
+                            .disabled(current.is_some_and(|limit| limit <= MIN_SUBTHREAD_LIMIT))
+                            .on_click(change(|limit| {
+                                Some(limit.map_or(MAX_SUBTHREAD_LIMIT, |limit| {
+                                    limit.saturating_sub(1).max(MIN_SUBTHREAD_LIMIT)
+                                }))
+                            })),
                     ),
             )
             .child(
                 div()
-                    .w(px(16.))
+                    .debug_selector(|| "subthread-limit-value".to_string())
+                    .min_w(px(16.))
                     .flex()
                     .justify_center()
-                    .child(Label::new(current.to_string())),
+                    .child(Label::new(value)),
             )
             .child(
                 div()
@@ -274,8 +278,12 @@ impl SettingsPage {
                     .child(
                         IconButton::new("more-subthreads", IconName::Plus)
                             .icon_size(IconSize::Small)
-                            .disabled(current >= MAX_SUBTHREAD_LIMIT)
-                            .on_click(change(|limit| limit + 1)),
+                            .disabled(current.is_none())
+                            .on_click(change(|limit| {
+                                limit.and_then(|limit| {
+                                    (limit < MAX_SUBTHREAD_LIMIT).then_some(limit + 1)
+                                })
+                            })),
                     ),
             );
         render_row(

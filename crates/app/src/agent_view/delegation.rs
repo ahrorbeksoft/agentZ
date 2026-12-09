@@ -13,7 +13,7 @@ use ui::{SpinnerLabel, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_icon;
 use crate::project_info::workspace_icon;
-use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT, subthread_rank};
+use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
 
 use super::format::{diff_stat, format_duration};
 use super::thread_panel::ChangeStat;
@@ -22,8 +22,10 @@ use super::{AgentView, AgentViewEvent, summary_part};
 
 impl AgentView {
     /// The subthreads started together, in one card (`design/subthreads-machines/decisions.md`,
-    /// topic 4): "Started 4 subthreads · 2 running", then a row each. They're those of the
-    /// calls in `batch`, one `delegate_tasks` or several `delegate_task` one after another.
+    /// topic 4): "Started 8 subthreads · 4 running · 2 queued", then a row each, in the order
+    /// the agent started them for good, each changing in place (`design/planned-ui`, topic 4
+    /// A). They're those of the calls in `batch`, one `delegate_tasks` or several
+    /// `delegate_task` one after another.
     pub(super) fn render_delegation_batch(
         &self,
         batch: Range<usize>,
@@ -41,17 +43,15 @@ impl AgentView {
                     .map(move |(position, thread_id)| (index, position, *thread_id))
             })
             .collect();
-        let running = {
+        let (running, queued) = {
             let store = self.store.read(cx);
-            subthreads
+            let tasks: Vec<&projects::Task> = subthreads
                 .iter()
-                .filter(|(_, _, thread_id)| {
-                    store
-                        .thread(*thread_id)
-                        .and_then(|thread| thread.task.as_ref())
-                        .is_some_and(|task| task.outcome.is_none() && !task.is_queued())
-                })
-                .count()
+                .filter_map(|(_, _, thread_id)| store.thread(*thread_id)?.task.as_ref())
+                .filter(|task| task.outcome.is_none())
+                .collect();
+            let queued = tasks.iter().filter(|task| task.is_queued()).count();
+            (tasks.len() - queued, queued)
         };
         let title_size = LabelSize::Custom(rems_from_px(13_f32));
         let title = match subthreads.len() {
@@ -64,24 +64,22 @@ impl AgentView {
             .gap_1p5()
             .bg(Self::tool_card_header_bg(cx))
             .child(Label::new(title).size(title_size))
-            .when(running > 0, |this| {
-                this.child(
-                    Label::new(format!("· {running} running"))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-            });
-        // As the sidebar lists them (`design/subthreads-3/decisions.md`, topic 3), in the
-        // order the agent gave them within each state.
-        let mut subthreads = subthreads;
-        {
-            let store = self.store.read(cx);
-            subthreads.sort_by_key(|(_, _, thread_id)| {
-                store
-                    .thread(*thread_id)
-                    .map_or(u8::MAX, |thread| subthread_rank(store, thread))
-            });
-        }
+            .children(
+                [(running, "running"), (queued, "queued")]
+                    .into_iter()
+                    .filter(|(count, _)| *count > 0)
+                    .map(|(count, state)| {
+                        div()
+                            .debug_selector(move || {
+                                format!("subthread-batch-{start}-{count}-{state}")
+                            })
+                            .child(
+                                Label::new(format!("· {count} {state}"))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            )
+                    }),
+            );
         let shown = self
             .shown_subthreads
             .get(&start)
@@ -189,10 +187,12 @@ impl AgentView {
             .copied()
             .or_else(|| task.changes.map(ChangeStat::of_task))
             .filter(|changes| changes.files > 0);
-        let ran = task
-            .outcome
-            .as_ref()
-            .and_then(|outcome| outcome.ended_at.duration_since(thread.created_at?).ok());
+        let ran = task.outcome.as_ref().and_then(|outcome| {
+            outcome
+                .ended_at
+                .duration_since(task.started_at(thread.created_at)?)
+                .ok()
+        });
         let id = thread_id.0 as usize;
         let is_open = self.opened_subthread_previews.contains(&thread_id);
         let colors = cx.theme().colors();
@@ -268,9 +268,22 @@ impl AgentView {
                 )
                 .into_any_element()
         } else {
-            Label::new(ran.map(format_duration).unwrap_or_default())
-                .size(LabelSize::XSmall)
-                .color(Color::Muted)
+            // "Done · 4m 20s", "Failed · 1m 35s"; a stopped one, how long it ran.
+            let ran = ran.map(format_duration);
+            let (text, color) = match end {
+                Some(TaskEnd::Completed) => (
+                    ran.map_or("Done".into(), |ran| format!("Done · {ran}")),
+                    Color::Muted,
+                ),
+                Some(TaskEnd::Failed) => (
+                    ran.map_or("Failed".into(), |ran| format!("Failed · {ran}")),
+                    Color::Error,
+                ),
+                _ => (ran.unwrap_or_default(), Color::Muted),
+            };
+            div()
+                .debug_selector(move || format!("subthread-batch-ran-{id}"))
+                .child(Label::new(text).size(LabelSize::Small).color(color))
                 .into_any_element()
         };
         let row = h_flex()

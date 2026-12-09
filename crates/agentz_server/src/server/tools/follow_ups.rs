@@ -327,7 +327,7 @@ impl Server {
                 );
                 continue;
             }
-            if self.running_tasks(parent) >= self.subthread_limit as usize {
+            if self.at_subthread_limit(parent) {
                 continue;
             }
             self.start_queued(task);
@@ -336,7 +336,7 @@ impl Server {
 
     /// The parent's tasks that count toward the limit: those agentZ started, here or on
     /// another machine, that haven't ended.
-    pub(super) fn running_tasks(&self, parent: ThreadId) -> usize {
+    pub(in crate::server) fn running_tasks(&self, parent: ThreadId) -> usize {
         self.projects
             .subthreads(parent)
             .iter()
@@ -374,7 +374,10 @@ impl Server {
             placement: Placement::default(),
         };
         let parent = delegated.parent;
-        self.projects.update_task(task, |task| task.queued = None);
+        self.projects.update_task(task, |task| {
+            task.queued = None;
+            task.started_at = Some(std::time::SystemTime::now());
+        });
         self.start_launched(task, ThreadCreator::Thread(parent), spec);
     }
 
