@@ -36,8 +36,9 @@ use crate::server::ClientId;
 
 /// The tools that take `machine`, run on that machine's checkout of the project, or for
 /// [`MACHINE_TOOLS`], on the machine.
-pub(super) const RELAYED_TOOLS: [&str; 21] = [
+pub(super) const RELAYED_TOOLS: [&str; 22] = [
     "orchestrator_capabilities",
+    "agentz_usage",
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_launch",
@@ -61,9 +62,11 @@ pub(super) const RELAYED_TOOLS: [&str; 21] = [
 ];
 
 /// The relayed tools that also work on a machine without the caller's project: the
-/// Workspaces view's terminals, commands, adding a project, and reading an artifact. The
-/// project's checkout goes along when there is one, for its terminals and as commands' folder.
-pub(super) const MACHINE_TOOLS: [&str; 8] = [
+/// Workspaces view's terminals, commands, adding a project, reading an artifact, and the
+/// accounts' usage. The project's checkout goes along when there is one, for its terminals and
+/// as commands' folder.
+pub(super) const MACHINE_TOOLS: [&str; 9] = [
+    "agentz_usage",
     "agentz_terminal_list",
     "agentz_terminal_start",
     "agentz_terminal_send",
@@ -111,8 +114,9 @@ const THREAD_STATUSES: [&str; 8] = [
 const WORK_STATES: [&str; 2] = ["working", "waiting_for_children"];
 
 /// Codes a relayed failure keeps; others become `orchestration_error`.
-const FAILURE_CODES: [&str; 19] = [
+const FAILURE_CODES: [&str; 20] = [
     "account_unavailable",
+    "effort_unavailable",
     "invalid_request",
     "operation_failed",
     "orchestration_error",

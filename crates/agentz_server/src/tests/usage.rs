@@ -881,3 +881,121 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
         ["background-task 4 limit", "Continue."]
     );
 }
+
+/// `agentz_usage` tells agents each account's last reading: its login, plan, windows and
+/// whether it's used up, filtered by agent or account. It never reads an account itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_read_each_accounts_usage() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let description = crate::AgentDescription {
+        reader: Some(mock_usage_reader(&command)),
+        ..mock_accounts()
+    };
+    let agents = data_dir.path().join("agents");
+    std::fs::create_dir_all(&agents).expect("create agents");
+    std::fs::write(
+        agents.join("accounts.json"),
+        json!({"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}).to_string(),
+    )
+    .expect("write accounts.json");
+    let work = account_home(data_dir.path(), AccountId(1));
+    std::fs::write(work.join("login"), "").expect("log in the first");
+    let personal = account_home(data_dir.path(), AccountId(2));
+    std::fs::write(personal.join("login"), "").expect("log in the second");
+    std::fs::write(personal.join("email"), "home@example.com").expect("its own email");
+    let windows = |five_hours: u32| {
+        json!([
+            {"label": "5-hour", "used_percent": five_hours, "resets_in": 3600, "length": 5 * 3600},
+            {"label": "Weekly", "used_percent": 40, "resets_in": 3 * 86400, "length": 7 * 86400},
+        ])
+        .to_string()
+    };
+    std::fs::write(personal.join("windows"), windows(100)).expect("use the second up");
+    let Some(server) = TestServer::start_with_description(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        description,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    client
+        .wait_until(|client| {
+            [AccountId(1), AccountId(2)]
+                .iter()
+                .all(|account| client.accounts("mock").status(Some(*account)).is_some())
+        })
+        .await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread = client.create_thread_in(project_id).await;
+    // Read anew, the second account would have usage left, but the tool keeps to the reading.
+    std::fs::write(personal.join("windows"), windows(10)).expect("its limit resets");
+
+    let usage = client.tool(thread, "agentz_usage", json!({})).await;
+    let agent = &usage["agents"][0];
+    assert_eq!(agent["agentId"], json!("mock"), "{usage}");
+    assert_eq!(agent["defaultAccount"], json!("1"));
+    let first = &agent["accounts"][0];
+    assert_eq!(first["account"], json!("1"));
+    assert_eq!(first["name"], json!("work@example.com"));
+    assert_eq!(first["isDefault"], json!(true));
+    assert_eq!(first["loggedIn"], json!(true));
+    assert_eq!(first["plan"], json!("Pro"));
+    assert_eq!(first["windows"][0]["label"], json!("5-hour"));
+    assert_eq!(first["windows"][0]["usedPercent"], json!(0.0));
+    assert_eq!(first["windows"][0]["lengthSeconds"], json!(5 * 3600));
+    assert_eq!(first["usedUp"], json!(false));
+    assert!(first["readAt"].is_string(), "{first}");
+    let second = &agent["accounts"][1];
+    assert_eq!(second["account"], json!("2"));
+    assert_eq!(second["email"], json!("home@example.com"));
+    assert_eq!(second["isDefault"], json!(false));
+    assert_eq!(second["usedUp"], json!(true));
+    assert_eq!(second["usedUpUntil"], second["windows"][0]["resetsAt"]);
+    assert_eq!(second["windows"][0]["usedPercent"], json!(100.0));
+    assert_eq!(second["windows"][1]["label"], json!("Weekly"));
+    assert_eq!(second["windows"][1]["lengthSeconds"], json!(7 * 86400));
+    assert_eq!(second["windows"][1]["resetSinceRead"], json!(false));
+
+    let filtered = client
+        .tool(
+            thread,
+            "agentz_usage",
+            json!({"agentId": "mock", "account": "HOME@example.com"}),
+        )
+        .await;
+    let accounts = filtered["agents"][0]["accounts"]
+        .as_array()
+        .expect("accounts");
+    assert_eq!(accounts.len(), 1, "{filtered}");
+    assert_eq!(accounts[0]["account"], json!("2"));
+    let by_key = client
+        .tool(thread, "agentz_usage", json!({"account": 1}))
+        .await;
+    assert_eq!(by_key["agents"][0]["accounts"][0]["account"], json!("1"));
+
+    let code = client
+        .tool_failure(
+            ToolCaller::Thread(thread),
+            "agentz_usage",
+            json!({"agentId": "missing"}),
+        )
+        .await;
+    assert_eq!(code, "provider_unavailable");
+    let code = client
+        .tool_failure(
+            ToolCaller::Thread(thread),
+            "agentz_usage",
+            json!({"account": "9"}),
+        )
+        .await;
+    assert_eq!(code, "account_unavailable");
+}

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{
     MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_PATCH_CHARS, MAX_PROMPT_CHARS,
     MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, commands,
-    project_tools, relay, terminals,
+    project_tools, relay, terminals, usage,
 };
 
 /// The tools as MCP tool definitions, for `tools/list`. Names, descriptions and behavior follow
@@ -34,6 +34,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         })
     };
     let account = json!({"type": "string", "maxLength": 256, "description": "For an agent with several accounts in orchestrator_capabilities: one of them, by its account key or name. Each account has its own models. Defaults to the agent's default account."});
+    let effort = json!({"type": "string", "maxLength": 256, "description": "How hard the agent thinks: an effort id or name the agent (or the chosen account) lists in efforts in orchestrator_capabilities, such as low, medium, high, xhigh or max. Defaults to the agent's default."});
     let launch = json!({
         "type": "object",
         "properties": {
@@ -42,6 +43,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
             "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to this thread's agent."},
             "account": account,
             "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises in orchestrator_capabilities. Defaults to this thread's model for the same agent, or the agent's default."},
+            "effort": effort,
             "workspaceStrategy": workspace_strategy("Defaults to the project's own checkout, whatever this thread's workspace."),
         },
         "additionalProperties": false,
@@ -54,6 +56,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
             "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to this thread's agent."},
             "account": account,
             "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises. Defaults to this thread's model for the same agent, or the agent's default."},
+            "effort": effort,
             "canDelegate": {"type": "boolean", "description": "Let the child delegate tasks of its own. Defaults to false."},
             "workspaceStrategy": workspace_strategy("Defaults to this thread's own folder, so parallel tasks that edit files should each get a worktree or pasture."),
         });
@@ -77,7 +80,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "orchestrator_capabilities",
             "title": "Get orchestration capabilities",
-            "description": "List the agents installed on this machine with the models and modes each advertises (and, for an agent with several accounts, each account's), this thread's agent and model, the machine, and the agentZ thread-management features available to this thread.",
+            "description": "List the agents installed on this machine with the models, efforts and modes each advertises (and, for an agent with several accounts, each account's), this thread's agent and model, the machine, and the agentZ thread-management features available to this thread. agentz_usage tells how much of each account's limits is used, to choose where to send work.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
         },
@@ -120,14 +123,14 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "agentz_thread_launch",
             "title": "Launch an agentZ thread",
-            "description": "Create one ORDINARY TOP-LEVEL agentZ thread in this project, optionally with a first prompt, agent and model. Use it only when the user asks for a separate or new thread or conversation. The new thread is marked as created by this thread's agent. Use agentz_thread_wait or agentz_thread_read to follow its work.",
+            "description": "Create one ORDINARY TOP-LEVEL agentZ thread in this project, optionally with a first prompt, agent, model and effort. Use it only when the user asks for a separate or new thread or conversation. The new thread is marked as created by this thread's agent. Use agentz_thread_wait or agentz_thread_read to follow its work.",
             "inputSchema": launch_with_request_id,
             "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
         },
         {
             "name": "create_threads",
             "title": "Create agentZ threads",
-            "description": "Create one or more ORDINARY TOP-LEVEL agentZ threads in this project, sharing this checkout. This is not delegation. Prefer agentz_thread_launch for a single thread. Both require the user to request separate, new or top-level threads or conversations. Each entry may choose its agent and model; omitted settings inherit.",
+            "description": "Create one or more ORDINARY TOP-LEVEL agentZ threads in this project, sharing this checkout. This is not delegation. Prefer agentz_thread_launch for a single thread. Both require the user to request separate, new or top-level threads or conversations. Each entry may choose its agent, model and effort; omitted settings inherit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -239,7 +242,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "delegate_task",
             "title": "Delegate a child task",
-            "description": "Delegate one task to an agentZ-owned child agent (a subagent) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. Prefer your own native subagent tools for same-agent work when they support the chosen model; use this for other agents or models, or for explicitly agentZ-owned child tasks. For several tasks at once, use delegate_tasks. The agent and model inherit from this thread unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. By default (mode async) it returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. mode wait is only for when this turn needs the result: it returns once the task ends, asks a question (hasPendingQuestion; read and answer it with agentz_pending_request on childThreadId, or the user does) or asks for an approval (pendingApproval, which only the user gives), or after timeoutMs (at most 45000) with waitTimedOut, which leaves the task running. A question also wakes this thread with a message once its turn ends. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel.",
+            "description": "Delegate one task to an agentZ-owned child agent (a subagent) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. Prefer your own native subagent tools for same-agent work when they support the chosen model; use this for other agents or models, or for explicitly agentZ-owned child tasks. For several tasks at once, use delegate_tasks. The agent and model inherit from this thread unless given, effort is the agent's default unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. By default (mode async) it returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. mode wait is only for when this turn needs the result: it returns once the task ends, asks a question (hasPendingQuestion; read and answer it with agentz_pending_request on childThreadId, or the user does) or asks for an approval (pendingApproval, which only the user gives), or after timeoutMs (at most 45000) with waitTimedOut, which leaves the task running. A question also wakes this thread with a message once its turn ends. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel.",
             "inputSchema": {
                 "type": "object",
                 "properties": delegate_task_properties,
@@ -251,7 +254,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "delegate_tasks",
             "title": "Delegate child tasks",
-            "description": "Delegate several tasks at once, each to its own agentZ-owned child agent of THIS thread, as delegate_task does for one. Each task gets only its own task prompt, followed by the shared instructions when given (context or rules every child needs). Each entry may choose its title, agent, account, model, workspace and machine; parallel tasks that edit files should each get a worktree or pasture. They start together, up to the number of tasks a thread runs at once (the user's setting); the rest are queued and start in order as others end. The result lists every task in order with its taskId. When they end, this thread is sent one message with their results, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting. clientRequestId makes retries idempotent.",
+            "description": "Delegate several tasks at once, each to its own agentZ-owned child agent of THIS thread, as delegate_task does for one. Each task gets only its own task prompt, followed by the shared instructions when given (context or rules every child needs). Each entry may choose its title, agent, account, model, effort, workspace and machine; parallel tasks that edit files should each get a worktree or pasture. They start together, up to the number of tasks a thread runs at once (the user's setting); the rest are queued and start in order as others end. The result lists every task in order with its taskId. When they end, this thread is sent one message with their results, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -406,6 +409,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         tools.extend(background_wait::definitions());
         tools.extend(project_tools::definitions());
         tools.extend(artifact_tools::definitions(design_defaults));
+        tools.extend(usage::definitions());
         let machine = json!({
             "type": "string",
             "maxLength": 256,

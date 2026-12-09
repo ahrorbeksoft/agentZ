@@ -501,6 +501,12 @@ async fn agents_set_up_a_project_on_another_machine() {
     );
     assert_eq!(ran["exitCode"], json!(0));
     assert_eq!(ran["machine"], json!("devbox"));
+    // So does reading the accounts' usage there.
+    let usage = caller
+        .tool(orchestrator, "agentz_usage", json!({"machine": "devbox"}))
+        .await;
+    assert_eq!(usage["machine"], json!("devbox"));
+    assert_eq!(usage["agents"][0]["accounts"][0]["account"], json!("1"));
     let terminals = caller
         .tool(
             orchestrator,

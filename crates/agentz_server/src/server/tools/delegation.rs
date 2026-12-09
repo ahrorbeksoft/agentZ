@@ -300,6 +300,9 @@ impl Server {
             model: spec
                 .model
                 .map(|(config_id, value)| (config_id.0.to_string(), value)),
+            effort: spec
+                .effort
+                .map(|(config_id, value)| (config_id.0.to_string(), value)),
             mode: spec.mode.map(|mode| mode.0.to_string()),
             mode_option: spec
                 .mode_option

@@ -1,4 +1,5 @@
-//! Where and when tasks run: the agent and model a task inherits, and the subthread limit.
+//! Where and when tasks run: the agent and model a task inherits, the effort it names, and the
+//! subthread limit.
 
 use super::*;
 
@@ -56,6 +57,112 @@ async fn a_task_runs_on_its_parents_agent_and_model() {
     assert_eq!(
         config_value(client.thread(ConnectionId::Thread(task)), "model").as_deref(),
         Some("haiku")
+    );
+}
+
+/// A task or thread runs at the effort it names, by id or name, where its agent offers it,
+/// a queued task once it starts too; agents see each agent's efforts, and an effort it lacks
+/// fails naming those it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_runs_at_the_effort_it_names() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    client.wait_until_ready(parent).await;
+
+    let capabilities = client
+        .tool(parent, "orchestrator_capabilities", json!({}))
+        .await;
+    assert_eq!(
+        capabilities["agents"][0]["efforts"],
+        json!([
+            {"id": "low", "name": "Low"},
+            {"id": "medium", "name": "Medium"},
+            {"id": "high", "name": "High"},
+        ]),
+        "{capabilities}"
+    );
+
+    client.ok(Request::SetSubthreadLimit(1)).await;
+    let running = task_id(
+        &client
+            .tool(parent, "delegate_task", json!({"task": "running"}))
+            .await,
+    );
+    let queued = task_id(
+        &client
+            .tool(
+                parent,
+                "delegate_task",
+                json!({"task": "settings", "effort": "High"}),
+            )
+            .await,
+    );
+    assert_eq!(
+        client
+            .task(queued)
+            .and_then(|task| task.queued.clone())
+            .and_then(|queued| queued.effort),
+        Some(("effort".to_string(), "high".to_string()))
+    );
+    client
+        .tool(parent, "task_cancel", json!({"taskId": running.0}))
+        .await;
+    task_notice(&mut client, parent, queued).await;
+    let status = client
+        .tool(parent, "task_status", json!({"taskId": queued.0}))
+        .await;
+    assert_eq!(
+        status["summary"],
+        json!("Settings: sonnet high"),
+        "{status}"
+    );
+
+    let delegated = client
+        .tool(
+            parent,
+            "delegate_tasks",
+            json!({"tasks": [{"task": "settings", "effort": "low"}]}),
+        )
+        .await;
+    let task = task_id(&delegated["tasks"][0]);
+    task_notice(&mut client, parent, task).await;
+    let status = client
+        .tool(parent, "task_status", json!({"taskId": task.0}))
+        .await;
+    assert_eq!(status["summary"], json!("Settings: sonnet low"), "{status}");
+
+    let launched = client
+        .tool(parent, "agentz_thread_launch", json!({"effort": "high"}))
+        .await;
+    let thread = ThreadId(launched["threadId"].as_u64().expect("a thread id"));
+    client.wait_until_ready(thread).await;
+    client
+        .wait_until(|client| {
+            config_value(client.thread(ConnectionId::Thread(thread)), "effort").as_deref()
+                == Some("high")
+        })
+        .await;
+
+    let result = client
+        .call_tool(
+            ToolCaller::Thread(parent),
+            "delegate_task",
+            json!({"task": "hello", "effort": "max"}),
+        )
+        .await;
+    assert!(result.is_error);
+    assert_eq!(result.value["code"], json!("effort_unavailable"));
+    assert_eq!(
+        result.value["message"],
+        json!("mock has no effort max. Its efforts: low, medium, high.")
     );
 }
 
