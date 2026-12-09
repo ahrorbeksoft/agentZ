@@ -31,7 +31,6 @@ mod request;
 pub mod skills;
 pub mod spaces;
 pub mod storage;
-pub mod subthread_roles;
 pub mod terminal;
 pub mod terminal_keys;
 pub mod thread;

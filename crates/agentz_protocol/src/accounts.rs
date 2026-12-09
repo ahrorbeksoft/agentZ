@@ -256,9 +256,9 @@ pub fn pace(window: &LimitWindow, now: SystemTime) -> Option<Pace> {
 
 /// How much of an account's usage would go to waste unless it's spent soon, per hour: of each
 /// limit window, what the pace projects to be left at its reset, as far as the account's other
-/// windows let it be spent, over the hours until that reset; the most of any window. Of an
-/// agent's accounts, the one with the most to spare runs a role's task: 60% left resetting in
-/// an hour before 80% left resetting in 6 days. `None` with no window to go on (no reset, or
+/// windows let it be spent, over the hours until that reset; the most of any window. The
+/// account with the most to spare is the one to spend first: 60% left resetting in an hour
+/// before 80% left resetting in 6 days. `None` with no window to go on (no reset, or
 /// past it, so the read is out of date).
 pub fn spare_per_hour(windows: &[LimitWindow], now: SystemTime) -> Option<f64> {
     windows

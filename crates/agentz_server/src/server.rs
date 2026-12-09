@@ -37,7 +37,6 @@ mod startup;
 mod storage_reads;
 mod subagents;
 mod subthread_limit;
-mod subthread_roles;
 mod terminal_requests;
 mod thread_changes;
 mod title_requests;
@@ -297,8 +296,6 @@ pub(crate) struct Server {
     auto_archive_days: Option<u32>,
     /// How many delegated tasks a thread runs at once ([`Self::start_queued_tasks`]).
     subthread_limit: u32,
-    /// What each role of delegated task runs on.
-    subthread_roles: agentz_protocol::subthread_roles::SubthreadRoles,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.

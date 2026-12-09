@@ -52,7 +52,6 @@ use futures::future::BoxFuture;
 use projects::{AccountId, ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Map, Value, json};
 
-use super::subthread_roles::RoleUnavailable;
 use super::{ClientId, FollowUp, Input, Server};
 use workspaces::{Folder, Placement, workspace_strategy};
 
@@ -523,7 +522,7 @@ impl Server {
             },
             "agentz_thread_read" => self.thread_read(caller, &arguments, timed_out),
             "agentz_thread_launch" => {
-                let mut spec = self.launch_spec(caller, &arguments, "prompt", None)?;
+                let mut spec = self.launch_spec(caller, &arguments, "prompt")?;
                 let placement = std::mem::take(&mut spec.placement);
                 self.with_folders(caller, vec![placement], move |server, folders| {
                     let folder = folders.into_iter().next().unwrap_or(Folder::Default);

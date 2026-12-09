@@ -10,7 +10,6 @@ fn subagent_snapshot(running: bool) -> ProjectsSnapshot {
     subagent.task = Some(projects::Task {
         parent: ThreadId(2),
         prompt: "Find the code that draws the login view.".into(),
-        role: None,
         client_request_id: None,
         outcome: (!running).then(|| projects::TaskOutcome {
             end: TaskEnd::Completed,

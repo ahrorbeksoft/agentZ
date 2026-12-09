@@ -32,7 +32,6 @@ mod rows;
 mod sharing;
 mod skills;
 mod storage;
-mod subthread_roles;
 mod thread_titles;
 mod usage;
 
@@ -65,7 +64,7 @@ pub(crate) use account_entries::{
 };
 use account_entries::{account_tag, render_account_entry};
 pub(crate) use accounts_tab::logged_in_title;
-use agent_defaults::{select_choices, with_offers};
+use agent_defaults::with_offers;
 use agent_env::{EnvRow, new_text_input, new_variable_row};
 use agent_panel::{AccountView, AgentPanel, AgentTab};
 use custom_agent::CustomAgentForm;

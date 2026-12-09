@@ -41,7 +41,6 @@ impl ServerClient {
         self.design_settings_sent = None;
         self.auto_archive_sent = None;
         self.subthread_limit_sent = None;
-        self.subthread_roles_sent = None;
         self.model_preferences_sent = None;
         self.acp_v2_sent = None;
         self.cloud_activity_sent = None;

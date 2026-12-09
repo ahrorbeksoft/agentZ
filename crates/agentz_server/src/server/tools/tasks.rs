@@ -314,7 +314,6 @@ impl Server {
             "taskId": task.0,
             "childThreadId": task.0,
             "title": thread.title,
-            "role": delegated.role,
             "status": status,
             "workState": work_state,
             "threadStatus": thread_status,

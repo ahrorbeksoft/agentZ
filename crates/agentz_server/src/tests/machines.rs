@@ -216,7 +216,7 @@ async fn agents_work_on_other_machines_through_the_app() {
         .tool(
             orchestrator,
             "delegate_task",
-            json!({"task": "hi", "machine": "devbox", "role": "researcher"}),
+            json!({"task": "hi", "machine": "devbox"}),
         )
         .await;
     assert_eq!(

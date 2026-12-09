@@ -431,7 +431,7 @@ fn defaults_summary(agent_id: &AgentId, settings: &AgentSettings) -> String {
 }
 
 /// A select option's choices, flattening groups.
-pub(super) fn select_choices(
+fn select_choices(
     select: &acp::SessionConfigSelect,
 ) -> Vec<(SharedString, acp::SessionConfigValueId)> {
     match &select.options {

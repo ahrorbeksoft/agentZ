@@ -347,9 +347,9 @@ fn subthreads_snapshot(running: &[u64]) -> ProjectsSnapshot {
     let mut snapshot = snapshot(None);
     snapshot.threads[1].title = "Spawn some subthreads".into();
     let started_at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
-    for (id, title, role) in [
-        (10, "Research: UI for child tasks", "research"),
-        (11, "Test: run the delegation tests", "test"),
+    for (id, title) in [
+        (10, "Research: UI for child tasks"),
+        (11, "Test: run the delegation tests"),
     ] {
         let mut subthread = thread(id, Some("subsession"));
         subthread.title = title.into();
@@ -358,7 +358,6 @@ fn subthreads_snapshot(running: &[u64]) -> ProjectsSnapshot {
         subthread.task = Some(projects::Task {
             parent: ThreadId(2),
             prompt: "Look into it".into(),
-            role: Some(role.into()),
             client_request_id: None,
             outcome: (!running.contains(&id)).then(|| projects::TaskOutcome {
                 end: TaskEnd::Completed,
@@ -432,7 +431,6 @@ fn delegated_snapshots() -> (ProjectsSnapshot, ProjectsSnapshot) {
     working.task = Some(projects::Task {
         parent: ThreadId(2),
         prompt: "Look into it".into(),
-        role: Some("research".into()),
         client_request_id: None,
         outcome: None,
         delivered: false,

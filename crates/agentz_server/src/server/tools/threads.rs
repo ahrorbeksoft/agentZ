@@ -7,11 +7,10 @@ use std::time::Duration;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
-use agentz_protocol::subthread_roles::TaskRole;
 use agentz_protocol::thread::{ConnectionStatus, Entry};
 use futures::FutureExt as _;
 use projects::{ProjectId, Thread, ThreadCreator};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{
     Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
@@ -144,7 +143,6 @@ impl Server {
                 "status": "connected",
             },
             "agents": agents,
-            "roles": self.role_picks(),
             "features": {
                 "threadManagement": true,
                 "batchThreadCreation": true,
@@ -157,37 +155,6 @@ impl Server {
                 "terminals": true,
             },
         })))
-    }
-
-    /// The roles tasks are delegated by, each with the user's picks in the order they're
-    /// tried, as `orchestrator_capabilities` lists them.
-    fn role_picks(&self) -> Value {
-        let roles: Map<String, Value> = TaskRole::ALL
-            .into_iter()
-            .map(|role| {
-                let picks: Vec<Value> = self
-                    .subthread_roles
-                    .picks(role)
-                    .iter()
-                    .map(|pick| {
-                        json!({
-                            "agentId": pick.agent.0.as_ref(),
-                            "agentName": self.agent_name(&pick.agent).to_string(),
-                            "model": pick.model,
-                            "effort": pick.effort,
-                        })
-                    })
-                    .collect();
-                (role.id().to_string(), Value::Array(picks))
-            })
-            .collect();
-        json!({
-            "note": "Delegate by role. A role with picks runs its tasks on one of them, with an \
-                     account that has usage left, chosen for the user, so leave agentId, \
-                     account and model out for it unless the user asked for other agents. A \
-                     role with no picks is left to you.",
-            "picks": roles,
-        })
     }
 
     pub(super) fn thread_list(&self, caller: Caller, arguments: &Arguments) -> Outcome {

@@ -5,7 +5,6 @@ use agentz_client::ssh::Ssh;
 use agentz_protocol::artifacts::{DesignDefaults, DesignSettings};
 use agentz_protocol::cloud::{CloudActivity, CloudNotice, SshAddress};
 use agentz_protocol::spaces::{PaneAgentState, PaneContent};
-use agentz_protocol::subthread_roles::TaskRole;
 use agentz_protocol::{PeerMachine, Peers, Request};
 use collections::HashSet;
 use gpui::{AppContext as _, Context, Entity};
@@ -290,7 +289,6 @@ impl Machines {
         self.sync_design_defaults(cx);
         self.sync_auto_archive(cx);
         self.sync_subthread_limit(cx);
-        self.sync_subthread_roles(cx);
         self.sync_model_preferences(cx);
         self.sync_acp_v2(cx);
         self.sync_cloud_activity(cx);
@@ -470,30 +468,6 @@ impl Machines {
             .subthread_limit;
         for client in self.clients.clone() {
             client.update(cx, |client, cx| client.set_subthread_limit(limit, cx));
-        }
-    }
-
-    /// Gives each server what each role of delegated task runs on, which it keeps. The
-    /// accounts chosen for a pick are This Mac's, so other machines use all of theirs.
-    fn sync_subthread_roles(&mut self, cx: &mut Context<Self>) {
-        let roles = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .subthread_roles
-            .clone();
-        let mut every_account = roles.clone();
-        for role in TaskRole::ALL {
-            for pick in every_account.picks_mut(role) {
-                pick.accounts = None;
-            }
-        }
-        for client in self.clients.clone() {
-            let roles = if client.read(cx).machine() == MachineId::Local {
-                &roles
-            } else {
-                &every_account
-            };
-            client.update(cx, |client, cx| client.set_subthread_roles(roles, cx));
         }
     }
 

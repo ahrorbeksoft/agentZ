@@ -1009,7 +1009,6 @@ mod tests {
                 projects::Task {
                     parent,
                     prompt: "Look into it".into(),
-                    role: None,
                     client_request_id: None,
                     outcome: None,
                     delivered: false,

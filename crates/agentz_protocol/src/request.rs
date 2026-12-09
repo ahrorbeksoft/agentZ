@@ -24,7 +24,7 @@ use crate::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use crate::workspace::WorkspaceChoice;
 use crate::{
     ConnectionId, MachineKind, Peers, PromptPart, ThreadId, ToolCaller, ToolResult, accounts,
-    agents, cloud, models, subthread_roles, title_generation,
+    agents, cloud, models, title_generation,
 };
 // Only the docs link to these.
 #[cfg(doc)]
@@ -704,9 +704,6 @@ pub enum Request {
     /// How many delegated tasks each thread runs at once; more wait their turn. The app's
     /// setting, given to each server as it connects and as it changes.
     SetSubthreadLimit(u32),
-    /// What each role of delegated task runs on, in the order to try. The app's setting,
-    /// given to each server as it connects and as it changes.
-    SetSubthreadRoles(subthread_roles::SubthreadRoles),
     /// Shared's model preferences for each agent: the models its pickers leave out, its
     /// favorites and the user's order. The app's setting, given to each server as it connects
     /// and as it changes, for what `orchestrator_capabilities` tells agents.
