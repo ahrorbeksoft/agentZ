@@ -13,11 +13,12 @@ source there first and keep agentZ's behavior and wording the same.
 | OpenUsage (`references/openusage`, github.com/robinebers/openusage) | MIT | The vendors' usage APIs that account readers call with an agent's stored login (Devin's `GetUserStatus`) |
 
 Code or data ported from herdr keeps its Apache-2.0 notice (`crates/agentz_server/src/detect/`).
-The sounds in `assets/sounds/` are Zed's `agent_done.wav` and t3code's
-`notification-input.mp3` (`agent_needs_input.mp3`, from "Notification Sound 3" by deadrobotmusic
-on freesound.org, CC0) and `snap-shot-click.mp3` (`agent_waiting.mp3`, from "Contarex camera
-shutter.wav" by Tonik1105 on freesound.org, CC0), the soft click of a turn that ends with its
-agent waiting on background work (`Sound::Waiting`), so Zed's finish sound means it's done.
+The sounds in `assets/sounds/` (picked in `design/sounds-2/`) are t3code's
+`notification-completion.mp3` (`agent_finished.wav`, at −8 dB, from "Notification Sound 1" by
+deadrobotmusic on freesound.org, CC0) and `notification-input.mp3` (`agent_needs_input.mp3`,
+from "Notification Sound 3" by deadrobotmusic on freesound.org, CC0), and agentZ's own soft
+wooden tap (`agent_waiting.wav`, made by `design/sounds-2/synth.py`) for a turn that ends with
+its agent waiting on background work (`Sound::Waiting`), so the finish sound means it's done.
 
 ## Architecture
 
@@ -2392,7 +2393,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   player color), Working, Completed. Agent control's tools report
   `waiting_for_input`.
 - "Displayed" is Zed's `agent_status_visible`: window active, settings closed, thread open.
-- **Sounds** (`sound.rs`, played with `NSSound`): Zed's agent-done sound as a thread finishes,
+- **Sounds** (`sound.rs`, played with `NSSound`): t3code's completion sound as a thread finishes,
   t3code's input sound as it waits for a permission or an answer. Settings › Notifications
   sets each (`PlaySound`) to Never, When in another thread (Zed's When hidden: not displayed,
   so Settings open or another app in front counts too), When in another app (only while

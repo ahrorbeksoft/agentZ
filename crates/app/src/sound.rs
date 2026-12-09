@@ -1,7 +1,8 @@
-//! The sounds an agent makes as it finishes its turn or starts waiting for the user: Zed's
-//! `agent_done.wav`, and t3code's `notification-input.mp3` for input. A turn that ends with the
-//! agent still waiting on its background work gets t3code's soft `snap-shot-click.mp3`, so
-//! the finish sound means it's done. Played with AppKit's
+//! The sounds an agent makes as it finishes its turn or starts waiting for the user
+//! (`design/sounds-2`): t3code's `notification-completion.mp3` (`agent_finished.wav`, at
+//! −8 dB), and t3code's `notification-input.mp3` for input. A turn that ends with the agent
+//! still waiting on its background work gets a soft wooden tap (`agent_waiting.wav`, made by
+//! `design/sounds-2/synth.py`), so the finish sound means it's done. Played with AppKit's
 //! `NSSound` on macOS and the desktop's own player on Linux, where Zed brings in rodio, at the
 //! settings' volume.
 
@@ -30,8 +31,8 @@ impl Sound {
     #[cfg_attr(all(test, not(target_os = "macos")), allow(dead_code))]
     fn asset_path(self) -> &'static str {
         match self {
-            Self::Finished => "sounds/agent_done.wav",
-            Self::Waiting => "sounds/agent_waiting.mp3",
+            Self::Finished => "sounds/agent_finished.wav",
+            Self::Waiting => "sounds/agent_waiting.wav",
             Self::NeedsInput => "sounds/agent_needs_input.mp3",
         }
     }
@@ -225,8 +226,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} is bundled", sound.asset_path()));
             let decoded =
                 macos::decode(&bytes).unwrap_or_else(|| panic!("{} decodes", sound.asset_path()));
-            // The waiting click is a quarter of a second.
-            assert!(decoded.duration() > 0.2, "{sound:?} is a whole sound");
+            // The shortest, the waiting tap, is over half a second.
+            assert!(decoded.duration() > 0.5, "{sound:?} is a whole sound");
         }
     }
 }
