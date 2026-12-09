@@ -7,7 +7,10 @@ use std::rc::Rc;
 
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::Entry;
-use gpui::{AnyElement, App, Context, ImageSource, ObjectFit, Pixels, Point, WeakEntity, Window};
+use gpui::{
+    AbsoluteLength, AnyElement, App, Context, FontWeight, ImageSource, ObjectFit, Pixels, Point,
+    WeakEntity, Window, point,
+};
 use markdown::{MarkdownElement, MarkdownFont, MarkdownImage, MarkdownStyle};
 use text_input::FittedImage;
 use ui::prelude::*;
@@ -271,6 +274,51 @@ fn is_code_block(text: &str) -> bool {
         line.len() >= fence_length && line.bytes().all(|byte| byte == b'`')
     };
     fence_length >= 3 && closes(closing) && !body.iter().any(|line| closes(line))
+}
+
+/// A reply's body text, t3code's (#24865 "Chat text is at 90%"): bold text and headings at the
+/// full text color lead it.
+const REPLY_TEXT_OPACITY: f32 = 0.9;
+/// Inline code to the text around it, t3code's `font-size: 0.85em`.
+const INLINE_CODE_SCALE: f32 = 0.85;
+/// The text's share of inline code's fill, as agentZ's quiet fills (`theme_colors`).
+const INLINE_CODE_FILL: f32 = 0.08;
+/// A code block's corners, t3code's `rounded-lg`.
+const CODE_BLOCK_RADIUS: Pixels = px(8.);
+
+/// The messages' markdown, with t3code's chat hierarchy (`.chat-markdown` in its
+/// `apps/web/src/index.css`): bold text and headings semibold at the full text color, inline
+/// code a size down on a soft fill with no border, code blocks with 8 px corners, and tables at
+/// the body's size with t3code's cell padding (#25251).
+pub(super) fn chat_style(window: &Window, cx: &App) -> MarkdownStyle {
+    let colors = cx.theme().colors();
+    let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
+    style.strong.font_weight = Some(FontWeight::SEMIBOLD);
+    style.strong.color = Some(colors.text);
+    style.heading.text.font_weight = Some(FontWeight::SEMIBOLD);
+    style.heading.text.color = Some(colors.text);
+    let body_size = style.base_text_style.font_size.to_pixels(window.rem_size());
+    style.inline_code.font_size = Some((body_size * INLINE_CODE_SCALE).into());
+    style.inline_code.color = Some(colors.text);
+    style.inline_code.background_color = Some(colors.text.opacity(INLINE_CODE_FILL));
+    let radius = Some(AbsoluteLength::Pixels(CODE_BLOCK_RADIUS));
+    let corners = &mut style.code_block.corner_radii;
+    corners.top_left = radius;
+    corners.top_right = radius;
+    corners.bottom_left = radius;
+    corners.bottom_right = radius;
+    // Lines are `border` (AGENTS.md), as t3code's `pre` has its `--contrast-border`.
+    style.code_block.border_color = Some(colors.border);
+    // t3code's `th, td { padding: 0.45rem 0.75rem }`.
+    style.table_cell_padding = point(px(12.), px(7.));
+    style
+}
+
+/// An agent's reply: the chat's markdown with its body text at 90%.
+pub(super) fn reply_style(window: &Window, cx: &App) -> MarkdownStyle {
+    let mut style = chat_style(window, cx);
+    style.base_text_style.color = style.base_text_style.color.opacity(REPLY_TEXT_OPACITY);
+    style
 }
 
 /// Prose a tool gave back (a fetched page's notes, findings, a plan): markdown in the

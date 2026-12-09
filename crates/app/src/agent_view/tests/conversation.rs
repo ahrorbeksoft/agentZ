@@ -268,6 +268,11 @@ fn scrolling_up_moves_the_rows_evenly(cx: &mut TestAppContext) {
         "This failure is in a terminal test the change doesn't touch: the screen showed \
          the echoed command before the pid was printed, so it's rerun to see whether it's \
          flaky, and the rest of the suite runs once it passes.",
+        // The chat's own sizes: a heading, bold text, inline code a size down, a code block
+        // and a table with t3code's padding.
+        "## Results\n\n**Passed:** `cargo test -p app`, after `cargo fmt`.\n\n\
+         ```sh\ncargo clippy -p app\n```\n\n\
+         | Crate | Tests |\n| --- | --- |\n| `app` | 1,204 |\n| **server** | 312 |",
     ];
     let mut entries = Vec::new();
     let mut headers = Vec::new();

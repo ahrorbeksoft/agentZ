@@ -2,6 +2,7 @@
 //! and helpers they share.
 
 mod background_tasks;
+mod chat_markdown;
 mod composer;
 mod composer_images;
 mod conversation;
