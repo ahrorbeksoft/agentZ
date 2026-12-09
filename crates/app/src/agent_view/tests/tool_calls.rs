@@ -389,3 +389,46 @@ fn tool_output_shows_as_printed(cx: &mut TestAppContext) {
         Some("```\n--- a/docs/backlog.md\n+++ b/docs/backlog.md\n- **old**\n```")
     );
 }
+
+/// A command's row says "Ran" or "Running" and the command, from Claude Agent's title in
+/// backticks and Codex's bare one, and a title that has its verb already, as Devin's do,
+/// shows as given instead of under a second one.
+#[gpui::test]
+fn a_command_says_what_it_did_once(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let line = |title: &str, status: acp::ToolCallStatus, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let tool_call = ToolCall::new(
+                acp::ToolCallId::new("run"),
+                title.into(),
+                acp::ToolKind::Execute,
+                status,
+            );
+            let (kind, sentence) = view.tool_call_kind(&tool_call, cx);
+            view.tool_call_line(&tool_call, &kind, sentence.as_ref(), cx)
+                .plain_text()
+        })
+    };
+    use acp::ToolCallStatus::{Completed, InProgress};
+    assert_eq!(line("`npm test`", Completed, cx), "Ran npm test");
+    assert_eq!(line("`npm test`", InProgress, cx), "Running npm test");
+    assert_eq!(
+        line("cargo test --all", Completed, cx),
+        "Ran cargo test --all"
+    );
+    assert_eq!(
+        line("cargo test --all", InProgress, cx),
+        "Running cargo test --all"
+    );
+    assert_eq!(line("Ran grep", Completed, cx), "Ran grep");
+    assert_eq!(
+        line("Ran python3, grep, heavy", InProgress, cx),
+        "Ran python3, grep, heavy"
+    );
+    assert_eq!(
+        line("Running cargo build", InProgress, cx),
+        "Running cargo build"
+    );
+    // A command that only starts with the letters runs as any other.
+    assert_eq!(line("Rancher status", Completed, cx), "Ran Rancher status");
+}

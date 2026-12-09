@@ -231,14 +231,27 @@ impl AgentView {
                     };
                     let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
                     let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
-                        let verb = if tool_call.is_running() {
-                            "Running"
-                        } else if denied {
-                            "Run"
-                        } else {
-                            "Ran"
-                        };
-                        (Some(verb), Some(command_text(tool_call)))
+                        let command = command_text(tool_call);
+                        // Devin titles its commands itself ("Ran grep", "Ran python3, grep"),
+                        // and its title shows as given, as Zed shows one, not under a second
+                        // verb.
+                        let own_verb = command.split_once(' ').and_then(|(word, rest)| {
+                            let verb = COMMAND_VERBS.into_iter().find(|verb| *verb == word)?;
+                            Some((verb, rest.to_string()))
+                        });
+                        match own_verb {
+                            Some((verb, rest)) => (Some(verb), Some(rest)),
+                            None => {
+                                let verb = if tool_call.is_running() {
+                                    "Running"
+                                } else if denied {
+                                    "Run"
+                                } else {
+                                    "Ran"
+                                };
+                                (Some(verb), Some(command))
+                            }
+                        }
                     } else if let [diff] = tool_call.diffs.as_slice() {
                         (
                             Some(if denied { "Edit" } else { "Edited" }),
@@ -288,6 +301,9 @@ impl AgentView {
         }
     }
 }
+
+/// The verbs agentZ puts before a command, which an agent's own title may start with.
+const COMMAND_VERBS: [&str; 3] = ["Running", "Ran", "Run"];
 
 /// A row's words from `tool_calls::ActionLabel`: words that never shrink, names cut short
 /// with "…", paths and patterns in the code font, links that open in the browser, and dim

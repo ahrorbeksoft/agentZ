@@ -8,7 +8,7 @@ use agentz_protocol::thread::{ConnectionStatus, Entry, ToolCall, TurnOutcome};
 use collections::HashSet;
 use gpui::{Animation, AnimationExt as _, AnyElement, App, ClickEvent, Context, Hsla, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
-use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
+use ui::{LOOPING_ANIMATION_FPS, prelude::*};
 use util::ResultExt as _;
 
 use crate::tool_calls::{self, OwnTool, ToolCallKind};
@@ -170,53 +170,13 @@ impl AgentView {
             self.render_group_line(group, cx)
         };
         let steps = group.is_open.then(|| {
-            let thread = self.thread.read(cx);
-            let entry_count = thread.entries().len();
-            let steps: Vec<(usize, Entry)> = thread.entries()[group.entries.clone()]
+            let steps: Vec<(usize, Entry)> = self.thread.read(cx).entries()[group.entries.clone()]
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| self.draws_step(entry))
                 .map(|(offset, entry)| (start + offset, entry.clone()))
                 .collect();
-            // An opened step may be as tall as its output; t3code lets the list grow by it.
-            let has_open_step = steps.iter().any(|(index, entry)| match entry {
-                Entry::ToolCall(tool_call) => self.toggled_tool_calls.contains(&tool_call.id),
-                Entry::AgentThought(_) => self.toggled_thoughts.contains(index),
-                _ => false,
-            });
-            let scroll = self
-                .group_scrolls
-                .borrow_mut()
-                .entry(start)
-                .or_default()
-                .clone();
-            let rows: Vec<AnyElement> = steps
-                .iter()
-                .map(|(index, entry)| {
-                    self.render_work_row(*index, entry, index + 1 == entry_count, window, cx)
-                })
-                .collect();
-            let steps = v_flex()
-                .id(("work-group-steps", start))
-                .debug_selector(move || format!("work-group-steps-{start}"))
-                .w_full()
-                .when(!has_open_step, |this| {
-                    this.max_h(rems(18.))
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                })
-                .children(rows);
-            // t3code's steps show their scrollbar; it goes on a wrapper that doesn't scroll.
-            if has_open_step {
-                steps.into_any_element()
-            } else {
-                div()
-                    .id(("work-group-steps-scroll", start))
-                    .w_full()
-                    .child(steps)
-                    .vertical_scrollbar_for(&scroll, window, cx)
-                    .into_any_element()
-            }
+            self.render_group_steps(start, &steps, window, cx)
         });
         let images = (!group.is_live)
             .then(|| self.render_viewed_images(group.entries.clone(), window, cx))

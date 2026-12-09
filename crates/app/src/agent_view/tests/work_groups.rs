@@ -480,3 +480,207 @@ fn a_fold_at_the_end_opens_downward(cx: &mut TestAppContext) {
         "its work shows below it"
     );
 }
+
+/// A running turn in a conversation longer than the view, its last run opened to its steps
+/// and the conversation at its end, and how to stream more steps into it: a thought and then
+/// a command running, the one before finished. Returns the run's first entry.
+fn open_running_run(view: &Entity<AgentView>, steps: usize, cx: &mut VisualTestContext) -> usize {
+    show_thinking(cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = Vec::new();
+    for _ in 0..10 {
+        entries.push(Entry::UserMessage("Go on".into()));
+        entries.push(Entry::AgentMessage("A long reply. ".repeat(40)));
+    }
+    entries.push(Entry::UserMessage("Run the tests".into()));
+    entries.push(Entry::AgentMessage("Now the tests.".into()));
+    let start = entries.len();
+    for step in 0..steps {
+        entries.push(Entry::AgentThought(format!("Thinking about step {step}.")));
+        entries.push(work(&format!("run-{step}"), acp::ToolKind::Execute, None));
+    }
+    entries.push(running_command(steps));
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+    click_on(leak(format!("work-live-{start}")), cx);
+    view.update(cx, |view, cx| {
+        view.list_state.set_follow_mode(gpui::FollowMode::Tail);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    start
+}
+
+fn running_command(step: usize) -> Entry {
+    let mut entry = work(&format!("run-{step}"), acp::ToolKind::Execute, None);
+    if let Entry::ToolCall(tool_call) = &mut entry {
+        tool_call.status = acp::ToolCallStatus::InProgress;
+    }
+    entry
+}
+
+/// The command running now finishes, and the agent thinks and runs the next. Returns the
+/// next command's entry.
+fn stream_step(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> usize {
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (last, mut finished) = thread.read_with(cx, |thread, _| {
+        let entries = thread.entries();
+        (entries.len() - 1, entries[entries.len() - 1].clone())
+    });
+    if let Entry::ToolCall(tool_call) = &mut finished {
+        tool_call.status = acp::ToolCallStatus::Completed;
+    }
+    thread.update(cx, |thread, cx| {
+        thread.replace_entry_for_test(last, finished, cx);
+        thread.push_entry_for_test(Entry::AgentThought(format!("Thinking after {last}.")), cx);
+        thread.push_entry_for_test(running_command(last + 2), cx);
+    });
+    cx.run_until_parked();
+    last + 2
+}
+
+fn leak(selector: String) -> &'static str {
+    Box::leak(selector.into_boxed_str())
+}
+
+fn bounds(selector: String, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
+    cx.debug_bounds(leak(selector.clone()))
+        .unwrap_or_else(|| panic!("{selector} is shown"))
+}
+
+/// A wheel's scroll of `delta` over `selector`, after the last gesture ended.
+fn scroll_over(selector: String, delta: f32, cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let position = bounds(selector, cx).center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+/// While a running turn's opened run shows its end, each step that comes shows in it, under
+/// the rest, and the conversation stays at its end, as t3code's work group follows its end.
+#[gpui::test]
+fn an_opened_run_keeps_showing_its_end_as_steps_come(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    // Few enough steps that the box shows all of them.
+    let start = open_running_run(&view, 2, cx);
+    for _ in 0..12 {
+        let running = stream_step(&view, cx);
+        let steps = bounds(format!("work-group-steps-{start}"), cx);
+        let row = bounds(format!("tool-call-row-{running}"), cx);
+        assert!(
+            steps.top() <= row.top() && row.bottom() <= steps.bottom() + px(1.),
+            "step {running} shows in the run, {row:?} in {steps:?}"
+        );
+        let composer = bounds("composer".into(), cx);
+        assert!(steps.bottom() <= composer.top(), "the run is in view");
+        assert!(view.read_with(cx, |view, _| view.list_state.is_following_tail()));
+    }
+    // Past 18 rem, it scrolls.
+    let steps = bounds(format!("work-group-steps-{start}"), cx);
+    assert!(steps.size.height < px(24. * 26.));
+}
+
+/// Scrolled up in an opened run, or in the conversation, steps coming move nothing in view.
+#[gpui::test]
+fn steps_coming_move_nothing_scrolled_up(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let start = open_running_run(&view, 15, cx);
+    let live = format!("work-live-{start}");
+    // Down to the run's end, then up from it.
+    scroll_over(format!("work-group-steps-{start}"), -2000., cx);
+    scroll_over(format!("work-group-steps-{start}"), 48., cx);
+    let row = bounds(format!("tool-call-row-{}", start + 3), cx);
+    let line = bounds(live.clone(), cx);
+    for _ in 0..3 {
+        stream_step(&view, cx);
+        assert_eq!(bounds(format!("tool-call-row-{}", start + 3), cx), row);
+        assert_eq!(bounds(live.clone(), cx), line);
+    }
+
+    // The conversation scrolled up from its end.
+    scroll_over("conversation-row-21".into(), 100., cx);
+    let line = bounds(live.clone(), cx);
+    for _ in 0..3 {
+        stream_step(&view, cx);
+        assert_eq!(bounds(live.clone(), cx), line);
+    }
+}
+
+/// A step opened in an opened run that's scrolled stays where it was, opening under its row,
+/// and the run grows by it, as t3code's does, instead of the run showing every step from its
+/// first and pushing the step out of view.
+#[gpui::test]
+fn a_step_opens_where_it_is_in_a_scrolled_run(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let start = open_running_run(&view, 15, cx);
+    scroll_over(format!("work-group-steps-{start}"), -2000., cx);
+    let steps = bounds(format!("work-group-steps-{start}"), cx);
+    // The last thought but one, near the run's end.
+    let entry = start + 26;
+    let row = bounds(format!("thinking-row-{entry}"), cx);
+    assert!(steps.contains(&row.center()));
+    click_on(leak(format!("thinking-row-{entry}")), cx);
+    assert_eq!(
+        bounds(format!("thinking-row-{entry}"), cx),
+        row,
+        "it stays put"
+    );
+    assert!(
+        cx.debug_bounds(leak(format!("thinking-content-{entry}")))
+            .is_some()
+    );
+    let opened = bounds(format!("work-group-steps-{start}"), cx);
+    assert!(opened.size.height > steps.size.height, "the run grew by it");
+    assert_eq!(opened.top(), steps.top());
+    // The rows after it still show, under it.
+    let next = bounds(format!("tool-call-row-{}", entry + 1), cx);
+    assert!(next.top() >= row.bottom() && next.bottom() <= opened.bottom() + px(1.));
+
+    click_on(leak(format!("thinking-row-{entry}")), cx);
+    assert_eq!(bounds(format!("thinking-row-{entry}"), cx), row);
+    assert_eq!(bounds(format!("work-group-steps-{start}"), cx), steps);
+}
+
+/// Scroll to end's pill over a row: a click on it goes to the end, and doesn't fold or open
+/// the row under it too.
+#[gpui::test]
+fn the_scroll_to_end_pill_takes_its_click(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let start = open_running_run(&view, 15, cx);
+    scroll_over("conversation-row-21".into(), 300., cx);
+    let pill = bounds("scroll-to-end".into(), cx);
+    let under = (start..start + 31)
+        .flat_map(|entry| {
+            [
+                format!("tool-call-row-{entry}"),
+                format!("thinking-row-{entry}"),
+            ]
+        })
+        .chain([format!("work-live-{start}")])
+        .find(|row| {
+            cx.debug_bounds(leak(row.clone()))
+                .is_some_and(|row| row.contains(&pill.center()))
+        });
+    assert!(under.is_some(), "a row is under the pill");
+    let opened = |view: &Entity<AgentView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            (
+                view.opened_groups.clone(),
+                view.toggled_tool_calls.clone(),
+                view.toggled_thoughts.clone(),
+            )
+        })
+    };
+    let before = opened(&view, cx);
+    click_on("scroll-to-end", cx);
+    assert_eq!(opened(&view, cx), before);
+    assert!(view.read_with(cx, |view, _| view.list_state.is_following_tail()));
+}

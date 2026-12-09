@@ -1257,7 +1257,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   writes one, `[@name](uri)`, also when an agent replays it; an image is
   `[@Image](agentz://attachment/<id>)`, and images an agent shows or replays are kept too. A
   sent message draws that link as the composer's chip (see Images).
-- **Timeline** (`agent_view/timeline.rs`, `agent_view/work_groups.rs`, `agent_view/tool_call.rs`; t3code's `MessagesTimeline`, picked in `design/thread/`): a
+- **Timeline** (`agent_view/timeline.rs`, `agent_view/work_groups.rs`, `agent_view/work_group_steps.rs`, `agent_view/tool_call.rs`; t3code's `MessagesTimeline`, picked in `design/thread/`): a
   tool call is one compact row: its kind's icon, then "Ran"/"Running" and the command in the
   code font, "Edited" and the path (or "Edited N files") with +added −removed, or the agent's
   title with the thread folder stripped, always on one line (`one_line`: newlines and runs of
@@ -1284,7 +1284,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   thoughts between two messages as one line in t3code's words ("Read 2 files, ran 1 command,
   and performed 1 other action", `summarize_work`) with the icon of what it mostly did
   (`group_icon`), opening to its steps, which scroll past 18 rem with a scrollbar
-  (`render_group`); a lone call
+  (`render_group_steps`, t3code's `ExpandedWorkGroupEntries`): while they show their end, a
+  step coming scrolls into view (`shouldFollowWorkGroupAppend`), and scrolled up they stay
+  put; a step opened among them opens under its row and the box grows by it
+  (`expandedContentHeight`: a spacer after the rows takes back what they overflow 18 rem by
+  closed), so no row moves and the box scrolls as far as before; a lone call
   or thought is its own row. Its last run is a live line instead (`render_live_line`): the
   call running now, shimmering, or the latest step, with the thought just before it, opening
   on click; with nothing to show, "Thinking" with the brain ends the turn
@@ -1304,7 +1308,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   5.5 → Opus 5.5", "High → Low"; `ThreadView::model_switch`, `model_switch_label`). The
   conversation and composer are t3code's 46 rem column (`MAX_CONTENT_WIDTH`, 736 px); scrolled
   up from the end, t3code's Scroll to end pill over the composer goes back down and follows the
-  end again (`render_scroll_to_end_pill`). The thread is drawn as Zed's center pane,
+  end again (`render_scroll_to_end_pill`); a click on it isn't one on the row under it. The thread is drawn as Zed's center pane,
   `editor_background`, between the sidebar and the thread panel in `panel_background`, as
   Zed's docks (`design/theme-colors` topic 1), under a header in the top bar's
   `title_bar_background` (the user's ask of December 10, 2026), and its tool cards as Zed's: the border, the
@@ -1335,7 +1339,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tool call shows what ACP gives, as Zed does, whichever agent sent it: its `title`, its `kind`
   (t3code's icons: an eye, a pen on a square, a terminal, a globe; a read or an edit of one
   file has its file type's icon, as Zed's edit cards), and its `content` and `locations`. A
-  command reads "Ran"/"Running" and the command, an edit "Edited" and its path (with +2 −2), and
+  command reads "Ran"/"Running" and the command (a title that starts with one of those
+  verbs, as Devin's "Ran grep" and "Ran python3, grep" do, shows as given), an edit "Edited" and its path (with +2 −2), and
   anything else its title. agentZ parses no agent's own titles, tool names or output.
   agentZ's own tools (`ToolCallKind::Own`) are known by a title that is one of their names, or
   that names the `agentz` server with one (`tool_calls::titles::own_tool_in_title`: `agentz___…`,

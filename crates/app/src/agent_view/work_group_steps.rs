@@ -1,0 +1,128 @@
+//! An opened run's steps, as t3code's `ExpandedWorkGroupEntries` shows them: a box of their
+//! rows that scrolls past 18 rem, keeps showing its end as steps come while it shows its end,
+//! and grows by what the rows opened in it show, so opening one moves no row.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use agentz_protocol::thread::Entry;
+use collections::HashMap;
+use gpui::{AnyElement, Context, Pixels, ScrollHandle, Window};
+use ui::{WithScrollbar as _, prelude::*};
+use util::ResultExt as _;
+
+use super::AgentView;
+
+/// A closed step's row until it's drawn, t3code's `compactWorkEntryHeight`.
+const STEP_ROW_HEIGHT: Pixels = px(24.);
+
+/// Where an opened run's steps are scrolled, kept while the run is folded.
+#[derive(Clone, Default)]
+pub(super) struct StepsScroll {
+    handle: ScrollHandle,
+    /// How many steps the box drew last, so steps coming can be told from steps opening.
+    drawn_steps: Rc<Cell<usize>>,
+    /// Each step's row as last drawn closed, by its entry.
+    closed_heights: Rc<RefCell<HashMap<usize, Pixels>>>,
+}
+
+impl AgentView {
+    /// The rows of the run starting at `start`, its `steps` with their entries' indices.
+    pub(super) fn render_group_steps(
+        &self,
+        start: usize,
+        steps: &[(usize, Entry)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entry_count = self.thread.read(cx).entries().len();
+        let scroll = self
+            .group_scrolls
+            .borrow_mut()
+            .entry(start)
+            .or_default()
+            .clone();
+        let handle = scroll.handle;
+        // t3code's `shouldFollowWorkGroupAppend`: a step coming while the box shows its end
+        // (or all of it) is scrolled into view; scrolled up, the box stays where it is.
+        let drawn = scroll.drawn_steps.replace(steps.len());
+        let shows_end = handle.offset().y <= px(1.) - handle.max_offset().y;
+        if drawn > 0 && steps.len() > drawn && shows_end {
+            handle.scroll_to_bottom();
+        }
+        // t3code's `expandedContentHeight`: the box is 18 rem plus what its opened rows add,
+        // so opening a row moves no row and the box scrolls as far as before. That is all its
+        // rows less what they overflow 18 rem by closed, which a spacer after them takes
+        // back, so the box grows with a row as it opens.
+        let opened: Vec<bool> = steps
+            .iter()
+            .map(|(index, entry)| self.is_step_open(*index, entry))
+            .collect();
+        let entries: Vec<usize> = steps.iter().map(|(index, _)| *index).collect();
+        let closed = closed_height(&entries, &scroll.closed_heights.borrow());
+        let max_height = rems(18.).to_pixels(window.rem_size());
+        let overflow = (closed - max_height).max(px(0.));
+        let rows: Vec<AnyElement> = steps
+            .iter()
+            .map(|(index, entry)| {
+                self.render_work_row(*index, entry, index + 1 == entry_count, window, cx)
+            })
+            .collect();
+        let view = cx.entity().downgrade();
+        let measured = handle.clone();
+        let steps = v_flex()
+            .on_children_prepainted(move |_, _, cx| {
+                let mut heights = scroll.closed_heights.borrow_mut();
+                for (row, entry) in entries.iter().enumerate() {
+                    if let (false, Some(bounds)) = (opened[row], measured.bounds_for_item(row)) {
+                        heights.insert(*entry, bounds.size.height);
+                    }
+                }
+                if (closed_height(&entries, &heights) - closed).abs() < px(0.5) {
+                    return;
+                }
+                let view = view.clone();
+                // A new row drawn at another height than it was taken for changes the spacer.
+                // The list is laying its rows out, so the run's row is drawn again after.
+                cx.defer(move |cx| {
+                    view.update(cx, |view, cx| {
+                        view.remeasure_entry(start);
+                        cx.notify();
+                    })
+                    .log_err();
+                });
+            })
+            .id(("work-group-steps", start))
+            .debug_selector(move || format!("work-group-steps-{start}"))
+            .w_full()
+            .overflow_y_scroll()
+            .track_scroll(&handle)
+            .children(rows)
+            .child(div().mt(-overflow));
+        // t3code's steps show their scrollbar; it goes on a wrapper that doesn't scroll.
+        div()
+            .id(("work-group-steps-scroll", start))
+            .w_full()
+            .child(steps)
+            .vertical_scrollbar_for(&handle, window, cx)
+            .into_any_element()
+    }
+
+    /// Whether a step's row is open to its output or its thought.
+    fn is_step_open(&self, index: usize, entry: &Entry) -> bool {
+        match entry {
+            Entry::ToolCall(tool_call) => self.toggled_tool_calls.contains(&tool_call.id),
+            Entry::AgentThought(_) => self.toggled_thoughts.contains(&index),
+            _ => false,
+        }
+    }
+}
+
+/// The `entries`' rows as last drawn closed, or a closed row's usual height for one not
+/// drawn yet.
+fn closed_height(entries: &[usize], heights: &HashMap<usize, Pixels>) -> Pixels {
+    entries
+        .iter()
+        .map(|entry| heights.get(entry).copied().unwrap_or(STEP_ROW_HEIGHT))
+        .sum()
+}

@@ -292,6 +292,9 @@ impl AgentView {
                 .child(
                     h_flex()
                         .id("waiting-pill")
+                        // A click on the pill isn't one on the row under it too; a scroll over
+                        // it still scrolls the conversation.
+                        .block_mouse_except_scroll()
                         .debug_selector(|| "waiting-pill".into())
                         .h(px(26.))
                         .px_3()
@@ -357,6 +360,9 @@ impl AgentView {
                 .child(
                     h_flex()
                         .id("scroll-to-end")
+                        // A click on the pill isn't one on the row under it too; a scroll over
+                        // it still scrolls the conversation.
+                        .block_mouse_except_scroll()
                         .debug_selector(|| "scroll-to-end".into())
                         .h(px(26.))
                         .pl_2()
