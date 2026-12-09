@@ -599,6 +599,9 @@ impl Server {
             announced_tasks: &fork_view.state.announced_tasks,
             sent_times: &fork_view.state.sent_times,
             handoffs: &fork_view.state.handoffs,
+            // A fork starts on the account's defaults.
+            choices: None,
+            usage: None,
         };
         transcripts::save(&self.data_dir, fork, transcript).log_err();
         continuations::save(&self.data_dir, fork, &handoffs).log_err();
@@ -614,6 +617,8 @@ impl Server {
                 announced_tasks: state.announced_tasks,
                 sent_times: state.sent_times,
                 handoffs: state.handoffs,
+                choices: None,
+                usage: None,
             });
             thread.set_handoffs(handoffs);
             if let Some(source_session) = source_session {

@@ -207,6 +207,7 @@ impl AgentThread {
         self.pausing = None;
         self.connection = None;
         self.session = None;
+        self.choices_run = None;
         self.end_subagents();
         async move {
             if let Some(closing) = closing {
@@ -223,6 +224,7 @@ impl AgentThread {
             self.spawn_task(closing);
         }
         self.session = None;
+        self.choices_run = None;
         // They belong to the session.
         self.end_subagents();
     }
@@ -323,6 +325,7 @@ impl AgentThread {
         }
         self.view.state.status = ConnectionStatus::Failed(message.into());
         self.session = None;
+        self.choices_run = None;
         self.return_handoff();
         self.end_subagents();
         self.queued_prompts.clear();

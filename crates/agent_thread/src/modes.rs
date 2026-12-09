@@ -24,6 +24,7 @@ impl AgentThread {
             value.clone(),
         ));
         self.send_config_option(config_id, value);
+        self.end_choices_run();
     }
 
     pub(crate) fn send_config_option(
@@ -102,6 +103,7 @@ impl AgentThread {
         }
         self.emit(AgentThreadEvent::ModeChanged(mode_id.clone()));
         self.send_mode(mode_id);
+        self.end_choices_run();
     }
 
     pub(crate) fn send_mode(&mut self, mode_id: acp::SessionModeId) {

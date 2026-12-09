@@ -143,6 +143,7 @@ impl AgentThread {
                 self.view.state.config_options = update.config_options;
                 self.mode_option_reported();
                 self.note_mode_switch(mode);
+                self.remember_choices();
             }
             acp::SessionUpdate::CurrentModeUpdate(update) => {
                 let mode = self.view.mode_name();
@@ -152,12 +153,18 @@ impl AgentThread {
                 }
                 self.agent_mode_reported(Some(reported));
                 self.note_mode_switch(mode);
+                self.remember_choices();
             }
             acp::SessionUpdate::UsageUpdate(update) => {
-                self.view.state.usage = Some(ContextUsage {
+                let usage = Some(ContextUsage {
                     used: update.used,
                     size: update.size,
                 });
+                if self.view.state.usage != usage {
+                    self.view.state.usage = usage;
+                    // It's kept with the transcript, to show while the session loads again.
+                    self.conversation_revision += 1;
+                }
                 if update.cost.is_some() {
                     self.view.state.cost = update.cost;
                 }

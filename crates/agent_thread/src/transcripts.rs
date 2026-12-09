@@ -4,7 +4,9 @@
 
 use std::time::SystemTime;
 
-use agentz_protocol::thread::{Entry, HandoffMark, KeyedPlan, PlanItem, TurnTime};
+use agentz_protocol::thread::{
+    ContextUsage, Entry, HandoffMark, KeyedPlan, PlanItem, SessionDefaults, TurnTime,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::AgentThread;
@@ -24,6 +26,10 @@ pub struct Transcript {
     pub announced_tasks: Vec<(usize, Vec<projects::ThreadId>)>,
     pub sent_times: Vec<(usize, SystemTime)>,
     pub handoffs: Vec<HandoffMark>,
+    /// The session's settings as the thread last had them, for its next session.
+    pub choices: Option<SessionDefaults>,
+    /// How full the agent's context was when it last said, shown until it says again.
+    pub usage: Option<ContextUsage>,
 }
 
 /// A [`Transcript`] borrowed from its thread, which saves in the same form. The server saves
@@ -40,6 +46,8 @@ pub struct TranscriptRef<'a> {
     pub announced_tasks: &'a [(usize, Vec<projects::ThreadId>)],
     pub sent_times: &'a [(usize, SystemTime)],
     pub handoffs: &'a [HandoffMark],
+    pub choices: Option<&'a SessionDefaults>,
+    pub usage: Option<ContextUsage>,
 }
 
 impl From<TranscriptRef<'_>> for Transcript {
@@ -54,6 +62,8 @@ impl From<TranscriptRef<'_>> for Transcript {
             announced_tasks: transcript.announced_tasks.to_vec(),
             sent_times: transcript.sent_times.to_vec(),
             handoffs: transcript.handoffs.to_vec(),
+            choices: transcript.choices.cloned(),
+            usage: transcript.usage,
         }
     }
 }
@@ -74,6 +84,8 @@ impl AgentThread {
         self.view.state.announced_tasks = transcript.announced_tasks;
         self.view.state.sent_times = transcript.sent_times;
         self.view.state.handoffs = transcript.handoffs;
+        self.choices = transcript.choices;
+        self.view.state.usage = transcript.usage;
         self.entry_changed(0);
         self.has_conversation = true;
     }
@@ -96,6 +108,8 @@ impl AgentThread {
             announced_tasks: &self.view.state.announced_tasks,
             sent_times: &self.view.state.sent_times,
             handoffs: &self.view.state.handoffs,
+            choices: self.choices.as_ref(),
+            usage: self.view.state.usage,
         })
     }
 }

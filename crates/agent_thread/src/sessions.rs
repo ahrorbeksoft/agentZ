@@ -9,7 +9,6 @@ use std::time::SystemTime;
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::agents::select_offers;
 use agentz_protocol::thread::{
     AuthStatus, ConnectionStatus, Entry, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
     PendingHandoff, SessionDefaults, SessionRestore, ThreadAgent,
@@ -27,50 +26,10 @@ impl AgentThread {
         self.session_login = login;
     }
 
-    /// Settings for new sessions; see [`SessionDefaults`].
+    /// Settings for the thread's first session; later ones go on with the thread's own choices
+    /// ([`Self::apply_choices`]). See [`SessionDefaults`].
     pub fn set_defaults(&mut self, defaults: SessionDefaults) {
         self.defaults = defaults;
-    }
-
-    /// Applies the defaults the session doesn't already match. Values the agent no longer
-    /// offers are skipped.
-    fn apply_defaults(&mut self) {
-        let defaults = self.defaults.clone();
-        if let Some(mode) = defaults.mode
-            && let Some(modes) = &self.view.state.modes
-            && modes.current_mode_id != mode
-            && modes
-                .available_modes
-                .iter()
-                .any(|available| available.id == mode)
-        {
-            self.send_mode(mode);
-        }
-        for (config_id, value) in defaults.config_options {
-            let Some(option) = self
-                .view
-                .state
-                .config_options
-                .iter()
-                .find(|option| option.id == config_id)
-            else {
-                continue;
-            };
-            let applies = match (&option.kind, &value) {
-                (
-                    acp::SessionConfigKind::Select(select),
-                    acp::SessionConfigOptionValue::ValueId { value },
-                ) => select.current_value != *value && select_offers(select, value),
-                (
-                    acp::SessionConfigKind::Boolean(boolean),
-                    acp::SessionConfigOptionValue::Boolean { value },
-                ) => boolean.current_value != *value,
-                _ => false,
-            };
-            if applies {
-                self.send_config_option(config_id, value);
-            }
-        }
     }
 
     pub(crate) fn open_session(&mut self) {
@@ -79,6 +38,7 @@ impl AgentThread {
         };
         self.view.state.status = ConnectionStatus::Connecting;
         self.view.state.auth_error = None;
+        self.choices_run = None;
         self.end_subagents();
         // The new session's are new.
         self.subagent_sessions.clear();
@@ -157,8 +117,8 @@ impl AgentThread {
                     self.view.state.logged_in = Some(true);
                 }
                 self.view.state.auth_description = None;
-                if setup.restore == SessionRestore::New && self.opens_session {
-                    self.apply_defaults();
+                if self.opens_session {
+                    self.apply_choices();
                 }
                 // Going on in the new session would have the agent answer without the
                 // conversation, unaware of it, so the user decides how it goes on.

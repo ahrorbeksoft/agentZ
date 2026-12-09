@@ -208,7 +208,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `state.json` | server | Projects, threads, workspaces |
 | `spaces.json` | server | Workspaces view: spaces, tabs, pane trees |
 | `queues.json` | server | Each thread's queued messages, and whether the first one steers |
-| `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went |
+| `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went, the session's settings and its context's last fill |
 | `attachments/<thread id>/` | server | Images in the thread's messages (named by their hash), their thumbnails, and files uploaded from another machine (`files/`) |
 | `handoffs/<thread id>.json` | server | What goes with a thread's next message, written by agentZ: what its new agent or account hasn't seen of it, the conversation it was forked with or its new session couldn't load, or what happened in a fork merged back into it; removed once the agent takes the message |
 | `agents/settings.json` | server | Per-agent settings every account shares (MCP capabilities), and what threads from before agentZ kept every login ran with |
@@ -903,6 +903,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   own entries straight into the file (`TranscriptRef`), without copying the conversation or
   holding its JSON in memory: with a copy of a long conversation every 2 seconds, the server
   held many times its size, and grew to gigabytes over a day of work.
+- **Session settings** (`agent_thread/src/choices.rs`, `AgentThread::{apply_choices,
+  remember_choices}`, `Transcript::{choices, usage}`; Zed's `apply_default_config_options`):
+  each session a thread opens gets the thread's own settings (model, effort, mode, …) as it
+  last had them, kept in its transcript, or the account's defaults while it has none (a new
+  thread, or one from before). Agents load a session on their own defaults (Claude Agent's
+  "Default (recommended)" model and Default effort), so a thread whose agent stopped while
+  idle or with the server came back on them. They go one at a time, each once the one before
+  is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
+  a quick change's answer (effort) came before Claude Agent's slower model change and showed
+  the model as it was, and the turn ran on it. A change of the user's ends that and goes as
+  they pick it. The context bar's last fill is kept there too, to show while the session
+  loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
   `render_lost_history_notice`; feedback entry 23, option B): a thread whose session doesn't

@@ -247,6 +247,12 @@ impl AgentThread {
     }
 
     pub(crate) fn send_to_agent(&mut self, parts: Vec<MessagePart>) {
+        // It goes once the session has the thread's settings, so its turn runs on them.
+        if self.choices_run.is_some() {
+            self.queued_prompts.push(parts);
+            self.set_working(true);
+            return;
+        }
         self.remember_session();
         if self.session.is_none() {
             return;

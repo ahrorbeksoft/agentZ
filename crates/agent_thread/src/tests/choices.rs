@@ -1,0 +1,211 @@
+//! Tests of the settings a session opens with: the defaults for a thread's first, its own
+//! choices for the ones after.
+
+use super::*;
+
+fn slow_model_agent(args: &[String]) -> Option<AgentCommand> {
+    let mut command = mock_agent(args)?;
+    command
+        .env
+        .insert("MOCK_SLOW_MODEL".to_string(), "1".to_string());
+    Some(command)
+}
+
+fn current(thread: &AgentThread, id: &str) -> Option<String> {
+    thread
+        .config_options()
+        .iter()
+        .find(|option| option.id.0.as_ref() == id)
+        .and_then(|option| match &option.kind {
+            acp::SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+            acp::SessionConfigKind::Boolean(boolean) => Some(boolean.current_value.to_string()),
+            _ => None,
+        })
+}
+
+fn choose(model: &str, effort: &str) -> Vec<(acp::SessionConfigId, acp::SessionConfigOptionValue)> {
+    vec![
+        (
+            acp::SessionConfigId::new("model"),
+            acp::SessionConfigOptionValue::value_id(model.to_string()),
+        ),
+        (
+            acp::SessionConfigId::new("effort"),
+            acp::SessionConfigOptionValue::value_id(effort.to_string()),
+        ),
+    ]
+}
+
+async fn reply_to(thread: &mut TestThread, prompt: &str) -> String {
+    let turns = thread.thread.view.state.finished_turns.len();
+    thread.update(|thread| thread.send(prompt.into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.view.state.finished_turns.len() > turns)
+        .await;
+    last_agent_message(&thread.thread).unwrap_or_default()
+}
+
+/// The defaults go one at a time, and the first message waits for them: an agent that answers
+/// a quick change before a slow one it got first (Claude Agent's model) left the thread on
+/// its own model, and the turn ran there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_has_every_default_before_its_first_turn() {
+    let Some(command) = slow_model_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread.update(|thread| {
+        let mut config_options = choose("opus", "high");
+        config_options.push((
+            acp::SessionConfigId::new("fast"),
+            acp::SessionConfigOptionValue::boolean(true),
+        ));
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options,
+        });
+    });
+    // Sent while the agent starts, so it waits for the session and then for the defaults.
+    assert_eq!(
+        reply_to(&mut thread, "settings").await,
+        "Settings: opus high"
+    );
+    assert_eq!(current(&thread.thread, "model").as_deref(), Some("opus"));
+    assert_eq!(current(&thread.thread, "effort").as_deref(), Some("high"));
+    assert_eq!(current(&thread.thread, "fast").as_deref(), Some("true"));
+}
+
+/// A session loaded again, by a new process of the agent, goes on with the thread's own
+/// choices, not the agent's defaults nor agentZ's, as they're kept with its transcript.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loaded_session_goes_on_with_the_threads_choices() {
+    let history_dir = tempfile::tempdir().expect("temp dir");
+    let history_file = history_dir
+        .path()
+        .join("history.json")
+        .to_string_lossy()
+        .into_owned();
+    let Some(command) = slow_model_agent(&[history_file]) else {
+        return;
+    };
+    let mut first = start(command.clone(), None);
+    first.update(|thread| {
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options: choose("opus", "high"),
+        })
+    });
+    first
+        .wait_until(|thread| {
+            thread.status() == &ConnectionStatus::Ready
+                && current(thread, "model").as_deref() == Some("opus")
+        })
+        .await;
+    // One at a time, as the user picks them: the mock answers the model late.
+    for (config_id, value) in choose("haiku", "low") {
+        first.update(|thread| thread.set_config_option(config_id, value));
+        first.handle_messages_for(Duration::from_millis(500)).await;
+    }
+    assert_eq!(
+        reply_to(&mut first, "settings").await,
+        "Settings: haiku low"
+    );
+    let transcript = Transcript::from(first.thread.transcript().expect("the conversation"));
+    let choices = transcript.choices.clone().expect("the thread's choices");
+    assert!(choices.config_options.contains(&choose("haiku", "low")[0]));
+    assert!(choices.config_options.contains(&choose("haiku", "low")[1]));
+    drop(first);
+
+    let mut second = start(command, Some(acp::SessionId::new("session-1")));
+    second.update(|thread| {
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options: choose("opus", "high"),
+        });
+        thread.restore_transcript(transcript);
+    });
+    second
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert_eq!(
+        second.thread.session_restore(),
+        Some(SessionRestore::Loaded)
+    );
+    assert_eq!(
+        reply_to(&mut second, "settings").await,
+        "Settings: haiku low"
+    );
+    assert_eq!(current(&second.thread, "model").as_deref(), Some("haiku"));
+}
+
+/// A thread kept from before its choices were (one with no transcript's choices) opens on
+/// the defaults, not on what the agent loads its session with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_without_choices_loads_on_the_defaults() {
+    let history_dir = tempfile::tempdir().expect("temp dir");
+    let history_file = history_dir
+        .path()
+        .join("history.json")
+        .to_string_lossy()
+        .into_owned();
+    let Some(command) = mock_agent(&[history_file]) else {
+        return;
+    };
+    let mut first = start(command.clone(), None);
+    assert_eq!(reply_to(&mut first, "hello").await, "Echo: hello");
+    let mut transcript = Transcript::from(first.thread.transcript().expect("the conversation"));
+    transcript.choices = None;
+    drop(first);
+
+    let mut second = start(command, Some(acp::SessionId::new("session-1")));
+    second.update(|thread| {
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options: choose("opus", "high"),
+        });
+        thread.restore_transcript(transcript);
+    });
+    assert_eq!(
+        reply_to(&mut second, "settings").await,
+        "Settings: opus high"
+    );
+}
+
+/// The context's fill shows from the transcript until the agent says again: a thread whose
+/// agent was stopped showed none.
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_the_context_usage_with_the_transcript() {
+    let history_dir = tempfile::tempdir().expect("temp dir");
+    let history_file = history_dir
+        .path()
+        .join("history.json")
+        .to_string_lossy()
+        .into_owned();
+    let Some(command) = mock_agent(&[history_file]) else {
+        return;
+    };
+    let mut first = start(command.clone(), None);
+    assert_eq!(reply_to(&mut first, "hello").await, "Echo: hello");
+    let mut transcript = Transcript::from(first.thread.transcript().expect("the conversation"));
+    let usage = ContextUsage {
+        used: 170_000,
+        size: 1_000_000,
+    };
+    transcript.usage = Some(usage);
+    drop(first);
+
+    let mut second = start(command, Some(acp::SessionId::new("session-1")));
+    second.update(|thread| thread.restore_transcript(transcript));
+    assert_eq!(second.thread.context_usage(), Some(usage));
+    second
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert_eq!(second.thread.context_usage(), Some(usage));
+    assert_eq!(
+        second
+            .thread
+            .transcript()
+            .and_then(|transcript| transcript.usage),
+        Some(usage)
+    );
+}

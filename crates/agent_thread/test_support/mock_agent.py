@@ -126,6 +126,11 @@ With MOCK_FORK set, it forks sessions (`session/fork`), as Claude Agent does: th
 "<session>-fork", knows the messages of the session it forks from its recorded history, which
 "recall" names ("Remembered: hello, build the page"). With MOCK_FORK=fail, forking fails.
 
+Its settings are the process's: a new process's sessions, loaded ones too, start on its own,
+as Claude Agent's do. A prompt of "settings" replies "Settings: <model> <effort>", the ones
+the turn runs on. With MOCK_SLOW_MODEL set, it answers a change of model a moment late, while
+it answers other changes at once with the model as it was, as Claude Agent does.
+
 With MOCK_RESUME set, it resumes sessions (`session/resume`) without replaying them, as agents
 that can't load sessions do. With MOCK_RESUME=fail, resuming fails.
 
@@ -1316,6 +1321,14 @@ for message in incoming():
         update(params["sessionId"], {"sessionUpdate": "config_option_update",
                                      "configOptions": config_options()})
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
+    elif (method == "session/set_config_option" and os.environ.get("MOCK_SLOW_MODEL")
+          and message["params"]["configId"] == "model"):
+        def set_model_late(request_id, value):
+            time.sleep(0.3)
+            settings["model"] = value
+            send({"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": config_options()}})
+        threading.Thread(target=set_model_late,
+                         args=(message["id"], message["params"]["value"]), daemon=True).start()
     elif method == "session/set_config_option":
         params = message["params"]
         settings[params["configId"]] = params["value"]
@@ -1382,6 +1395,10 @@ for message in incoming():
                                   "kind": "allow_once"},
                                  {"optionId": "sqlite", "name": "SQLite",
                                   "kind": "allow_once"}]}})
+        elif prompt_text == "settings":
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk", f"Settings: {settings['model']} {settings['effort']}"))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "mode":
             update(params["sessionId"], text_chunk("agent_message_chunk",
                                                    "Mode: " + settings["mode"]))

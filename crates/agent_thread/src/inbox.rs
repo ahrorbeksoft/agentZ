@@ -254,6 +254,7 @@ impl AgentThread {
                 Ok(response) => {
                     self.view.state.config_options = response.config_options;
                     self.mode_option_reported();
+                    self.choice_answered();
                 }
                 Err(error) => {
                     log::error!("failed to change an agent setting: {error:?}");
@@ -264,6 +265,7 @@ impl AgentThread {
                             self.show_mode(&mode);
                         }
                     }
+                    self.choice_answered();
                 }
             },
             MessageKind::ModeSet {
@@ -280,6 +282,7 @@ impl AgentThread {
                         modes.current_mode_id = previous_mode;
                     }
                 }
+                self.remember_choices();
             }
             MessageKind::TitleSet(result) => match result {
                 Ok(response) => {

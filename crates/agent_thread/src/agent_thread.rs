@@ -10,6 +10,7 @@
 mod acp_v2;
 mod attachments;
 mod background_work;
+mod choices;
 mod client_handlers;
 mod connection;
 mod hand_off;
@@ -430,6 +431,11 @@ pub struct AgentThread {
     /// ([`Self::started_login_unasked`]).
     waits_for_login: bool,
     defaults: SessionDefaults,
+    /// The session's settings as the thread last had them, kept with its transcript and
+    /// applied to each session it opens ([`Self::apply_choices`]).
+    choices: Option<SessionDefaults>,
+    /// The settings being applied to the session that just opened.
+    choices_run: Option<choices::ChoicesRun>,
     events: Vec<AgentThreadEvent>,
     /// `None` for a thread that never starts.
     runtime: Option<tokio::runtime::Handle>,
@@ -571,6 +577,9 @@ pub struct AgentSnapshot {
     pending_title: Option<String>,
     mcp_servers: Vec<acp::McpServer>,
     defaults: SessionDefaults,
+    /// [`AgentThread::choices`].
+    #[serde(default)]
+    choices: Option<SessionDefaults>,
     stderr_lines: Vec<String>,
     pid: u32,
     /// The prompt the agent works on, by its JSON-RPC id.
@@ -687,6 +696,8 @@ impl AgentThread {
             authenticate_once_connected: None,
             waits_for_login: false,
             defaults: SessionDefaults::default(),
+            choices: None,
+            choices_run: None,
             events: Vec::new(),
             runtime,
             messages,

@@ -106,6 +106,8 @@ mod tests {
             announced_tasks: &transcript.announced_tasks,
             sent_times: &transcript.sent_times,
             handoffs: &transcript.handoffs,
+            choices: transcript.choices.as_ref(),
+            usage: transcript.usage,
         };
         save(data_dir.path(), thread_id, saved).expect("saved");
         assert_eq!(
