@@ -1269,8 +1269,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back); a dev server
   doesn't. Subagents and other work hold. While anything holds, and for 15 seconds after the
   last of it ended by itself (the agent goes on with its result, `state_update: running`),
-  the thread is Waiting rather than done (`AgentThread::is_waiting`); one the user stopped
-  brings no result. A turn's Stop leaves listed tool calls running, as Zed does. They're
+  the thread is Waiting rather than done (`AgentThread::is_waiting`), and its card shows
+  t3code's grey Waiting pill in place of Completed (`ThreadStatus::Waiting`, below Working);
+  one the user stopped brings no result. A turn's Stop leaves listed tool calls running, as Zed does. They're
   rows in the bar above the composer ("1 Background Task"), with their time, "Waiting" for
   those that hold, and Stop (`tool_call/cancel` or `terminal/cancel`), and "· 1 shell" on the
   Working row opens them in a popover. Subagents show on their cards instead. Anything listed

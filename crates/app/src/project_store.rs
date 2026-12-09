@@ -33,6 +33,9 @@ use crate::server_client::ServerClient;
 pub enum ThreadStatus {
     /// The agent finished a turn this client hasn't displayed yet.
     Completed,
+    /// The agent's turn ended, but it goes on once background work it waits on ends, which
+    /// t3code shows as Waiting in place of Completed.
+    Waiting,
     Working,
     /// The agent asked for input (ACP's elicitation) that the user hasn't given yet.
     AwaitingInput,
@@ -197,6 +200,9 @@ impl ProjectStore {
             .any(|id| self.store.is_thread_working(id))
         {
             return Some(ThreadStatus::Working);
+        }
+        if self.store.is_thread_waiting(id) {
+            return Some(ThreadStatus::Waiting);
         }
         let completed_at = self.store.thread(id)?.completed_at?;
         let is_unseen = self
@@ -941,8 +947,9 @@ mod tests {
         assert_eq!(show(&store, cx), Some(ThreadStatus::Working));
         store.set_thread_waiting(thread, true);
         store.set_thread_working(thread, false);
-        // Its work goes on after the turn, so it isn't complete: no status, no attention.
-        assert_eq!(show(&store, cx), None);
+        // Its work goes on after the turn, so it isn't complete: it shows as Waiting, as in
+        // t3code, with no attention.
+        assert_eq!(show(&store, cx), Some(ThreadStatus::Waiting));
         assert!(attention.borrow().is_empty());
 
         store.set_thread_waiting(thread, false);
