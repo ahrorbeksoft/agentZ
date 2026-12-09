@@ -64,6 +64,19 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   it's your child session. A plain `open` of the app passes them on too. A plain `nohup … & disown` can be
   killed along with the shell that started it; `start_new_session` avoids that. The server keeps
   running when the app quits, and logs to `logs/server.log` in the data directory.
+- **The user's own app is `/Applications/agentZ.app`**, and its server is the one your session
+  runs on. Update it after each change you ship too: `tooling/bundle-mac.sh` (about a minute
+  for a change), then swap the bundle in and relaunch it the same way:
+  ```sh
+  tmp=$(mktemp -d /tmp/az-install.XXXX)
+  ditto target/bundle/agentZ.app "$tmp/agentZ.app"
+  mv /Applications/agentZ.app "$tmp/previous.app" && mv "$tmp/agentZ.app" /Applications/agentZ.app
+  pkill -f "^/Applications/agentZ.app/Contents/MacOS/agentz$"
+  python3 -c '…same as above…' # with "/Applications/agentZ.app/Contents/MacOS/agentz"
+  ```
+  Compare `shasum` of the two `agentz-server`s first. If the server changed, its running copy
+  keeps the old binary until it restarts (`agentz-server stop`), which ends every turn in
+  progress, this session's too, so leave that to the user and tell them.
 - **Check:**
   ```sh
   cargo fmt --all
