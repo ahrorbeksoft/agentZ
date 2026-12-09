@@ -29,8 +29,16 @@ impl Server {
         }
         self.scanning_local_servers = true;
         let socket = control.socket.to_string_lossy().into_owned();
+        // An agent handed over from an older server is no longer the server's child, and
+        // agents listen on ports of their own (Claude Agent's for its tools).
+        let agents = self
+            .threads
+            .values()
+            .chain(self.login_sessions.values().map(|session| &session.thread))
+            .filter_map(|thread| thread.agent_pid())
+            .collect();
         self.spawn_then(
-            local_servers::scan(std::process::id(), socket),
+            local_servers::scan(std::process::id(), agents, socket),
             |server, servers| {
                 server.scanning_local_servers = false;
                 if let Some(servers) = servers.log_err() {

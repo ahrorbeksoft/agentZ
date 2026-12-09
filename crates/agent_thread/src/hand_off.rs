@@ -71,6 +71,12 @@ impl AgentThread {
         self.working_on_its_own
     }
 
+    /// The agent's process, whether this server started it or took it over from another.
+    pub fn agent_pid(&self) -> Option<u32> {
+        let pid = self.process.as_ref().map(|process| process.pid);
+        pid.or_else(|| self.adopted_process.as_ref().map(|guard| guard.0.pid))
+    }
+
     /// Whether the thread could be handed off once paused: its session is open, and it isn't
     /// starting or ending a turn, or waiting on the agent for anything but the turn.
     pub fn can_hand_off(&self) -> bool {
@@ -95,9 +101,7 @@ impl AgentThread {
             .as_ref()
             .map(|session| session.session_id.clone())
             .context("the session isn't open")?;
-        let pid = self.process.as_ref().map(|process| process.pid);
-        let pid = pid.or_else(|| self.adopted_process.as_ref().map(|guard| guard.0.pid));
-        let pid = pid.context("the agent's process is unknown")?;
+        let pid = self.agent_pid().context("the agent's process is unknown")?;
         let wire = self
             .wire
             .as_mut()

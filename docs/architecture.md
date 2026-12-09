@@ -988,9 +988,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out among its own rows, with rules between, over a
   foot that stays at the panel's bottom (`thread-panel-foot`): the thread's place at its own
-  height, then its agents and chats, which take the room left and scroll with a scrollbar
-  (`thread-panel-lineage`), then its Servers, 68 to 190 px high, scrolling with their own
-  (the user's layout of December 9, 2026). The place: the machine, with the folder's Reveal in Finder (this Mac
+  height, then its Servers, 68 to 190 px high, scrolling with their own, then its agents and
+  chats, which take the room left and scroll with a scrollbar (`thread-panel-lineage`) (the
+  user's layout of December 9, 2026). The place: the machine, with the folder's Reveal in Finder (this Mac
   only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
   menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
   makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
@@ -1010,8 +1010,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `server/local_server_scans.rs`; t3code's `PortScanner.ts`): the processes listening on a
   loopback or wildcard port whose environment has `AGENTZ_THREAD_ID` and this server's
   `AGENTZ_SOCKET`, as every agent and terminal it starts has and what they start inherits
-  (`lsof` and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself, the
-  server's child (`ProjectsSnapshot::local_servers`). Stop signals the server's process group,
+  (`lsof` and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself: the
+  server's children, and its agents by their process ids (`AgentThread::agent_pid`), since an
+  agent handed over from an older server is launchd's child, and Claude Agent listens on a
+  port of its own (`ProjectsSnapshot::local_servers`). Stop signals the server's process group,
   its job, unless that holds the server, an ancestor or a child of it, then the process alone,
   and kills it after 3 seconds.
   A row has its kind's icon (a subthread's agent's, a subchat's speech bubbles) with t3code's

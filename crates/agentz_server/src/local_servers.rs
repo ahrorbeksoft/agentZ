@@ -10,7 +10,7 @@
 //! group holds the server, an ancestor of it, or one of its children (an agent or a terminal's
 //! shell): then only the process (t3code's `stoppableProcessGroup`, which refuses there).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
@@ -37,16 +37,18 @@ struct Owner {
 /// The servers listening now, by the thread that started them.
 pub(crate) async fn scan(
     server_pid: u32,
+    agents: HashSet<u32>,
     socket: String,
 ) -> Result<BTreeMap<ThreadId, Vec<LocalServer>>> {
     let (listeners, owners) = read_listeners(&socket).await?;
-    Ok(by_thread(listeners, &owners, server_pid))
+    Ok(by_thread(listeners, &owners, server_pid, &agents))
 }
 
 fn by_thread(
     listeners: Vec<Listener>,
     owners: &HashMap<u32, Owner>,
     server_pid: u32,
+    agents: &HashSet<u32>,
 ) -> BTreeMap<ThreadId, Vec<LocalServer>> {
     let mut servers: BTreeMap<ThreadId, BTreeSet<LocalServer>> = BTreeMap::new();
     for listener in listeners {
@@ -56,7 +58,10 @@ fn by_thread(
         let Some(thread) = owner.thread else {
             continue;
         };
-        if listener.pid == server_pid || owner.parent == server_pid {
+        if listener.pid == server_pid
+            || owner.parent == server_pid
+            || agents.contains(&listener.pid)
+        {
             continue;
         }
         let entry = servers.entry(thread).or_default();
@@ -470,6 +475,12 @@ mod tests {
                 port: 8123,
                 process_name: Some("claude".into()),
             },
+            // An agent taken over from an older server, which launchd adopted.
+            Listener {
+                pid: 12,
+                port: 62094,
+                process_name: Some("claude-agent-acp".into()),
+            },
         ];
         let owners = HashMap::from([
             (
@@ -486,8 +497,15 @@ mod tests {
                     thread: Some(ThreadId(4)),
                 },
             ),
+            (
+                12,
+                Owner {
+                    parent: 1,
+                    thread: Some(ThreadId(4)),
+                },
+            ),
         ]);
-        let servers = by_thread(listeners, &owners, 1000);
+        let servers = by_thread(listeners, &owners, 1000, &HashSet::from([12]));
         assert_eq!(
             servers,
             BTreeMap::from([(
@@ -565,7 +583,9 @@ mod scan_tests {
         // As the agent's own child, which isn't the server, it's found.
         let deadline = Instant::now() + Duration::from_secs(10);
         let server = loop {
-            let servers = scan(1, socket.to_string()).await.expect("a scan");
+            let servers = scan(1, HashSet::new(), socket.to_string())
+                .await
+                .expect("a scan");
             if let Some(found) = servers.get(&ThreadId(77)) {
                 break found[0].clone();
             }
@@ -575,7 +595,7 @@ mod scan_tests {
         assert_eq!(server.pid, pid);
         assert!(server.port > 0);
         // Another server's threads aren't this one's.
-        let other = scan(1, "/tmp/other.sock".to_string())
+        let other = scan(1, HashSet::new(), "/tmp/other.sock".to_string())
             .await
             .expect("a scan");
         assert!(!other.contains_key(&ThreadId(77)));

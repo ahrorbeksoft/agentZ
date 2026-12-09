@@ -104,8 +104,8 @@ impl AgentView {
 
     /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A; `design/thread-panel-2`),
     /// docked at its right or floating over it, the same rows for a new thread and a sent one:
-    /// where it works with Open in, its git and its lineage, which scroll, over a foot that
-    /// stays with its context and its account's usage.
+    /// where it works with Open in, its git, its servers and its lineage, which scrolls, over a
+    /// foot that stays with its context and its account's usage.
     pub(super) fn render_thread_panel(
         &self,
         is_new_thread: bool,
@@ -114,9 +114,9 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let inspector = self.inspector.clone()?;
-        // Where the thread works, at its own height; then its agents and chats, which take
-        // what's left and scroll; then its servers, between a least and a most height; then
-        // the foot.
+        // Where the thread works, at its own height; then its servers, between a least and a
+        // most height; then its agents and chats, which take what's left and scroll; then the
+        // foot.
         let mut top: Vec<AnyElement> = Vec::new();
         let mut lineage: Vec<AnyElement> = Vec::new();
         let mut servers: Option<AnyElement> = None;
@@ -210,11 +210,16 @@ impl AgentView {
                     // gives way under the card's height.
                     .flex_auto()
                     .min_h_0()
-                    .child(v_flex().flex_none().children(top))
+                    .child(
+                        v_flex()
+                            .debug_selector(|| "thread-panel-top".into())
+                            .flex_none()
+                            .children(top),
+                    )
+                    .children(servers)
                     .children(lineage)
-                    // Docked, the space left goes above the servers, which sit on the foot.
-                    .when(fills_below_top, |this| this.child(div().flex_auto()))
-                    .children(servers),
+                    // Docked, the space left goes under them, so the foot sits at the bottom.
+                    .when(fills_below_top, |this| this.child(div().flex_auto())),
             )
             .when(!foot.is_empty(), |panel| {
                 panel.child(
