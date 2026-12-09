@@ -7,6 +7,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{App, Context, Focusable, Window};
 
 use super::{AcceptSlashCommand, AgentView};
+use crate::search_text::{SearchText as _, fold_search_text};
 
 /// agentZ's command for a side question in a subchat (t3code's `/btw`).
 const BTW_COMMAND: &str = "btw";
@@ -24,7 +25,7 @@ impl AgentView {
         if query.contains(char::is_whitespace) {
             return Vec::new();
         }
-        let query = query.to_lowercase();
+        let query = fold_search_text(query);
         let commands = self.thread.read(cx).available_commands();
         // agentZ's own `/btw` (t3code's), unless the agent has a command of that name.
         let btw = (self.can_start_subchat(cx)
@@ -37,7 +38,7 @@ impl AgentView {
         });
         btw.into_iter()
             .chain(commands.iter().cloned())
-            .filter(|command| command.name.to_lowercase().starts_with(&query))
+            .filter(|command| command.name.search_starts_with(&query))
             .take(8)
             .collect()
     }

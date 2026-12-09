@@ -18,6 +18,7 @@ use crate::agent_view::{
     SelectPreviousThreadMatch, ToggleCaseSensitive, ToggleModelSelector, ToggleRegex,
     ToggleWholeWord,
 };
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::spaces_view::{
     self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
     ClosePane, NewTab, NewWorkspace, NextTab, PreviousTab, SplitDown, SplitRight, ToggleZoom,
@@ -97,7 +98,7 @@ impl ShortcutSheet {
     /// herdr's filter: rows whose command or key holds the query, ignoring case, in the groups
     /// that keep any.
     fn visible_groups(&self, cx: &App) -> Vec<(&'static str, Vec<&Shortcut>)> {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         self.groups
             .iter()
             .filter_map(|group| {
@@ -106,7 +107,7 @@ impl ShortcutSheet {
                     .iter()
                     .filter(|shortcut| {
                         query.is_empty()
-                            || shortcut.label.to_lowercase().contains(&query)
+                            || shortcut.label.search_contains(&query)
                             || shortcut.key_text.contains(&query)
                     })
                     .collect::<Vec<_>>();

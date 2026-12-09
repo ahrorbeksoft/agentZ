@@ -23,6 +23,7 @@ use crate::machines::{MachineId, Machines, project_at};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::project_switcher::compact_path;
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::sidebar::render_folder_icon;
 
 const KEY_CONTEXT: &str = "WorktreeModal";
@@ -162,7 +163,7 @@ impl WorktreeModal {
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         if self.mode == WorktreeModalMode::Open {
-            let query = self.input.read(cx).text().trim().to_lowercase();
+            let query = fold_search_text(self.input.read(cx).text().trim());
             let checkouts = self
                 .checkouts()
                 .map(|repository| repository.checkouts.clone())
@@ -178,7 +179,7 @@ impl WorktreeModal {
                         checkout.branch.as_deref().unwrap_or("detached"),
                         checkout.path.display()
                     );
-                    query.is_empty() || text.to_lowercase().contains(&query)
+                    query.is_empty() || text.search_contains(&query)
                 })
                 .collect();
         }

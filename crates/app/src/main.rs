@@ -31,6 +31,7 @@ mod project_store;
 mod project_switcher;
 mod registry_store;
 mod save_layout_modal;
+mod search_text;
 mod server_client;
 mod settings_page;
 mod shared_settings;

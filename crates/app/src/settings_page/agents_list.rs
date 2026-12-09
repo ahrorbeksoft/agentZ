@@ -16,6 +16,7 @@ use super::rows::{ContentRow, render_section_with_actions};
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_icon;
 use crate::machines::MachineId;
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
@@ -319,7 +320,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
-        let query = self.agent_search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.agent_search.read(cx).text().trim());
         let filter = self.registry_filter;
         let registry = self.registry(cx);
         let mut matches: Vec<(usize, &AgentListing)> = registry
@@ -329,9 +330,9 @@ impl SettingsPage {
             .enumerate()
             .filter(|(_, agent)| {
                 let matches_query = query.is_empty()
-                    || agent.name().to_lowercase().contains(&query)
-                    || agent.id().0.to_lowercase().contains(&query)
-                    || agent.description().to_lowercase().contains(&query);
+                    || agent.name().search_contains(&query)
+                    || agent.id().0.search_contains(&query)
+                    || agent.description().search_contains(&query);
                 let is_installed = counts_as_installed(&agent.install_state);
                 let matches_filter = match filter {
                     RegistryFilter::All => true,

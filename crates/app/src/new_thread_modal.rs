@@ -12,6 +12,7 @@ use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
 use crate::project_info::render_project_icon;
 use crate::project_switcher::compact_path;
+use crate::search_text::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "NewThreadModal";
 
@@ -79,16 +80,12 @@ impl NewThreadModal {
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
         let member_matches = |machine: MachineId, project: &projects::Project| {
-            project
-                .path
-                .to_string_lossy()
-                .to_lowercase()
-                .contains(&query)
+            project.path.to_string_lossy().search_contains(&query)
                 || (machine != MachineId::Local
-                    && machines.label(machine, cx).to_lowercase().contains(&query))
+                    && machines.label(machine, cx).search_contains(&query))
         };
         let offers_chat = Machines::chats_enabled(cx) && "chat".contains(query.as_str());
         let projects = machines
@@ -96,7 +93,7 @@ impl NewThreadModal {
             .into_iter()
             .filter(|group| {
                 query.is_empty()
-                    || group.name().to_lowercase().contains(&query)
+                    || group.name().search_contains(&query)
                     || group
                         .members
                         .iter()

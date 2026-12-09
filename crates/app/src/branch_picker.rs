@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use crate::search_text::{fold_search_text, fuzzy_match};
 use agentz_protocol::workspace::{GitBranch, ProjectGit};
 use anyhow::Result;
 use gpui::{
@@ -15,8 +16,6 @@ use ui::{
     ButtonLike, CommonAnimationExt as _, Divider, HighlightedLabel, ListItem, ListItemSpacing,
     Tooltip, WithScrollbar as _, prelude::*,
 };
-
-use crate::project_switcher::fuzzy_match;
 
 const KEY_CONTEXT: &str = "BranchPicker";
 
@@ -101,7 +100,7 @@ impl BranchPicker {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         self.entries = self
             .git
             .branches

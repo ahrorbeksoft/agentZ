@@ -22,7 +22,7 @@ use ui::{
 use util::ResultExt as _;
 
 use crate::machines::{MachineId, Machines, Scope, ThreadKey};
-use crate::project_switcher::fuzzy_match;
+use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::sidebar::format_relative_time;
 
 const KEY_CONTEXT: &str = "ArtifactsList";
@@ -194,7 +194,7 @@ impl ArtifactsList {
     /// Lists what the scope, the filter and the search let through, newest first in groups by
     /// their thread, selecting `selected` if it's among them.
     fn update_rows(&mut self, selected: Option<(MachineId, ArtifactId)>, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
         let under_all = machines.scope(cx) == Scope::All;
         let mut keys: Vec<Option<(MachineId, ThreadId)>> = Vec::new();
@@ -207,7 +207,7 @@ impl ArtifactsList {
             let (key, group) = thread_group(machines, machine, &artifact, under_all, cx);
             // A match on the thread alone has nothing in the title to highlight.
             let Some(positions) = fuzzy_match(&query, &artifact.title)
-                .or_else(|| group.label.to_lowercase().contains(&query).then(Vec::new))
+                .or_else(|| group.label.search_contains(&query).then(Vec::new))
             else {
                 continue;
             };

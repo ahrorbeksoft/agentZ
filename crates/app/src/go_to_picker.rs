@@ -17,7 +17,7 @@ use ui::{
 use crate::controls::AgentIcon;
 use crate::machines::{Machines, ProjectKey, ThreadKey};
 use crate::project_info::render_project_icon;
-use crate::project_switcher::fuzzy_match;
+use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::sidebar::thread_agent_icon;
 use crate::spaces_view::{PaneKey, SpaceKey, TabKey};
 
@@ -161,14 +161,14 @@ impl GoToPicker {
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         self.matches = self
             .places
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
                 fuzzy_match(&query, &entry.label)
-                    .or_else(|| entry.detail.to_lowercase().contains(&query).then(Vec::new))
+                    .or_else(|| entry.detail.search_contains(&query).then(Vec::new))
                     .map(|positions| (index, positions))
             })
             .collect();

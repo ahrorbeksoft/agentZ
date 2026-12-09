@@ -219,6 +219,23 @@ fn the_search_and_a_rename_follow_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(height, one_line);
 }
 
+/// The search ignores accents, as t3code's `foldSearchText`: "tim" finds "Tìm kiếm".
+#[gpui::test]
+fn the_search_ignores_accents(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut accented = thread(1, false, None);
+    accented.title = "Tìm kiếm".into();
+    show(&store, vec![accented, thread(2, false, None)], cx);
+
+    let search = sidebar.read_with(cx, |sidebar, _| sidebar.search.clone());
+    let focus = search.read_with(cx, |search, cx| gpui::Focusable::focus_handle(search, cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("tim KIEM");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-result-1").is_some());
+    assert!(cx.debug_bounds("search-result-2").is_none());
+}
+
 /// A thread's agent icon sits on its account's color while the agent has another account,
 /// and only once that account has a color. The details name the account meanwhile.
 #[gpui::test]

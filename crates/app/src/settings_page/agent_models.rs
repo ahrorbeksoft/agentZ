@@ -20,6 +20,7 @@ use super::{
 };
 use crate::app_settings::AppSettingsStore;
 use crate::model_picker::{model_and_effort, select_choices};
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::server_client::ServerClient;
 
 const TITLE: &str = "Models";
@@ -319,7 +320,7 @@ impl SettingsPage {
         let colors = cx.theme().colors().clone();
         let has_filter = models.len() >= FILTER_FROM;
         let query = if has_filter {
-            panel.models_filter.read(cx).text().trim().to_lowercase()
+            fold_search_text(panel.models_filter.read(cx).text().trim())
         } else {
             String::new()
         };
@@ -332,8 +333,8 @@ impl SettingsPage {
             .iter()
             .filter(|model| {
                 !is_filtering
-                    || model.name.to_lowercase().contains(&query)
-                    || model.id.to_lowercase().contains(&query)
+                    || model.name.search_contains(&query)
+                    || model.id.search_contains(&query)
             })
             .collect();
 

@@ -329,6 +329,16 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   it in its view and focuses it. The palette, Go To, the shortcut sheet, Save Layout and Custom
   snooze are the shell's overlays (`Shell::overlay`): each one's key closes it, one replaces another, and
   focus goes back to what had it.
+- **Accents in searches** (`search_text.rs`; t3code's `foldSearchText` in
+  `packages/shared/src/path.ts`): everything that matches typed text (the sidebar's and
+  Workspaces' searches, the command palette, Go To, the shortcut sheet, the mention and slash
+  command menus, the project, model, branch, checkout, artifact and icon pickers, and Settings'
+  Search agents and model filter) ignores case and accents: Latin letters lose their marks
+  (`fold_search_text`, with t3code's `LATIN_FOLDS` for ł, ø, ß and the like), so "tim" finds
+  "tìm" and "strasse" "Straße", written composed or decomposed; other scripts keep their
+  marks, decomposed on both sides so either spelling matches. `search_text::fuzzy_match`
+  lights up the original characters. Find in a thread and in a terminal keep Zed's exact
+  matching, with its case switch.
 - **Developer diagnostics** (`diagnostics.rs`, Zed's, from GPUI's `profiler` feature, which the
   app turns on as Zed does): Ctrl-Alt-Shift-P, on macOS too, cycles GPUI's frame-time overlay
   (zed-industries/zed#62749) from hidden to the last frame's draw time, then to its 1% and 10%

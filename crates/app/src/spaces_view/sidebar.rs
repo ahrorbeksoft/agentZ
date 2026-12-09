@@ -15,6 +15,7 @@ use crate::OpenSettings;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::MachineId;
 use crate::new_space_picker::NewSpacePicker;
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::sidebar::{SIDEBAR_WIDTH, render_footer_item};
 use crate::slide_drag::render_raised_rows;
 
@@ -50,7 +51,7 @@ impl SpacesView {
 
     /// The sidebar's rows: the workspaces in their groups, or those the search matches.
     pub(super) fn sidebar_entries(&self, cx: &App) -> Vec<SpaceEntry> {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         let spaces = self.shown_spaces(cx);
         if query.is_empty() {
             space_entries(
@@ -419,15 +420,11 @@ pub(super) fn checkout_root(project: &projects::Project, folder: &Path) -> Optio
 
 fn matches_space(space: &Space, query: &str) -> bool {
     query.is_empty()
-        || space.label().to_lowercase().contains(query)
-        || space
-            .folder
-            .to_string_lossy()
-            .to_lowercase()
-            .contains(query)
+        || space.label().search_contains(query)
+        || space.folder.to_string_lossy().search_contains(query)
         || space
             .git
             .as_ref()
             .and_then(|git| git.branch.as_ref())
-            .is_some_and(|branch| branch.to_lowercase().contains(query))
+            .is_some_and(|branch| branch.search_contains(query))
 }
