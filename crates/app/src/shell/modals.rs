@@ -20,7 +20,7 @@ use crate::go_to_picker::{GoToPicker, thread_places};
 use crate::machine_modal::MachineModal;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
-use crate::settings_page::{AccountDialog, NewCloudMachine};
+use crate::settings_page::AccountDialog;
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::worktree_modal::{WorktreeModal, WorktreeModalEvent, WorktreeModalMode};
@@ -28,15 +28,8 @@ use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProject
 
 impl Shell {
     pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A confirmation over the account dialog or a New Machine dialog gives it back.
+        // A confirmation over the account dialog gives it back.
         if let Some((dialog, _)) = &self.account_dialog
-            && self.confirm_dialog.take().is_some()
-        {
-            window.focus(&dialog.focus_handle(cx), cx);
-            cx.notify();
-            return;
-        }
-        if let Some((dialog, _)) = &self.cloud_machine_dialog
             && self.confirm_dialog.take().is_some()
         {
             window.focus(&dialog.focus_handle(cx), cx);
@@ -48,7 +41,6 @@ impl Shell {
         let had_add_project_modal = self.add_project_modal.take().is_some();
         let had_worktree_modal = self.worktree_modal.take().is_some();
         let had_machine_modal = self.machine_modal.take().is_some();
-        let had_cloud_machine_dialog = self.cloud_machine_dialog.take().is_some();
         let had_confirm_dialog = self.confirm_dialog.take().is_some();
         let overlay = self.overlay.take();
         if let Some(focus) = overlay
@@ -61,7 +53,6 @@ impl Shell {
             || had_add_project_modal
             || had_worktree_modal
             || had_machine_modal
-            || had_cloud_machine_dialog
             || had_confirm_dialog
             || had_account_dialog
             || overlay.is_some()
@@ -84,7 +75,6 @@ impl Shell {
             || self.add_project_modal.is_some()
             || self.worktree_modal.is_some()
             || self.machine_modal.is_some()
-            || self.cloud_machine_dialog.is_some()
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
         {
@@ -302,21 +292,6 @@ impl Shell {
                 this.dismiss_modal(window, cx);
             });
         self.machine_modal = Some((modal, subscription));
-        cx.notify();
-    }
-
-    pub(super) fn open_cloud_machine_dialog(
-        &mut self,
-        dialog: Entity<NewCloudMachine>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let subscription =
-            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_modal(window, cx);
-            });
-        window.focus(&dialog.focus_handle(cx), cx);
-        self.cloud_machine_dialog = Some((dialog, subscription));
         cx.notify();
     }
 

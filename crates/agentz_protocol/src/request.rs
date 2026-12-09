@@ -24,7 +24,7 @@ use crate::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use crate::workspace::WorkspaceChoice;
 use crate::{
     ConnectionId, MachineKind, Peers, PromptPart, ThreadId, ToolCaller, ToolResult, accounts,
-    agents, cloud, models, subthread_roles, title_generation,
+    agents, models, subthread_roles, title_generation,
 };
 // Only the docs link to these.
 #[cfg(doc)]
@@ -615,46 +615,6 @@ pub enum Request {
     /// Settings › Storage's Clean Up Now. Answered once the run ends; its report is in
     /// [`Storage::cleanup`]. Refused while no rule is on.
     CleanUpNow,
-
-    /// Looks for the cloud providers' CLIs and lists their machines now, answered once it's
-    /// done (Check Again), and every minute after while an app is open. Only this Mac's
-    /// server is asked: the providers' CLIs are installed here.
-    CheckCloud,
-    /// Starts, stops, restarts or deletes a provider's machine, by its id, answered once its
-    /// CLI is done.
-    ChangeCloudMachine {
-        provider: cloud::Provider,
-        machine: String,
-        change: cloud::Lifecycle,
-    },
-    /// Makes a machine with the provider's CLI, answered with
-    /// [`Response::CloudMachineCreated`] once it's made.
-    CreateCloudMachine {
-        provider: cloud::Provider,
-        machine: cloud::CreateMachine,
-    },
-    /// How SSH reaches a running provider machine, answered with [`Response::SshOptions`].
-    CloudSshOptions {
-        provider: cloud::Provider,
-        machine: String,
-    },
-    /// What a provider machine's page shows, answered with [`Response::CloudMachineDetails`].
-    CloudMachineDetails {
-        provider: cloud::Provider,
-        machine: String,
-    },
-    /// Changes a provider machine's settings, answered once it's done.
-    CloudMachineAction {
-        provider: cloud::Provider,
-        machine: String,
-        action: cloud::MachineAction,
-    },
-    /// What's working on each provider machine the app knows of, and whether it has anything
-    /// of it open, as it changes; each report replaces the last. This Mac's server stops a
-    /// machine left idle from it, with the app closed too.
-    ReportCloudActivity(Vec<cloud::CloudActivity>),
-    /// The app told the user of the notices up to this id, so they're dropped.
-    DismissCloudNotices(u64),
 
     /// Answers [`Response::Ok`] at once, to show the connection still carries messages, as
     /// herdr's heartbeat does after the Mac wakes.

@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use agentz_protocol::artifacts::DesignDefaults;
-use agentz_protocol::cloud::Provider;
 use agentz_protocol::spaces::LayoutNode;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
@@ -194,22 +193,10 @@ pub struct MachineProfile {
     #[serde(default)]
     pub label: String,
     /// What to give `ssh`: a host, an alias from `~/.ssh/config`, `user@host`, or
-    /// `ssh://user@host:port`. Empty for a cloud machine reached with its provider's options.
+    /// `ssh://user@host:port`.
     pub target: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// A cloud provider's machine (design/cloud): started and stopped through its CLI, and
-    /// reached with the SSH options it gives, or with `target` when it was saved over SSH
-    /// before it was linked.
-    #[serde(default)]
-    pub cloud: Option<CloudLink>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct CloudLink {
-    pub provider: Provider,
-    /// The provider's id for it.
-    pub machine: String,
 }
 
 impl MachineProfile {
@@ -220,15 +207,6 @@ impl MachineProfile {
             self.label.trim().to_string()
         }
     }
-}
-
-/// A provider account that starts machines without asking what it costs (design/cloud topic
-/// 5: "Don't ask again for this account").
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CloudAccount {
-    pub provider: Provider,
-    /// Who its CLI is signed in as.
-    pub account: String,
 }
 
 fn default_true() -> bool {
@@ -321,8 +299,6 @@ pub struct AppSettings {
     /// A thread on another machine has been opened in an editor over SSH, so its menu stops
     /// reminding that the SSH key is needed.
     pub opened_over_ssh: bool,
-    /// Cloud accounts whose charges were confirmed once with "Don't ask again".
-    pub charges_without_asking: Vec<CloudAccount>,
     /// What machines share: Settings' Shared, which each machine follows unless it sets its
     /// own (`design/settings-2`, topic 2).
     pub shared: SharedMachineSettings,
@@ -382,7 +358,6 @@ impl Default for AppSettings {
             last_editor: None,
             opened_over_ssh: false,
             saved_layouts: Vec::new(),
-            charges_without_asking: Vec::new(),
             shared: SharedMachineSettings::default(),
             thread_panel_order: Vec::new(),
             thread_panel_items: Default::default(),
@@ -404,48 +379,10 @@ impl AppSettings {
             label,
             target,
             enabled: true,
-            cloud: None,
         });
         // A machine added now takes Shared's, as it would have from the start.
         *self.shared.sharing_mut(MachineId::Remote(id)) = MachineSharing::following();
         id
-    }
-
-    /// Saves a provider's machine, switched on, and returns its id.
-    pub fn add_cloud_machine(&mut self, label: String, link: CloudLink) -> u64 {
-        let id = self.add_machine(label, String::new());
-        if let Some(profile) = self.machines.iter_mut().find(|profile| profile.id == id) {
-            profile.cloud = Some(link);
-        }
-        id
-    }
-
-    /// The saved machine of a provider's machine, if it's saved.
-    pub fn cloud_machine(&self, provider: Provider, machine: &str) -> Option<&MachineProfile> {
-        self.machines.iter().find(|profile| {
-            profile
-                .cloud
-                .as_ref()
-                .is_some_and(|link| link.provider == provider && link.machine == machine)
-        })
-    }
-
-    pub fn charges_without_asking(&self, provider: Provider, account: &str) -> bool {
-        self.charges_without_asking
-            .iter()
-            .any(|known| known.provider == provider && known.account == account)
-    }
-
-    /// Whether starting the account's machines asks what it costs first (topic 5 C).
-    pub fn set_asks_before_charging(&mut self, provider: Provider, account: &str, asks: bool) {
-        self.charges_without_asking
-            .retain(|known| !(known.provider == provider && known.account == account));
-        if !asks {
-            self.charges_without_asking.push(CloudAccount {
-                provider,
-                account: account.to_string(),
-            });
-        }
     }
 
     /// Saves a layout, in place of one with the same name.
@@ -613,7 +550,7 @@ mod tests {
     use gpui::TestAppContext;
     use theme::ThemeRegistry;
 
-    use super::{AppSettings, PlaySound};
+    use super::{AppSettings, MachineProfile, PlaySound, read_settings};
 
     /// A file from before the in-another-app choice and the volume keeps its sounds' choices,
     /// at full volume.
@@ -636,6 +573,55 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PlaySound::WhenInAnotherApp).expect("a value"),
             "when_in_another_app"
+        );
+    }
+
+    /// A machine made or linked with Proton's cloud machines, which agentZ no longer has,
+    /// still loads, as the SSH machine it is, and the settings around it are kept.
+    #[test]
+    fn a_proton_machine_loads_as_an_ssh_machine() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("settings.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "opened_over_ssh": true,
+                "charges_without_asking": [{"provider": "proton", "account": "me@example.com"}],
+                "machines": [
+                    {
+                        "id": 1,
+                        "label": "proton-cloud",
+                        "target": "proton",
+                        "enabled": true,
+                        "cloud": {"provider": "proton", "machine": "c-1"},
+                    },
+                    {"id": 2, "label": "", "target": "devbox1", "enabled": false},
+                ],
+            }))
+            .expect("the settings serialize"),
+        )
+        .expect("writes the settings");
+
+        let settings = read_settings(&path)
+            .expect("the settings parse")
+            .expect("the settings are there");
+        assert!(settings.opened_over_ssh);
+        assert_eq!(
+            settings.machines,
+            vec![
+                MachineProfile {
+                    id: 1,
+                    label: "proton-cloud".into(),
+                    target: "proton".into(),
+                    enabled: true,
+                },
+                MachineProfile {
+                    id: 2,
+                    label: String::new(),
+                    target: "devbox1".into(),
+                    enabled: false,
+                },
+            ]
         );
     }
 

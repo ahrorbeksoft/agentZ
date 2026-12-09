@@ -16,10 +16,6 @@ use agentz_protocol::agents::{
     RegistryAgentMetadata, RegistrySnapshot,
 };
 use agentz_protocol::artifacts::{DesignDefaults, DesignSizes, VariantsAs};
-use agentz_protocol::cloud::{
-    Change, CloudMachine, CloudSnapshot, CloudState, CloudUsage, Lifecycle, MachineChange,
-    MachineSize, Provider, ProviderState, ProviderStatus,
-};
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::thread::{ConnectionStatus, ThreadState, ThreadView};
@@ -33,7 +29,7 @@ use super::agent_panel::{AccountState, SessionList};
 use super::project_page::{copy_label, kept_copies};
 use super::usage::UsageTable;
 use super::*;
-use crate::app_settings::{AutoArchive, CloudLink, PlaySound};
+use crate::app_settings::{AutoArchive, PlaySound};
 use crate::server_client::ServerClient;
 use crate::sound::{self, Sound};
 
@@ -41,7 +37,6 @@ mod account_settings;
 mod accounts;
 mod agents;
 mod general;
-mod machines;
 mod project_page;
 mod usage;
 
@@ -255,35 +250,4 @@ pub(super) fn machines_with_copies(
 
 fn shown_section(page: &Entity<SettingsPage>, cx: &mut gpui::VisualTestContext) -> Section {
     page.read_with(cx, |page, _| page.section)
-}
-
-pub(super) fn cloud_machine(id: &str, name: &str, state: CloudState) -> CloudMachine {
-    CloudMachine {
-        id: id.into(),
-        name: name.into(),
-        state,
-        size: MachineSize {
-            vcpus: Some(8),
-            memory_mib: Some(2048),
-            memory_ceiling_mib: Some(65536),
-            disk_gib: Some(50),
-        },
-        ssh_address: None,
-        created_at: None,
-        error: None,
-    }
-}
-
-pub(super) fn provider_state(provider: Provider, status: ProviderStatus) -> ProviderState {
-    ProviderState {
-        provider,
-        status,
-        machines: Vec::new(),
-        usage: None,
-        listed_at: None,
-        error: None,
-        changing: Vec::new(),
-        stop_when_idle: Default::default(),
-        balance_low: false,
-    }
 }

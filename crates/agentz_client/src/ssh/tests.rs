@@ -1,4 +1,3 @@
-use agentz_protocol::cloud::{SshAddress, SshOptions};
 use anyhow::anyhow;
 
 use super::*;
@@ -65,100 +64,6 @@ fn sorts_failures() {
     assert!(classify("unsupported remote platform: FreeBSD amd64").needs_attention);
 }
 
-#[test]
-fn a_providers_options_come_before_the_target() {
-    let options = SshOptions {
-        host_name: "ssh.proton.computer".into(),
-        port: Some(22021),
-        user: Some("ubuntu".into()),
-        options: vec![("StrictHostKeyChecking".into(), "yes".into())],
-    };
-    let ssh = Ssh::with_program_and_options(
-        "ssh".into(),
-        "proton-devbox-3",
-        &options,
-        "proton ssh devbox-3",
-    )
-    .expect("valid options");
-    let command = ssh.command("exit");
-    let args: Vec<String> = command
-        .as_std()
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let target = args
-        .iter()
-        .position(|arg| arg == "proton-devbox-3")
-        .expect("has the target");
-    assert_eq!(
-        args[target - 8..target],
-        [
-            "-o",
-            "HostName=ssh.proton.computer",
-            "-o",
-            "Port=22021",
-            "-o",
-            "User=ubuntu",
-            "-o",
-            "StrictHostKeyChecking=yes",
-        ]
-    );
-    assert_eq!(args.last().map(String::as_str), Some("exit"));
-    let host_key = SshError::classify(
-        ssh.terminal_command(),
-        &anyhow!("Host key verification failed."),
-    );
-    assert!(
-        host_key
-            .hint
-            .expect("hint")
-            .contains("`proton ssh devbox-3`")
-    );
-}
-
-/// `ssh` splits an option's value at spaces, and agentZ's own key is in "Application
-/// Support".
-#[test]
-fn an_option_with_spaces_is_quoted() {
-    let options = SshOptions {
-        host_name: "ssh.proton.computer".into(),
-        options: vec![
-            (
-                "IdentityFile".into(),
-                "/Users/me/Library/Application Support/agentZ/cloud/id_ed25519".into(),
-            ),
-            ("IdentityFile".into(), "~/.ssh/id_ed25519".into()),
-            ("CertificateFile".into(), r#"/tmp/a "b\c"#.into()),
-        ],
-        ..Default::default()
-    };
-    let ssh = Ssh::with_program_and_options("ssh".into(), "x", &options, "x").expect("valid");
-    assert_eq!(
-        ssh.options,
-        [
-            "HostName=ssh.proton.computer",
-            r#"IdentityFile="/Users/me/Library/Application Support/agentZ/cloud/id_ed25519""#,
-            "IdentityFile=~/.ssh/id_ed25519",
-            r#"CertificateFile="/tmp/a \"b\\c""#,
-        ]
-    );
-}
-
-#[test]
-fn rejects_options_that_could_inject_more() {
-    let options = SshOptions {
-        host_name: "gateway".into(),
-        options: vec![("ProxyCommand".into(), "sh\nevil".into())],
-        ..Default::default()
-    };
-    assert!(Ssh::with_program_and_options("ssh".into(), "x", &options, "x").is_err());
-    let options = SshOptions {
-        host_name: "-oProxyCommand=evil".into(),
-        ..Default::default()
-    };
-    assert!(Ssh::with_program_and_options("ssh".into(), "x", &options, "x").is_err());
-}
-
 const ANSWERS: &str = "exit 0";
 const BROKEN_MASTER: &str =
     "echo 'mux_client_request_session: read from master failed: Broken pipe' >&2; exit 255";
@@ -217,29 +122,6 @@ fn control_path_of(call: &str) -> PathBuf {
         .find_map(|argument| argument.strip_prefix("ControlPath="))
         .map(PathBuf::from)
         .expect("names a control path")
-}
-
-/// `ssh -G`'s host name and port, as an SSH machine is linked to a provider's by them.
-#[tokio::test]
-async fn reads_the_address_ssh_dials() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let scratch = tempfile::tempdir().expect("temp dir");
-    let program = scratch.path().join("ssh");
-    std::fs::write(
-            &program,
-            "#!/bin/sh\nprintf 'user root\\nhostname ssh.proton.computer\\nport 22021\\nhostkeyalias x\\n'\n",
-        )
-        .expect("writes the fake ssh");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let ssh = Ssh::with_program(program, "proton").expect("valid target");
-    assert_eq!(
-        ssh.address().await.expect("reads the address"),
-        SshAddress {
-            host: "ssh.proton.computer".into(),
-            port: 22021,
-        }
-    );
 }
 
 /// herdr's recovery of a stuck shared connection: a master that answers is kept, one that

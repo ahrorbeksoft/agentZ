@@ -1,20 +1,14 @@
-//! What the machines follow from the app: the saved machines, the cloud's, the settings
-//! machines share, and each machine's peers.
+//! What the machines follow from the app: the saved machines, the settings machines share,
+//! and each machine's peers.
 
-use agentz_client::ssh::Ssh;
 use agentz_protocol::artifacts::{DesignDefaults, DesignSettings};
-use agentz_protocol::cloud::{CloudActivity, CloudNotice, SshAddress};
-use agentz_protocol::spaces::{PaneAgentState, PaneContent};
 use agentz_protocol::subthread_roles::TaskRole;
 use agentz_protocol::{PeerMachine, Peers, Request};
-use collections::HashSet;
 use gpui::{AppContext as _, Context, Entity};
 use ui::SharedString;
 
-use crate::app_settings::{AppSettingsStore, CloudLink, MachineProfile};
-use crate::cloud_machines;
-use crate::project_store::ThreadStatus;
-use crate::server_client::{ServerClient, Transport};
+use crate::app_settings::{AppSettingsStore, MachineProfile};
+use crate::server_client::ServerClient;
 use crate::shared_settings::{self, ListStep, SharedMachineSettings, SharedSection, list_steps};
 
 use super::project_groups::peer_checkouts;
@@ -85,203 +79,6 @@ impl Machines {
             cx.notify();
         }
         self.sync_servers(cx);
-        self.link_cloud_machines(cx);
-    }
-
-    /// A new listing of the providers' machines: those waiting for theirs to run look again
-    /// now, and SSH machines are linked to the ones they reach.
-    pub(super) fn cloud_changed(&mut self, cx: &mut Context<Self>) {
-        for client in &self.clients {
-            let waiting = {
-                let client = client.read(cx);
-                matches!(client.transport(), Transport::Cloud { .. }) && !client.is_online()
-            };
-            if waiting {
-                client.update(cx, |client, _| client.retry());
-            }
-        }
-        self.link_cloud_machines(cx);
-        self.tell_cloud_notices(cx);
-    }
-
-    /// Shows what this Mac's server noticed of the providers' machines (design/cloud topic 12
-    /// C and D) as notifications, once each, and has it drop them.
-    fn tell_cloud_notices(&mut self, cx: &mut Context<Self>) {
-        let local = self.clients[0].read(cx);
-        let new: Vec<&CloudNotice> = local
-            .cloud()
-            .notices
-            .iter()
-            .filter(|notice| notice.id > self.cloud_notices_told)
-            .collect();
-        let Some(last) = new.last().map(|notice| notice.id) else {
-            return;
-        };
-        for notice in new {
-            cx.show_system_notification(cloud_machines::notification(notice));
-        }
-        if local.is_online() {
-            local.send(Request::DismissCloudNotices(last), cx);
-        }
-        self.cloud_notices_told = last;
-    }
-
-    /// Which machines a window has something of open, for stopping the provider machines left
-    /// idle.
-    pub fn set_open_machines(&mut self, open: HashSet<MachineId>, cx: &mut Context<Self>) {
-        if open != self.open_machines {
-            self.open_machines = open;
-            self.sync_cloud_activity(cx);
-        }
-    }
-
-    /// Tells this Mac's server what's working on each provider machine and whether anything of
-    /// it is open (design/cloud topic 12 B): its threads that work or wait on the user, and the
-    /// agents in its workspaces.
-    fn sync_cloud_activity(&mut self, cx: &mut Context<Self>) {
-        let activity: Vec<CloudActivity> = self
-            .clients
-            .iter()
-            .filter_map(|client| {
-                let client = client.read(cx);
-                let Transport::Cloud { link, .. } = client.transport() else {
-                    return None;
-                };
-                let store = client.projects().read(cx);
-                let threads = store
-                    .threads()
-                    .iter()
-                    .filter(|thread| store.root_thread(thread.id) == thread.id)
-                    .filter(|thread| {
-                        store
-                            .thread_status(thread.id)
-                            .is_some_and(|status| status != ThreadStatus::Completed)
-                    })
-                    .map(|thread| thread.title.clone());
-                let agents = client
-                    .spaces()
-                    .spaces
-                    .iter()
-                    .flat_map(|space| &space.tabs)
-                    .flat_map(|tab| &tab.panes)
-                    .filter(|pane| !matches!(pane.content, PaneContent::Thread(_)))
-                    .filter_map(|pane| pane.agent.as_ref())
-                    .filter(|agent| {
-                        matches!(
-                            agent.state,
-                            PaneAgentState::Working | PaneAgentState::Blocked
-                        )
-                    })
-                    .map(|agent| agent.name.clone());
-                Some(CloudActivity {
-                    provider: link.provider,
-                    machine: link.machine.clone(),
-                    working: threads.chain(agents).collect(),
-                    open: self.open_machines.contains(&client.machine()),
-                })
-            })
-            .collect();
-        self.clients[0].update(cx, |local, cx| local.report_cloud_activity(activity, cx));
-    }
-
-    /// Links each SSH machine to the provider's machine it reaches, by the host and port `ssh`
-    /// dials, so it moves into the provider's group (design/cloud topic 10 B).
-    fn link_cloud_machines(&mut self, cx: &mut Context<Self>) {
-        let reachable: Vec<(SshAddress, CloudLink)> = self.clients[0]
-            .read(cx)
-            .cloud()
-            .providers
-            .iter()
-            .flat_map(|state| {
-                state.machines.iter().filter_map(|machine| {
-                    let link = CloudLink {
-                        provider: state.provider,
-                        machine: machine.id.clone(),
-                    };
-                    Some((machine.ssh_address.clone()?, link))
-                })
-            })
-            .collect();
-        if reachable.is_empty() {
-            return;
-        }
-        let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let mut links: Vec<(u64, CloudLink)> = Vec::new();
-        let mut lookups = Vec::new();
-        for profile in settings
-            .machines
-            .iter()
-            .filter(|profile| profile.cloud.is_none() && !profile.target.is_empty())
-        {
-            match self.ssh_addresses.get(&profile.target) {
-                None => lookups.push(profile.target.clone()),
-                // Being looked up, or `ssh` couldn't say.
-                Some(None) => {}
-                Some(Some(address)) => {
-                    let reached = reachable.iter().find(|(reached, _)| {
-                        reached.port == address.port
-                            && reached.host.eq_ignore_ascii_case(&address.host)
-                    });
-                    if let Some((_, link)) = reached
-                        && settings
-                            .cloud_machine(link.provider, &link.machine)
-                            .is_none()
-                        && !links.iter().any(|(_, linked)| linked == link)
-                    {
-                        links.push((profile.id, link.clone()));
-                    }
-                }
-            }
-        }
-        for target in lookups {
-            self.look_up_address(target, cx);
-        }
-        if links.is_empty() {
-            return;
-        }
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    for (id, link) in links {
-                        if let Some(profile) = settings
-                            .machines
-                            .iter_mut()
-                            .find(|profile| profile.id == id)
-                        {
-                            profile.cloud = Some(link);
-                        }
-                    }
-                },
-                cx,
-            )
-        });
-    }
-
-    fn look_up_address(&mut self, target: String, cx: &mut Context<Self>) {
-        self.ssh_addresses.insert(target.clone(), None);
-        let looked_up = reqwest_client::runtime().handle().spawn({
-            let target = target.clone();
-            async move { Ssh::new(&target)?.address().await }
-        });
-        cx.spawn(async move |this, cx| {
-            let address = match looked_up.await {
-                Ok(Ok(address)) => Some(address),
-                Ok(Err(error)) => {
-                    log::warn!("couldn't find where `ssh {target}` dials: {error:#}");
-                    None
-                }
-                Err(error) => {
-                    log::warn!("looking up where `ssh {target}` dials ended: {error}");
-                    None
-                }
-            };
-            this.update(cx, |this, cx| {
-                this.ssh_addresses.insert(target, address);
-                this.link_cloud_machines(cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// What each server is told of the app's state, as it changes and as it connects.
@@ -293,7 +90,6 @@ impl Machines {
         self.sync_subthread_roles(cx);
         self.sync_model_preferences(cx);
         self.sync_acp_v2(cx);
-        self.sync_cloud_activity(cx);
         self.sync_shared_settings(cx);
     }
 

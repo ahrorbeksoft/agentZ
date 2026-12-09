@@ -1,4 +1,4 @@
-//! Settings › Usage's tests: the table per agent, the timeline, and cloud accounts.
+//! Settings › Usage's tests: the table per agent and the timeline.
 
 use super::*;
 
@@ -284,65 +284,4 @@ fn the_usage_timeline_has_a_lane_per_account(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert_eq!(agent_page_id(&page, cx).as_deref(), Some("mock"));
-}
-
-/// Settings › Usage has a Cloud section after the agents, even with no agent that reads
-/// its limits: Proton's balance with Add Credit (design/cloud topic 13 C). An account
-/// that's signed out isn't in it.
-#[gpui::test]
-fn the_usage_page_shows_each_cloud_account(cx: &mut TestAppContext) {
-    let client = cx.update(|cx| {
-        crate::init_for_test(cx);
-        super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
-        client.update(cx, |client, cx| {
-            let mut proton = provider_state(
-                Provider::Proton,
-                ProviderStatus::SignedIn {
-                    version: "1.0.0".into(),
-                    account: "me@example.com".into(),
-                },
-            );
-            proton.usage = Some(CloudUsage::Balance {
-                balance_micro_usd: Some(24_200_000),
-                running_hours: 29.35,
-                charged_micro_usd: 804_000,
-            });
-            client.set_cloud_for_test(
-                CloudSnapshot {
-                    providers: vec![proton],
-                    ..Default::default()
-                },
-                cx,
-            );
-        });
-        crate::machines::init_for_test(vec![client.clone()], cx);
-        client
-    });
-    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
-    page.update_in(cx, |page, window, cx| {
-        page.select(Section::Usage, window, cx)
-    });
-    cx.run_until_parked();
-
-    assert!(
-        cx.debug_bounds("usage-cloud-proton").is_some(),
-        "Proton's account is shown"
-    );
-    assert!(cx.debug_bounds("usage-cloud-proton-add-credit").is_some());
-
-    client.update(cx, |client, cx| {
-        let mut cloud = client.cloud().clone();
-        cloud.providers[0].status = ProviderStatus::SignedOut {
-            version: "1.0.0".into(),
-        };
-        client.set_cloud_for_test(cloud, cx);
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("usage-cloud-proton").is_none());
 }

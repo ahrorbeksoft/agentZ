@@ -18,14 +18,11 @@ mod agent_threads;
 mod agents_list;
 mod appearance;
 mod artifacts;
-mod cloud_machine_page;
-mod cloud_providers;
 mod custom_agent;
 mod general;
 mod machines_page;
 mod mcp_servers;
 mod nav;
-mod new_cloud_machine;
 mod notifications;
 mod project_page;
 mod rows;
@@ -37,11 +34,10 @@ mod thread_titles;
 mod usage;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::cloud::{MachineAction, Provider};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     ListAlignment, ListOffset, ListState, ScrollHandle, Subscription, Task,
@@ -69,7 +65,6 @@ use agent_defaults::{select_choices, with_offers};
 use agent_env::{EnvRow, new_text_input, new_variable_row};
 use agent_panel::{AccountView, AgentPanel, AgentTab};
 use custom_agent::CustomAgentForm;
-use machines_page::connection_line;
 use project_page::next_copy;
 pub(crate) use project_page::remove_workspace;
 use rows::{
@@ -114,13 +109,9 @@ actions!(
     ]
 );
 
-pub use new_cloud_machine::NewCloudMachine;
-
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CloseSettings, Some(KEY_CONTEXT)),
-        KeyBinding::new("enter", menu::Confirm, Some(new_cloud_machine::KEY_CONTEXT)),
-        KeyBinding::new("escape", menu::Cancel, Some(new_cloud_machine::KEY_CONTEXT)),
         KeyBinding::new("enter", menu::Confirm, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
@@ -132,8 +123,6 @@ pub enum SettingsPageEvent {
     Close,
     /// Open the Add Machine dialog, or Edit… for the machine given.
     EditMachine(Option<MachineProfile>),
-    /// Show a provider's New Machine dialog, in the shell's modal layer.
-    NewCloudMachine(Entity<NewCloudMachine>),
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// Leave settings for the thread, as an agent's Threads tab opens one.
@@ -225,15 +214,6 @@ pub struct SettingsPage {
     /// Why the picture picked couldn't be used.
     picture_error: Option<SharedString>,
     storage_page: storage::StoragePage,
-    /// Why changing a provider's machine failed.
-    cloud_errors: HashMap<Provider, SharedString>,
-    /// A command just copied from Machines, whose button says so for a moment.
-    copied_command: Option<&'static str>,
-    copied_reset: Option<Task<()>>,
-    /// The cloud machine whose page Machines shows in place of its list.
-    machine_page: Option<cloud_machine_page::MachinePage>,
-    /// What's being done to cloud machines' extras, each once at a time.
-    cloud_actions: Vec<(Provider, String, MachineAction)>,
     nav_scroll: ScrollHandle,
     /// The open section's rows, a list as Zed's settings pages are: laying out a page whole
     /// made each frame of a scroll slow (taffy measures every row again at each level of
@@ -284,7 +264,6 @@ impl SettingsPage {
                 {
                     this.agents_machine = MachineId::Local;
                 }
-                this.sync_machine_page(cx);
                 cx.notify();
             }),
             cx.observe(&app_settings, |_, _, cx| cx.notify()),
@@ -339,11 +318,6 @@ impl SettingsPage {
             mcp_servers_page: mcp_servers::McpServersPage::List,
             mcp_server_error: None,
             storage_page: storage::StoragePage::default(),
-            cloud_errors: HashMap::new(),
-            copied_command: None,
-            copied_reset: None,
-            machine_page: None,
-            cloud_actions: Vec::new(),
             nav_scroll: ScrollHandle::new(),
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
@@ -453,14 +427,9 @@ impl SettingsPage {
         self.mcp_servers_page = mcp_servers::McpServersPage::List;
         self.mcp_server_error = None;
         self.storage_page.error = None;
-        self.machine_page = None;
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));
-        }
-        // A provider's CLI may have been installed or signed in since (design/cloud).
-        if section == Section::Machines {
-            self.check_cloud(cx);
         }
         if let Section::Project(key) = section {
             self.project_copies = self.copy_keys(key, cx);
@@ -523,10 +492,6 @@ impl SettingsPage {
             Section::McpServers => (
                 self.render_mcp_servers_header(window, cx),
                 self.render_mcp_servers(window, cx),
-            ),
-            Section::Machines if self.machine_page.is_some() => (
-                self.render_machine_page_header(cx),
-                self.render_machine_page(window, cx),
             ),
             Section::Machines => (headline("Machines".into()), self.render_machines(cx)),
             Section::Storage => (

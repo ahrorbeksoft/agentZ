@@ -2,7 +2,6 @@
 //! tabs, the project switcher, the Artifacts button, waiting threads and each machine's
 //! connection.
 
-use agentz_protocol::cloud::CloudState;
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
 use ui::{
     ButtonLike, PopoverMenu, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple,
@@ -393,17 +392,6 @@ impl Shell {
                     warning,
                     Color::Muted,
                 ),
-                // Proton suspends a computer whose balance ran out; stopped ones were meant
-                // to be.
-                MachineStatus::NotRunning(state @ (CloudState::Suspended | CloudState::Failed)) => {
-                    (
-                        "Needs attention",
-                        crate::cloud_machines::state_label(state).to_string(),
-                        warning,
-                        Color::Muted,
-                    )
-                }
-                MachineStatus::NotRunning(_) => continue,
             };
             let title: SharedString = format!("{label} · {summary}").into();
             let detail: SharedString = detail.into();

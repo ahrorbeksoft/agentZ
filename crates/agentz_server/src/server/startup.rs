@@ -35,9 +35,9 @@ use crate::spaces::SpaceStore;
 use crate::transcripts;
 
 use super::{
-    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, cloud_requests,
-    local_server_scans, model_preferences, queue_requests, storage_reads, subthread_limit,
-    subthread_roles, tools, workspace_cleanup,
+    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, local_server_scans,
+    model_preferences, queue_requests, storage_reads, subthread_limit, subthread_roles, tools,
+    workspace_cleanup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -79,11 +79,6 @@ impl Server {
         );
         registry.refresh_if_stale();
         let spaces = SpaceStore::load(Some(data_dir.join("spaces.json")));
-        let cloud = cloud_requests::CloudStore::load(
-            Some(data_dir.join("cloud.json")),
-            config.cloud_path,
-            cloud::OwnKey::new(data_dir.join("cloud").join("id_ed25519")),
-        );
         let mut queues = queue_requests::Queues::load(data_dir.join("queues.json"));
         queues.retain(|thread_id| projects.thread(thread_id).is_some());
         let machine_icon = MachineIcon {
@@ -174,7 +169,6 @@ impl Server {
             storage_reads: storage_reads::StorageReads::default(),
             machine_load: Default::default(),
             scanning_local_servers: false,
-            cloud,
             cleanups: workspace_cleanup::Cleanups::new(&cleanup_file),
             artifacts,
             pages: artifact_pages,
@@ -206,7 +200,6 @@ impl Server {
             title_generation_sent: title_generation.clone(),
             title_generation,
             storage_sent: Storage::default(),
-            cloud_revision_sent: 0,
             title_generation_path: config.title_generation_path,
             generated_titles: HashSet::default(),
             auto_archive_days,

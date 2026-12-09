@@ -4,8 +4,7 @@
 //! stdin and stdout.
 //!
 //! Nothing secret is stored. Authentication stays with OpenSSH: keys, the agent and
-//! `~/.ssh/config`. A cloud provider's machine is reached with the options its CLI's
-//! `ssh-config` gives, passed as `-o`, so the user's config is never edited.
+//! `~/.ssh/config`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -233,26 +232,6 @@ pub fn validate_target(target: &str) -> Result<()> {
     Ok(())
 }
 
-/// An option's value as `ssh -o` reads it: it splits the value at spaces and takes quotes and
-/// backslashes as its own, so a value with any of them is put in double quotes, escaped.
-fn option_value(value: &str) -> String {
-    let is_plain = !value
-        .chars()
-        .any(|character| character.is_whitespace() || "\"'\\#".contains(character));
-    if is_plain {
-        return value.to_string();
-    }
-    let mut quoted = String::from('"');
-    for character in value.chars() {
-        if matches!(character, '"' | '\\') {
-            quoted.push('\\');
-        }
-        quoted.push(character);
-    }
-    quoted.push('"');
-    quoted
-}
-
 /// Quotes a word for a POSIX shell (herdr's `shell_quote`).
 pub fn shell_quote(value: &str) -> String {
     let is_plain = !value.is_empty()
@@ -271,8 +250,6 @@ pub fn shell_quote(value: &str) -> String {
 pub struct Ssh {
     program: PathBuf,
     target: String,
-    /// `Key=Value` for `-o`, before the target in every command: a provider's `ssh-config`.
-    options: Vec<String>,
     /// What reaches the machine from a terminal, for hints.
     terminal_command: String,
     control_path: Option<PathBuf>,

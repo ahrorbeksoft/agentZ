@@ -21,7 +21,6 @@ use super::{Client, ClientId, Input, Server};
 
 impl Server {
     pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
-        self.resume_cloud_watch();
         while let Some(input) = inbox.next().await {
             self.handle(input);
             // Take whatever else has arrived, so a burst of agent output is sent as one update.
@@ -171,46 +170,6 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::CheckCloud,
-            } => self.check_cloud(client, id),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::ChangeCloudMachine {
-                        provider,
-                        machine,
-                        change,
-                    },
-            } => self.change_cloud_machine(client, id, provider, machine, change),
-            Input::Request {
-                client,
-                id,
-                request: Request::CreateCloudMachine { provider, machine },
-            } => self.create_cloud_machine(client, id, provider, machine),
-            Input::Request {
-                client,
-                id,
-                request: Request::CloudSshOptions { provider, machine },
-            } => self.cloud_ssh_options(client, id, provider, machine),
-            Input::Request {
-                client,
-                id,
-                request: Request::CloudMachineDetails { provider, machine },
-            } => self.cloud_machine_details(client, id, provider, machine),
-            Input::Request {
-                client,
-                id,
-                request:
-                    Request::CloudMachineAction {
-                        provider,
-                        machine,
-                        action,
-                    },
-            } => self.cloud_machine_action(client, id, provider, machine, action),
-            Input::Request {
-                client,
-                id,
                 request:
                     request @ (Request::AddAttachment { .. }
                     | Request::Attachment { .. }
@@ -275,7 +234,6 @@ impl Server {
             Input::Disconnected(client) => {
                 self.clients.remove(&client);
                 self.relays.client_gone(client);
-                self.cloud_client_gone(client);
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
@@ -344,7 +302,6 @@ impl Server {
                     title_generation: self.title_generation.clone(),
                     storage: self.storage.clone(),
                     artifacts: self.artifacts_snapshot(),
-                    cloud: self.cloud.snapshot().clone(),
                 }))
             }
             Request::SubscribeThread(connection) => {
@@ -790,22 +747,6 @@ impl Server {
             Request::CleanUpNow => Err(anyhow!("cleaning up is handled separately")),
             Request::StopLocalServer { .. } => {
                 Err(anyhow!("stopping local servers is handled separately"))
-            }
-            Request::CheckCloud
-            | Request::ChangeCloudMachine { .. }
-            | Request::CreateCloudMachine { .. }
-            | Request::CloudSshOptions { .. }
-            | Request::CloudMachineDetails { .. }
-            | Request::CloudMachineAction { .. } => {
-                Err(anyhow!("cloud providers are handled separately"))
-            }
-            Request::ReportCloudActivity(activity) => {
-                self.report_cloud_activity(client, activity);
-                Ok(Response::Ok)
-            }
-            Request::DismissCloudNotices(up_to) => {
-                self.dismiss_cloud_notices(up_to);
-                Ok(Response::Ok)
             }
             Request::SetCleanupRules(rules) => {
                 self.set_cleanup_rules(rules)?;

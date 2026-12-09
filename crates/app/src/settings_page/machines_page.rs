@@ -1,5 +1,5 @@
 //! Settings › Machines: this Mac and each SSH machine, how its connection is doing, and its
-//! server's update, restart and removal. Cloud providers' groups are in `cloud_providers`.
+//! server's update, restart and removal.
 
 use agentz_protocol::Request;
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
@@ -142,16 +142,7 @@ impl SettingsPage {
     /// Settings › Machines: this Mac, the saved machines with how their connections are doing,
     /// and the form that adds or edits one (herdr's endpoints).
     pub(super) fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        // Cloud machines are under their providers.
-        let profiles: Vec<MachineProfile> = self
-            .app_settings
-            .read(cx)
-            .settings()
-            .machines
-            .iter()
-            .filter(|profile| profile.cloud.is_none())
-            .cloned()
-            .collect();
+        let profiles = self.app_settings.read(cx).settings().machines.clone();
         let mut rows = vec![self.render_machine_row(None, cx)];
         rows.extend(
             profiles
@@ -182,15 +173,26 @@ impl SettingsPage {
                         })),
                 )
             })
-            .child(self.render_add_machine_menu(cx));
-        let mut sections = vec![render_section_with_actions(
-            "This Mac and SSH",
+            .child(
+                Button::new("machines-add", "Add Machine")
+                    .style(ButtonStyle::Subtle)
+                    .label_size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .start_icon(
+                        Icon::new(IconName::Plus)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::EditMachine(None))),
+                    ),
+            );
+        vec![render_section_with_actions(
+            "Machines",
             rows,
             actions.into_any_element(),
             cx,
-        )];
-        sections.extend(self.render_cloud_providers(cx));
-        sections
+        )]
     }
 
     /// t3code's `EnvironmentRow`: the machine's icon (which opens the icon picker), its name
@@ -215,7 +217,7 @@ impl SettingsPage {
         };
         let connection = match &client {
             None => ConnectionLine {
-                status: Some("Off".into()),
+                status: "Off".into(),
                 ..ConnectionLine::default()
             },
             Some(client) => connection_line(client, cx),
@@ -226,7 +228,7 @@ impl SettingsPage {
             hint,
             server_version,
         } = connection;
-        let subtitle: SharedString = [Some(transport), status, server_version]
+        let subtitle: SharedString = [Some(transport), Some(status), server_version]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -425,8 +427,7 @@ impl SettingsPage {
 /// How a machine's connection is doing, under its name.
 #[derive(Default)]
 pub(super) struct ConnectionLine {
-    /// `None` for a cloud machine that isn't running, whose badge says so.
-    pub(super) status: Option<String>,
+    pub(super) status: String,
     pub(super) is_error: bool,
     /// What may fix it.
     pub(super) hint: Option<SharedString>,
@@ -439,10 +440,10 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
     let mut line = ConnectionLine::default();
     match client.status() {
         MachineStatus::Connecting => {
-            line.status = Some(match client.upload_progress() {
+            line.status = match client.upload_progress() {
                 Some(progress) => format!("Uploading agentz-server · {}%", progress.percent()),
                 None => "Connecting".into(),
-            })
+            }
         }
         MachineStatus::Online => {
             if client.is_outdated() {
@@ -450,18 +451,17 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
                     .connection()
                     .map(|connection| connection.welcome().server_version.clone());
             }
-            line.status = Some("Connected".into());
+            line.status = "Connected".into();
         }
         MachineStatus::Reconnecting(error) => {
-            line.status = Some(format!("Reconnecting: {error}"));
+            line.status = format!("Reconnecting: {error}");
             line.is_error = true;
         }
         MachineStatus::Attention { error, hint } => {
-            line.status = Some(error.to_string());
+            line.status = error.to_string();
             line.is_error = true;
             line.hint = hint.clone();
         }
-        MachineStatus::NotRunning(_) => {}
     }
     line
 }

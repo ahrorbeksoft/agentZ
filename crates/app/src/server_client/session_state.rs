@@ -1,13 +1,12 @@
 //! The app's copies of what the server keeps for the machine: agents' settings and
-//! accounts, skills, MCP servers, thread titles, storage, artifacts, the cloud and the
-//! Workspaces view's spaces, and the threads and terminals open on it.
+//! accounts, skills, MCP servers, thread titles, storage, artifacts and the Workspaces
+//! view's spaces, and the threads and terminals open on it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use agentz_protocol::accounts::{AccountId, AgentAccount, AgentAccounts, SharedAccountSection};
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{ArtifactId, Artifacts, PageTheme};
-use agentz_protocol::cloud::CloudSnapshot;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
@@ -340,19 +339,6 @@ impl ServerClient {
 
     pub fn artifacts(&self) -> &Artifacts {
         &self.artifacts
-    }
-
-    /// The cloud providers this Mac's server found, and their machines (design/cloud).
-    pub fn cloud(&self) -> &CloudSnapshot {
-        &self.cloud
-    }
-
-    pub(super) fn set_cloud(&mut self, cloud: CloudSnapshot, cx: &mut Context<Self>) {
-        if cloud != self.cloud {
-            self.cloud = cloud;
-            cx.emit(ServerClientEvent::CloudChanged);
-            cx.notify();
-        }
     }
 
     pub(super) fn set_artifacts(&mut self, artifacts: Artifacts, cx: &mut Context<Self>) {

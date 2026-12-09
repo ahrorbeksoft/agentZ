@@ -11,7 +11,6 @@ mod auto_archive;
 mod chats;
 mod checkpoint_requests;
 mod client_updates;
-mod cloud_requests;
 mod copy_reads;
 mod custom_agents;
 mod dispatch;
@@ -236,7 +235,6 @@ pub(crate) struct Server {
     storage_reads: storage_reads::StorageReads,
     /// The machine's load, sampled while a client subscribes to it.
     machine_load: machine_load_requests::MachineLoadReads,
-    cloud: cloud_requests::CloudStore,
     /// What Settings › Storage's cleanup rules noted and are doing, besides the rules and the
     /// last run's report in `storage`.
     cleanups: workspace_cleanup::Cleanups,
@@ -321,7 +319,6 @@ pub(crate) struct Server {
     machine_icon_sent: MachineIcon,
     title_generation_sent: TitleGenerationState,
     storage_sent: Storage,
-    cloud_revision_sent: u64,
     registry_changed: bool,
     changed_connections: HashSet<ConnectionId>,
     /// When each draft no client has open is removed, unless something is typed in it (see

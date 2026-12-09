@@ -14,7 +14,7 @@ use super::account_entries::{
     AccountEntry, account_entries, account_selector, account_tag, render_entry_avatar,
 };
 use super::agents_list::counts_as_installed;
-use super::{SettingsPage, USAGE_COLUMN_GAP, USAGE_COLUMN_WIDTH, cloud_providers};
+use super::{SettingsPage, USAGE_COLUMN_GAP, USAGE_COLUMN_WIDTH};
 use crate::agent_icons::agent_icon;
 use crate::usage_limits::{is_resetting, render_limit_cell};
 use crate::usage_timeline::{TimelineAgent, UsageTimeline};
@@ -38,7 +38,7 @@ impl SettingsPage {
     }
 
     /// The Usage page: each agent whose accounts' limits are read, as a table of its accounts
-    /// and their windows, then this Mac's cloud accounts.
+    /// and their windows.
     pub(super) fn render_usage(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let client = self.agents_client(cx);
         let mut agents: Vec<AgentListing> = self
@@ -84,7 +84,6 @@ impl SettingsPage {
         } else {
             sections.push(self.render_usage_timeline(&timeline_agents, now, cx));
         }
-        sections.extend(cloud_providers::render_cloud_usage(cx));
         sections
     }
 

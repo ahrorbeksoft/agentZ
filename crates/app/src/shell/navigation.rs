@@ -3,7 +3,6 @@
 //! toggles.
 
 use agentz_protocol::agents::AgentId;
-use collections::HashSet;
 use gpui::{App, Context, Focusable as _, Window};
 use ui::prelude::*;
 
@@ -130,9 +129,6 @@ impl Shell {
                         SettingsPageEvent::Close => this.close_settings(window, cx),
                         SettingsPageEvent::EditMachine(profile) => {
                             this.open_machine_modal(profile.as_ref(), window, cx)
-                        }
-                        SettingsPageEvent::NewCloudMachine(dialog) => {
-                            this.open_cloud_machine_dialog(dialog.clone(), window, cx)
                         }
 
                         SettingsPageEvent::Confirm(request) => {
@@ -262,21 +258,6 @@ impl Shell {
             cx.dismiss_system_notification(&notification_tag(thread_id))
                 .detach();
         }
-    }
-
-    /// Tells the machines which ones this window has something of open: the threads it holds
-    /// views of, terminal threads included, and the workspace the Workspaces view shows. A
-    /// provider's machine isn't stopped as idle while it does (design/cloud topic 12 B).
-    pub(super) fn sync_open_machines(&mut self, cx: &mut Context<Self>) {
-        let mut open: HashSet<MachineId> =
-            self.open_threads.keys().map(|key| key.machine).collect();
-        if self.view == MainView::Workspaces
-            && let Some(machine) = self.spaces_view.read(cx).shown_machine()
-        {
-            open.insert(machine);
-        }
-        self.machines
-            .update(cx, |machines, cx| machines.set_open_machines(open, cx));
     }
 
     fn start_thread(

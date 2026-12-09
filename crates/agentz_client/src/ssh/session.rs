@@ -6,7 +6,6 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use agentz_protocol::cloud::{SshAddress, SshOptions};
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::channel::oneshot;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
@@ -16,8 +15,8 @@ use super::stream::{AbortOnDrop, SshOutput, SshStream};
 use super::{
     BATCH_OPTIONS, COMMAND_TIMEOUT, CONTROL_TIMEOUT, INSTALL_DIRECTORY, OUTPUT_READY_MARKER,
     PROXY_READY_TIMEOUT, RemotePlatform, STDERR_LIMIT, Ssh, UPLOAD_CHUNK_SIZE,
-    UPLOAD_STALL_TIMEOUT, failure_message, finished_output, option_value, remote_script,
-    shared_control_path, shell_quote, ssh_program, trim_carriage_return, validate_target,
+    UPLOAD_STALL_TIMEOUT, failure_message, finished_output, remote_script, shared_control_path,
+    shell_quote, ssh_program, trim_carriage_return, validate_target,
 };
 
 impl Ssh {
@@ -30,57 +29,7 @@ impl Ssh {
         Ok(Self {
             program,
             target: target.to_string(),
-            options: Vec::new(),
             terminal_command: format!("ssh {target}"),
-            control_path: shared_control_path(),
-        })
-    }
-
-    /// A machine reached with `options` rather than a target in `~/.ssh/config`. `name` stands
-    /// for it in messages, and `terminal_command` reaches it from a terminal
-    /// (`proton ssh devbox-3`).
-    pub fn with_options(name: &str, options: &SshOptions, terminal_command: &str) -> Result<Self> {
-        Self::with_program_and_options(ssh_program(), name, options, terminal_command)
-    }
-
-    pub fn with_program_and_options(
-        program: PathBuf,
-        name: &str,
-        options: &SshOptions,
-        terminal_command: &str,
-    ) -> Result<Self> {
-        validate_target(name)?;
-        validate_target(&options.host_name)?;
-        let mut all = vec![("HostName".to_string(), options.host_name.clone())];
-        all.extend(
-            options
-                .port
-                .map(|port| ("Port".to_string(), port.to_string())),
-        );
-        all.extend(options.user.clone().map(|user| ("User".to_string(), user)));
-        all.extend(options.options.iter().cloned());
-        let options = all
-            .into_iter()
-            .map(|(key, value)| {
-                anyhow::ensure!(
-                    !key.is_empty()
-                        && key
-                            .chars()
-                            .all(|character| character.is_ascii_alphanumeric()),
-                    "{key:?} isn't an SSH option"
-                );
-                anyhow::ensure!(
-                    !value.chars().any(|character| character.is_control()),
-                    "the SSH option {key} has a line break"
-                );
-                Ok(format!("{key}={}", option_value(&value)))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Self {
-            program,
-            target: name.to_string(),
-            options,
-            terminal_command: terminal_command.to_string(),
             control_path: shared_control_path(),
         })
     }
@@ -93,11 +42,8 @@ impl Ssh {
         &self.terminal_command
     }
 
-    /// The machine's own options, then its target: what every command ends with.
+    /// The machine's target: what every command ends with.
     pub(super) fn destination(&self, command: &mut tokio::process::Command) {
-        for option in &self.options {
-            command.arg("-o").arg(option);
-        }
         command.arg(&self.target);
     }
 
@@ -242,36 +188,6 @@ impl Ssh {
             bail!("{}", failure_message(&output.status, &output.stderr));
         }
         Ok(())
-    }
-
-    /// Where `ssh` dials the machine once `~/.ssh/config` applies (`ssh -G`): what links an SSH
-    /// machine to the cloud machine it is.
-    pub async fn address(&self) -> Result<SshAddress> {
-        let mut command = tokio::process::Command::new(&self.program);
-        command.arg("-G");
-        self.destination(&mut command);
-        let output = self.output(command, CONTROL_TIMEOUT).await?;
-        if !output.status.success() {
-            bail!("{}", failure_message(&output.status, &output.stderr));
-        }
-        let config = String::from_utf8_lossy(&output.stdout);
-        let value = |key: &str| {
-            config.lines().find_map(|line| {
-                let (name, value) = line.split_once(' ')?;
-                (name == key).then(|| value.trim())
-            })
-        };
-        let host = value("hostname").context("ssh -G named no hostname")?;
-        let port = match value("port") {
-            Some(port) => port
-                .parse()
-                .with_context(|| format!("ssh -G named the port {port:?}"))?,
-            None => 22,
-        };
-        Ok(SshAddress {
-            host: host.to_string(),
-            port,
-        })
     }
 
     /// Where the master's socket is once ssh expands `%C` for the machine (`ssh -G`).

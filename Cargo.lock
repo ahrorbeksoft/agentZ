@@ -234,7 +234,6 @@ dependencies = [
  "child_process",
  "chrono",
  "clap",
- "cloud",
  "collections",
  "env_logger",
  "futures",
@@ -1366,20 +1365,6 @@ name = "clap_lex"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1d728cc89cf3aee9ff92b05e62b19ee65a02b5702cff7d5a377e32c6ae29d8d"
-
-[[package]]
-name = "cloud"
-version = "0.1.0"
-dependencies = [
- "agentz_protocol",
- "anyhow",
- "child_process",
- "log",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
 
 [[package]]
 name = "cmake"

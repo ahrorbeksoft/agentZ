@@ -50,7 +50,6 @@ mod account_homes;
 mod accounts;
 mod agents;
 mod artifacts;
-mod cloud_machines;
 mod diffs;
 mod logins;
 mod machine_load;
@@ -157,7 +156,6 @@ impl TestServer {
             hands_pages_to_clients: false,
             terminal_shell: Some("/bin/sh".into()),
             title_generation_path: None,
-            cloud_path: None,
             keep_awake: Vec::new(),
             listener: None,
             handed_over: None,

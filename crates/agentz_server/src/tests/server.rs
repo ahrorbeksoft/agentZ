@@ -75,7 +75,6 @@ async fn an_unreadable_state_stops_the_server_and_keeps_the_threads_files() {
         hands_pages_to_clients: false,
         terminal_shell: Some("/bin/sh".into()),
         title_generation_path: None,
-        cloud_path: None,
         keep_awake: Vec::new(),
         listener: None,
         handed_over: None,

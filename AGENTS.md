@@ -81,9 +81,9 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   ```sh
   cargo fmt --all
   cargo clippy -p app -p agent_thread -p projects -p registry -p text_input -p agentz_protocol \
-    -p agentz_server -p agentz_client -p cloud -p child_process --all-targets
+    -p agentz_server -p agentz_client -p child_process --all-targets
   cargo test -p app -p agent_thread -p projects -p registry -p agentz_protocol -p agentz_server \
-    -p agentz_client -p cloud -p child_process
+    -p agentz_client -p child_process
   ```
   `cargo clippy --workspace` fails on a gpui example that needs an unported crate; that's
   expected.
@@ -239,13 +239,7 @@ From Zed's guidelines, which this code follows:
   `agents_call_tools_on_their_acp_connection` has it call them on its ACP connection.
   Delegated tasks run the mock agent too, so a task's prompt is a mock script (`hello`,
   `slow`, `permission`).
-- **Cloud providers:** the real `proton` CLI on this Mac is signed in to the user's account,
-  so only read-only commands may be run against it (`design/cloud/progress.md` lists them),
-  and never `login` or `logout`. The server's tests run a fake CLI on `PATH`
-  (`ServerConfig::cloud_path`; `fake_proton_cli` in `agentz_server/src/tests/cloud_machines.rs`, a script
-  that keeps a computer's state in files beside it). The app's tests give a test client a
-  snapshot (`ServerClient::set_cloud_for_test`), a cloud transport (`set_transport_for_test`)
-  and answers (`answer_for_test`).- **The app against a scratch server:** set `AGENTZ_DATA_DIR` to a short temporary directory
+- **The app against a scratch server:** set `AGENTZ_DATA_DIR` to a short temporary directory
   (`mktemp -d /tmp/az.XXXX`: `server.sock`'s path must fit in `SUN_LEN`, which the scratchpad's
   doesn't) and put
   the mock agent in its `agents/custom.json`. The app starts a server for that directory. Stop it

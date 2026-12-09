@@ -151,9 +151,8 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 |---|---|
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
 | `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `mcp-bridge`, `tools`, `call`, and the hidden `open-url`). `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, and the tests are in `tests/` by topic. |
-| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), cloud providers and their machines (`cloud.rs`). |
+| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`). |
 | `agentz_client` | A connection to a server, and starting a local one; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`). |
-| `cloud` | Cloud providers' CLIs: finding each one, running it and reading what it prints (`proton.rs`, `ssh_config.rs`). |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.5.1 as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
@@ -226,8 +225,6 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu) |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
-| `cloud.json` | server | The cloud providers found, their machines and usage as last listed, each machine's Stop when idle, and the notices not yet shown |
-| `cloud/id_ed25519`, `.pub` | server | agentZ's own SSH key for cloud machines, made with `ssh-keygen` when a machine first needs it: every machine agentZ makes is given it, and agentZ reaches them with it |
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number |
 | `subthread-roles.json` | server | What each role of delegated task runs on (researcher, reviewer, worker, other): the user's picks of agent, accounts, model and effort, in the order added, and whether to choose by usage |
@@ -2942,67 +2939,6 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   the hardware, or chosen by clicking the machine's icon in Settings › Machines.
 - **Start at login** (`login_item.rs`): a launch agent that runs `agentz-server start` once.
 
-### Cloud machines
-
-Machines a provider's CLI makes, starts and stops, which agentZ then reaches over SSH like any
-other (`design/cloud/`: `decisions.md` is the spec, `plan.md` has each provider's commands,
-`progress.md` what's built). Proton (`proton`) is the one provider; Instabox was dropped, since
-its account pauses machines after 30 idle minutes whatever they ask. A provider is a
-`ProviderDescription` (`agentz_protocol/src/cloud.rs`: its program, install and sign-in
-commands, links, price, lifecycle changes and `Capabilities`) plus its CLI's commands and
-parsers in the `cloud` crate; another provider follows the same two steps.
-
-- **The CLIs** (`crates/cloud`, `Cli`): the user installs each CLI and signs in with it, and
-  agentZ only runs it, with the login shell's environment, never reading its login. Each is
-  found on `PATH` (`--version`, then `whoami`). What each command prints is parsed and tested
-  against outputs captured from the CLI (`proton_outputs/`).
-- **This Mac's server runs them** (`server/cloud_requests.rs`): only this Mac's app asks
-  (`Request::CheckCloud`), so other machines never run the CLIs. The providers are looked for
-  on the first ask and every 5 minutes while an app is open, and the signed-in ones' machines
-  and usage are listed every minute. What they report is kept in `cloud.json` and sent as
-  `CloudSnapshot` (`Event::Cloud`). Changes (`ChangeCloudMachine`, `CreateCloudMachine`,
-  `CloudMachineAction`) run one at a time per machine, and the machines are listed again
-  after each.
-- **Reaching one** (`MachineProfile::cloud`, `Transport::Cloud`, `Ssh::with_options`): a saved
-  machine linked to a provider's machine connects with the options the provider's
-  `ssh-config` gives (`CloudSshOptions`), with agentZ's own key (`cloud::OwnKey`, in
-  `cloud/id_ed25519`) first and then the ones `ssh` offers by itself, for a machine made
-  outside agentZ. That key is made the first time a machine needs it: `create` is given it,
-  since Proton's CLI looks only for `~/.ssh/id_ed25519.pub`, `id_ecdsa.pub` and `id_rsa.pub`,
-  and replacing a machine's keys keeps it. Option values with spaces are quoted, as `ssh -o`
-  splits them. An SSH machine whose address matches a provider's
-  machine is linked to it (`Machines::link_cloud_machines`). One that isn't running isn't
-  dialed and shows its provider's state (`MachineStatus::NotRunning`); a thread on it says so
-  in its offline notice, and it's started from Settings › Machines.
-- **Settings › Machines** (`settings_page/cloud_providers.rs` with
-  `settings_page/cloud_providers/machine_row.rs` and
-  `settings_page/cloud_providers/machine_changes.rs`, `cloud_machines.rs` for the
-  words and marks): machines grouped by provider, each with a state badge, one action and a
-  menu. A provider that isn't set up is a row with Learn More, its install command and Check
-  Again. Add Machine's menu opens each provider's dialog (`settings_page/new_cloud_machine.rs`:
-  the account, a name, and what a computer is and costs), and Remove has a box to delete the
-  machine at the provider too. Starting or making a machine that costs money asks first, until
-  the account says not to (`AppSettings::charges_without_asking`,
-  `cloud_machines::charge_question`).
-- **A machine's page** (`settings_page/cloud_machine_page.rs`,
-  `settings_page/cloud_machine_page/view.rs`; `Request::CloudMachineDetails`):
-  the tabs its provider has. A Proton computer's are Overview (size, running time and what it
-  cost, last activity, and Stop when idle) and SSH Keys (Replace Keys…, from public key files
-  on this Mac, with agentZ's own kept).
-- **Idle machines and costs** (topic 12): the app tells this Mac's server what works on each
-  provider machine (its threads that work or wait on the user, and the agents in its
-  workspaces) and whether a thread, terminal or workspace of it is open
-  (`Request::ReportCloudActivity`, from `Machines::sync_cloud_activity` and
-  `Shell::sync_open_machines`). From that the server, with the app closed too:
-  - stops a Proton computer once it has been idle as long as its Stop when idle says
-    (`ProviderState::stop_when_idle`);
-  - tells of a machine that stopped without agentZ asking (suspended for its balance, or
-    stopped outside agentZ), naming what was working on it, and of a balance that runs out
-    within a day (`CloudSnapshot::notices`). The app shows each as a system notification,
-    with Add Credit for a balance (`cloud_machines::notification`), and dismisses them
-    (`DismissCloudNotices`).
-- **Usage** (Settings › Usage, `cloud_providers::render_cloud_usage`): each account's balance,
-  how long it runs a computer, and what its computers ran.
 ### Workspaces view
 
 herdr's model (`concepts.mdx`, `src/layout.rs`, `src/workspace/`). Called *spaces* in code,
@@ -3152,9 +3088,6 @@ Wanted, not scheduled. Each should follow Zed's agent panel or t3code.
 - **Deleting sessions on the agent's side** when a thread is deleted.
 - **Accounts**: several logins per agent with their quota, plus skills and MCP servers managed in
   agentZ. Planned in [`design/accounts/plan.md`](../design/accounts/plan.md).
-- **Cloud machines, what's left**: every remote machine's projects and threads kept on this
-  Mac, and messages held for a machine that's stopped
-  ([`design/cloud/progress.md`](../design/cloud/progress.md)).
 
 Open questions for the user:
 

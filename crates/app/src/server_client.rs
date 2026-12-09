@@ -11,7 +11,6 @@ use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccounts;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
 use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings};
-use agentz_protocol::cloud::{CloudActivity, CloudSnapshot, CloudState};
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
@@ -33,7 +32,6 @@ use projects::ThreadId;
 use ui::SharedString;
 use util::ResultExt as _;
 
-use crate::app_settings::CloudLink;
 use crate::machines::MachineId;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::registry_store::AgentRegistryStore;
@@ -65,9 +63,6 @@ const WAKE_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long a connection has to answer a ping after the Mac wakes (herdr's
 /// `HEARTBEAT_TIMEOUT`).
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often a cloud machine that isn't running is looked at again, in this Mac's server's
-/// latest listing (no request is sent for it). A new listing retries it at once.
-const CLOUD_RECHECK_DELAY: Duration = Duration::from_secs(30);
 const SERVER_BINARY_ENV_VAR: &str = "AGENTZ_SERVER_BIN";
 /// A directory of `agentz-server-<rust target>` binaries for other machines.
 const REMOTE_SERVERS_ENV_VAR: &str = "AGENTZ_REMOTE_SERVERS";
@@ -84,13 +79,6 @@ pub enum Transport {
     Local,
     /// An SSH target.
     Ssh(String),
-    /// A cloud provider's machine (design/cloud): dialed only while its provider says it runs,
-    /// with the SSH options its CLI gives through this Mac's server, or with `target` when it
-    /// was saved over SSH before it was linked.
-    Cloud {
-        link: CloudLink,
-        target: Option<String>,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,8 +92,6 @@ pub enum MachineStatus {
         error: SharedString,
         hint: Option<SharedString>,
     },
-    /// A cloud machine its provider says isn't running. It's dialed once it is.
-    NotRunning(CloudState),
 }
 
 /// Why the wait before reconnecting was cut short.
@@ -145,8 +131,6 @@ pub enum ServerClientEvent {
     },
     /// An agent published an artifact or a new version of one while the app was connected.
     ArtifactPublished(Artifact),
-    /// This Mac's server found the cloud providers' machines changed (design/cloud).
-    CloudChanged,
 }
 
 pub struct ServerClient {
@@ -183,8 +167,6 @@ pub struct ServerClient {
     storage: Storage,
     /// The machine's published artifacts, and where its pages server is.
     artifacts: Artifacts,
-    /// The cloud providers its server found, and their machines: this Mac's only.
-    cloud: CloudSnapshot,
     /// The ids of the editors installed on the machine
     /// ([`agentz_protocol::editors::EDITORS`]), asked for of this Mac's server only.
     editors: Vec<String>,
@@ -202,8 +184,6 @@ pub struct ServerClient {
     upload_progress: Option<UploadProgress>,
     /// Cuts the wait before the next attempt short.
     retry_now: Option<oneshot::Sender<Retry>>,
-    /// What last reached a machine over SSH, which forwards its ports.
-    ssh: Option<Ssh>,
     /// Asks the connection to show it still works.
     check_connection: Option<mpsc::UnboundedSender<()>>,
     /// When the Mac last woke from sleep.
@@ -221,8 +201,6 @@ pub struct ServerClient {
     model_preferences_sent: Option<BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>>,
     /// Whether the server was last told to ask agents for ACP v2, this connection.
     acp_v2_sent: Option<bool>,
-    /// What this Mac's server was last told of the provider machines' use, this connection.
-    cloud_activity_sent: Option<Vec<CloudActivity>>,
     /// Shared's thread titles and cleanup rules as last given, this connection, while the
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
@@ -269,7 +247,6 @@ impl ServerClient {
                 regenerating_titles: HashSet::default(),
                 storage: Storage::default(),
                 artifacts: Artifacts::default(),
-                cloud: CloudSnapshot::default(),
                 editors: Vec::new(),
                 threads: HashMap::default(),
                 terminals: HashMap::default(),
@@ -278,7 +255,6 @@ impl ServerClient {
                 session_loaded: false,
                 upload_progress: None,
                 retry_now: None,
-                ssh: None,
                 check_connection: None,
                 woke_at: None,
                 peers_sent: None,
@@ -288,7 +264,6 @@ impl ServerClient {
                 subthread_roles_sent: None,
                 model_preferences_sent: None,
                 acp_v2_sent: None,
-                cloud_activity_sent: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
                 #[cfg(test)]
@@ -317,13 +292,11 @@ impl ServerClient {
         }
     }
 
-    /// `ssh` to the machine, for forwarding its ports: a cloud machine's is what last reached
-    /// it.
+    /// `ssh` to the machine, for forwarding its ports.
     pub fn ssh(&self) -> Option<Ssh> {
         match &self.transport {
             Transport::Local => None,
             Transport::Ssh(target) => Ssh::new(target).log_err(),
-            Transport::Cloud { .. } => self.ssh.clone(),
         }
     }
 
@@ -640,16 +613,6 @@ impl ServerClient {
         self.acp_v2_sent = Some(acp_v2);
     }
 
-    /// Tells this Mac's server what's working on each provider machine and whether anything of
-    /// it is open, when that's changed, so it can stop the machines left idle.
-    pub(crate) fn report_cloud_activity(&mut self, activity: Vec<CloudActivity>, cx: &App) {
-        if !self.is_online() || self.cloud_activity_sent.as_ref() == Some(&activity) {
-            return;
-        }
-        self.send(Request::ReportCloudActivity(activity.clone()), cx);
-        self.cloud_activity_sent = Some(activity);
-    }
-
     /// The server was told of this checkout, so its agents may work there. Without one, the
     /// call reaches only what needs no project there, which that machine's server enforces.
     pub(crate) fn may_relay_to(&self, machine: &str, path: Option<&std::path::Path>) -> bool {
@@ -683,12 +646,6 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_spaces_for_test(&mut self, spaces: SpacesSnapshot, cx: &mut Context<Self>) {
         self.set_spaces(spaces, cx);
-    }
-
-    /// What this Mac's server would say of the cloud providers.
-    #[cfg(test)]
-    pub fn set_cloud_for_test(&mut self, cloud: CloudSnapshot, cx: &mut Context<Self>) {
-        self.set_cloud(cloud, cx);
     }
 
     /// How the machine is reached, for a test that needs it to be over SSH.

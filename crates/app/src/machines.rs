@@ -5,7 +5,7 @@
 //! Views of a single thread hold that thread's machine. The sidebar, the project switcher and
 //! New Thread show every machine's projects together, as t3code shows its environments.
 
-use collections::{HashMap, HashSet};
+use collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 pub use projects::project_at;
 use projects::{Project, ProjectId, RemoteThread, Thread, ThreadId};
@@ -19,7 +19,6 @@ use crate::shared_settings::ListStep;
 use crate::spaces_view::PaneKey;
 use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::Artifact;
-use agentz_protocol::cloud::SshAddress;
 
 mod project_groups;
 mod relay;
@@ -201,14 +200,6 @@ pub struct Machines {
     /// This Mac first, then the enabled saved machines in their saved order.
     clients: Vec<Entity<ServerClient>>,
     subscriptions: HashMap<MachineId, Vec<Subscription>>,
-    /// Where `ssh` dials each SSH machine's target; `None` while it's looked up, or when `ssh`
-    /// couldn't say.
-    ssh_addresses: HashMap<String, Option<SshAddress>>,
-    /// The machines a window has something of open: a thread, a terminal, or the workspace
-    /// it shows.
-    open_machines: HashSet<MachineId>,
-    /// The last of this Mac's server's cloud notices told to the user.
-    cloud_notices_told: u64,
     /// Requests giving a machine Shared's skills and MCP servers, while they're sent.
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
@@ -223,15 +214,9 @@ struct GlobalMachines(Entity<Machines>);
 
 impl Global for GlobalMachines {}
 
-/// How the app reaches a saved machine: over SSH, or as its provider's machine.
+/// How the app reaches a saved machine.
 pub fn transport_of(profile: &MachineProfile) -> Transport {
-    match &profile.cloud {
-        Some(link) => Transport::Cloud {
-            link: link.clone(),
-            target: (!profile.target.is_empty()).then(|| profile.target.clone()),
-        },
-        None => Transport::Ssh(profile.target.clone()),
-    }
+    Transport::Ssh(profile.target.clone())
 }
 
 /// What the machine the app runs on is called.
@@ -247,9 +232,6 @@ pub fn init(cx: &mut App) {
         let mut this = Machines {
             clients: Vec::new(),
             subscriptions: HashMap::default(),
-            ssh_addresses: HashMap::default(),
-            open_machines: HashSet::default(),
-            cloud_notices_told: 0,
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
             _settings_subscription: cx
@@ -277,9 +259,6 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
         let mut this = Machines {
             clients: Vec::new(),
             subscriptions: HashMap::default(),
-            ssh_addresses: HashMap::default(),
-            open_machines: HashSet::default(),
-            cloud_notices_told: 0,
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
             _settings_subscription: cx.observe(&settings, |this: &mut Machines, _, cx| {
@@ -464,7 +443,6 @@ impl Machines {
                     ServerClientEvent::ArtifactPublished(artifact) => {
                         cx.emit(MachinesEvent::ArtifactPublished(machine, artifact.clone()))
                     }
-                    ServerClientEvent::CloudChanged => this.cloud_changed(cx),
                 }),
                 cx.observe(&registry, |_, _, cx| cx.notify()),
                 cx.subscribe(&projects, move |_, _, event, cx| match event {

@@ -79,7 +79,6 @@ pub enum IconName {
     Close,
     Cloud,
     CloudDownload,
-    CloudProton,
     Code,
     Codeberg,
     Coins,

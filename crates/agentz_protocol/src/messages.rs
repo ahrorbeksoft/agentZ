@@ -22,7 +22,7 @@ use crate::thread::{ThreadUpdate, ThreadView};
 use crate::workspace::{ProjectGit, RepositoryCheckouts, WorkspaceRemoval};
 use crate::{
     DirectoryListing, FileListing, MachineIcon, MachineInfo, RelayToolCall, Request, ThreadId,
-    ToolResult, cloud, title_generation,
+    ToolResult, title_generation,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,9 +161,6 @@ pub enum Response {
     Message(String),
     /// The ids of the editors installed on the machine ([`Request::ListEditors`]).
     Editors(Vec<String>),
-    SshOptions(cloud::SshOptions),
-    CloudMachineCreated(cloud::CloudMachine),
-    CloudMachineDetails(cloud::MachineDetails),
     Artifact(ArtifactReply),
     /// From a newer version.
     #[serde(untagged)]
@@ -194,9 +191,6 @@ pub struct SessionSnapshot {
     pub storage: Storage,
     #[serde(default)]
     pub artifacts: Artifacts,
-    /// The cloud providers this machine's server found, and their machines.
-    #[serde(default)]
-    pub cloud: cloud::CloudSnapshot,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -213,7 +207,6 @@ pub enum Event {
     TitleGeneration(title_generation::TitleGenerationState),
     Storage(Storage),
     Artifacts(Artifacts),
-    Cloud(cloud::CloudSnapshot),
     Thread {
         connection: ConnectionId,
         update: ThreadUpdate,

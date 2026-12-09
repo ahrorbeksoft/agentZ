@@ -16,7 +16,6 @@ use crate::add_project_modal::AddProjectModal;
 use crate::agent_view::{AgentView, RESIZE_EDGE_SIZE};
 use crate::app_settings::{AppSettingsStore, is_sidebar_hidden};
 use crate::artifacts_list::ArtifactsList;
-use crate::cloud_machines::{self, NoticeAction};
 use crate::confirm_dialog::ConfirmDialog;
 use crate::diagnostics;
 use crate::diff_panel::DiffPanel;
@@ -24,7 +23,7 @@ use crate::go_to_picker::Place;
 use crate::machine_modal::MachineModal;
 use crate::new_thread_modal::NewThreadModal;
 use crate::project_switcher::ProjectSwitcher;
-use crate::settings_page::{AccountDialog, NewCloudMachine, SettingsPage};
+use crate::settings_page::{AccountDialog, SettingsPage};
 use crate::sidebar::{SIDEBAR_WIDTH, Sidebar, SidebarEvent};
 use crate::spaces_view::{PaneKey, SpacesView, SpacesViewEvent};
 use crate::terminal_thread_view::TerminalThreadView;
@@ -166,8 +165,6 @@ pub struct Shell {
     worktree_modal: Option<(Entity<WorktreeModal>, Vec<Subscription>)>,
     machine_modal: Option<(Entity<MachineModal>, Subscription)>,
     confirm_dialog: Option<(Entity<ConfirmDialog>, Subscription)>,
-    /// A provider's New Machine dialog, which a confirmation can sit over.
-    cloud_machine_dialog: Option<(Entity<NewCloudMachine>, Subscription)>,
     /// An agent's account dialog, over Settings. A confirmation it asks for shows in its place.
     account_dialog: Option<(Entity<AccountDialog>, Subscription)>,
     overlay: Option<Overlay>,
@@ -361,46 +358,25 @@ impl Shell {
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
                 this.push_page_theme(cx)
             }),
-            cx.observe_self(|this, cx| this.sync_open_machines(cx)),
-            cx.observe(&spaces_view, |this, _, cx| this.sync_open_machines(cx)),
         ];
         // Clicking a notification is the user asking for that thread, so it may come forward.
         let shell = cx.entity().downgrade();
         let window_handle = window.window_handle();
         cx.on_system_notification_response(move |response, cx| {
             let place = match thread_from_notification_tag(&response.tag) {
-                Some(thread_id) => Some(Place::Thread(thread_id)),
+                Some(thread_id) => Place::Thread(thread_id),
                 None => match PaneKey::from_notification_tag(&response.tag) {
-                    Some(pane) => Some(Place::Pane(pane)),
-                    None => {
-                        let Some((provider, _)) =
-                            cloud_machines::notification_target(&response.tag)
-                        else {
-                            return;
-                        };
-                        // A cloud notification's button does what it says, and leaves agentZ
-                        // where it is.
-                        if let Some(action) = response
-                            .action_id
-                            .as_deref()
-                            .and_then(NoticeAction::from_id)
-                        {
-                            cloud_machines::act_on_notification(provider, action, cx);
-                            return;
-                        }
-                        None
-                    }
+                    Some(pane) => Place::Pane(pane),
+                    None => return,
                 },
             };
             let shell = shell.clone();
             window_handle
                 .update(cx, |_, window, cx| {
                     window.activate_window();
-                    if let Some(place) = place {
-                        shell
-                            .update(cx, |shell, cx| shell.go_to(place, window, cx))
-                            .ok();
-                    }
+                    shell
+                        .update(cx, |shell, cx| shell.go_to(place, window, cx))
+                        .ok();
                 })
                 .log_err();
             cx.activate(true);
@@ -419,7 +395,6 @@ impl Shell {
             add_project_modal: None,
             worktree_modal: None,
             machine_modal: None,
-            cloud_machine_dialog: None,
             confirm_dialog: None,
             account_dialog: None,
             overlay: None,
@@ -529,7 +504,6 @@ impl Render for Shell {
         let main_background = cx.theme().colors().editor_background;
         let settings_page = self.settings_page.as_ref().map(|(page, _)| page.clone());
         let is_dialog = self.machine_modal.is_some()
-            || self.cloud_machine_dialog.is_some()
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
             || matches!(
@@ -711,11 +685,6 @@ impl Render for Shell {
                     })
                     .or_else(|| {
                         self.confirm_dialog
-                            .as_ref()
-                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
-                    })
-                    .or_else(|| {
-                        self.cloud_machine_dialog
                             .as_ref()
                             .map(|(dialog, _)| AnyView::from(dialog.clone()))
                     })

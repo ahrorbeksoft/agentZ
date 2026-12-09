@@ -18,14 +18,12 @@ use http_client::HttpClient;
 use ui::SharedString;
 
 use crate::agent_icons::AgentIconStore;
-use crate::app_settings::CloudLink;
-use crate::machines::{MachineId, Machines};
 
 use super::server_binary::{remote_server_binary, server_binary};
 use super::{
-    ATTENTION_RETRY_DELAY, CLOUD_RECHECK_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus,
-    PING_TIMEOUT, REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD,
-    ServerClient, ServerClientEvent, Transport, VERSION, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
+    ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, PING_TIMEOUT,
+    REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
+    ServerClientEvent, Transport, VERSION, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
 };
 
 impl ServerClient {
@@ -44,7 +42,6 @@ impl ServerClient {
         self.subthread_roles_sent = None;
         self.model_preferences_sent = None;
         self.acp_v2_sent = None;
-        self.cloud_activity_sent = None;
         self.shared_titles_sent = None;
         self.shared_cleanup_sent = None;
         self.session_loaded = false;
@@ -80,7 +77,6 @@ impl ServerClient {
     }
 
     fn disconnected(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
-        // A cloud machine that isn't running is looked at again and again, unchanged.
         let changed =
             self.connection.is_some() || self.status != status || self.upload_progress.is_some();
         self.connection = None;
@@ -121,17 +117,11 @@ impl ServerClient {
         self.set_title_generation(session.title_generation, cx);
         self.set_storage(session.storage, cx);
         self.set_artifacts(session.artifacts, cx);
-        self.set_cloud(session.cloud, cx);
         for event in self.queued_session_events.take().unwrap_or_default() {
             self.handle_event(event, cx);
         }
         self.session_loaded = true;
         cx.notify();
-        // The providers' CLIs are installed here, so only this Mac's server runs them, and it
-        // watches them once an app asks.
-        if self.machine == MachineId::Local {
-            self.send(Request::CheckCloud, cx);
-        }
     }
 
     fn set_registry(&mut self, registry: RegistrySnapshot, cx: &mut Context<Self>) {
@@ -157,7 +147,6 @@ impl ServerClient {
                     | Event::TitleGeneration(_)
                     | Event::Storage(_)
                     | Event::Artifacts(_)
-                    | Event::Cloud(_)
             )
         {
             queued.push(event);
@@ -176,7 +165,6 @@ impl ServerClient {
             Event::MachineIcon(icon) => self.set_machine_icon_state(icon, cx),
             Event::TitleGeneration(state) => self.set_title_generation(state, cx),
             Event::Storage(storage) => self.set_storage(storage, cx),
-            Event::Cloud(cloud) => self.set_cloud(cloud, cx),
             Event::Artifacts(artifacts) => {
                 // Only a change is a publish: the session's list is what was there before.
                 let published: Vec<Artifact> = artifacts
@@ -250,9 +238,7 @@ pub(super) async fn maintain_connection(
     let http_client = cx.update(|cx| cx.http_client());
     let (min_delay, max_delay) = match transport {
         Transport::Local => (MIN_RETRY_DELAY, MAX_RETRY_DELAY),
-        Transport::Ssh(_) | Transport::Cloud { .. } => {
-            (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY)
-        }
+        Transport::Ssh(_) => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
     };
     let mut delay = min_delay;
     loop {
@@ -271,7 +257,7 @@ pub(super) async fn maintain_connection(
             }
         })
         .detach();
-        let connected = match prepare_connection(&this, &transport, cx).await {
+        let connected = match prepare_connection(&transport) {
             Ok(ssh) => {
                 let shown = this.update(cx, |this, cx| {
                     if this.status != MachineStatus::Connecting {
@@ -376,13 +362,10 @@ pub(super) async fn maintain_connection(
         };
         let wait = match &status {
             MachineStatus::Attention { .. } => ATTENTION_RETRY_DELAY,
-            MachineStatus::NotRunning(_) => CLOUD_RECHECK_DELAY,
             _ if woke_recently => delay.min(WAKE_RETRY_DELAY),
             _ => delay,
         };
-        if !matches!(status, MachineStatus::NotRunning(_)) {
-            log::warn!("{status:?}; retrying in {wait:?}");
-        }
+        log::warn!("{status:?}; retrying in {wait:?}");
         futures::select_biased! {
             retry = retry_requested.fuse() => {
                 if retry != Ok(Retry::Woke) {
@@ -393,121 +376,31 @@ pub(super) async fn maintain_connection(
                 delay = (delay * 2).min(max_delay);
             }
         }
-        // A machine that isn't running stays so until it's dialed.
-        if !matches!(status, MachineStatus::NotRunning(_))
-            && this
-                .update(cx, |this, cx| {
-                    this.status = MachineStatus::Connecting;
-                    cx.notify();
-                })
-                .is_err()
+        if this
+            .update(cx, |this, cx| {
+                this.status = MachineStatus::Connecting;
+                cx.notify();
+            })
+            .is_err()
         {
             return;
         }
     }
 }
 
-/// What reaches the machine: nothing for this Mac, `ssh` for another. A cloud machine is
-/// dialed only while its provider says it runs.
-async fn prepare_connection(
-    this: &WeakEntity<ServerClient>,
-    transport: &Transport,
-    cx: &mut AsyncApp,
-) -> Result<Option<Ssh>, MachineStatus> {
-    let ssh = match transport {
-        Transport::Local => return Ok(None),
-        Transport::Ssh(target) => Ssh::new(target).map_err(|error| MachineStatus::Attention {
-            error: format!("{error:#}").into(),
-            hint: None,
-        })?,
-        Transport::Cloud { link, target } => cloud_ssh(link, target.as_deref(), cx).await?,
-    };
-    this.update(cx, |this, _| this.ssh = Some(ssh.clone())).ok();
-    Ok(Some(ssh))
-}
-
-/// `ssh` to a provider's machine once this Mac's server lists it running: with its saved
-/// target, or with the options its CLI gives.
-async fn cloud_ssh(
-    link: &CloudLink,
-    target: Option<&str>,
-    cx: &mut AsyncApp,
-) -> Result<Ssh, MachineStatus> {
-    let description = link.provider.description();
-    let (machine, listed, options) = cx.update(|cx| {
-        let local = Machines::local(cx);
-        let local = local.read(cx);
-        let state = local.cloud().provider(link.provider);
-        let machine = state.and_then(|state| {
-            state
-                .machines
-                .iter()
-                .find(|machine| machine.id == link.machine)
-                .cloned()
-        });
-        let listed = state.is_some_and(|state| state.listed_at.is_some());
-        let options = machine
-            .as_ref()
-            .filter(|machine| machine.state.is_running() && target.is_none())
-            .map(|_| {
-                local.request(Request::CloudSshOptions {
-                    provider: link.provider,
-                    machine: link.machine.clone(),
+/// What reaches the machine: nothing for this Mac, `ssh` for another.
+fn prepare_connection(transport: &Transport) -> Result<Option<Ssh>, MachineStatus> {
+    match transport {
+        Transport::Local => Ok(None),
+        Transport::Ssh(target) => {
+            Ssh::new(target)
+                .map(Some)
+                .map_err(|error| MachineStatus::Attention {
+                    error: format!("{error:#}").into(),
+                    hint: None,
                 })
-            });
-        (machine, listed, options)
-    });
-    let machine = match machine {
-        Some(machine) => machine,
-        None if listed => {
-            return Err(MachineStatus::Attention {
-                error: format!("It isn't in your {} account anymore.", description.name).into(),
-                hint: None,
-            });
         }
-        None => {
-            return Err(MachineStatus::Reconnecting(
-                format!("waiting for {} to list its machines", description.name).into(),
-            ));
-        }
-    };
-    if !machine.state.is_running() {
-        return Err(MachineStatus::NotRunning(machine.state));
     }
-    if let Some(target) = target {
-        return Ssh::new(target).map_err(|error| MachineStatus::Attention {
-            error: format!("{error:#}").into(),
-            hint: None,
-        });
-    }
-    let options = match options {
-        Some(options) => match options.await {
-            Ok(Response::SshOptions(options)) => options,
-            Ok(response) => {
-                return Err(MachineStatus::Reconnecting(
-                    format!("expected SSH options, got {response:?}").into(),
-                ));
-            }
-            Err(error) => {
-                return Err(MachineStatus::Reconnecting(
-                    format!(
-                        "{} couldn't give its SSH options: {error:#}",
-                        description.name
-                    )
-                    .into(),
-                ));
-            }
-        },
-        None => return Err(MachineStatus::NotRunning(machine.state)),
-    };
-    let name = format!("{}-{}", description.program, machine.name);
-    let terminal_command = format!("{} ssh {}", description.program, machine.name);
-    Ssh::with_options(&name, &options, &terminal_command).map_err(|error| {
-        MachineStatus::Attention {
-            error: format!("{error:#}").into(),
-            hint: None,
-        }
-    })
 }
 
 /// The session, and whether the server is older than the one installed.

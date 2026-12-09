@@ -770,8 +770,6 @@ impl SettingsPage {
             title: format!("{verb} {name}?").into(),
             message: format!("Threads that use it can't continue until it's {again} again.").into(),
             confirm_label: verb.into(),
-            checkbox: None,
-            is_charge: false,
             on_confirm: Rc::new(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {

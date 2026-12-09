@@ -132,10 +132,6 @@ impl Server {
             self.artifacts_revision_sent = self.artifacts.revision();
             self.broadcast(Event::Artifacts(self.artifacts_snapshot()));
         }
-        if self.cloud.revision() != self.cloud_revision_sent {
-            self.cloud_revision_sent = self.cloud.revision();
-            self.broadcast(Event::Cloud(self.cloud.snapshot().clone()));
-        }
 
         for connection in std::mem::take(&mut self.changed_connections) {
             // Entries before the first that changed are as every subscriber last got them.

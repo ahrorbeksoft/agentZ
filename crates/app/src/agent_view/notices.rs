@@ -13,7 +13,6 @@ use gpui::{
 use ui::{Callout, Severity, Tooltip, prelude::*};
 
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
-use crate::cloud_machines::state_label;
 use crate::controls::{ActionButton, ActionStyle};
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
@@ -95,10 +94,6 @@ impl AgentView {
             MachineStatus::Connecting | MachineStatus::Online => {
                 "New messages can be sent once it reconnects.".to_string()
             }
-            MachineStatus::NotRunning(state) => format!(
-                "It's {}. New messages can be sent once it's running.",
-                state_label(state).to_lowercase()
-            ),
         };
         Callout::new()
             .border_position(ui::CalloutBorderPosition::Top)
