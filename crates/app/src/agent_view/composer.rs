@@ -222,6 +222,20 @@ impl AgentView {
             .on_action(cx.listener(|this, _: &DecreaseEffort, _, cx| this.step_effort(false, cx)))
             .on_action(cx.listener(Self::toggle_model_selector))
             .on_action(cx.listener(Self::cycle_favorite_models))
+            .on_action(cx.listener(Self::cycle_mode))
+            .on_action(cx.listener(Self::paste_raw))
+            // Only while there's a queue, so the command palette lists them only then.
+            .when(
+                !self.thread.read(cx).state.queued_messages.is_empty(),
+                |this| {
+                    this.on_action(cx.listener(Self::send_next_queued_message))
+                        .on_action(cx.listener(Self::edit_first_queued_message))
+                        .on_action(cx.listener(Self::clear_message_queue))
+                },
+            )
+            // Before the composer moves its cursor: at its edges they recall prompts.
+            .capture_action(cx.listener(Self::recall_previous_prompt))
+            .capture_action(cx.listener(Self::recall_next_prompt))
             .w_full()
             .justify_center()
             .child(

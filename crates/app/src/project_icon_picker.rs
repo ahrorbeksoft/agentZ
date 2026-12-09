@@ -28,7 +28,7 @@ use crate::project_info::{
     MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
     render_monogram,
 };
-use crate::project_switcher::fuzzy_match;
+use crate::search_text::{fold_search_text, fuzzy_match};
 use crate::server_client::ServerClient;
 
 const ICON_PICKER_KEY_CONTEXT: &str = "ProjectIconPicker";
@@ -116,9 +116,8 @@ pub fn init(cx: &mut App) {
 /// The icons whose names have the query in them, as t3code searches Lucide's, or the popular
 /// ones without a query.
 fn matching_icons(query: &str) -> Vec<IconName> {
+    let query = fold_search_text(query.trim());
     let query = query
-        .trim()
-        .to_lowercase()
         .split(|character: char| character.is_whitespace() || character == '-')
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
@@ -702,14 +701,15 @@ impl ProjectImagePicker {
 
     /// t3code's query: leading `@`, `.` and `/` and every space dropped.
     fn query(&self, cx: &App) -> String {
-        self.search
+        let query = self
+            .search
             .read(cx)
             .text()
             .trim()
             .trim_start_matches(['@', '.', '/'])
             .split_whitespace()
-            .collect::<String>()
-            .to_lowercase()
+            .collect::<String>();
+        fold_search_text(&query)
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {

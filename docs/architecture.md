@@ -335,6 +335,24 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   it in its view and focuses it. The palette, Go To, the shortcut sheet, Save Layout and Custom
   snooze are the shell's overlays (`Shell::overlay`): each one's key closes it, one replaces another, and
   focus goes back to what had it.
+- **Previews without Markdown** (`markdown_text.rs`; t3code's `markdownText`,
+  pingdotgg/t3code#51946): every one-line preview of a message's text reads as its words:
+  a folded message's line (`AgentView::folded_summary`), the turn rail's preview, Reply to
+  This Response's chip, the queued and steering messages' rows, a lineage row's result, and a
+  draft's row in the sidebar. Links and images are their text (a mention its `@name`), and
+  bullets, heading marks, backticks, bold and italics go, but only where their delimiters hug
+  words, so globs, products and snake_case stay. t3code's regular expressions look around
+  their matches, which the `regex` crate can't, so they're scanned by hand.
+- **Accents in searches** (`search_text.rs`; t3code's `foldSearchText` in
+  `packages/shared/src/path.ts`): everything that matches typed text (the sidebar's and
+  Workspaces' searches, the command palette, Go To, the shortcut sheet, the mention and slash
+  command menus, the project, model, branch, checkout, artifact and icon pickers, and Settings'
+  Search agents and model filter) ignores case and accents: Latin letters lose their marks
+  (`fold_search_text`, with t3code's `LATIN_FOLDS` for ł, ø, ß and the like), so "tim" finds
+  "tìm" and "strasse" "Straße", written composed or decomposed; other scripts keep their
+  marks, decomposed on both sides so either spelling matches. `search_text::fuzzy_match`
+  lights up the original characters. Find in a thread and in a terminal keep Zed's exact
+  matching, with its case switch.
 - **Developer diagnostics** (`diagnostics.rs`, Zed's, from GPUI's `profiler` feature, which the
   app turns on as Zed does): Ctrl-Alt-Shift-P, on macOS too, cycles GPUI's frame-time overlay
   (zed-industries/zed#62749) from hidden to the last frame's draw time, then to its 1% and 10%
@@ -485,6 +503,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   every server as ACP v2 is (`Request::SetContinueAfterRestarts`,
   `Machines::sync_continue_after_restarts`) and kept in `continue-after-restarts.json`, for
   the restarts the app isn't there for. See Continuing after restarts under Machines.
+- **Undo** (`sidebar/undo.rs`, `ProjectStore::restore_placement`; t3code's
+  `SidebarThreadUndoNotice.tsx` and `showThreadUndoNotice.ts`): a thread snoozed, archived or
+  unpinned from this app (`ProjectStoreEvent::Undoable`, with the `ThreadPlacement` it had)
+  joins the notice over the sidebar's footer, "Archived 2 threads, Undo", which counts the
+  latest run of one kind and goes 5 seconds after the last action; a later action on the same
+  thread drops the earlier one. Undo takes back that run, and the notice then shows the run
+  before it while it lasts: a snooze wakes, and an archived or unpinned thread goes back where
+  it was, as t3code's undo plan puts it (its place among the unpinned, then its pin with its
+  key, then its snooze until it would have woken, which pinning ends; restoring it offers no
+  undo of its own). An archived thread that was open opens again. Cmd-Z (Ctrl-Z on Linux,
+  `sidebar::UndoThreadAction`, bound in `Shell && !Terminal`, so a terminal keeps it) does the
+  same while the notice shows in the Agents view, and is in the shortcut sheet ("Undo Archive,
+  Snooze or Unpin") and then the command palette. A text field keeps its own Cmd-Z, except
+  right after the action, until another key is pressed (t3code's
+  `threadUndoClaimsShortcut`): archiving the open thread puts the cursor in the new draft's
+  composer.
 - **Snooze** (`snooze.rs`, `sidebar/snoozing.rs`, `sidebar/shelves.rs`, `projects::ProjectStore::{snooze_thread,
   wake_thread, is_thread_snoozed, has_thread_woken}`; t3code's snooze, the user's picks in
   `design/snooze/`): a card's clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
@@ -496,7 +530,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
   then Custom…, a dialog for an amount of minutes, hours or days (`CustomSnoozeModal`, one of
   the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
-  those snoozed from the app in a row and goes 5 seconds after the last. A snoozed thread
+  those snoozed from the app in a row and goes 5 seconds after the last (see Undo). A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
   this window alone), its rows the soonest to wake first with the time left by an alarm
   clock in the accent and
@@ -987,6 +1021,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   mouse. A gutter narrower than 48 pixels shows the rail only under the mouse, one too narrow
   for the buttons leaves them out, and one with no room hides it. The rail is drawn again once
   the rows laid out after a jump put other turns in view.
+- **Message keys** (`AgentView::{scroll_to_previous_message, scroll_to_next_message}`; Zed's
+  `ScrollOutputToPreviousMessage` and `ScrollOutputToNextMessage`): Shift-PageUp and
+  Shift-PageDown, anywhere in the thread (a terminal keeps them for its scrollback), scroll to
+  the user's message above or below the conversation's top row, the rail's turns (so not a
+  task's notices). They're in the shortcut sheet ("Previous Message", "Next Message") and the
+  command palette.
 - **Find in a thread** (`thread_find.rs`, `agent_view/find.rs`'s `AgentView::{find_in_thread, search_thread,
   reveal_find_match, render_find_bar}`; Zed's thread search with t3code's keys, picked in
   `design/thread-search/`): ⌘F (Ctrl-F on Linux; a focused terminal keeps its own) opens a
@@ -1282,7 +1322,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   makes a new line and Enter sends; with Settings › Threads' "Use modifier to send" (Zed's
   `use_modifier_to_send`), Cmd-Enter sends and Enter makes a new line. Pasted text keeps its
   line breaks, and Up/Down move between rows, unless a menu is open for the composer
-  (`TextInput && menu`). Right-click gives Zed's Cut, Copy, Paste and Paste as Plain Text.
+  (`TextInput && menu`). At the composer's edges they recall (`agent_view/prompt_history.rs`,
+  caught before the text field takes them): Up in an empty composer takes the last queued
+  message back to edit (Zed's `handle_message_editor_move_up`), and otherwise Up from the very
+  start of the text steps back through the thread's sent prompts (t3code's
+  `composerPromptHistory.ts`): the user's own, not another agent's, the CLI's or a subthread's
+  task, one step for a prompt sent twice in a row, their mentions as chips again
+  (`prompt_history::sent_prompt` reads Zed's `[@name](uri)` back; another machine's thread as
+  its name). While a recalled prompt is as it came, Up from its first row goes further back and
+  Down from its last row forward, then past the newest to the draft Up started from; once it's
+  edited, it's the user's text. Never while a menu is open, nor while a chip is still on its
+  way or marked up. The shortcut sheet lists them as "Last Queued or Previous Prompt" and "Next
+  Prompt". Right-click gives Zed's Cut, Copy, Paste and Paste as Plain Text.
   Clicks select as in Zed's editor: a double-click selects a word (or a run of punctuation or
   spaces, or a chip whole), a triple-click its line, a fourth all of it, and dragging on from a
   double- or triple-click extends by whole words or lines.
@@ -1293,6 +1344,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   level; an on/off thinking setting flips. They're in the shortcut sheet and the command
   palette. A held key repeats, as Zed's does: GPUI's actions can't tell a repeat apart, so
   t3code's ignoring of repeats isn't ported.
+- **Mode key** (`AgentView::cycle_mode`; Zed's `CycleModeSelector`): in the composer,
+  Shift-Tab moves the thread to the agent's next mode, wrapping around: its mode setting (ACP's
+  `mode` category, as Zed's `cycle_category_option`) or, for an agent that reports its modes
+  separately, those (Zed's `ModeSelector::cycle_mode`). It's in the shortcut sheet ("Cycle
+  Through Modes", Zed's words) and the command palette. Zed ignores it while a turn runs;
+  agentZ's model and effort keys don't, so neither does this one.
 - **Mentions** (`mention_menu.rs`, `agent_view/mentions.rs`, `agent_view/attachments.rs`,
   `server/prompt_requests.rs`; Zed's mentions
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and
@@ -1305,7 +1362,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   images (ACP's prompt capabilities): the image goes to the thread's server at once
   (`Request::AddAttachment`, up to 32 MB), and a message waits for its chips' uploads
   (`AgentView::send_after_uploads`); one that fails drops its chip and says why above the
-  composer. Other copied files become mentions. On another machine's thread a file is sent to
+  composer. Other copied files become mentions. Pasted text of 32 KiB or more (t3code's
+  `PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES`, `docs/user/composer.md`) goes to the thread's
+  machine as a file, `pasted-text.txt` (`-2`, `-3`… beside others in the composer;
+  `Request::UploadFile`, kept in the thread's `attachments/…/files/`), with the file chip, so
+  it doesn't swamp the message; Cmd-Shift-V (Ctrl-Shift-V on Linux; Zed's `agent::PasteRaw`,
+  in the shortcut sheet and the command palette) and Paste as Plain Text type it in. On another machine's thread a file is sent to
   that machine first (`Request::UploadFile`, kept in the thread's `attachments/…/files/`) and
   the mention names the copy there; a folder can't be, so it goes as its path. Copying or
   cutting chips gives their text (`@name`, `@Image`) and takes the mentions along in the
@@ -1462,7 +1524,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   moves it to the front and cancels the turn) and ×, and Clear All. The list starts open, as
   Zed's does, and opens again whenever the user queues a message. Its images show as
   thumbnails. Edit takes the message off the queue and back into the composer with its chips
-  (files, folders, threads, images) as they were (`AgentView::restore_prompt`).
+  (files, folders, threads, images) as they were (`AgentView::restore_prompt`). Zed's queue
+  keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
+  `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
+  edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
+  Linux). They're in the shortcut sheet, and in the command palette only while there's a
+  queue. Up in an empty composer edits the last message (see Composer).
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
   `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`). An agent
   on ACP v2 (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2).
@@ -2755,7 +2822,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   "Subagent of · parent" (a subchat's "Context from · parent"), a pill that opens the parent.
   Messages from other threads' agents, the task among them, fold to t3code's one-line bubble
   (`FoldedMessageHeader`, `render_folded_bubble`): speech bubbles, the sender's title, the
-  first line and ⌄, which opens the whole message under it (replacing
+  first line as plain text (see Previews without Markdown) and ⌄, which opens the whole message under it (replacing
   `design/subthreads-machines` topic 6's four-line fold). A subthread has a composer, as
   t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`): the server
   takes the user's messages to it (`Server::ensure_takes_messages`), without telling its

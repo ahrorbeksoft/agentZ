@@ -20,7 +20,8 @@ use ui::{
 
 use crate::machines::{MachineId, Machines};
 use crate::project_info::{render_project_icon, workspace_icon};
-use crate::project_switcher::{compact_path, fuzzy_match};
+use crate::project_switcher::compact_path;
+use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::spaces_view::SpaceKey;
 
 const KEY_CONTEXT: &str = "NewSpacePicker";
@@ -116,7 +117,7 @@ impl NewSpacePicker {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
         let has_remotes = machines.has_remotes();
         let mut entries = Vec::new();
@@ -166,7 +167,7 @@ impl NewSpacePicker {
                 positions: Vec::new(),
             };
             if let Some(positions) = fuzzy_match(&query, &entry.label)
-                .or_else(|| entry.detail.to_lowercase().contains(&query).then(Vec::new))
+                .or_else(|| entry.detail.search_contains(&query).then(Vec::new))
             {
                 entry.positions = positions;
                 entries.push(entry);
@@ -243,7 +244,7 @@ impl NewSpacePicker {
             }
             for mut entry in candidates {
                 let positions = fuzzy_match(&query, &entry.label)
-                    .or_else(|| entry.detail.to_lowercase().contains(&query).then(Vec::new));
+                    .or_else(|| entry.detail.search_contains(&query).then(Vec::new));
                 if let Some(positions) = positions {
                     entry.positions = positions;
                     entries.push(entry);

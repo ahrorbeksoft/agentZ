@@ -109,6 +109,35 @@ fn the_turn_rail_goes_between_the_users_messages(cx: &mut TestAppContext) {
     assert_eq!(scroll_top(cx), turns[2] + 1);
 }
 
+/// Zed's ScrollOutputToPreviousMessage and ScrollOutputToNextMessage: Shift-PageUp and
+/// Shift-PageDown go to the user's message above or below the conversation's top, past
+/// the notices that aren't the user's.
+#[gpui::test]
+fn shift_page_keys_go_between_the_users_messages(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let turns = turns_with_a_notice(&thread, cx);
+    cx.run_until_parked();
+    let scroll_top = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.list_state.logical_scroll_top().item_ix)
+    };
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    view.update(cx, |view, cx| view.scroll_to_turn(turns[2], cx));
+    cx.run_until_parked();
+
+    for expected in [turns[1], turns[0], turns[0]] {
+        cx.simulate_keystrokes("shift-pageup");
+        cx.run_until_parked();
+        assert_eq!(scroll_top(cx), expected + 1);
+    }
+    for expected in [turns[1], turns[2]] {
+        cx.simulate_keystrokes("shift-pagedown");
+        cx.run_until_parked();
+        assert_eq!(scroll_top(cx), expected + 1);
+    }
+}
+
 /// The notice of delegated tasks that ended goes to the agent in the user's place, but it
 /// isn't the user's, so it isn't shown.
 #[gpui::test]
@@ -125,12 +154,13 @@ fn a_delegated_tasks_notice_is_not_shown(cx: &mut TestAppContext) {
     assert_eq!(row.size.height, px(0.));
 }
 
+/// Each as one run of words, without its Markdown (t3code's `markdownText`).
 #[test]
 fn the_turn_rails_preview_has_the_message_and_the_last_reply() {
     let entries = vec![
         Entry::UserMessage("Fix\n  the   login".into()),
         Entry::AgentMessage("Looking.".into()),
-        Entry::AgentMessage("Fixed it.\n\nThe test passes.".into()),
+        Entry::AgentMessage("## Fixed it.\n\nThe **test** passes.".into()),
         Entry::UserMessage("   ".into()),
     ];
     assert_eq!(

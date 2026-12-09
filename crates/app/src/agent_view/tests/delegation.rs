@@ -449,16 +449,28 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
 }
 
 /// A subthread's task folds to one line, its parent's title and the task's first line, as
-/// t3code folds messages from agents; a click opens the whole task and another folds it.
+/// t3code folds messages from agents, without its Markdown; a click opens the whole task and
+/// another folds it.
 #[gpui::test]
 fn a_task_folds_to_one_line(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
     let rules: Vec<String> = (1..=12).map(|rule| format!("Rule {rule}.")).collect();
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(vec![Entry::UserMessage(rules.join("\n\n"))], cx)
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage(format!(
+                "\n## **Goal**: fix `login`\n\n{}",
+                rules.join("\n\n")
+            ))],
+            cx,
+        )
     });
     cx.run_until_parked();
+    // Its line is plain text, without the Markdown (t3code's `markdownText`).
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.folded_summary(0, cx)),
+        "Goal: fix login"
+    );
     let folded = cx.debug_bounds("folded-message-0").expect("the task");
     assert!(cx.debug_bounds("folded-message-body-0").is_none());
     click_on("folded-message-header-0", cx);

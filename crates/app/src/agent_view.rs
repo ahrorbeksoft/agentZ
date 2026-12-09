@@ -48,6 +48,7 @@ mod new_thread_choices;
 mod notices;
 mod panes;
 mod permissions;
+mod prompt_history;
 mod rendered_markdown;
 mod reply_footer;
 mod sending;
@@ -129,6 +130,20 @@ gpui::actions!(
         ToggleModelSelector,
         /// Moves the thread to the agent's next favorite model, in their order, wrapping around.
         CycleFavoriteModels,
+        /// Moves the thread to the agent's next mode, wrapping around.
+        CycleModeSelector,
+        /// Pastes the clipboard's text into the message editor as it is, however long.
+        PasteRaw,
+        /// Sends the next queued message now, stopping the turn.
+        SendNextQueuedMessage,
+        /// Takes the next queued message back into the message editor to edit.
+        EditFirstQueuedMessage,
+        /// Clears every message from the queue.
+        ClearMessageQueue,
+        /// Scrolls the conversation to the user's message before the one at its top.
+        ScrollOutputToPreviousMessage,
+        /// Scrolls the conversation to the user's next message below its top.
+        ScrollOutputToNextMessage,
         /// Finds text in the conversation, or, with find open, selects its query to type over.
         FindInThread,
         /// Goes to the next match in the conversation.
@@ -173,6 +188,34 @@ pub fn init(cx: &mut App) {
         // Zed's keys for its model selector and favorites: ⌥⌘/ (Ctrl-Alt-/ on Linux) and ⌥⇥.
         KeyBinding::new(secondary!("alt-/"), ToggleModelSelector, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-tab", CycleFavoriteModels, Some(KEY_CONTEXT)),
+        // Zed's key for its mode selector.
+        KeyBinding::new("shift-tab", CycleModeSelector, Some(KEY_CONTEXT)),
+        // Zed's key for pasting as it is, which t3code takes for a large paste typed in.
+        KeyBinding::new(secondary!("shift-v"), PasteRaw, Some(KEY_CONTEXT)),
+    ]);
+    // Zed's keys for its message queue.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new(
+                "cmd-shift-alt-enter",
+                SendNextQueuedMessage,
+                Some(KEY_CONTEXT),
+            ),
+            KeyBinding::new("cmd-ctrl-e", EditFirstQueuedMessage, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-alt-backspace", ClearMessageQueue, Some(KEY_CONTEXT)),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new(
+                "ctrl-shift-alt-enter",
+                SendNextQueuedMessage,
+                Some(KEY_CONTEXT),
+            ),
+            KeyBinding::new("ctrl-alt-e", EditFirstQueuedMessage, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-alt-backspace", ClearMessageQueue, Some(KEY_CONTEXT)),
+        ]);
+    }
+    cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(RENAME_KEY_CONTEXT)),
         // Zed's `use_modifier_to_send`: Cmd-Enter sends and Enter makes a new line.
@@ -196,6 +239,18 @@ pub fn init(cx: &mut App) {
         // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Ctrl on
         // macOS too, as in Zed.
         KeyBinding::new("ctrl--", OpenParentThread, Some(THREAD_KEY_CONTEXT)),
+        // Zed's keys for going between the user's messages, from anywhere in the thread. A
+        // terminal keeps them for its scrollback.
+        KeyBinding::new(
+            "shift-pageup",
+            ScrollOutputToPreviousMessage,
+            Some(THREAD_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            "shift-pagedown",
+            ScrollOutputToNextMessage,
+            Some(THREAD_KEY_CONTEXT),
+        ),
         // Zed's thread search bar's keys.
         KeyBinding::new("enter", SelectNextThreadMatch, Some(FIND_KEY_CONTEXT)),
         KeyBinding::new(
@@ -439,6 +494,8 @@ pub struct AgentView {
     command_menu_index: usize,
     /// The composer text for which the user dismissed the slash-command menu.
     command_menu_dismissed_for: Option<SharedString>,
+    /// The sent prompt Up put in the composer, and the draft it replaced.
+    prompt_history: Option<prompt_history::PromptHistoryPosition>,
     /// What each subthread changed, for its row.
     subthread_changes: HashMap<ThreadId, ChangeStat>,
     /// The turn completion each subthread's changes were last asked for at.
@@ -702,6 +759,7 @@ impl AgentView {
             queue_expanded: true,
             command_menu_index: 0,
             command_menu_dismissed_for: None,
+            prompt_history: None,
             subthread_changes: HashMap::default(),
             subthread_changes_asked_for: HashMap::default(),
             _subthread_change_loads: HashMap::default(),

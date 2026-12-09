@@ -333,6 +333,74 @@ fn keys_open_the_model_picker_and_cycle_through_favorites(cx: &mut TestAppContex
     assert_eq!(model_set_last(&client, cx).as_deref(), Some("haiku"));
 }
 
+/// Zed's CycleModeSelector: Shift-Tab in the composer moves the agent to its next mode,
+/// wrapping around, in its mode setting or, for an agent that reports its modes separately,
+/// in those.
+#[gpui::test]
+fn shift_tab_cycles_the_agents_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let offer = |current: &str, cx: &mut VisualTestContext| {
+        let options: Vec<acp::SessionConfigOption> = serde_json::from_value(serde_json::json!([
+            {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+             "currentValue": current,
+             "options": [{"value": "default", "name": "Default"},
+                         {"value": "plan", "name": "Plan"},
+                         {"value": "accept", "name": "Accept Edits"}]},
+        ]))
+        .expect("options");
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(|state| state.config_options = options, cx)
+        });
+        cx.run_until_parked();
+    };
+    let last_set = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .into_iter()
+            .rev()
+            .find_map(|request| match request {
+                Request::SetConfigOption {
+                    config_id, value, ..
+                } if &*config_id.0 == "mode" => {
+                    value.as_value_id().map(|value| value.0.to_string())
+                }
+                Request::SetMode { mode_id, .. } => Some(format!("legacy {}", mode_id.0)),
+                _ => None,
+            })
+    };
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Plan it".into())], cx)
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+
+    offer("plan", cx);
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(last_set(cx).as_deref(), Some("accept"));
+    offer("accept", cx);
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(last_set(cx).as_deref(), Some("default"));
+
+    let modes: acp::SessionModeState = serde_json::from_value(serde_json::json!({
+        "currentModeId": "ask",
+        "availableModes": [{"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}],
+    }))
+    .expect("modes");
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.config_options = Vec::new();
+                state.modes = Some(modes);
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(last_set(cx).as_deref(), Some("legacy code"));
+}
+
 /// Claude Agent's Agent setting is hidden: its adapter offers Claude Code's web-fetch    /// agent there, which Claude Code refuses. Other agents' settings of that id still show.
 #[gpui::test]
 fn claude_agents_agent_setting_is_hidden(cx: &mut TestAppContext) {

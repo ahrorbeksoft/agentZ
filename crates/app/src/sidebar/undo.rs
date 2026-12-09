@@ -1,0 +1,187 @@
+//! t3code's thread undo (`SidebarThreadUndoNotice.tsx`, `showThreadUndoNotice.ts`): a notice
+//! over the sidebar's footer for the threads just snoozed, archived or unpinned from this app,
+//! "Archived 2 threads, Undo", until 5 seconds after the last. Undo, or Cmd-Z, takes back the
+//! latest run of one kind, and the notice then shows the run before it, while it lasts.
+
+use std::time::Duration;
+
+use gpui::{AnyElement, Context, Task};
+use ui::prelude::*;
+
+use super::{Sidebar, SidebarEvent};
+use crate::machines::ThreadKey;
+use crate::project_store::ThreadUndo;
+
+/// How long t3code's undo notice stays after the last thread action.
+pub(super) const UNDO_DURATION: Duration = Duration::from_secs(5);
+
+/// The threads acted on from this app, oldest first, until a while after the last.
+pub(super) struct UndoNotice {
+    actions: Vec<UndoAction>,
+    /// Whether Cmd-Z is the notice's even in a text field: from the action until another key
+    /// is pressed, as t3code's `threadUndoClaimsShortcut`, since archiving the open thread
+    /// puts the cursor in the new draft's composer.
+    claims_shortcut: bool,
+    _expiry: Task<()>,
+}
+
+struct UndoAction {
+    thread: ThreadKey,
+    undo: ThreadUndo,
+    /// It was the open thread, which Undo opens again.
+    was_open: bool,
+}
+
+/// t3code's actions: the run the notice counts is the latest of one kind.
+fn same_kind(a: &ThreadUndo, b: &ThreadUndo) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(b)
+}
+
+impl Sidebar {
+    /// A thread acted on from this app joins the notice, which stays a while longer, as
+    /// t3code's groups the same action done in a row. An earlier action on the same thread
+    /// can't be undone after this one.
+    pub(super) fn offer_undo(
+        &mut self,
+        thread: ThreadKey,
+        undo: ThreadUndo,
+        cx: &mut Context<Self>,
+    ) {
+        let mut actions = self
+            .undo_notice
+            .take()
+            .map(|notice| notice.actions)
+            .unwrap_or_default();
+        actions.retain(|action| action.thread != thread);
+        actions.push(UndoAction {
+            thread,
+            undo,
+            was_open: self.active_thread == Some(thread),
+        });
+        let expiry = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_DURATION).await;
+            this.update(cx, |this, cx| {
+                this.undo_notice = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.undo_notice = Some(UndoNotice {
+            actions,
+            claims_shortcut: true,
+            _expiry: expiry,
+        });
+        cx.notify();
+    }
+
+    pub fn has_undo_notice(&self) -> bool {
+        self.undo_notice.is_some()
+    }
+
+    /// Whether Cmd-Z in a text field undoes the notice's actions rather than the typing.
+    pub fn undo_claims_shortcut(&self) -> bool {
+        self.undo_notice
+            .as_ref()
+            .is_some_and(|notice| notice.claims_shortcut)
+    }
+
+    /// Another key was pressed: Cmd-Z in a text field is the field's again.
+    pub fn release_undo_shortcut(&mut self) {
+        if let Some(notice) = &mut self.undo_notice {
+            notice.claims_shortcut = false;
+        }
+    }
+
+    /// The latest run of one kind, as many as the notice counts.
+    fn undo_run(&self) -> Option<(&ThreadUndo, usize)> {
+        let actions = &self.undo_notice.as_ref()?.actions;
+        let latest = &actions.last()?.undo;
+        let count = actions
+            .iter()
+            .rev()
+            .take_while(|action| same_kind(&action.undo, latest))
+            .count();
+        Some((latest, count))
+    }
+
+    /// The notice's Undo: the latest run of one kind taken back, a snooze woken and an
+    /// archived or unpinned thread put back where it was. An archived thread that was open
+    /// opens again, as t3code's does.
+    pub fn undo_thread_actions(&mut self, cx: &mut Context<Self>) {
+        let Some(count) = self.undo_run().map(|(_, count)| count) else {
+            return;
+        };
+        let Some(notice) = &mut self.undo_notice else {
+            return;
+        };
+        let run = notice.actions.split_off(notice.actions.len() - count);
+        if notice.actions.is_empty() {
+            self.undo_notice = None;
+        }
+        for action in run {
+            let Some(store) = self.store(action.thread.machine, cx) else {
+                continue;
+            };
+            let thread = action.thread.thread;
+            match &action.undo {
+                ThreadUndo::Snoozed => store.update(cx, |store, cx| store.wake_thread(thread, cx)),
+                ThreadUndo::Archived(placement) | ThreadUndo::Unpinned(placement) => store
+                    .update(cx, |store, cx| {
+                        store.restore_placement(thread, placement, cx)
+                    }),
+            }
+            if action.was_open && matches!(action.undo, ThreadUndo::Archived(_)) {
+                cx.emit(SidebarEvent::OpenThread(action.thread));
+            }
+        }
+        cx.notify();
+    }
+
+    /// t3code's notice: "Snoozed 2 threads, Undo", over the sidebar's footer.
+    pub(super) fn render_undo_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (undo, count) = self.undo_run()?;
+        let done = match undo {
+            ThreadUndo::Snoozed => "Snoozed",
+            ThreadUndo::Archived(_) => "Archived",
+            ThreadUndo::Unpinned(_) => "Unpinned",
+        };
+        let colors = cx.theme().colors();
+        Some(
+            div()
+                .flex_none()
+                .px_2()
+                .pb_2()
+                .child(
+                    h_flex()
+                        .debug_selector(|| "undo-notice".into())
+                        .pl_2()
+                        .pr_1()
+                        .py_0p5()
+                        .gap_0p5()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.elevated_surface_background)
+                        .child(
+                            Label::new(format!(
+                                "{done} {count} {},",
+                                if count == 1 { "thread" } else { "threads" }
+                            ))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                        )
+                        .child(
+                            div().debug_selector(|| "undo-thread-actions".into()).child(
+                                Button::new("undo-thread-actions", "Undo")
+                                    .label_size(LabelSize::Small)
+                                    .color(Color::Accent)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)),
+                                    ),
+                            ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}

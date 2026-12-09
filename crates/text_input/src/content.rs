@@ -211,6 +211,42 @@ impl TextInput {
         !self.selected_range.is_empty()
     }
 
+    /// Whether the cursor, with nothing selected, is on the text's first row as drawn, so Up
+    /// leaves it there for the start.
+    pub fn cursor_on_first_row(&self) -> bool {
+        self.cursor_on_edge_row(true)
+    }
+
+    /// Whether the cursor, with nothing selected, is on the text's last row as drawn, so Down
+    /// leaves it there for the end.
+    pub fn cursor_on_last_row(&self) -> bool {
+        self.cursor_on_edge_row(false)
+    }
+
+    fn cursor_on_edge_row(&self, first: bool) -> bool {
+        if self.has_selection() {
+            return false;
+        }
+        let cursor = self.cursor_offset();
+        let (before, after) = self.content.split_at(cursor.min(self.content.len()));
+        if (first && before.contains('\n')) || (!first && after.contains('\n')) {
+            return false;
+        }
+        // Wrapped rows are known only once drawn: a layout of other text says nothing of them.
+        let shown_len = self.display_offset(self.content.len());
+        match &self.layout {
+            Some(layout) if layout.rows.last().is_some_and(|row| row.end == shown_len) => {
+                let row = layout.row_for_index(self.display_offset(cursor));
+                if first {
+                    row == 0
+                } else {
+                    row + 1 == layout.rows.len()
+                }
+            }
+            _ => true,
+        }
+    }
+
     /// Puts a chip, then a space, in place of `range` (or the selection), and the cursor after
     /// them.
     pub fn insert_chip(

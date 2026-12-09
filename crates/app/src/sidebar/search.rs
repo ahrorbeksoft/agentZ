@@ -13,10 +13,11 @@ use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::{MachineId, ThreadKey};
+use crate::search_text::{SearchText as _, fold_search_text};
 
 impl Sidebar {
     pub(super) fn search_query(&self, cx: &App) -> String {
-        self.search.read(cx).text().trim().to_lowercase()
+        fold_search_text(self.search.read(cx).text().trim())
     }
 
     /// t3code's search results: every matching thread, active, then shells, then Workspaces
@@ -290,5 +291,5 @@ impl Sidebar {
 }
 
 fn matches_query(thread: &Thread, query: &str) -> bool {
-    query.is_empty() || thread.title.to_lowercase().contains(query)
+    query.is_empty() || thread.title.search_contains(query)
 }

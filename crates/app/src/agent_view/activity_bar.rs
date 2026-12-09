@@ -11,10 +11,14 @@ use gpui::{AnyElement, App, Context, Focusable, ObjectFit, ScrollHandle, Window,
 use ui::{CommonAnimationExt as _, Disclosure, ScrollAxes, Tooltip, prelude::*};
 
 use crate::attachment_image::ImagePreviewTooltip;
+use crate::markdown_text::markdown_text;
 use crate::thread_find::FindTarget;
 
 use super::find::found_text;
-use super::{AgentView, MAX_CONTENT_WIDTH, with_scrollbar};
+use super::{
+    AgentView, ClearMessageQueue, EditFirstQueuedMessage, MAX_CONTENT_WIDTH, SendNextQueuedMessage,
+    with_scrollbar,
+};
 
 impl AgentView {
     fn render_plan_section(
@@ -230,11 +234,13 @@ impl AgentView {
                             .min_w_0()
                             .gap_1()
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .child(text.lines().next().unwrap_or_default().to_string()),
+                                div().min_w_0().truncate().text_xs().child(
+                                    markdown_text(&text)
+                                        .lines()
+                                        .next()
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                ),
                             )
                             .children(images),
                     )
@@ -282,11 +288,13 @@ impl AgentView {
                             .min_w_0()
                             .gap_1()
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .child(text.lines().next().unwrap_or_default().to_string()),
+                                div().min_w_0().truncate().text_xs().child(
+                                    markdown_text(&text)
+                                        .lines()
+                                        .next()
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                ),
                             )
                             .children(images),
                     )
@@ -405,6 +413,52 @@ impl AgentView {
                 this.view_images(images, image_index, cx);
             }))
             .into_any_element()
+    }
+
+    /// The message next in the queue, which Zed's queue keys act on.
+    fn first_queued_message(&self, cx: &App) -> Option<u64> {
+        self.thread
+            .read(cx)
+            .state
+            .queued_messages
+            .first()
+            .map(|message| message.id)
+    }
+
+    /// Zed's SendNextQueuedMessage: the queue's Send Now on its next message.
+    pub(super) fn send_next_queued_message(
+        &mut self,
+        _: &SendNextQueuedMessage,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.first_queued_message(cx) {
+            self.list_state.scroll_to_end();
+            self.thread
+                .update(cx, |thread, cx| thread.send_queued_message_now(id, cx));
+        }
+    }
+
+    /// Zed's EditFirstQueuedMessage: the queue's Edit on its next message.
+    pub(super) fn edit_first_queued_message(
+        &mut self,
+        _: &EditFirstQueuedMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.first_queued_message(cx) {
+            self.edit_queued_message(id, window, cx);
+        }
+    }
+
+    /// Zed's ClearMessageQueue: the queue's Clear All.
+    pub(super) fn clear_message_queue(
+        &mut self,
+        _: &ClearMessageQueue,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.thread.update(cx, |thread, cx| thread.clear_queue(cx));
     }
 
     /// Puts a queued message back in the composer, its mentions as chips again, and takes it

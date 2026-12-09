@@ -50,8 +50,30 @@ pub enum ProjectStoreEvent {
     NeedsAttention(ThreadId, ThreadStatus),
     /// The user archived the thread from this app, rather than an agent or another app.
     Archiving(ThreadId),
-    /// The user snoozed the thread from this app, which offers to undo it for a moment.
-    Snoozing(ThreadId),
+    /// The user snoozed, archived or unpinned the thread from this app, which offers to undo
+    /// it for a moment.
+    Undoable(ThreadId, ThreadUndo),
+}
+
+/// What the user did to a thread from this app that Undo takes back (t3code's thread undo).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ThreadUndo {
+    Snoozed,
+    Archived(ThreadPlacement),
+    Unpinned(ThreadPlacement),
+}
+
+/// Where a thread was in the list before it was archived or unpinned, which Undo puts it back
+/// to (t3code's `planThreadUndo`): archiving drops its pin, its place among the unpinned and
+/// its snooze, and pinning it again wakes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ThreadPlacement {
+    /// Its key among the pinned threads, while it was pinned.
+    pub pinned: Option<Option<String>>,
+    /// Its place among the unpinned threads, where the user arranged it.
+    pub active_order_key: Option<String>,
+    /// When it would have woken, while it was snoozed.
+    pub snoozed_until: Option<SystemTime>,
 }
 
 pub struct ProjectStore {
@@ -685,10 +707,15 @@ impl ProjectStore {
     // dropped card stays where it was let go until the server's snapshot replaces this copy.
 
     pub fn archive_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        let placement = self.placement(id);
         self.store.archive_thread(id);
         cx.notify();
         self.send(Request::ArchiveThread(id), cx);
         cx.emit(ProjectStoreEvent::Archiving(id));
+        cx.emit(ProjectStoreEvent::Undoable(
+            id,
+            ThreadUndo::Archived(placement),
+        ));
     }
 
     pub fn unarchive_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
@@ -710,9 +737,62 @@ impl ProjectStore {
     }
 
     pub fn unpin_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        let placement = self.placement(id);
         self.store.unpin_thread(id);
         cx.notify();
-        self.send(Request::UnpinThread(id), cx)
+        self.send(Request::UnpinThread(id), cx);
+        if placement.pinned.is_some() {
+            cx.emit(ProjectStoreEvent::Undoable(
+                id,
+                ThreadUndo::Unpinned(placement),
+            ));
+        }
+    }
+
+    fn placement(&self, id: ThreadId) -> ThreadPlacement {
+        let Some(thread) = self.store.thread(id) else {
+            return ThreadPlacement::default();
+        };
+        ThreadPlacement {
+            pinned: thread
+                .pinned_at
+                .is_some()
+                .then(|| thread.pin_order_key.clone()),
+            active_order_key: thread.active_order_key.clone(),
+            snoozed_until: thread
+                .snoozed_until
+                .filter(|_| self.store.is_thread_snoozed(id, SystemTime::now())),
+        }
+    }
+
+    /// Undo of an archive or an unpin: the thread back where it was, as t3code's undo plan
+    /// restores it, its place among the unpinned first, which the server refuses for a pinned
+    /// one, then its pin, then its snooze, which pinning ends.
+    pub fn restore_placement(
+        &mut self,
+        id: ThreadId,
+        placement: &ThreadPlacement,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .store
+            .thread(id)
+            .is_some_and(|thread| thread.archived_at.is_some())
+        {
+            self.unarchive_thread(id, cx);
+        }
+        if let Some(key) = &placement.active_order_key {
+            self.reorder_threads(ThreadSection::Active, vec![(id, key.clone())], cx);
+        }
+        if let Some(key) = &placement.pinned {
+            self.pin_thread(id, key.clone(), cx);
+        }
+        if let Some(until) = placement
+            .snoozed_until
+            .filter(|until| *until > SystemTime::now())
+        {
+            self.snooze_without_undo(id, until, cx).log_err();
+        }
     }
 
     /// Whether Snooze is offered for the thread (t3code's `canSnooze`): an agent thread in the
@@ -733,6 +813,17 @@ impl ProjectStore {
         until: SystemTime,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.snooze_without_undo(id, until, cx)?;
+        cx.emit(ProjectStoreEvent::Undoable(id, ThreadUndo::Snoozed));
+        Ok(())
+    }
+
+    fn snooze_without_undo(
+        &mut self,
+        id: ThreadId,
+        until: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         self.store.snooze_thread(id, until)?;
         self.schedule_wake(cx);
         cx.notify();
@@ -743,7 +834,6 @@ impl ProjectStore {
             },
             cx,
         );
-        cx.emit(ProjectStoreEvent::Snoozing(id));
         Ok(())
     }
 

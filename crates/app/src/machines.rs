@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use ui::{IconName, SharedString};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
-use crate::project_store::{ProjectStore, ProjectStoreEvent, ThreadStatus};
+use crate::project_store::{ProjectStore, ProjectStoreEvent, ThreadStatus, ThreadUndo};
 use crate::server_client::{ServerClient, ServerClientEvent, Transport};
 use crate::shared_settings::ListStep;
 use crate::spaces_view::PaneKey;
@@ -188,8 +188,8 @@ pub enum MachinesEvent {
     PaneNeedsAttention(PaneKey, ThreadStatus),
     /// The user archived the thread from this app.
     Archiving(ThreadKey),
-    /// The user snoozed the thread from this app.
-    Snoozing(ThreadKey),
+    /// The user snoozed, archived or unpinned the thread from this app.
+    Undoable(ThreadKey, ThreadUndo),
     /// A page asks agentZ to show its thread.
     ShowThread(ThreadKey),
     /// A machine's agent published an artifact, or a new version of one.
@@ -461,12 +461,13 @@ impl Machines {
                             thread: *thread,
                         }))
                     }
-                    ProjectStoreEvent::Snoozing(thread) => {
-                        cx.emit(MachinesEvent::Snoozing(ThreadKey {
+                    ProjectStoreEvent::Undoable(thread, undo) => cx.emit(MachinesEvent::Undoable(
+                        ThreadKey {
                             machine,
                             thread: *thread,
-                        }))
-                    }
+                        },
+                        undo.clone(),
+                    )),
                 }),
             ],
         );

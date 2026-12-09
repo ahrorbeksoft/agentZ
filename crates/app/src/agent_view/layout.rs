@@ -378,6 +378,8 @@ impl Render for AgentView {
                 this.answer_first_request(acp::PermissionOptionKind::RejectOnce, cx)
             }))
             .on_action(cx.listener(Self::find_in_thread))
+            .on_action(cx.listener(Self::scroll_to_previous_message))
+            .on_action(cx.listener(Self::scroll_to_next_message))
             .when(self.inspector.is_some(), |this| {
                 this.on_action(
                     cx.listener(|this, _: &ToggleThreadDetails, _, cx| this.toggle_inspector(cx)),

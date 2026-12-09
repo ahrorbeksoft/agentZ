@@ -15,7 +15,7 @@ use util::ResultExt as _;
 use crate::artifacts_list::artifact_icon;
 use crate::machines::MachineId;
 use crate::project_info::render_project_icon;
-use crate::project_switcher::fuzzy_match;
+use crate::search_text::{fold_search_text, fuzzy_match};
 
 /// The most of each group the menu lists.
 const MAX_FILES: usize = 8;
@@ -246,7 +246,7 @@ pub(crate) fn find_mentions(
     projects: Option<&[MentionableProject]>,
     artifacts: &[MentionableArtifact],
 ) -> Vec<MentionMatch> {
-    let query = query.to_lowercase();
+    let query = fold_search_text(query);
     let mut found = Vec::new();
     if kind == MentionKind::Any
         && let Some(projects) = projects
@@ -558,6 +558,31 @@ mod tests {
                 .iter()
                 .all(|found| matches!(found.target, MentionTarget::Path { .. }))
         );
+    }
+
+    #[test]
+    fn mentions_match_without_accents() {
+        let files = FileListing {
+            root: "/repo".into(),
+            entries: vec![FileEntry {
+                path: "docs/Résumé.md".into(),
+                is_dir: false,
+            }],
+        };
+        let threads = [MentionableThread {
+            machine: MachineId::Local,
+            id: ThreadId(4),
+            title: "Tìm kiếm".into(),
+            detail: "2d".into(),
+        }];
+        let labels = |query: &str| -> Vec<String> {
+            find_mentions(query, MentionKind::Any, Some(&files), &threads, None, &[])
+                .iter()
+                .map(|found| found.label.to_string())
+                .collect()
+        };
+        assert_eq!(labels("resume"), ["Résumé.md"]);
+        assert_eq!(labels("tim"), ["Tìm kiếm"]);
     }
 
     #[test]

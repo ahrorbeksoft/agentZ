@@ -25,7 +25,7 @@ use ui::{
 };
 
 use crate::app_settings::AppSettingsStore;
-use crate::project_switcher::fuzzy_match;
+use crate::search_text::{fold_search_text, fuzzy_match};
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
 
@@ -379,7 +379,7 @@ impl ModelPicker {
     /// The models the search matches, as [`picker_models`] orders them, under Favorites
     /// then the agent's groups, or All, once there are favorites.
     fn entries(&self, cx: &App) -> Vec<ModelEntry> {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         let Some(select) = self.model_select(cx) else {
             return Vec::new();
         };

@@ -14,6 +14,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
 use crate::machines::{MachineId, Machines, ProjectKey};
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::server_client::ServerClient;
 
 const KEY_CONTEXT: &str = "AddProjectModal";
@@ -183,15 +184,13 @@ impl AddProjectModal {
         let query = self.input.read(cx).text().trim().to_string();
         match self.step {
             Step::Machine => {
-                let query = query.to_lowercase();
+                let query = fold_search_text(&query);
                 let machines = self.machines.read(cx);
                 self.machine_rows = machines
                     .clients()
                     .iter()
                     .map(|client| client.read(cx))
-                    .filter(|client| {
-                        query.is_empty() || client.label().to_lowercase().contains(&query)
-                    })
+                    .filter(|client| query.is_empty() || client.label().search_contains(&query))
                     .map(|client| client.machine())
                     .collect();
             }

@@ -1,5 +1,5 @@
-//! Pasting into the composer and attaching to it: copied chips, images and files, their
-//! uploads to the thread's machine and what happens when one fails.
+//! Pasting into the composer and attaching to it: copied chips, images, files and large
+//! pastes of text, their uploads to the thread's machine and what happens when one fails.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,8 +18,12 @@ use crate::machines::{MachineId, Machines};
 use crate::mention_menu::{CopiedMention, Mention, MentionKind};
 use crate::project_switcher::compact_path;
 
-use super::AgentView;
 use super::drafts::copy_image;
+use super::{AgentView, PasteRaw};
+
+/// t3code's `PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES`: pasted text this long or longer is
+/// attached as a file rather than typed, so it doesn't swamp the message.
+pub(super) const PASTED_TEXT_ATTACHMENT_THRESHOLD: usize = 32 * 1024;
 
 pub(super) fn encode_base64(bytes: &[u8]) -> String {
     use base64::Engine as _;
@@ -69,9 +73,14 @@ impl AgentView {
             return;
         }
         if plain || (paths.is_empty() && images.is_empty()) {
-            if let Some(text) = item.text() {
-                self.composer
-                    .update(cx, |composer, cx| composer.insert(&text, cx));
+            match item.text() {
+                Some(text) if !plain && text.len() >= PASTED_TEXT_ATTACHMENT_THRESHOLD => {
+                    self.attach_pasted_text(text, cx)
+                }
+                Some(text) => self
+                    .composer
+                    .update(cx, |composer, cx| composer.insert(&text, cx)),
+                None => {}
             }
             return;
         }
@@ -83,6 +92,38 @@ impl AgentView {
                 self.insert_image(image.format, image.bytes, cx);
             }
         }
+    }
+
+    /// Zed's PasteRaw, Cmd-Shift-V: the clipboard's text typed in, however long, as Paste as
+    /// Plain Text does.
+    pub(super) fn paste_raw(&mut self, _: &PasteRaw, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = cx.read_from_clipboard() {
+            self.paste_into_composer(&item, true, cx);
+        }
+    }
+
+    /// t3code's large paste: the text goes to the thread's machine as a file, `pasted-text.txt`
+    /// (`-2`, `-3`… beside others in the composer), which the message mentions.
+    fn attach_pasted_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let names: Vec<String> = self
+            .composer
+            .read(cx)
+            .chips()
+            .iter()
+            .map(|chip| chip.copy_text.trim_start_matches('@').to_lowercase())
+            .collect();
+        let label = std::iter::once("pasted-text.txt".to_string())
+            .chain((2..).map(|sequence| format!("pasted-text-{sequence}.txt")))
+            .find(|name| !names.contains(name))
+            .unwrap_or_default();
+        let preview = ChipPreview::Text(label.clone().into());
+        self.upload(
+            label,
+            preview,
+            "Couldn't attach the pasted text".to_string(),
+            move || Ok(text.into_bytes()),
+            cx,
+        );
     }
 
     /// Pastes what a composer or a sent message copied: its text, and the mentions that were
@@ -274,23 +315,40 @@ impl AgentView {
     /// Sends a file of this Mac to the thread's machine, and mentions where it's kept there.
     fn upload_file(&mut self, path: PathBuf, label: String, cx: &mut Context<Self>) {
         let preview = ChipPreview::Text(compact_path(&path).into());
+        let failure = format!("Couldn't send {} to the thread's machine", path.display());
+        self.upload(
+            label,
+            preview,
+            failure,
+            move || Ok(std::fs::read(&path)?),
+            cx,
+        );
+    }
+
+    /// Keeps the bytes `read` gives on the thread's machine as a file named `label`, and
+    /// mentions where it's kept there.
+    fn upload(
+        &mut self,
+        label: String,
+        preview: ChipPreview,
+        failure: String,
+        read: impl FnOnce() -> anyhow::Result<Vec<u8>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let chip = self.insert_pending_chip(None, &label, IconName::File, preview, cx);
         let client = self.client.clone();
         let thread_id = self.thread_id;
         let upload = cx.spawn(async move |this, cx| {
             let result = async {
                 let data = cx
-                    .background_spawn({
-                        let path = path.clone();
-                        async move {
-                            let bytes = std::fs::read(&path)?;
-                            anyhow::ensure!(
-                                bytes.len() <= MAX_ATTACHMENT_SIZE,
-                                "it's larger than {} MB",
-                                MAX_ATTACHMENT_SIZE >> 20
-                            );
-                            Ok(encode_base64(&bytes))
-                        }
+                    .background_spawn(async move {
+                        let bytes = read()?;
+                        anyhow::ensure!(
+                            bytes.len() <= MAX_ATTACHMENT_SIZE,
+                            "it's larger than {} MB",
+                            MAX_ATTACHMENT_SIZE >> 20
+                        );
+                        Ok(encode_base64(&bytes))
                     })
                     .await?;
                 let response = client
@@ -309,8 +367,7 @@ impl AgentView {
             }
             .await;
             this.update(cx, |this, cx| {
-                let message = format!("Couldn't send {} to the thread's machine", path.display());
-                this.upload_finished(chip, result, &message, cx)
+                this.upload_finished(chip, result, &failure, cx)
             })
             .log_err();
         });

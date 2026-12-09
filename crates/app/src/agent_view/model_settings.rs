@@ -21,7 +21,9 @@ use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
 
 use super::composer::control_label;
-use super::{AgentView, AgentViewEvent, CycleFavoriteModels, ToggleModelSelector};
+use super::{
+    AgentView, AgentViewEvent, CycleFavoriteModels, CycleModeSelector, ToggleModelSelector,
+};
 
 impl AgentView {
     /// t3code's Increase and Decrease Effort: the agent's reasoning effort one of the levels it
@@ -143,6 +145,65 @@ impl AgentView {
                 cx,
             )
         });
+    }
+
+    /// Zed's CycleModeSelector: the agent's next mode, wrapping around, from its mode setting
+    /// (`ConfigOptionsView::cycle_category_option`) or, for an agent that reports its modes
+    /// separately, from those (`ModeSelector::cycle_mode`).
+    pub(super) fn cycle_mode(
+        &mut self,
+        _: &CycleModeSelector,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let thread = self.thread.read(cx);
+        let mode_option = thread.config_options().iter().find(|option| {
+            option.category == Some(acp::SessionConfigOptionCategory::Mode)
+                && match &option.kind {
+                    acp::SessionConfigKind::Select(select) => {
+                        !select_choices(&select.options).is_empty()
+                    }
+                    acp::SessionConfigKind::Boolean(_) => true,
+                    _ => false,
+                }
+        });
+        if let Some(option) = mode_option {
+            let value = match &option.kind {
+                acp::SessionConfigKind::Select(select) => {
+                    let choices = select_choices(&select.options);
+                    let next = choices
+                        .iter()
+                        .position(|(_, value, _)| *value == select.current_value)
+                        .map_or(0, |index| (index + 1) % choices.len());
+                    acp::SessionConfigOptionValue::value_id(choices[next].1.clone())
+                }
+                acp::SessionConfigKind::Boolean(boolean) => {
+                    acp::SessionConfigOptionValue::boolean(!boolean.current_value)
+                }
+                _ => return,
+            };
+            let config_id = option.id.clone();
+            self.thread.update(cx, |thread, cx| {
+                thread.set_config_option(config_id, value, cx)
+            });
+            return;
+        }
+        let Some(next_mode) = thread.modes().and_then(|modes| {
+            let current = modes
+                .available_modes
+                .iter()
+                .position(|mode| mode.id == modes.current_mode_id)
+                .unwrap_or(0);
+            modes
+                .available_modes
+                .get((current + 1) % modes.available_modes.len().max(1))
+                .map(|mode| mode.id.clone())
+        }) else {
+            cx.propagate();
+            return;
+        };
+        self.thread
+            .update(cx, |thread, cx| thread.set_mode(next_mode, cx));
     }
 
     /// The agent's session settings (model, effort, mode, …) as Zed shows them: a muted

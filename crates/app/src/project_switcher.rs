@@ -17,6 +17,7 @@ use ui::{
 
 use crate::OpenFolder;
 use crate::project_info::render_project_icon;
+use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::sidebar::{render_chat_icon, render_status_dot};
 
 const KEY_CONTEXT: &str = "ProjectSwitcher";
@@ -111,7 +112,7 @@ impl ProjectSwitcher {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
 
         let mut entries = Vec::new();
@@ -155,13 +156,9 @@ impl ProjectSwitcher {
                     .members
                     .iter()
                     .any(|(machine, project)| {
-                        project
-                            .path
-                            .to_string_lossy()
-                            .to_lowercase()
-                            .contains(&query)
+                        project.path.to_string_lossy().search_contains(&query)
                             || (*machine != MachineId::Local
-                                && machines.label(*machine, cx).to_lowercase().contains(&query))
+                                && machines.label(*machine, cx).search_contains(&query))
                     })
                     .then(Vec::new)
             });
@@ -508,20 +505,6 @@ pub(crate) fn render_machine_icons(group: &ProjectGroup, cx: &App) -> Option<Any
     )
 }
 
-/// Case-insensitive subsequence match, returning the byte positions of the matched characters;
-/// `query` must already be lowercase.
-pub(crate) fn fuzzy_match(query: &str, candidate: &str) -> Option<Vec<usize>> {
-    let mut positions = Vec::new();
-    let mut candidate_chars = candidate.char_indices();
-    for query_char in query.chars() {
-        let (position, _) = candidate_chars
-            .by_ref()
-            .find(|(_, candidate_char)| candidate_char.to_lowercase().eq([query_char]))?;
-        positions.push(position);
-    }
-    Some(positions)
-}
-
 pub fn compact_path(path: &std::path::Path) -> String {
     if let Some(home) = dirs::home_dir()
         && let Ok(relative) = path.strip_prefix(&home)
@@ -672,19 +655,5 @@ mod view_tests {
         assert!(cx.debug_bounds("machine-icon-Devbox 1").is_some());
         // A project on one machine is under its heading, with no icon of its own.
         assert!(cx.debug_bounds("machine-icon-Devbox 2").is_none());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fuzzy_match;
-
-    #[test]
-    fn fuzzy_matching() {
-        assert_eq!(fuzzy_match("shp", "shop-landing"), Some(vec![0, 1, 3]));
-        assert_eq!(fuzzy_match("all", "All projects"), Some(vec![0, 1, 2]));
-        assert_eq!(fuzzy_match("xyz", "shop-landing"), None);
-        assert_eq!(fuzzy_match("", "anything"), Some(vec![]));
-        assert_eq!(fuzzy_match("é", "café"), Some(vec![3]));
     }
 }

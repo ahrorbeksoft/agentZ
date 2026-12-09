@@ -1,0 +1,165 @@
+//! Matching what's typed in a search, ignoring case and accents: t3code's `foldSearchText`
+//! (`packages/shared/src/path.ts`), so "tim" finds "tìm" and "strasse" finds "Straße", in
+//! either Unicode spelling of an accent. Marks on other scripts' letters stay.
+
+use std::iter;
+
+use icu_normalizer::DecomposingNormalizerBorrowed;
+use unicode_script::{Script, UnicodeScript as _};
+
+/// The combining marks folding drops from Latin letters (t3code's `[\u0300-\u036f]`).
+const COMBINING_MARKS: std::ops::RangeInclusive<char> = '\u{300}'..='\u{36f}';
+
+/// t3code's `foldSearchText`: lowercase, with accented Latin letters as plain ones. Other
+/// scripts keep their marks, spelled decomposed so either spelling of them matches.
+pub(crate) fn fold_search_text(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut folded = String::with_capacity(text.len());
+    for_each_folded(text, |_, character| {
+        folded.push(character);
+        true
+    });
+    folded
+}
+
+/// Matching a text against what's typed, ignoring case and accents.
+pub(crate) trait SearchText {
+    /// Whether it holds `query`, both folded ([`fold_search_text`]).
+    fn search_contains(&self, query: &str) -> bool;
+    /// Whether it starts with `query`, both folded ([`fold_search_text`]).
+    fn search_starts_with(&self, query: &str) -> bool;
+}
+
+impl SearchText for str {
+    fn search_contains(&self, query: &str) -> bool {
+        fold_search_text(self).contains(&fold_search_text(query))
+    }
+
+    fn search_starts_with(&self, query: &str) -> bool {
+        fold_search_text(self).starts_with(&fold_search_text(query))
+    }
+}
+
+/// A subsequence match ignoring case and accents, with the byte positions of the characters
+/// of `candidate` that matched.
+pub(crate) fn fuzzy_match(query: &str, candidate: &str) -> Option<Vec<usize>> {
+    let query: Vec<char> = fold_search_text(query).chars().collect();
+    let mut positions = Vec::new();
+    let mut matched = 0;
+    for_each_folded(candidate, |position, character| {
+        if query.get(matched) == Some(&character) {
+            matched += 1;
+            // One character can fold to several ("ß" to "ss").
+            if positions.last() != Some(&position) {
+                positions.push(position);
+            }
+        }
+        matched < query.len()
+    });
+    (matched == query.len()).then_some(positions)
+}
+
+/// Calls `each` with every character of the folded text and where in `text` the character it
+/// comes from starts, until it returns false.
+fn for_each_folded(text: &str, mut each: impl FnMut(usize, char) -> bool) {
+    const NFD: DecomposingNormalizerBorrowed<'static> = DecomposingNormalizerBorrowed::new_nfd();
+    const NFKD: DecomposingNormalizerBorrowed<'static> = DecomposingNormalizerBorrowed::new_nfkd();
+    // A mark after a Latin letter is the letter's, as t3code's `\p{Script=Latin}\p{M}*` takes
+    // it: written decomposed, the accent is a character of its own.
+    let mut after_latin = false;
+    for (position, character) in text.char_indices() {
+        if character.is_ascii() {
+            after_latin = character.is_ascii_alphabetic();
+            if !each(position, character.to_ascii_lowercase()) {
+                return;
+            }
+            continue;
+        }
+        for lower in character.to_lowercase() {
+            let script = lower.script();
+            let keeps_going = if script == Script::Latin {
+                after_latin = true;
+                match latin_fold(lower) {
+                    Some(folded) => folded.chars().all(|folded| each(position, folded)),
+                    None => NFKD
+                        .normalize_iter(iter::once(lower))
+                        .filter(|part| !COMBINING_MARKS.contains(part))
+                        .all(|part| each(position, part)),
+                }
+            } else if after_latin && COMBINING_MARKS.contains(&lower) {
+                true
+            } else {
+                after_latin &= script == Script::Inherited;
+                NFD.normalize_iter(iter::once(lower))
+                    .all(|part| each(position, part))
+            };
+            if !keeps_going {
+                return;
+            }
+        }
+    }
+}
+
+/// t3code's `LATIN_FOLDS`, lowercased as folding lowercases first: Latin letters NFKD leaves
+/// whole (ł, ø, ß) or splits with a spacing mark (ŀ, ŉ).
+fn latin_fold(letter: char) -> Option<&'static str> {
+    Some(match letter {
+        'ŀ' => "l",
+        'ŉ' => "n",
+        'đ' | 'ð' => "d",
+        'ß' => "ss",
+        'ł' => "l",
+        'ø' => "o",
+        'æ' => "ae",
+        'œ' => "oe",
+        'þ' => "th",
+        'ħ' => "h",
+        'ı' => "i",
+        'ĸ' => "q",
+        'ŋ' => "n",
+        'ŧ' => "t",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accents_fold_out_of_latin_letters() {
+        assert_eq!(fold_search_text("Tìm Kiếm"), "tim kiem");
+        assert_eq!(fold_search_text("Straße Łódź Ærø"), "strasse lodz aero");
+        // Spelled decomposed, as macOS writes file names.
+        assert_eq!(fold_search_text("Cafe\u{301}"), "cafe");
+        assert_eq!(fold_search_text("ＡＢＣ"), "abc");
+        // Other scripts keep their marks, in either spelling.
+        assert_eq!(fold_search_text("ά"), fold_search_text("α\u{301}"));
+        assert_ne!(fold_search_text("ά"), "α");
+        assert_eq!(
+            fold_search_text("한국"),
+            fold_search_text("\u{1112}\u{1161}\u{11ab}국")
+        );
+    }
+
+    #[test]
+    fn matches_ignore_case_and_accents() {
+        assert!("Tìm kiếm luồng".search_contains("tim"));
+        assert!("tim".search_contains("TÌM"));
+        assert!("Rèview".search_starts_with("rev"));
+        assert!(!"Tìm".search_contains("tom"));
+        assert_eq!(fuzzy_match("shp", "shop-landing"), Some(vec![0, 1, 3]));
+        assert_eq!(fuzzy_match("all", "All projects"), Some(vec![0, 1, 2]));
+        assert_eq!(fuzzy_match("xyz", "shop-landing"), None);
+        assert_eq!(fuzzy_match("", "anything"), Some(vec![]));
+        assert_eq!(fuzzy_match("é", "café"), Some(vec![3]));
+        assert_eq!(fuzzy_match("cafe", "café"), Some(vec![0, 1, 2, 3]));
+        assert_eq!(fuzzy_match("tim", "tìm"), Some(vec![0, 1, 3]));
+        assert_eq!(
+            fuzzy_match("strasse", "Straße"),
+            Some(vec![0, 1, 2, 3, 4, 6])
+        );
+    }
+}

@@ -2,14 +2,13 @@
 //! named as Zed names them ("workspaces: split right") with their keys, and runs the one
 //! chosen there.
 
+use crate::search_text::{fold_search_text, fuzzy_match};
 use gpui::{
     Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
-
-use crate::project_switcher::fuzzy_match;
 
 const KEY_CONTEXT: &str = "CommandPalette";
 
@@ -96,7 +95,7 @@ impl CommandPalette {
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
-        let query = normalize_action_query(&self.search.read(cx).text().to_lowercase());
+        let query = normalize_action_query(&fold_search_text(self.search.read(cx).text()));
         self.matches = self
             .commands
             .iter()
@@ -259,7 +258,7 @@ fn match_command(query: &str, command: &Command) -> Option<Vec<usize>> {
     })
 }
 
-/// Where `query` (lowercase) matches `name`: as a whole where it appears, so "split right"
+/// Where `query` (folded, [`fold_search_text`]) matches `name`: as a whole where it appears, so "split right"
 /// lights up there rather than letter by letter from the namespace on, or else in order.
 fn match_name(query: &str, name: &str) -> Option<Vec<usize>> {
     // Action names are ASCII, so lowercasing keeps their byte positions.

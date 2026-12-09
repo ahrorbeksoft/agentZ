@@ -11,7 +11,9 @@ use crate::tool_calls::ToolCallKind;
 
 use super::timeline::Row;
 use super::turn_rail::TurnsInView;
-use super::{AgentView, MAX_CONTENT_WIDTH};
+use super::{
+    AgentView, MAX_CONTENT_WIDTH, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage,
+};
 
 impl AgentView {
     /// t3code's divider at the top of a subagent or side chat (`TimelineSystemDivider`):
@@ -235,6 +237,42 @@ impl AgentView {
             offset_in_item: px(0.),
         });
         cx.notify();
+    }
+
+    /// Zed's ScrollOutputToPreviousMessage: the user's last message above the conversation's
+    /// top row.
+    pub(super) fn scroll_to_previous_message(
+        &mut self,
+        _: &ScrollOutputToPreviousMessage,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.list_state.logical_scroll_top().item_ix;
+        if let Some(entry) = self
+            .user_turns(cx)
+            .into_iter()
+            .rfind(|entry| self.entry_row(*entry) < top)
+        {
+            self.scroll_to_turn(entry, cx);
+        }
+    }
+
+    /// Zed's ScrollOutputToNextMessage: the user's first message below the conversation's top
+    /// row.
+    pub(super) fn scroll_to_next_message(
+        &mut self,
+        _: &ScrollOutputToNextMessage,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.list_state.logical_scroll_top().item_ix;
+        if let Some(entry) = self
+            .user_turns(cx)
+            .into_iter()
+            .find(|entry| self.entry_row(*entry) > top)
+        {
+            self.scroll_to_turn(entry, cx);
+        }
     }
 
     /// The row of the first request in the conversation waiting on the user: a permission's

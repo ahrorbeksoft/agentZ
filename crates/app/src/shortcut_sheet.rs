@@ -13,10 +13,13 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::agent_view::{
-    self, AcceptSlashCommand, CycleFavoriteModels, DecreaseEffort, DismissThreadSearch,
-    FindInThread, IncreaseEffort, SelectNextThreadMatch, SelectPreviousThreadMatch,
-    ToggleCaseSensitive, ToggleModelSelector, ToggleRegex, ToggleWholeWord,
+    self, AcceptSlashCommand, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
+    DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread, IncreaseEffort,
+    PasteRaw, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage, SelectNextThreadMatch,
+    SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
+    ToggleRegex, ToggleWholeWord,
 };
+use crate::search_text::{SearchText as _, fold_search_text};
 use crate::spaces_view::{
     self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
     ClosePane, NewTab, NewWorkspace, NextTab, PreviousTab, SplitDown, SplitRight, ToggleZoom,
@@ -96,7 +99,7 @@ impl ShortcutSheet {
     /// herdr's filter: rows whose command or key holds the query, ignoring case, in the groups
     /// that keep any.
     fn visible_groups(&self, cx: &App) -> Vec<(&'static str, Vec<&Shortcut>)> {
-        let query = self.search.read(cx).text().trim().to_lowercase();
+        let query = fold_search_text(self.search.read(cx).text().trim());
         self.groups
             .iter()
             .filter_map(|group| {
@@ -105,7 +108,7 @@ impl ShortcutSheet {
                     .iter()
                     .filter(|shortcut| {
                         query.is_empty()
-                            || shortcut.label.to_lowercase().contains(&query)
+                            || shortcut.label.search_contains(&query)
                             || shortcut.key_text.contains(&query)
                     })
                     .collect::<Vec<_>>();
@@ -164,7 +167,16 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Decrease Effort", &DecreaseEffort),
                 entry("Change Model", &ToggleModelSelector),
                 entry("Cycle Favorite Models", &CycleFavoriteModels),
+                entry("Cycle Through Modes", &CycleModeSelector),
+                entry("Last Queued or Previous Prompt", &text_input::Up),
+                entry("Next Prompt", &text_input::Down),
+                entry("Paste as Plain Text", &PasteRaw),
+                entry("Send Next Queued Message", &SendNextQueuedMessage),
+                entry("Edit First Queued Message", &EditFirstQueuedMessage),
+                entry("Clear Queue", &ClearMessageQueue),
                 entry("Find in Thread", &FindInThread),
+                entry("Previous Message", &ScrollOutputToPreviousMessage),
+                entry("Next Message", &ScrollOutputToNextMessage),
             ],
         ));
     }
@@ -232,6 +244,10 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             general.push(entry("Toggle Changes", &ToggleDiff));
             general.push(entry("Toggle Terminal", &ToggleTerminalDrawer));
             general.push(entry("Open in Editor", &OpenInEditor));
+            general.push(entry(
+                "Undo Archive, Snooze or Unpin",
+                &sidebar::UndoThreadAction,
+            ));
         }
         general.extend([
             entry("Command Palette", &ToggleCommandPalette),
@@ -485,7 +501,12 @@ mod tests {
             init(cx);
             agent_view::init(cx);
         });
-        let in_thread = stack(&["Shell", "AgentThread", "AgentComposer", "TextInput"]);
+        let in_thread = stack(&[
+            "Shell",
+            "AgentThread",
+            "AgentComposer",
+            "TextInput multiline",
+        ]);
         let (sheet, cx) =
             cx.add_window_view(|window, cx| ShortcutSheet::new(in_thread, window, cx));
         assert_eq!(titles(&sheet, cx), ["Thread", "General"]);
@@ -493,6 +514,15 @@ mod tests {
         assert!(all.contains(&"Send Message"));
         assert!(all.contains(&"Increase Effort"));
         assert!(all.contains(&"Decrease Effort"));
+        assert!(all.contains(&"Cycle Through Modes"));
+        assert!(all.contains(&"Last Queued or Previous Prompt"));
+        assert!(all.contains(&"Next Prompt"));
+        assert!(all.contains(&"Paste as Plain Text"));
+        assert!(all.contains(&"Send Next Queued Message"));
+        assert!(all.contains(&"Edit First Queued Message"));
+        assert!(all.contains(&"Clear Queue"));
+        assert!(all.contains(&"Previous Message"));
+        assert!(all.contains(&"Next Message"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
         assert!(!all.contains(&"Split Right"));

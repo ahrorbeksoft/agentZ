@@ -18,6 +18,7 @@ use crate::artifacts_list::artifact_icon;
 use crate::attachment_image::{MessagePiece, message_pieces, with_image_names};
 use crate::image_markup::marked_image;
 use crate::machines::{MachineId, Machines};
+use crate::markdown_text::markdown_text;
 use crate::mention_menu::Mention;
 use crate::project_switcher::compact_path;
 use crate::tool_calls;
@@ -44,7 +45,7 @@ impl AgentView {
     /// Who sent a message from another thread's agent: a subthread's task comes from its
     /// parent, and messages sent with `task_send` or `agentz_thread_send` name their thread
     /// (t3code's `linkedSender`). The user's own have none.
-    fn message_sender(&self, index: usize, cx: &App) -> Option<SharedString> {
+    pub(super) fn message_sender(&self, index: usize, cx: &App) -> Option<SharedString> {
         if self.is_task_message(index, cx) {
             let title = self.parent_title(cx);
             return Some(if title.is_empty() {
@@ -68,6 +69,20 @@ impl AgentView {
         })
     }
 
+    /// A folded message's line: its first, as plain text (t3code's `markdownText`).
+    pub(super) fn folded_summary(&self, index: usize, cx: &App) -> SharedString {
+        match self.thread.read(cx).entries().get(index) {
+            Some(Entry::UserMessage(message)) => markdown_text(without_handoff(message))
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string()
+                .into(),
+            _ => SharedString::default(),
+        }
+    }
+
     /// t3code's folded bubble (`FoldedMessageHeader`) for a message another agent sent: its
     /// sender and first line with a chevron, which opens the whole message under them.
     fn render_folded_bubble(
@@ -78,16 +93,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.expanded_messages.contains(&index);
-        let summary: SharedString = match self.thread.read(cx).entries().get(index) {
-            Some(Entry::UserMessage(message)) => without_handoff(message)
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .unwrap_or_default()
-                .to_string()
-                .into(),
-            _ => SharedString::default(),
-        };
+        let summary = self.folded_summary(index, cx);
         v_flex()
             .debug_selector(move || format!("folded-message-{index}"))
             .min_w_0()
