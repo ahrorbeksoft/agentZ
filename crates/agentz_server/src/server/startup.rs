@@ -176,6 +176,7 @@ impl Server {
             account_locks: HashMap::default(),
             limit_reset_attempts: HashMap::default(),
             reset_reads: HashMap::default(),
+            usage_backoffs: HashMap::default(),
             added_accounts: HashSet::default(),
             failed_turns: HashMap::default(),
             http_client,

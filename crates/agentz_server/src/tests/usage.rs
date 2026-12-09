@@ -881,3 +881,93 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
         ["background-task 4 limit", "Continue."]
     );
 }
+
+/// After a failed read, the reads as an app opens and every 5 minutes wait (5 minutes, then
+/// longer), and after a refused login an hour, as OpenUsage's do; Refresh Usage reads at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_reads_hold_back_timed_reads_until_their_wait() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    command.env.insert("MOCK_LOGIN_FILE".into(), "login".into());
+    let description = crate::AgentDescription {
+        reader: Some(mock_usage_reader(&command)),
+        ..mock_accounts()
+    };
+    let agents = data_dir.path().join("agents");
+    std::fs::create_dir_all(&agents).expect("create agents");
+    std::fs::write(
+        agents.join("accounts.json"),
+        json!({"mock": {"accounts": [{"id": 1}, {"id": 2}], "last_id": 2}}).to_string(),
+    )
+    .expect("write accounts.json");
+    let (failing, refused) = (AccountId(1), AccountId(2));
+    let failing_home = account_home(data_dir.path(), failing);
+    let refused_home = account_home(data_dir.path(), refused);
+    std::fs::write(failing_home.join("login"), "").expect("log in the account");
+    std::fs::write(failing_home.join("usage_fails"), "").expect("make its reads fail");
+    let Some(server) = TestServer::start_with_description(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        description,
+    ) else {
+        return;
+    };
+    let mock = AgentId::new("mock");
+    let mut client = server.connect().await;
+    let account = |client: &TestClient, id| {
+        client
+            .accounts("mock")
+            .account(id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no account {id}"))
+    };
+    let listed = |client: &TestClient| {
+        [failing, refused]
+            .into_iter()
+            .all(|id| client.accounts("mock").account(id).is_some())
+    };
+
+    // The app opens: both are read, and neither read works.
+    client.ok(Request::SubscribeSession).await;
+    client
+        .wait_until(|client| {
+            listed(client)
+                && account(client, failing).read_error.is_some()
+                && account(client, refused).logged_in == Some(false)
+        })
+        .await;
+    std::fs::remove_file(failing_home.join("usage_fails")).expect("let its reads work");
+    std::fs::write(refused_home.join("login"), "").expect("log in the account");
+
+    // Another app opens, which would read them, a few seconds apart, if they didn't wait.
+    let mut other = server.connect().await;
+    other.ok(Request::SubscribeSession).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    // Takes in what the server sent meanwhile.
+    client.ok(Request::SubscribeSession).await;
+    assert_eq!(account(&client, failing).status, None);
+    assert!(account(&client, failing).read_error.is_some());
+    assert_eq!(account(&client, refused).logged_in, Some(false));
+
+    for id in [failing, refused] {
+        client
+            .ok(Request::RefreshUsage {
+                agent_id: mock.clone(),
+                account: Some(id),
+            })
+            .await;
+    }
+    client
+        .wait_until(|client| {
+            [failing, refused].into_iter().all(|id| {
+                let account = account(client, id);
+                account.status.is_some()
+                    && account.read_error.is_none()
+                    && account.logged_in == Some(true)
+            })
+        })
+        .await;
+}

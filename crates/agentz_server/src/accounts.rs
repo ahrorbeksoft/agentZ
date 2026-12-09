@@ -28,7 +28,7 @@ pub use descriptions::{
     built_in as built_in_description,
 };
 pub use login_checks::{LoggedIn, LoginCheck, StatusCommand};
-pub use readers::{LimitResetOutcome, LimitResetUse, Read, Reader, ReaderCommand};
+pub use readers::{LimitResetOutcome, LimitResetUse, RateLimited, Read, Reader, ReaderCommand};
 
 /// Where an API-key account keeps its key, in its folder.
 const KEY_FILE: &str = "agentz-api-key";

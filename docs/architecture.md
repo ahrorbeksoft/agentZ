@@ -1972,7 +1972,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   read only after a login or a turn and on demand: not as an app opens, every 5 minutes or at
   a reset (`Server::polls_usage`). A read that fails, or finds the
   account logged out, keeps the last numbers; one that fails also says why on an agentZ
-  account (`Account::read_error`), cleared as the next read starts.
+  account (`Account::read_error`), cleared as the next read starts. After a failed read the
+  timed reads (as an app opens, every 5 minutes, at a reset) back off as OpenUsage's do
+  (`usage_reads/backoff.rs`, its `RefreshBackoff`): 5 minutes, doubling with each failure in a
+  row up to an hour; an hour after a read that finds the account logged out (a refused login);
+  and after an HTTP 429 as long as `Retry-After` asks, up to an hour (`accounts::RateLimited`,
+  from `readers::send`), or doubling when it doesn't say. Once the wait ends the account is
+  read again, while an app is open (`read_after_backoff`). Reads after a login or a turn and
+  Refresh Usage read at once, and a read that works ends the wait. `no_usage_polling` agents
+  have no timed reads, so no wait.
   Claude Agent's description (`accounts/claude.rs`) moves its home with `CLAUDE_CONFIG_DIR`
   (its keychain entry is named after that folder), and runs Claude Code through the
   adapter's `--cli`, after the adapter's own script (`StatusCommand::after_agent_args`): its

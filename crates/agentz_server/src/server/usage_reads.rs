@@ -1,7 +1,11 @@
 //! Reading each account's identity and limits with its agent's reader: every 5 minutes while an
 //! app is open (t3code's interval), at the earliest reset its last read names, after each turn
 //! on the account, and on demand (Refresh Usage). An agent whose vendor asks not to be polled
-//! (Antigravity's) is read only after a login or a turn and on demand.
+//! (Antigravity's) is read only after a login or a turn and on demand. After a failed read,
+//! the timed reads (every 5 minutes, at resets) wait as OpenUsage's do ([`backoff`]), and the
+//! account is read again once the wait ends.
+
+mod backoff;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -12,6 +16,8 @@ use agentz_protocol::agents::{AgentId, InstallState};
 use anyhow::{Context as _, Result, anyhow};
 use util::ResultExt as _;
 
+use self::backoff::ReadFailure;
+pub(super) use self::backoff::UsageBackoff;
 use super::{ClientId, Input, Server};
 use crate::accounts::{self, LimitResetOutcome, LimitResetUse, Read, Reader};
 
@@ -23,8 +29,8 @@ const STALE_AFTER: Duration = Duration::from_secs(150);
 const STAGGER: Duration = Duration::from_secs(3);
 /// How long after a reset the account is read, so the vendor has started the new window.
 const AFTER_RESET: Duration = Duration::from_secs(5);
-/// The longest a wait for a reset sleeps before it looks at the clock again: the reset is a
-/// time of day, and the clock a sleep runs on stops while the Mac sleeps.
+/// The longest a wait for a reset or a retry sleeps before it looks at the clock again: it
+/// waits for a time of day, and the clock a sleep runs on stops while the Mac sleeps.
 const CLOCK_CHECK: Duration = Duration::from_secs(60);
 
 impl Server {
@@ -82,6 +88,7 @@ impl Server {
             }
             for account in &accounts.accounts {
                 if is_stale(account.status.as_ref())
+                    && !self.backs_off(&agent_id, Some(account.id), now)
                     && self.usage_reader(&agent_id, Some(account.id)).is_some()
                 {
                     due.push((agent_id.clone(), Some(account.id)));
@@ -144,6 +151,7 @@ impl Server {
                     server.accounts.update(&agent_id, |accounts| {
                         accounts.set_read_error(account, Some(format!("{error:#}")));
                     });
+                    server.back_off(&agent_id, account, ReadFailure::of(&error));
                 }
             }
             server.wait_for_limits_found(&agent_id, account, started);
@@ -250,6 +258,11 @@ impl Server {
                 Err(error) => log::error!("couldn't remove a duplicate account: {error:#}"),
             }
         }
+        if read.logged_in == Some(false) {
+            self.back_off(agent_id, account, ReadFailure::LoginRefused);
+        } else if let Some((_, retry)) = self.usage_backoffs.remove(&(agent_id.clone(), account)) {
+            retry.abort();
+        }
         self.accounts.update(agent_id, |accounts| {
             accounts.set_read_error(account, None);
             if let Some(logged_in) = read.logged_in {
@@ -293,16 +306,7 @@ impl Server {
         let wait = {
             let agent_id = agent_id.clone();
             self.runtime.spawn(async move {
-                let read_at = at + AFTER_RESET;
-                loop {
-                    let remaining = read_at
-                        .duration_since(SystemTime::now())
-                        .unwrap_or_default();
-                    if remaining.is_zero() {
-                        break;
-                    }
-                    tokio::time::sleep(remaining.min(CLOCK_CHECK)).await;
-                }
+                sleep_until(at + AFTER_RESET).await;
                 let read = Input::Run(Box::new(move |server: &mut Server| {
                     server.read_at_reset(&agent_id, account, at)
                 }));
@@ -328,6 +332,71 @@ impl Server {
             .clients
             .values()
             .any(|client| client.subscribed_to_session)
+            && !self.backs_off(agent_id, account, SystemTime::now())
+        {
+            self.read_account_if_it_can(agent_id, account);
+        }
+    }
+
+    /// Whether the account's timed reads wait after a failed read.
+    fn backs_off(&self, agent_id: &AgentId, account: Option<AccountId>, now: SystemTime) -> bool {
+        self.usage_backoffs
+            .get(&(agent_id.clone(), account))
+            .is_some_and(|(backoff, _)| backoff.holds(now))
+    }
+
+    /// Holds the account's timed reads back after a failed read, and reads it again once the
+    /// wait ends. An agent that isn't polled is read only when something asks, so it has none.
+    fn back_off(&mut self, agent_id: &AgentId, account: Option<AccountId>, failure: ReadFailure) {
+        if !self.polls_usage(agent_id) {
+            return;
+        }
+        let key = (agent_id.clone(), account);
+        let previous = self.usage_backoffs.remove(&key).map(|(backoff, retry)| {
+            retry.abort();
+            backoff
+        });
+        let backoff = UsageBackoff::after(failure, previous.as_ref(), SystemTime::now());
+        log::info!(
+            "reading {agent_id}'s usage again in {}s",
+            backoff
+                .retry_at
+                .duration_since(SystemTime::now())
+                .unwrap_or_default()
+                .as_secs()
+        );
+        let inputs = self.inputs.clone();
+        let retry = {
+            let agent_id = agent_id.clone();
+            self.runtime.spawn(async move {
+                sleep_until(backoff.retry_at).await;
+                let read = Input::Run(Box::new(move |server: &mut Server| {
+                    server.read_after_backoff(&agent_id, account, backoff.retry_at)
+                }));
+                inputs.unbounded_send(read).ok();
+            })
+        };
+        self.usage_backoffs
+            .insert(key, (backoff, retry.abort_handle()));
+    }
+
+    /// The read [`Self::back_off`] waited for. With no app open it waits for one:
+    /// [`Self::refresh_usage`] reads the account once its wait is over.
+    fn read_after_backoff(
+        &mut self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        retry_at: SystemTime,
+    ) {
+        let waited_for = self
+            .usage_backoffs
+            .get(&(agent_id.clone(), account))
+            .is_some_and(|(backoff, _)| backoff.retry_at == retry_at);
+        if waited_for
+            && self
+                .clients
+                .values()
+                .any(|client| client.subscribed_to_session)
         {
             self.read_account_if_it_can(agent_id, account);
         }
@@ -394,6 +463,17 @@ impl Server {
                     })
             })
             .collect()
+    }
+}
+
+/// Sleeps until the time of day `at` ([`CLOCK_CHECK`]).
+async fn sleep_until(at: SystemTime) {
+    loop {
+        let remaining = at.duration_since(SystemTime::now()).unwrap_or_default();
+        if remaining.is_zero() {
+            break;
+        }
+        tokio::time::sleep(remaining.min(CLOCK_CHECK)).await;
     }
 }
 
