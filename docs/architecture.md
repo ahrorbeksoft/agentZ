@@ -2431,8 +2431,15 @@ for `t3_`.
   `AGENTZ_THREAD_ID` and `AGENTZ_BIN_PATH`, for `agentz-server call <tool> [json]` (t3code's
   `acp-mcp-call`).
 - **Tools** (`server/tools.rs`, which runs a call and checks its caller; their definitions in
-  `tools/definitions.rs`): `orchestrator_capabilities`, `agentz_thread_list`/`_read`/`_send`/
-  `_wait`/`_interrupt`/`_update`/`_organize`/`_diff` (`tools/threads.rs`),
+  `tools/definitions.rs`): `orchestrator_capabilities` (each agent's models, efforts and modes,
+  and each account's), `agentz_usage` (`tools/usage.rs`: each agent agentZ runs, then each
+  of its accounts, as `orchestrator_capabilities` names them, with its login, email, plan,
+  limit windows and other pools, whether it's used up and until when, when it was read, and
+  which is the account for new threads, so an agent can choose where to send work; filtered
+  by `agentId` and `account`; answered from each account's last `StatusRead` and never read
+  anew, as some vendors, Antigravity's, ask not to be polled),
+  `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
+  (`tools/threads.rs`),
   `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
   `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question
@@ -2468,8 +2475,9 @@ for `t3_`.
   machine with the project on its own, and a relayed list asking back made the two machines pass
   it back and forth forever. The list leaves out a machine that doesn't answer in 10 seconds,
   with its error under `machines`. Thread tools need the project there (a checkout the app
-  combines with it, sent in `Peers`); the terminal tools, `agentz_command_run` and
-  `agentz_project_add` (`MACHINE_TOOLS`) work on any machine, relayed without a checkout
+  combines with it, sent in `Peers`); the terminal tools, `agentz_command_run`,
+  `agentz_project_add` and `agentz_usage` (`MACHINE_TOOLS`) work on any machine, relayed
+  without a checkout
   (`ToolCaller::Relayed(None)`, which the app allows only to machines it told the server of, and
   which that machine's server lets reach nothing of a project). A command relayed without a
   `folder` gets the project's checkout there, when there is one, else runs in the home folder.
@@ -2505,7 +2513,11 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
 - **Agent and model** (`Server::launch_spec`): a task runs on the agent, account and model
   it names (`agentId`, `account`, `model`), else on the delegating thread's agent and the
   agent's account for new threads. On the delegating thread's agent it takes that thread's
-  model where its account offers it.
+  model where its account offers it. `effort` (also on `agentz_thread_launch` and
+  `create_threads`) sets the agent's thought-level setting (ACP's `thought_level` category:
+  Devin's Thinking, Claude Agent's Effort) by its id or name, after the model, since an
+  agent's efforts can change with it; one the agent or account doesn't offer fails with
+  `effort_unavailable`, naming those it does. A queued task keeps it in its `QueuedStart`.
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`

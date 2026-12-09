@@ -170,6 +170,16 @@ impl OwnTool {
                 .get("version")
                 .and_then(Value::as_u64)
                 .and_then(|version| words(format!("v{version}"))),
+            Self::Usage => {
+                let accounts = output
+                    .get("agents")
+                    .and_then(Value::as_array)?
+                    .iter()
+                    .filter_map(|agent| agent.get("accounts").and_then(Value::as_array))
+                    .map(Vec::len)
+                    .sum();
+                words(counted(accounts, "account", "accounts"))
+            }
             Self::ThreadLaunch
             | Self::ThreadSend
             | Self::ThreadInterrupt
@@ -425,7 +435,7 @@ impl OwnTool {
             Self::TerminalStart => terminal_line(output).into_iter().collect(),
             Self::TerminalRead | Self::TerminalWait => printed("text").into_iter().collect(),
             Self::CommandRun => printed("output").into_iter().collect(),
-            Self::BackgroundWait => Vec::new(),
+            Self::BackgroundWait | Self::Usage => Vec::new(),
             // The card carries everything a publish has to show.
             Self::DocumentPublish | Self::DesignPublish => Vec::new(),
             Self::ArtifactList => output

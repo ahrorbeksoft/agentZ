@@ -313,7 +313,7 @@ fn subthreads_belong_to_their_parent() {
     assert!(!store.is_thread_blocked(grandchild));
 }
 
-/// A task saved while tasks had roles, and a queued one with its pick's effort, still loads.
+/// A task saved while tasks had roles still loads, a queued one with its model and effort.
 #[test]
 fn tasks_saved_with_roles_still_load() {
     let task: Task = serde_json::from_value(serde_json::json!({
@@ -324,9 +324,14 @@ fn tasks_saved_with_roles_still_load() {
     }))
     .expect("an old task loads");
     assert_eq!(task.parent, ThreadId(1));
+    let queued = task.queued.expect("still queued");
     assert_eq!(
-        task.queued.and_then(|queued| queued.model),
+        queued.model,
         Some(("model".to_string(), "haiku".to_string()))
+    );
+    assert_eq!(
+        queued.effort,
+        Some(("effort".to_string(), "high".to_string()))
     );
 }
 

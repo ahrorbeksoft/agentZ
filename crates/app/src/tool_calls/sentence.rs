@@ -420,6 +420,15 @@ impl OwnTool {
                 None,
                 None,
             ),
+            Self::Usage => (
+                verbs(
+                    "Read agents' usage",
+                    "Reading agents' usage",
+                    "Read agents' usage",
+                ),
+                None,
+                None,
+            ),
         };
         let mut verb = match state {
             CallState::Running => verbs.present,

@@ -45,8 +45,8 @@ impl Server {
         })
     }
 
-    /// What a launched thread or delegated task starts with: the agent, account and model it
-    /// names, else the calling thread's agent and, for that agent, its model.
+    /// What a launched thread or delegated task starts with: the agent, account, model and
+    /// effort it names, else the calling thread's agent and, for that agent, its model.
     pub(super) fn launch_spec(
         &self,
         caller: Caller,
@@ -157,12 +157,47 @@ impl Server {
             }
             None => None,
         };
+        let effort = match arguments.string("effort", 256)? {
+            Some(requested) => {
+                let Some((config_id, choices, _)) = select_choices(
+                    &known_options,
+                    acp::SessionConfigOptionCategory::ThoughtLevel,
+                ) else {
+                    return Err(failure(
+                        "effort_unavailable",
+                        if known_options.is_empty() {
+                            format!(
+                                "{offered_by} hasn't reported its settings yet. Leave effort \
+                                 out to use its default."
+                            )
+                        } else {
+                            format!("{offered_by} has no effort setting. Leave effort out.")
+                        },
+                    ));
+                };
+                let Some((value, _)) = choices.iter().find(|(id, name)| {
+                    id.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)
+                }) else {
+                    let names: Vec<&str> = choices.iter().map(|(id, _)| id.as_str()).collect();
+                    return Err(failure(
+                        "effort_unavailable",
+                        format!(
+                            "{offered_by} has no effort {requested}. Its efforts: {}.",
+                            names.join(", ")
+                        ),
+                    ));
+                };
+                Some((config_id, value.clone()))
+            }
+            None => None,
+        };
         Ok(LaunchSpec {
             prompt,
             title,
             agent_id,
             account,
             model,
+            effort,
             mode,
             mode_option,
             placement: workspace_strategy(arguments)?,
@@ -289,7 +324,13 @@ impl Server {
         let mut defaults = self
             .account_settings(&spec.agent_id, spec.account)
             .session_defaults();
-        for (config_id, value) in spec.model.iter().chain(&spec.mode_option) {
+        // The effort after the model, since an agent's effort choices can change with it.
+        for (config_id, value) in spec
+            .model
+            .iter()
+            .chain(&spec.effort)
+            .chain(&spec.mode_option)
+        {
             defaults.config_options.retain(|(id, _)| id != config_id);
             defaults.config_options.push((
                 config_id.clone(),
@@ -316,6 +357,8 @@ pub(super) struct LaunchSpec {
     pub(super) agent_id: AgentId,
     pub(super) account: Option<AccountId>,
     pub(super) model: Option<(acp::SessionConfigId, String)>,
+    /// The reasoning effort it names: its thought-level setting and value.
+    pub(super) effort: Option<(acp::SessionConfigId, String)>,
     /// The caller's mode, for a thread of the same agent: a delegated task never gets more
     /// room than its parent.
     pub(super) mode: Option<acp::SessionModeId>,

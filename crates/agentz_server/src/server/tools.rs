@@ -29,6 +29,7 @@ mod relay;
 mod tasks;
 mod terminals;
 mod threads;
+mod usage;
 mod workspaces;
 
 use definitions::definitions;
@@ -162,8 +163,9 @@ impl Caller {
 
 /// What a chat may call: reading every project's threads, diffs and workspaces, and delegated
 /// tasks, terminals and commands in its own folder. Nothing that starts or changes a thread.
-const CHAT_TOOLS: [&str; 21] = [
+const CHAT_TOOLS: [&str; 22] = [
     "orchestrator_capabilities",
+    "agentz_usage",
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_diff",
@@ -187,8 +189,9 @@ const CHAT_TOOLS: [&str; 21] = [
 ];
 
 /// What a chat may call on other machines, which have no folder of its own.
-pub(super) const CHAT_RELAYED_TOOLS: [&str; 7] = [
+pub(super) const CHAT_RELAYED_TOOLS: [&str; 8] = [
     "orchestrator_capabilities",
+    "agentz_usage",
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_diff",
@@ -516,6 +519,7 @@ impl Server {
                 }
                 step => step,
             }),
+            "agentz_usage" => self.usage(&arguments),
             "agentz_thread_list" => match self.thread_list(caller, &arguments)? {
                 Step::Done(local) => Ok(self.list_everywhere(caller, &arguments, local)),
                 step => Ok(step),
@@ -826,6 +830,21 @@ fn advertised_models(settings: &AgentSettings, preferences: &ModelPreferences) -
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The reasoning efforts a thread with these settings can pick: its thought-level choices.
+fn advertised_efforts(settings: &AgentSettings) -> Vec<Value> {
+    select_choices(
+        &settings.known_config_options,
+        acp::SessionConfigOptionCategory::ThoughtLevel,
+    )
+    .map(|(_, choices, _)| {
+        choices
+            .into_iter()
+            .map(|(id, name)| json!({"id": id, "name": name}))
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 fn advertised_modes(settings: &AgentSettings) -> Vec<Value> {

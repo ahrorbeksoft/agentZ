@@ -212,6 +212,7 @@ pub enum OwnTool {
     DesignPublish,
     ArtifactList,
     ArtifactRead,
+    Usage,
 }
 
 impl OwnTool {
@@ -250,6 +251,7 @@ impl OwnTool {
         Self::DesignPublish,
         Self::ArtifactList,
         Self::ArtifactRead,
+        Self::Usage,
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -332,6 +334,7 @@ impl OwnTool {
             Self::DesignPublish => counted("Published a design", "Published {} designs"),
             Self::ArtifactList => "Listed artifacts".to_string(),
             Self::ArtifactRead => counted("Read an artifact", "Read {} artifacts"),
+            Self::Usage => "Read agents' usage".to_string(),
         }
     }
 

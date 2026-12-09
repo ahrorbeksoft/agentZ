@@ -17,8 +17,8 @@ use super::{
     DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
     MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS, MAX_PATCH_CHARS,
     MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key,
-    advertised_models, advertised_modes, failure, invalid, last_agent_message, plan_status,
-    text_item, truncate,
+    advertised_efforts, advertised_models, advertised_modes, failure, invalid, last_agent_message,
+    plan_status, text_item, truncate,
 };
 
 impl Server {
@@ -79,6 +79,7 @@ impl Server {
                     "agentId": agent.id().0.as_ref(),
                     "name": agent.name().as_ref(),
                     "models": advertised_models(&settings, &preferences),
+                    "efforts": advertised_efforts(&settings),
                     "modes": advertised_modes(&settings),
                     "canRunChildTask": true,
                 });
@@ -95,6 +96,7 @@ impl Server {
                                 "name": accounts.name(account),
                                 "isDefault": account == default_account,
                                 "models": advertised_models(&settings, &preferences),
+                                "efforts": advertised_efforts(&settings),
                                 "modes": advertised_modes(&settings),
                             })
                         })
