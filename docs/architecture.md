@@ -158,7 +158,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
-| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo are in `content.rs`, layout and painting in `element.rs`, keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
+| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo are in `content.rs`, layout and painting in `element.rs`, keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
 `tooling/bundle-mac.sh` makes `target/bundle/agentZ.app` with the icon
@@ -846,7 +846,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   editor), the sidebar the docks (the panel), the chrome the title bar, the overlay surface the
   popovers, the sidebar's row colors the ghost elements, the message surface the element
   color; their syntax, terminal ANSI and player colors, which the palettes lack, are One's. It
-  also writes their action colors (`theme_colors/t3code_actions.json`). Every other theme gets
+  also writes their action colors and composer outlines and highlights
+  (`theme_colors/t3code_colors.json`). Every other theme gets
   t3code's quiet fills as it's applied (`theme_colors::quiet_fills`, before the picture's
   see-through copy): hovered rows, elements (your message, filled buttons, code blocks) and
   lines are the theme's text at 8%, selected and pressed ones at 11%, translucent over whatever
@@ -1094,8 +1095,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `text_input`'s several-line mode; picked in `design/composer/`
-  and `design/composer-2/`): Zed's message editor, in a card (rounded, outlined, with a
-  shadow) in a sent thread as on the new thread screen, 16 px in from the thread's sides
+  and `design/composer-2/`): Zed's message editor, in a card (rounded and outlined, see
+  below) in a sent thread as on the new thread screen, 16 px in from the thread's sides
   (`render_thread_composer`, composer-2 topic 1 B, from t3code's context strip). The card holds
   what's sent and who answers: the text, then + with the agent picker (an agent's accounts in
   its submenu) and, in a workspace pane, a sent thread's usage gauge (`render_who_answers`; the user moved them back into the card
@@ -1108,8 +1109,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send and Queue are
   t3code's round button in the theme's action color (`design/t3-colors` topic 3,
   `theme_colors::action_colors`), the text at 12% with nothing to send; Stop is Zed's
-  `Tinted(Error)` (`design/theme-colors` topic 3), in the same 26 px box. The card is `elevated_surface_background` with the border and a
-  shadow, raised over the editor-colored thread (topic 2). The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
+  `Tinted(Error)` (`design/theme-colors` topic 3), in the same 36 px box (t3code's `h-9 w-9`
+  beside its 14 px text, as agentZ's; `ComposerPrimaryActions.tsx`, PR #24865). Send has a soft
+  shadow in the action color (`shadow-xs shadow-message-action/24`,
+  `theme_colors::action_shadow`) and grows 5% under the pointer (`hover:scale-105`, over the
+  box's edges, so nothing moves). The card is t3code's composer (`ComposerSurface.tsx`, PR
+  #24865): 16 px corners, a faint outline (`theme_colors::composer_outline`: white at 5% on a
+  dark theme, black at 8% on a light one, a t3code palette's own, its input at 30% over the
+  canvas in dark and its toolbar border in light), on a dark theme a 1 px highlight inside its
+  top edge (white at 3%, a palette's input at 12%) and no shadow, on a light one t3code's
+  `0 1px 2px` black at 5%; its fill is `elevated_surface_background`, raised over the
+  editor-colored thread (topic 2). The editor rests two lines tall (`TextInput::min_lines`,
+  t3code's `min-h-[2lh]`), and says "Message the agent…" in every state, as t3code's one
+  placeholder (a login it needs is asked for over the composer). Every control in the footer
+  (agent, model and effort, mode and the agent's other choices, usage) has t3code's one
+  neutral `ComposerControl` style (`ComposerControl.tsx`): no lines between them, muted icons,
+  and a muted label that brightens to the text under the pointer (`composer::control_label`);
+  where one warns (a low usage, a context ring over 85%), only its icon takes the color. The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
   from Codex's /model, with the user's search): its menu searches the models (fuzzy, under
   their groups' headers; Up, Down and Enter pick), eight at a time (16rem). It lists only the
   models the thread's account shows (`model_picker::{followed_preferences, picker_models}`,

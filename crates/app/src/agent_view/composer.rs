@@ -20,8 +20,13 @@ use super::agent_picker::PickerFor;
 use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
 
-/// t3code's Send is 32 px beside 14 px text; agentZ's composer is a little smaller.
-const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(26.);
+/// t3code's Send is `h-9 w-9` (36 px) beside its 14 px text, and agentZ's UI text is 14 px too
+/// (`ComposerPrimaryActions.tsx`, PR #24865).
+const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(36.);
+/// t3code's Send grows 5% under the pointer (`hover:scale-105`).
+const SEND_BUTTON_HOVER_SCALE: f32 = 1.05;
+/// t3code's composer corners (`rounded-2xl`, `ComposerSurface.tsx`).
+const COMPOSER_RADIUS: gpui::Pixels = gpui::px(16.);
 
 impl AgentView {
     /// Follows the thread's agent as it goes on with another ([`Request::SwitchAgent`]).
@@ -41,7 +46,6 @@ impl AgentView {
         self.agent_id = Some(agent_id.clone());
         self.login
             .update(cx, |login, cx| login.set_agent_id(Some(agent_id), cx));
-        self.sync_composer_placeholder(cx);
     }
 
     /// Whether the composer offers to change a sent thread's agent and account, and whether
@@ -100,7 +104,6 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let who_answers = self.render_who_answers(style, cx);
-        let colors = cx.theme().colors();
         let thread = self.thread.read(cx);
         let is_generating = thread.is_working();
         let is_editor_empty = self.composer.read(cx).text().trim().is_empty();
@@ -126,8 +129,10 @@ impl AgentView {
         });
 
         // Stop is Zed's, tinted red (`design/theme-colors`, topic 3); Send is t3code's round
-        // button in the theme's action color (`design/t3-colors`, topic 3). Both sit in the same
-        // box, so the row keeps its height as one replaces the other.
+        // button in the theme's action color (`design/t3-colors`, topic 3), with its soft shadow
+        // in that color and its 5% grow under the pointer. Both sit in the same box, so the row
+        // keeps its height as one replaces the other, and Send grows over the box's edges
+        // without moving anything.
         let send_button = if is_generating && is_editor_empty {
             IconButton::new("stop-generation", IconName::Stop)
                 .icon_color(Color::Error)
@@ -149,7 +154,10 @@ impl AgentView {
             };
             div()
                 .id("send-message")
+                .debug_selector(|| "send-message".into())
                 .size(SEND_BUTTON_SIZE)
+                // Its box doesn't squeeze it back as it grows.
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -162,8 +170,13 @@ impl AgentView {
                 )
                 .when(can_send, |button| {
                     button
+                        .shadow(crate::theme_colors::action_shadow(&action))
                         .cursor_pointer()
-                        .hover(|style| style.bg(action.hover))
+                        .hover(|style| {
+                            style
+                                .bg(action.hover)
+                                .size(SEND_BUTTON_SIZE * SEND_BUTTON_HOVER_SCALE)
+                        })
                         .on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(menu::Confirm), cx)
                         })
@@ -180,6 +193,7 @@ impl AgentView {
                 .into_any_element()
         };
         let send_button = div()
+            .debug_selector(|| "send-box".into())
             .size(SEND_BUTTON_SIZE)
             .flex_none()
             .flex()
@@ -215,13 +229,29 @@ impl AgentView {
                     .w_full()
                     .max_w(MAX_CONTENT_WIDTH)
                     .min_w_0()
+                    .relative()
                     .p_2()
                     .gap_2()
-                    .rounded_lg()
+                    // t3code's composer (`ComposerSurface.tsx`, PR #24865): 16 px corners, a
+                    // faint outline, a highlight along the top inside edge on a dark theme, and
+                    // a soft shadow only on a light one.
+                    .rounded(COMPOSER_RADIUS)
                     .border_1()
-                    .border_color(colors.border)
+                    .border_color(crate::theme_colors::composer_outline(cx))
                     .bg(crate::theme_colors::composer_background(cx))
-                    .shadow_md()
+                    .shadow(crate::theme_colors::composer_shadow(cx))
+                    .children(
+                        crate::theme_colors::composer_highlight(cx).map(|highlight| {
+                            // Inside the outline, as CSS draws an inset shadow inside the border.
+                            div()
+                                .absolute()
+                                .inset(px(1.))
+                                .rounded(COMPOSER_RADIUS - px(1.))
+                                .shadow(vec![
+                                    gpui::BoxShadow::new(px(0.), px(1.), highlight).inset(),
+                                ])
+                        }),
+                    )
                     // A draft can still be typed, but the composer reads as waiting on the login.
                     .when(needs_login, |this| this.opacity(0.55))
                     .children(self.render_handoff_chips(window, cx))
@@ -232,7 +262,6 @@ impl AgentView {
                             .pt_1()
                             .pr_2p5()
                             .text_ui(cx)
-                            .min_h(px(44.))
                             .debug_selector(|| "composer".into())
                             .child(self.composer.clone())
                             .children(self.render_command_menu(cx))
@@ -508,26 +537,36 @@ pub(super) enum ChipStyle {
     PanelRow,
 }
 
-/// A borderless button that opens one of the new thread's pickers.
+/// A borderless button that opens one of the new thread's pickers. One that can't be used
+/// now (`enabled` false) is drawn disabled, and its label doesn't brighten under the pointer.
 pub(super) fn picker_chip(
     id: &'static str,
     icon: impl Into<AgentIcon>,
     label: SharedString,
     style: ChipStyle,
+    enabled: bool,
+    cx: &App,
 ) -> ButtonLike {
     match style {
         ChipStyle::Strip => ButtonLike::new(id)
             .style(ButtonStyle::Subtle)
             .size(ButtonSize::Compact)
+            .disabled(!enabled)
             .child(
-                chip_content(icon, label).child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                ),
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(icon.into().size(IconSize::XSmall).color(Color::Muted))
+                    .child(control_label(label, enabled, cx))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    ),
             ),
         ChipStyle::PanelRow => ButtonLike::new(id)
             .style(ButtonStyle::Subtle)
+            .disabled(!enabled)
             .height(px(30.).into())
             .full_width()
             .child(
@@ -569,6 +608,24 @@ pub(super) fn static_chip(
         // As wide inside as a picker row, whose button pads its content too.
         ChipStyle::PanelRow => panel_row_content(icon, label).id(id).h(px(30.)).px_2(),
     }
+}
+
+/// The label of one of the composer's controls, as t3code's `ComposerControl`
+/// (`ComposerControl.tsx`, PR #24865): one neutral style for each, muted so they sit behind
+/// the prompt, brightening while its button (whose group is `""`) is under the pointer. Their
+/// icons stay muted, as t3code's do.
+pub(super) fn control_label(label: impl Into<SharedString>, enabled: bool, cx: &App) -> Div {
+    let colors = cx.theme().colors();
+    let (muted, text) = (colors.text_muted, colors.text);
+    div()
+        .min_w_0()
+        .truncate()
+        .text_ui_sm(cx)
+        .text_color(muted)
+        .when(enabled, |label| {
+            label.group_hover("", move |style| style.text_color(text))
+        })
+        .child(label.into())
 }
 
 fn chip_content(icon: impl Into<AgentIcon>, label: SharedString) -> Div {

@@ -3,11 +3,10 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::PromptPart;
-use agentz_protocol::thread::{ConnectionStatus, FailedMessage};
+use agentz_protocol::thread::ConnectionStatus;
 use gpui::{App, Context, Focusable, Window};
-use ui::prelude::*;
 
-use super::{AcceptSlashCommand, AgentView, COMPOSER_PLACEHOLDER};
+use super::{AcceptSlashCommand, AgentView};
 
 /// agentZ's command for a side question in a subchat (t3code's `/btw`).
 const BTW_COMMAND: &str = "btw";
@@ -134,24 +133,6 @@ impl AgentView {
     /// Whether the agent needs a login before it takes messages.
     pub(super) fn needs_login(&self, cx: &App) -> bool {
         self.thread.read(cx).status() == &ConnectionStatus::AuthRequired
-    }
-
-    pub(super) fn sync_composer_placeholder(&mut self, cx: &mut Context<Self>) {
-        let placeholder: SharedString = if self.needs_login(cx) {
-            // The message that asked for the login goes by itself once logged in.
-            if self.thread.read(cx).failed_message() == Some(FailedMessage::NeedsLogin) {
-                "Your message is sent once you're logged in".into()
-            } else {
-                format!("Log in to {} to send a message", self.agent_name(cx)).into()
-            }
-        } else {
-            COMPOSER_PLACEHOLDER.into()
-        };
-        if placeholder != self.composer_placeholder {
-            self.composer_placeholder = placeholder.clone();
-            self.composer
-                .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
-        }
     }
 
     pub(super) fn send(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {

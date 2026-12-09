@@ -1,7 +1,7 @@
 //! The colors agentZ draws over a theme's own (`design/t3-colors`): t3code's quiet fills on Zed
-//! themes, the action color Send, switches, checkboxes and sliders are filled with, the neutral
-//! ring keyboard focus draws, and the colors of added, deleted and modified changes (t3code's
-//! #25251, "color where it means something").
+//! themes, the action color Send, switches, checkboxes and sliders are filled with, the
+//! composer's outline and highlight, the ring keyboard focus draws, and the colors of added,
+//! deleted and modified changes (t3code's #25251, "color where it means something").
 //!
 //! Zed themes are made for an editor, and their element colors step far from their surfaces (a
 //! selected row #43454a on #191a1c), so in agentZ's window they read as heavy blocks. t3code
@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, point, px};
 use serde::Deserialize;
-use theme::{ActiveTheme as _, Theme};
+use theme::{ActiveTheme as _, Appearance, Theme};
 use util::ResultExt as _;
 
 /// The text's share of a hovered row, your message and a line, as t3code's dark sidebar
@@ -33,6 +33,20 @@ pub struct ActionColors {
     pub foreground: Hsla,
 }
 
+/// What a t3code palette gives the colors agentZ draws over a theme's own.
+struct PaletteColors {
+    action: ActionColors,
+    composer_outline: Hsla,
+    composer_highlight: Option<Hsla>,
+}
+
+#[derive(Deserialize)]
+struct PaletteHex {
+    action: ActionHex,
+    composer_outline: String,
+    composer_highlight: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ActionHex {
     background: String,
@@ -40,21 +54,29 @@ struct ActionHex {
     foreground: String,
 }
 
-/// t3code's palettes' action colors (their `messageAction`), by theme name, written by
-/// `assets/themes/src/t3code.py` with the palettes.
-static T3CODE_ACTIONS: LazyLock<HashMap<String, ActionColors>> = LazyLock::new(|| {
+/// t3code's palettes' action colors (their `messageAction`) and composer frames
+/// (`ComposerSurface.tsx`), by theme name, written by `assets/themes/src/t3code.py` with the
+/// palettes.
+static T3CODE_PALETTES: LazyLock<HashMap<String, PaletteColors>> = LazyLock::new(|| {
     let parse = |hex: &str| Rgba::try_from(hex).log_err().map(Hsla::from);
-    serde_json::from_str::<HashMap<String, ActionHex>>(include_str!(
-        "theme_colors/t3code_actions.json"
+    serde_json::from_str::<HashMap<String, PaletteHex>>(include_str!(
+        "theme_colors/t3code_colors.json"
     ))
     .log_err()
     .unwrap_or_default()
     .into_iter()
     .filter_map(|(name, hex)| {
-        let colors = ActionColors {
-            background: parse(&hex.background)?,
-            hover: parse(&hex.hover)?,
-            foreground: parse(&hex.foreground)?,
+        let colors = PaletteColors {
+            action: ActionColors {
+                background: parse(&hex.action.background)?,
+                hover: parse(&hex.action.hover)?,
+                foreground: parse(&hex.action.foreground)?,
+            },
+            composer_outline: parse(&hex.composer_outline)?,
+            composer_highlight: match &hex.composer_highlight {
+                Some(highlight) => Some(parse(highlight)?),
+                None => None,
+            },
         };
         Some((name, colors))
     })
@@ -62,15 +84,15 @@ static T3CODE_ACTIONS: LazyLock<HashMap<String, ActionColors>> = LazyLock::new(|
 });
 
 fn is_t3code_palette(theme: &Theme) -> bool {
-    T3CODE_ACTIONS.contains_key(theme.name.as_ref())
+    T3CODE_PALETTES.contains_key(theme.name.as_ref())
 }
 
 /// Send's colors: a t3code palette's action color, or a Zed theme's accent with white on it, as
 /// t3code's own, or black where white wouldn't read.
 pub fn action_colors(cx: &App) -> ActionColors {
     let theme = cx.theme();
-    if let Some(colors) = T3CODE_ACTIONS.get(theme.name.as_ref()) {
-        return *colors;
+    if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
+        return palette.action;
     }
     let background = Hsla {
         a: 1.,
@@ -180,6 +202,56 @@ pub fn diff_count_color(count: usize, color: Hsla, cx: &App) -> Hsla {
     }
 }
 
+/// The composer's outline, t3code's `--chat-composer-outline` (`ComposerSurface.tsx`): white at
+/// 5% on a dark theme, black at 8% on a light one, or a t3code palette's own.
+pub fn composer_outline(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
+        return palette.composer_outline;
+    }
+    match theme.appearance {
+        Appearance::Dark => gpui::white().opacity(0.05),
+        Appearance::Light => gpui::black().opacity(0.08),
+    }
+}
+
+/// The 1 px highlight along the composer's top inside edge on a dark theme, t3code's
+/// `--chat-composer-highlight` (white at 3%, or a dark palette's input at 12%); a light theme
+/// has none.
+pub fn composer_highlight(cx: &App) -> Option<Hsla> {
+    let theme = cx.theme();
+    if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
+        return palette.composer_highlight;
+    }
+    match theme.appearance {
+        Appearance::Dark => Some(gpui::white().opacity(0.03)),
+        Appearance::Light => None,
+    }
+}
+
+/// The composer's shadow: t3code's soft `--shadow-composer` (`0 1px 2px rgb(0 0 0 / 5%)`) on a
+/// light theme, and none on a dark one (`dark:shadow-none`).
+pub fn composer_shadow(cx: &App) -> Vec<BoxShadow> {
+    match cx.theme().appearance {
+        Appearance::Light => {
+            vec![BoxShadow::new(px(0.), px(1.), gpui::black().opacity(0.05)).blur_radius(px(2.))]
+        }
+        Appearance::Dark => Vec::new(),
+    }
+}
+
+/// Send's shadow, t3code's `shadow-xs shadow-message-action/24`: its action color at 24%,
+/// 1 px down and 2 px soft.
+pub fn action_shadow(action: &ActionColors) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: action.background.opacity(0.24),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(2.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 #[derive(Default)]
 struct QuietTheme {
     source: Option<Arc<Theme>>,
@@ -267,17 +339,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_t3code_palette_has_its_action_color() {
+    fn every_t3code_palette_has_its_colors() {
         for family in ["T3 Code", "Ocean", "Grove", "Ember", "Iris", "T3 Chat"] {
             for appearance in ["Dark", "Light"] {
                 let name = format!("{family} {appearance}");
-                assert!(
-                    T3CODE_ACTIONS.contains_key(&name),
-                    "{name} has no action color"
+                let palette = T3CODE_PALETTES
+                    .get(&name)
+                    .unwrap_or_else(|| panic!("{name} has no colors"));
+                // Only t3code's dark composer has a highlight along its top.
+                assert_eq!(
+                    palette.composer_highlight.is_some(),
+                    appearance == "Dark",
+                    "{name}'s composer highlight"
                 );
             }
         }
-        assert_eq!(T3CODE_ACTIONS.len(), 12);
+        assert_eq!(T3CODE_PALETTES.len(), 12);
     }
 
     fn use_theme(name: &str, cx: &mut App) {

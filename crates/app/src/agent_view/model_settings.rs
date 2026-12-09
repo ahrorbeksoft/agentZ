@@ -20,6 +20,7 @@ use crate::model_picker::{
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
 
+use super::composer::control_label;
 use super::{AgentView, AgentViewEvent, CycleFavoriteModels, ToggleModelSelector};
 
 impl AgentView {
@@ -233,16 +234,10 @@ impl AgentView {
                                 }))
                             })
                             .trigger_with_tooltip(
-                                Button::new(
+                                setting_control(
                                     SharedString::from(format!("{element_id}-trigger")),
                                     current_name,
-                                )
-                                .label_size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .end_icon(
-                                    Icon::new(IconName::ChevronDown)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Muted),
+                                    cx,
                                 ),
                                 setting_tooltip(tooltip_title, tooltip_description),
                             )
@@ -342,14 +337,7 @@ impl AgentView {
                         }))
                     })
                     .trigger_with_tooltip(
-                        Button::new("session-mode-trigger", current_name)
-                            .label_size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .end_icon(
-                                Icon::new(IconName::ChevronDown)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            ),
+                        setting_control("session-mode-trigger".into(), current_name, cx),
                         Tooltip::text("Mode"),
                     )
                     .anchor(gpui::Anchor::BottomRight)
@@ -467,15 +455,9 @@ impl AgentView {
                                         ),
                                     )
                                 })
-                                .child(
-                                    Label::new(model_name)
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                )
+                                .child(control_label(model_name, true, cx))
                                 .when_some(rest, |chip, rest| {
-                                    chip.child(
-                                        Label::new(rest).size(LabelSize::Small).color(Color::Muted),
-                                    )
+                                    chip.child(control_label(rest, true, cx))
                                 })
                                 .child(
                                     Icon::new(IconName::ChevronDown)
@@ -545,6 +527,21 @@ fn thread_model_preferences(
         .thread(thread_id)
         .and_then(|thread| thread.account);
     followed_preferences(client.read(cx), agent_id, account, cx)
+}
+
+/// A setting's dropdown in the composer's footer, in the style of its other controls
+/// ([`control_label`]).
+fn setting_control(id: SharedString, current_name: SharedString, cx: &App) -> ButtonLike {
+    ButtonLike::new(id).child(
+        h_flex()
+            .gap_1()
+            .child(control_label(current_name, true, cx))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+            ),
+    )
 }
 
 fn setting_tooltip(

@@ -234,6 +234,8 @@ pub struct TextInput {
     masked: bool,
     /// With several lines, how many show before it scrolls.
     max_lines: Option<usize>,
+    /// The rows a several-line input is tall when it has fewer.
+    min_lines: usize,
     /// Whether Shift-Enter and pasting make line breaks, with several lines.
     line_breaks: bool,
     chips: Vec<Chip>,
