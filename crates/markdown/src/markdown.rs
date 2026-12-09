@@ -130,6 +130,8 @@ pub struct MarkdownStyle {
     pub code_block: StyleRefinement,
     pub code_block_overflow_x_scroll: bool,
     pub inline_code: TextStyleRefinement,
+    /// Bold text (`**…**`): Zed's is the bold weight, and agentZ's chat gives it its own color.
+    pub strong: TextStyleRefinement,
     pub block_quote: TextStyleRefinement,
     pub link: TextStyleRefinement,
     pub link_callback: Option<LinkStyleCallback>,
@@ -168,6 +170,10 @@ impl Default for MarkdownStyle {
             code_block: Default::default(),
             code_block_overflow_x_scroll: false,
             inline_code: Default::default(),
+            strong: TextStyleRefinement {
+                font_weight: Some(FontWeight::BOLD),
+                ..Default::default()
+            },
             block_quote: Default::default(),
             link: Default::default(),
             link_callback: None,
@@ -3253,10 +3259,7 @@ impl Element for MarkdownElement {
                             font_style: Some(FontStyle::Italic),
                             ..Default::default()
                         }),
-                        MarkdownTag::Strong => builder.push_text_style(TextStyleRefinement {
-                            font_weight: Some(FontWeight::BOLD),
-                            ..Default::default()
-                        }),
+                        MarkdownTag::Strong => builder.push_text_style(self.style.strong.clone()),
                         MarkdownTag::Strikethrough => {
                             builder.push_text_style(TextStyleRefinement {
                                 strikethrough: Some(StrikethroughStyle {

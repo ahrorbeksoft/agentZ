@@ -24,6 +24,7 @@ use crate::tool_calls;
 
 use super::AgentView;
 use super::format::day_aware_time;
+use super::rendered_markdown::{chat_style, reply_style};
 use super::tool_call::tool_output_style;
 use super::work_groups::is_work;
 
@@ -159,7 +160,7 @@ impl AgentView {
                 self.render_task_results(index, window, cx)
             }
             Entry::UserMessage(_) => {
-                let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
+                let style = chat_style(window, cx);
                 // Messages from other threads' agents (a subthread's task among them) fold to a
                 // line naming who sent them, as t3code folds `attribution: agent`.
                 let sender = self.message_sender(index, cx);
@@ -241,7 +242,7 @@ impl AgentView {
                 }
             }
             Entry::AgentMessage(text) => {
-                let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
+                let style = reply_style(window, cx);
                 let is_latest_reply = !self.thread.read(cx).is_working()
                     && self.thread.read(cx).entries()[index + 1..]
                         .iter()
@@ -632,8 +633,20 @@ pub(super) fn render_mode_switch(index: usize, switch: &ModeSwitch, cx: &App) ->
         .into_any_element()
 }
 
-/// The user's bubble: the theme's color for things on the editor, which the thread is
-/// (`design/theme-colors`, topic 5).
+/// The user's bubble. On a dark theme it's the sidebar's selected row made solid over the
+/// thread, as t3code's sent messages are (#25323: a 4% fill on its black canvas hid them), which
+/// on a t3code palette is its `sidebarRowActive` and on a Zed theme the text at 11%. On a light
+/// theme, which #25323 leaves as it was, it's the theme's color for things on the editor
+/// (`design/theme-colors`, topic 5), since a light palette's selected row is as light as the
+/// thread.
 pub(super) fn user_message_background(cx: &App) -> Hsla {
-    cx.theme().colors().element_background
+    let theme = cx.theme();
+    let colors = theme.colors();
+    if theme.appearance.is_light() {
+        colors.element_background
+    } else {
+        colors
+            .editor_background
+            .blend(colors.ghost_element_selected)
+    }
 }

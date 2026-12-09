@@ -102,6 +102,8 @@ as it presents the last frame again, with no render (`controls::tests`), and `Sp
 `LoadingLabel` render only when their glyph or dots change.
 `markdown`'s `MarkdownElement::image_renderer` lets the thread draw markdown images its own way,
 and `MarkdownStyle::link_chip` draws chosen links as chips (see Images).
+`MarkdownStyle::strong` styles bold text (Zed's is always `FontWeight::BOLD`), for the
+thread's chat hierarchy (see the thread view).
 `ui`'s `ContextMenuSubmenu::handler` makes a submenu's row pick something itself when clicked or
 confirmed, opening the submenu only on hover or →, and `ContextMenu::custom_submenu` is such a
 submenu whose row the caller draws (Zed's `custom_trigger`) with the chevron after it (the agent
@@ -1236,8 +1238,17 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Zed's docks (`design/theme-colors` topic 1), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
-  23:30") and Copy on hover. The bubble is `element_background` (`user_message_background`,
-  `design/theme-colors` topic 5), which shows on the editor-colored thread. Under each
+  23:30") and Copy on hover. On a dark theme the bubble is the sidebar's selected row
+  (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
+  sent messages since #25323: a t3code palette's `sidebarRowActive`, a Zed theme's text at 11%.
+  On a light theme, which #25323 left alone, it's `element_background` (`design/theme-colors`
+  topic 5), since a light palette's selected row is as light as the thread. The messages'
+  markdown has t3code's chat hierarchy (`chat_style` in `rendered_markdown.rs`, from
+  `.chat-markdown` in t3code's `apps/web/src/index.css` and #24865/#25251): a reply's body at
+  90% of the text color (`reply_style`), bold text (`MarkdownStyle::strong`, an agentZ hook in
+  the markdown crate) and headings semibold at the full text color so they lead, inline code at
+  0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
+  lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
   (`render_reply_footer`, `design/thread-timeline` topic 8 B): Copy, Fork from This Response
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
