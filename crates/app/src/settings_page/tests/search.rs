@@ -115,14 +115,17 @@ fn reset_to_default_puts_a_changed_setting_back(cx: &mut TestAppContext) {
             page.app_settings.read(cx).settings().subthread_limit
         })
     };
-    assert_eq!(limit(cx), agentz_protocol::DEFAULT_SUBTHREAD_LIMIT + 1);
+    assert_eq!(
+        limit(cx),
+        Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT + 1)
+    );
 
     let reset = cx
         .debug_bounds("reset-to-default-Subthreads at once")
         .expect("the changed limit can be reset");
     cx.simulate_click(reset.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(limit(cx), agentz_protocol::DEFAULT_SUBTHREAD_LIMIT);
+    assert_eq!(limit(cx), Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
     assert!(!is_drawn("reset-to-default-Subthreads at once", cx));
 
     // Settings kept elsewhere, as the threads' order on the server, have theirs too.

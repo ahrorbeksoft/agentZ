@@ -90,7 +90,7 @@ async fn a_task_runs_at_the_effort_it_names() {
         "{capabilities}"
     );
 
-    client.ok(Request::SetSubthreadLimit(1)).await;
+    client.ok(Request::SetSubthreadLimit(Some(1))).await;
     let running = task_id(
         &client
             .tool(parent, "delegate_task", json!({"task": "running"}))
