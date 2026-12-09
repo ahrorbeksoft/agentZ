@@ -48,6 +48,7 @@ mod new_thread_choices;
 mod notices;
 mod panes;
 mod permissions;
+mod prompt_history;
 mod rendered_markdown;
 mod reply_footer;
 mod sending;
@@ -442,6 +443,8 @@ pub struct AgentView {
     command_menu_index: usize,
     /// The composer text for which the user dismissed the slash-command menu.
     command_menu_dismissed_for: Option<SharedString>,
+    /// The sent prompt Up put in the composer, and the draft it replaced.
+    prompt_history: Option<prompt_history::PromptHistoryPosition>,
     /// What each subthread changed, for its row.
     subthread_changes: HashMap<ThreadId, ChangeStat>,
     /// The turn completion each subthread's changes were last asked for at.
@@ -705,6 +708,7 @@ impl AgentView {
             queue_expanded: true,
             command_menu_index: 0,
             command_menu_dismissed_for: None,
+            prompt_history: None,
             subthread_changes: HashMap::default(),
             subthread_changes_asked_for: HashMap::default(),
             _subthread_change_loads: HashMap::default(),

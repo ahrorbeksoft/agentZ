@@ -166,6 +166,8 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Change Model", &ToggleModelSelector),
                 entry("Cycle Favorite Models", &CycleFavoriteModels),
                 entry("Cycle Through Modes", &CycleModeSelector),
+                entry("Last Queued or Previous Prompt", &text_input::Up),
+                entry("Next Prompt", &text_input::Down),
                 entry("Find in Thread", &FindInThread),
             ],
         ));
@@ -487,7 +489,12 @@ mod tests {
             init(cx);
             agent_view::init(cx);
         });
-        let in_thread = stack(&["Shell", "AgentThread", "AgentComposer", "TextInput"]);
+        let in_thread = stack(&[
+            "Shell",
+            "AgentThread",
+            "AgentComposer",
+            "TextInput multiline",
+        ]);
         let (sheet, cx) =
             cx.add_window_view(|window, cx| ShortcutSheet::new(in_thread, window, cx));
         assert_eq!(titles(&sheet, cx), ["Thread", "General"]);
@@ -496,6 +503,8 @@ mod tests {
         assert!(all.contains(&"Increase Effort"));
         assert!(all.contains(&"Decrease Effort"));
         assert!(all.contains(&"Cycle Through Modes"));
+        assert!(all.contains(&"Last Queued or Previous Prompt"));
+        assert!(all.contains(&"Next Prompt"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
         assert!(!all.contains(&"Split Right"));

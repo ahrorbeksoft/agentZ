@@ -1209,7 +1209,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   makes a new line and Enter sends; with Settings › Threads' "Use modifier to send" (Zed's
   `use_modifier_to_send`), Cmd-Enter sends and Enter makes a new line. Pasted text keeps its
   line breaks, and Up/Down move between rows, unless a menu is open for the composer
-  (`TextInput && menu`). Right-click gives Zed's Cut, Copy, Paste and Paste as Plain Text.
+  (`TextInput && menu`). At the composer's edges they recall (`agent_view/prompt_history.rs`,
+  caught before the text field takes them): Up in an empty composer takes the last queued
+  message back to edit (Zed's `handle_message_editor_move_up`), and otherwise Up from the very
+  start of the text steps back through the thread's sent prompts (t3code's
+  `composerPromptHistory.ts`): the user's own, not another agent's, the CLI's or a subthread's
+  task, one step for a prompt sent twice in a row, their mentions as chips again
+  (`prompt_history::sent_prompt` reads Zed's `[@name](uri)` back; another machine's thread as
+  its name). While a recalled prompt is as it came, Up from its first row goes further back and
+  Down from its last row forward, then past the newest to the draft Up started from; once it's
+  edited, it's the user's text. Never while a menu is open, nor while a chip is still on its
+  way or marked up. The shortcut sheet lists them as "Last Queued or Previous Prompt" and "Next
+  Prompt". Right-click gives Zed's Cut, Copy, Paste and Paste as Plain Text.
   Clicks select as in Zed's editor: a double-click selects a word (or a run of punctuation or
   spaces, or a chip whole), a triple-click its line, a fourth all of it, and dragging on from a
   double- or triple-click extends by whole words or lines.
