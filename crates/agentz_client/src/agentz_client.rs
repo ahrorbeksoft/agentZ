@@ -413,6 +413,7 @@ mod tests {
                 agent_control: None,
                 hands_pages_to_clients: false,
                 terminal_shell: None,
+                agent_cli_home: None,
                 title_generation_path: None,
                 keep_awake: Vec::new(),
                 listener: None,

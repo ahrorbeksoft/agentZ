@@ -6,6 +6,7 @@
 //! its channel; after each batch it sends subscribers what changed.
 
 mod accounts;
+mod agent_resume;
 mod agent_settings;
 mod artifacts;
 pub mod browser;
@@ -76,6 +77,10 @@ pub struct ServerConfig {
     /// The shell terminals run, and run commands with (`-c`). `None` is the user's login
     /// shell, which tests avoid since it reads the user's own setup.
     pub terminal_shell: Option<String>,
+    /// The home whose `.claude` and `.codex` hold the sessions of agent CLIs run in terminals,
+    /// where their environment doesn't name those folders ([`agent_resume`]). `None` is the
+    /// user's home, which tests avoid.
+    pub agent_cli_home: Option<PathBuf>,
     /// The `PATH` the CLIs that write thread titles are looked for on and run with. `None` is
     /// the server's own.
     pub title_generation_path: Option<std::ffi::OsString>,

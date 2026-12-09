@@ -170,6 +170,7 @@ impl Server {
         // agents start again there.
         self.projects.flush_saves();
         self.spaces.flush_saves();
+        self.terminals.sessions.flush_saves();
         self.save_transcripts();
         let (terminals, ptys): (Vec<_>, Vec<_>) =
             self.pause_terminals(&handed_threads).into_iter().unzip();
@@ -253,6 +254,7 @@ impl Server {
                 // The new server owns the state files now.
                 self.projects.stop_saving();
                 self.spaces.stop_saving();
+                self.terminals.sessions.stop_saving();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
                 self.respond(client, id, Ok(Response::Ok));

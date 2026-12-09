@@ -9,6 +9,7 @@ use agentz_protocol::spaces::SpaceFolder;
 use agentz_protocol::terminal::TerminalKey;
 use projects::ThreadId;
 
+use super::agent_resume::WatchAction;
 use super::home_relative;
 use crate::detect::process::ForegroundProcess;
 use crate::detect::{self, Agent, AgentState, AgentTracker, DetectionInput, ProcessObservation};
@@ -43,6 +44,9 @@ impl Server {
         let mut folders = Vec::new();
         // Workspace panes whose foreground moved to another folder.
         let mut moved_panes = Vec::new();
+        // Terminals whose agents' sessions to look up, and those whose agents exited.
+        let mut session_lookups = Vec::new();
+        let mut agents_exited = Vec::new();
         let mut next_tick: Option<Duration> = None;
         for (key, running) in &mut self.terminals.running {
             // A drawer's terminals aren't watched for agents, only for what runs in them.
@@ -135,6 +139,17 @@ impl Server {
                     update = Some(state);
                 }
             }
+            match running.agent_watch.observe(
+                now,
+                tracker.agent(),
+                update.is_some(),
+                process_group_id,
+                running.folder.as_ref(),
+            ) {
+                Some(WatchAction::LookUp(agent)) => session_lookups.push((key.clone(), agent)),
+                Some(WatchAction::Forget) => agents_exited.push(key.clone()),
+                None => {}
+            }
             if let Some(state) = update {
                 published.push((key.clone(), tracker.agent(), state));
             }
@@ -192,6 +207,12 @@ impl Server {
                 }),
             );
             self.refresh_space_of_pane(pane);
+        }
+        for key in agents_exited {
+            self.terminals.sessions.forget(&key);
+        }
+        for (key, agent) in session_lookups {
+            self.look_up_agent_session(key, agent);
         }
         for (key, agent, state) in published {
             match key {

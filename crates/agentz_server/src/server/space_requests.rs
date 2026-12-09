@@ -249,7 +249,10 @@ impl Server {
 
     /// herdr's snapshot restore: terminal panes start again as new shells (or their commands)
     /// in their folders, unless the server before handed them over. Thread panes show their threads, which are already back.
+    /// Panes and terminal threads whose agent CLIs were lost start again with them, one at a
+    /// time, after the rest.
     pub(super) fn restore_spaces(&mut self) {
+        self.queue_agent_resumes();
         let panes: Vec<PaneId> = self
             .spaces
             .panes()
@@ -262,10 +265,12 @@ impl Server {
                     .running
                     .contains_key(&TerminalKey::Pane(*pane))
             })
+            .filter(|pane| !self.is_resume_pending(&TerminalKey::Pane(*pane)))
             .collect();
         for pane in panes {
             self.start_pane(pane);
         }
+        self.start_next_agent_resume();
         self.close_orphaned_panes();
         self.refresh_spaces_git();
         let inputs = self.inputs.clone();

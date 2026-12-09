@@ -22,6 +22,7 @@ use util::ResultExt as _;
 
 use crate::ServerConfig;
 use crate::accounts::AccountStore;
+use crate::agent_resume::AgentSessions;
 use crate::agent_settings::AgentSettingsStore;
 use crate::artifacts::ArtifactStore;
 use crate::browser;
@@ -78,6 +79,7 @@ impl Server {
         );
         registry.refresh_if_stale();
         let spaces = SpaceStore::load(Some(data_dir.join("spaces.json")));
+        let agent_sessions = AgentSessions::load(data_dir.join("terminal-agents.json"));
         let mut queues = queue_requests::Queues::load(data_dir.join("queues.json"));
         queues.retain(|thread_id| projects.thread(thread_id).is_some());
         let machine_icon = MachineIcon {
@@ -131,6 +133,7 @@ impl Server {
             browser_programs,
             hands_pages_to_clients: config.hands_pages_to_clients,
             terminal_shell: config.terminal_shell,
+            agent_cli_home: config.agent_cli_home,
             shell_environment_ready: config.shell_environment_ready,
             #[cfg(unix)]
             listener: config.listener,
@@ -199,7 +202,7 @@ impl Server {
             login_sessions: HashMap::default(),
             next_login_session_id: 1,
             login_check_generations: HashMap::default(),
-            terminals: Terminals::default(),
+            terminals: Terminals::new(agent_sessions),
             spaces_revision_sent: spaces.revision(),
             spaces,
             machine_icon_sent: machine_icon.clone(),

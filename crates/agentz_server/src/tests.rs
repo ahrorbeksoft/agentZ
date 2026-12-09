@@ -48,6 +48,7 @@ use crate::{CustomAgent, ServerConfig, ServerHandle};
 
 mod account_homes;
 mod accounts;
+mod agent_resume;
 mod agents;
 mod artifacts;
 mod diffs;
@@ -156,6 +157,8 @@ impl TestServer {
             agent_control,
             hands_pages_to_clients: false,
             terminal_shell: Some("/bin/sh".into()),
+            // Never the user's own agents' files.
+            agent_cli_home: Some(data_dir.path().to_path_buf()),
             title_generation_path: None,
             keep_awake: Vec::new(),
             listener: None,
