@@ -29,6 +29,8 @@ pub(crate) struct PendingHandOff {
     id: u64,
     executable: PathBuf,
     listener: OwnedFd,
+    /// The pages server's socket, whose port links name.
+    pages_listener: Option<OwnedFd>,
     /// The threads asked to pause.
     threads: Vec<ThreadId>,
 }
@@ -79,6 +81,12 @@ impl Server {
         let listener = unsafe { BorrowedFd::borrow_raw(listener) }
             .try_clone_to_owned()
             .context("handing off the socket")?;
+        let pages_listener = self
+            .pages
+            .as_ref()
+            .map(|pages| pages.listener())
+            .transpose()
+            .context("handing off the pages socket")?;
         self.handing_off = true;
         let mut threads = Vec::new();
         for (thread_id, thread) in &mut self.threads {
@@ -92,6 +100,7 @@ impl Server {
             id,
             executable,
             listener,
+            pages_listener,
             threads,
         });
         if self.pausing_threads.is_empty() {
@@ -174,6 +183,7 @@ impl Server {
             .map(|(thread_id, follow_ups)| (*thread_id, follow_ups.drain(..).collect()))
             .collect();
         let manifest = Manifest {
+            pages: pending.pages_listener.is_some(),
             terminals,
             palette: self.terminals.palette.clone(),
             agents,
@@ -190,13 +200,21 @@ impl Server {
             id,
             executable,
             listener,
+            pages_listener,
             ..
         } = pending;
         let threads: Vec<ThreadId> = handed_threads.into_iter().collect();
         self.spawn_then(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    handoff::send(&executable, listener, &manifest, ptys, agent_pipes)
+                    handoff::send(
+                        &executable,
+                        listener,
+                        pages_listener,
+                        &manifest,
+                        ptys,
+                        agent_pipes,
+                    )
                 })
                 .await
                 .map_err(anyhow::Error::from)
@@ -220,6 +238,9 @@ impl Server {
         match result {
             Ok(took_agents) => {
                 self.detach_terminals(&keys);
+                if let Some(pages) = &self.pages {
+                    pages.stop_listening();
+                }
                 // A server from before agents were handed over didn't take them: they end with
                 // this one, as they did then.
                 if took_agents {

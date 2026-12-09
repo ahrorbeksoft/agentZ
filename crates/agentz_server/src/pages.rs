@@ -5,13 +5,16 @@
 //! link. What an agent made (a document, a variant's picture or page) is served with a
 //! per-artifact key instead, sandboxed, so an agent's scripts can't use the token
 //! (`design/artifacts` backlog: an agent's scripts run in the user's browser). The port and
-//! token are kept across restarts and server handoffs, so open pages and links keep working.
+//! token are kept across restarts and server handoffs, so open pages and links keep working:
+//! a handoff passes the listening socket itself to the new server, as it does the server's
+//! own, since the old server holds the port until it has handed over.
 //!
 //! Another machine's artifacts come through the app: a request naming one is passed to the
 //! server actor ([`PageAsk`]), which relays it as [`Event::RelayArtifact`]. Pages hear of
 //! publishes, picks, deletions and theme changes over `/events` (SSE). The pages themselves
 //! are in `pages/`.
 
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -30,8 +33,8 @@ use tokio::net::TcpListener;
 use crate::artifacts::{self, PagesConfig};
 use crate::server::Input;
 
-/// How long binding the kept port is retried at start: a server this one handed off from lets
-/// go of it as it exits.
+/// How long binding the kept port is retried at start: a server stopped just before lets go of
+/// it as it exits.
 const BIND_ATTEMPTS: u32 = 50;
 const BIND_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 /// The most a request's head or body may hold.
@@ -85,6 +88,10 @@ pub(crate) struct Pages {
     /// Where the app keeps its copies of the picture behind its window, in the data
     /// directory it shares with this server.
     backgrounds: PathBuf,
+    /// The listening socket, kept to hand over to the next server.
+    listener: Arc<OwnedFd>,
+    /// Stops accepting once the next server has taken the socket over.
+    handed_off: Arc<tokio::sync::Notify>,
 }
 
 impl Pages {
@@ -113,6 +120,25 @@ impl Pages {
         // Nobody listening is fine.
         self.events.send(event).ok();
     }
+
+    /// A copy of the listening socket, for the server this one hands off to.
+    pub fn listener(&self) -> std::io::Result<OwnedFd> {
+        self.listener.try_clone()
+    }
+
+    /// The server this one handed off to accepts on the socket now.
+    pub fn stop_listening(&self) {
+        self.handed_off.notify_one();
+    }
+}
+
+/// How the pages server gets its socket.
+pub(crate) enum PagesListener {
+    /// Binds the kept port, waiting a little for a server that's exiting to let go of it.
+    Bind,
+    /// Takes over the socket of the server before; `None` when it had none, so its port isn't
+    /// waited for.
+    HandedOver(Option<OwnedFd>),
 }
 
 /// Starts the pages server. `None` (logged) when the port can't be had at all: artifacts
@@ -121,6 +147,7 @@ pub(crate) fn start(
     runtime: &tokio::runtime::Handle,
     data_dir: &Path,
     inputs: mpsc::UnboundedSender<Input>,
+    socket: PagesListener,
 ) -> Option<Pages> {
     let config = match PagesConfig::load(data_dir) {
         Ok(config) => config,
@@ -129,16 +156,19 @@ pub(crate) fn start(
             return None;
         }
     };
-    let mut listener = None;
-    if config.port != 0 {
-        for attempt in 0..BIND_ATTEMPTS {
+    let (mut listener, attempts) = match socket {
+        PagesListener::Bind => (None, BIND_ATTEMPTS),
+        PagesListener::HandedOver(listener) => (listener.map(std::net::TcpListener::from), 1),
+    };
+    if listener.is_none() && config.port != 0 {
+        for attempt in 0..attempts {
             match std::net::TcpListener::bind(("127.0.0.1", config.port)) {
                 Ok(bound) => {
                     listener = Some(bound);
                     break;
                 }
                 Err(error) => {
-                    if attempt + 1 == BIND_ATTEMPTS {
+                    if attempt + 1 == attempts {
                         log::warn!("couldn't bind the pages port {}: {error}", config.port);
                     } else {
                         std::thread::sleep(BIND_RETRY);
@@ -159,6 +189,13 @@ pub(crate) fn start(
         log::error!("couldn't ready the pages listener: {error}");
         return None;
     }
+    let kept = match listener.try_clone() {
+        Ok(kept) => Arc::new(OwnedFd::from(kept)),
+        Err(error) => {
+            log::error!("couldn't ready the pages listener: {error}");
+            return None;
+        }
+    };
     let listener = match TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(error) => {
@@ -186,12 +223,18 @@ pub(crate) fn start(
         theme: Arc::new(RwLock::new(artifacts::load_theme(data_dir))),
         events,
         backgrounds: data_dir.join("backgrounds"),
+        listener: kept,
+        handed_off: Arc::new(tokio::sync::Notify::new()),
     };
     let task = {
         let pages = pages.clone();
         async move {
             loop {
-                let (stream, _) = match listener.accept().await {
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    () = pages.handed_off.notified() => break,
+                };
+                let (stream, _) = match accepted {
                     Ok(accepted) => accepted,
                     Err(error) => {
                         log::warn!("a pages connection failed: {error}");
@@ -1149,40 +1192,4 @@ fn in_head(out: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn files_show_as_pictures_and_pages_or_download() {
-        assert_eq!(shown_as("plans-A.PNG"), Some("image/png"));
-        assert_eq!(shown_as("plans-B.html"), Some("text/html; charset=utf-8"));
-        assert_eq!(shown_as("report.csv"), None);
-        assert_eq!(shown_as("README"), None);
-        assert_eq!(icon_type("favicon.ICO"), Some("image/x-icon"));
-        assert_eq!(icon_type("favicon.svg"), Some("image/svg+xml"));
-        assert_eq!(icon_type("icon.html"), None);
-    }
-
-    #[test]
-    fn only_a_plain_picture_name_is_served() {
-        let backgrounds = Path::new("/data/backgrounds");
-        assert_eq!(
-            picture_file(backgrounds, "17-soft.jpg"),
-            Some(backgrounds.join("17-soft.jpg"))
-        );
-        for name in ["", "..", ".hidden", "../state.json", "a/b.jpg", "a\\b.jpg"] {
-            assert_eq!(picture_file(backgrounds, name), None, "{name}");
-        }
-    }
-
-    #[test]
-    fn markdown_escapes_raw_html() {
-        let html = markdown_html(
-            "# Title\n\n<script>alert(1)</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
-        );
-        assert!(html.contains("<h1>Title</h1>"));
-        assert!(html.contains("&lt;script&gt;"));
-        assert!(html.contains("<th>a</th>"));
-        assert!(html.contains("<td>1</td>"));
-    }
-}
+mod tests;

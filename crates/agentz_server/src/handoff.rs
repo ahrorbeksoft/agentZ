@@ -1,10 +1,10 @@
 //! Handing the terminals and agents to a newly installed server, so updating the server keeps
 //! them running (herdr's live handoff, extended to ACP agents). The old server starts the new
 //! binary with one end of a socket pair as its stdin, sends it a manifest, then the listening
-//! socket, each terminal's PTY and each agent's pipes as file descriptors. The new server takes
-//! them over and says it's ready; the old one says to commit, and exits without ending the
-//! terminals' or agents' processes. Until the commit either side can give up, and the old
-//! server carries on as before.
+//! socket, the pages server's, each terminal's PTY and each agent's pipes as file descriptors.
+//! The new server takes them over and says it's ready; the old one says to commit, and exits
+//! without ending the terminals' or agents' processes. Until the commit either side can give
+//! up, and the old server carries on as before.
 
 use std::io::{IoSlice, IoSliceMut, Read as _, Write as _};
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd, RawFd};
@@ -35,7 +35,10 @@ const MAX_MANIFEST_SIZE: u64 = 1 << 30;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Manifest {
-    /// In the order their PTYs follow the listening socket.
+    /// Whether the pages server's listening socket follows the server's.
+    #[serde(default)]
+    pub pages: bool,
+    /// In the order their PTYs follow the listening sockets.
     pub terminals: Vec<HandedOffTerminal>,
     #[serde(default)]
     pub palette: Option<Vec<[u8; 3]>>,
@@ -79,6 +82,8 @@ pub(crate) struct HandedOffTerminal {
 /// The terminals and agents a new server takes over, each with its PTY or pipes.
 pub struct HandedOver {
     pub(crate) manifest: Manifest,
+    /// The pages server's socket, so its port and the links to it stay the same.
+    pub(crate) pages_listener: Option<OwnedFd>,
     pub(crate) ptys: Vec<OwnedFd>,
     pub(crate) agent_pipes: Vec<AgentPipes>,
 }
@@ -113,6 +118,10 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
     let manifest: Manifest =
         serde_json::from_slice(&manifest).context("parsing the handoff's manifest")?;
     let listener = UnixListener::from(receive_fd(&connection).context("receiving the socket")?);
+    let pages_listener = manifest
+        .pages
+        .then(|| receive_fd(&connection).context("receiving the pages socket"))
+        .transpose()?;
     let ptys = manifest
         .terminals
         .iter()
@@ -134,6 +143,7 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
         listener,
         HandedOver {
             manifest,
+            pages_listener,
             ptys,
             agent_pipes,
         },
@@ -179,9 +189,9 @@ fn ready_answer(manifest: &Manifest) -> u8 {
     }
 }
 
-/// Starts `executable` to take over, and sends it the listening socket, the terminals and the
-/// agents. Returns once it's ready, with whether it took the agents. A new server that isn't
-/// ready is stopped.
+/// Starts `executable` to take over, and sends it the listening sockets, the terminals and the
+/// agents. `manifest.pages` says whether `pages_listener` is sent. Returns once it's ready,
+/// with whether it took the agents. A new server that isn't ready is stopped.
 #[allow(
     clippy::disallowed_methods,
     reason = "runs on a blocking thread, and the new server's stdin must be the socket"
@@ -189,6 +199,7 @@ fn ready_answer(manifest: &Manifest) -> u8 {
 pub(crate) fn send(
     executable: &Path,
     listener: OwnedFd,
+    pages_listener: Option<OwnedFd>,
     manifest: &Manifest,
     ptys: Vec<OwnedFd>,
     agent_pipes: Vec<AgentPipes>,
@@ -208,6 +219,9 @@ pub(crate) fn send(
             .and_then(|()| (&connection).write_all(&manifest))
             .context("sending the handoff's manifest")?;
         send_fd(&connection, listener.as_fd()).context("sending the socket")?;
+        if let Some(pages_listener) = &pages_listener {
+            send_fd(&connection, pages_listener.as_fd()).context("sending the pages socket")?;
+        }
         for pty in &ptys {
             send_fd(&connection, pty.as_fd()).context("sending a terminal")?;
         }

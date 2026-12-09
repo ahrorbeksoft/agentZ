@@ -50,7 +50,7 @@ const GIT_HEAD_INTERVAL: Duration = Duration::from_secs(5);
 impl Server {
     pub(crate) fn new(
         runtime: tokio::runtime::Handle,
-        config: ServerConfig,
+        mut config: ServerConfig,
         machine: MachineInfo,
         inputs: mpsc::UnboundedSender<Input>,
         next_client_id: Arc<AtomicU64>,
@@ -111,7 +111,18 @@ impl Server {
             .log_err()
             .unwrap_or_default();
         let artifacts = ArtifactStore::load(&data_dir);
-        let artifact_pages = pages::start(&runtime, &data_dir, inputs.clone());
+        // A handed-over socket keeps the port open links name; binding it again would fail
+        // while the server before still holds it.
+        #[cfg(unix)]
+        let pages_socket = match config.handed_over.as_mut() {
+            Some(handed_over) => {
+                pages::PagesListener::HandedOver(handed_over.pages_listener.take())
+            }
+            None => pages::PagesListener::Bind,
+        };
+        #[cfg(not(unix))]
+        let pages_socket = pages::PagesListener::Bind;
+        let artifact_pages = pages::start(&runtime, &data_dir, inputs.clone(), pages_socket);
         let browser_programs = config.agent_control.as_ref().and_then(|control| {
             let directory = data_dir.join("browser");
             browser::install(&directory, &control.executable)
@@ -249,6 +260,7 @@ impl Server {
             let crate::handoff::HandedOver {
                 manifest,
                 ptys,
+                pages_listener: _,
                 agent_pipes,
             } = handed_over;
             server.adopt_terminals(manifest.terminals, manifest.palette, ptys);

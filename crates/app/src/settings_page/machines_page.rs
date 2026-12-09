@@ -1,7 +1,6 @@
 //! Settings › Machines: this Mac and each SSH machine, how its connection is doing, and its
 //! server's update, restart and removal. Cloud providers' groups are in `cloud_providers`.
 
-use agentz_protocol::Request;
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
 
@@ -13,7 +12,12 @@ use crate::machines::{MachineId, Machines};
 use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
 
 impl SettingsPage {
-    fn confirm_restart_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_restart_server(
+        &mut self,
+        client: Entity<ServerClient>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let answer = window.prompt(
             PromptLevel::Warning,
             "Restart the background server?",
@@ -24,7 +28,7 @@ impl SettingsPage {
         cx.spawn(async move |_, cx| {
             if answer.await == Ok(0) {
                 // The app starts the server again when the connection drops.
-                cx.update(|cx| Machines::local(cx).read(cx).send(Request::Shutdown, cx));
+                cx.update(|cx| client.read(cx).restart_server(cx));
             }
         })
         .detach();
@@ -82,24 +86,34 @@ impl SettingsPage {
             };
             this.update(cx, |this, _| this.updating.remove(&machine))
                 .ok();
-            // What runs there can't carry over, but restarting still brings in the new server.
+            // The old server took its terminals and agents back, so it keeps running them
+            // (herdr's failed live handoff); restarting applies the update anyway, ending them.
             if let Err(error) = result {
-                cx.update(|_, cx| client.read(cx).restart_server(cx)).ok();
+                let Ok(label) = cx.update(|_, cx| client.read(cx).label().clone()) else {
+                    return;
+                };
                 let detail = format!(
-                    "Its terminals and agents couldn't be handed over, so they stopped. Agents \
-                     load their sessions again when their threads open.\n\n{error:#}"
+                    "agentz-server on {label} couldn't hand its terminals and agents to the new \
+                     server, so it keeps running them, not updated. Restart Server… updates it \
+                     anyway, stopping what runs there.\n\n{error:#}"
                 );
                 let answer = cx.update(|window, cx| {
                     window.prompt(
                         PromptLevel::Warning,
-                        "The server restarted to update",
+                        "Couldn't update the server",
                         Some(&detail),
-                        &["OK"],
+                        &["OK", "Restart Server…"],
                         cx,
                     )
                 });
-                if let Ok(answer) = answer {
-                    answer.await.ok();
+                let Ok(answer) = answer else {
+                    return;
+                };
+                if answer.await == Ok(1) {
+                    this.update_in(cx, |this, window, cx| {
+                        this.confirm_restart_server(client, window, cx)
+                    })
+                    .ok();
                 }
             }
         })
@@ -291,9 +305,9 @@ impl SettingsPage {
                 .icon_size(IconSize::Small)
                 .icon_color(Color::Muted)
                 .tooltip(Tooltip::text("Restart Server…"))
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.confirm_restart_server(window, cx)),
-                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.confirm_restart_server(Machines::local(cx), window, cx)
+                }))
         });
         let edit_button = profile.map(|profile| {
             let profile = profile.clone();
