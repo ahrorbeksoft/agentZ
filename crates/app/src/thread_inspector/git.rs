@@ -9,7 +9,7 @@ use util::ResultExt as _;
 
 use super::{
     BRANCH_LIST_HEIGHT, BaseChanges, Branches, GitOutcome, InspectorMenu, KEY_CONTEXT,
-    ThreadInspector, ThreadInspectorEvent,
+    ThreadInspector, ThreadInspectorEvent, rows,
 };
 use crate::ToggleDiff;
 use crate::agent_view::diff_stat;
@@ -224,7 +224,7 @@ impl ThreadInspector {
         Some(
             div()
                 .debug_selector(|| "inspector-git-outcome".into())
-                .px_2()
+                .px(rows::ROW_PADDING)
                 .pb_1()
                 .child(Label::new(text).size(LabelSize::XSmall).color(color))
                 .into_any_element(),
@@ -233,6 +233,7 @@ impl ThreadInspector {
 
     fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
+        let hover = rows::row_hover(cx);
         let branches = self.branches.clone();
         v_flex()
             .debug_selector(|| "inspector-branch-menu".into())
@@ -275,7 +276,7 @@ impl ThreadInspector {
                                     .gap_1p5()
                                     .rounded_sm()
                                     .cursor_pointer()
-                                    .hover(|style| style.bg(colors.ghost_element_hover))
+                                    .hover(move |style| style.bg(hover))
                                     .child(div().w_3().flex_none().when(is_current, |this| {
                                         this.child(
                                             Icon::new(IconName::Check)
@@ -378,29 +379,105 @@ impl ThreadInspector {
             .into_any_element()
     }
 
-    /// The branch, Commit and the changes against the base. With the Changes panel open, the
-    /// changes row hides it, as the header's changes button did.
-    pub(crate) fn render_git_section(
-        &self,
-        is_diff_open: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// Whether the thread has done nothing yet: no turns of its own and no changes against
+    /// its base. t3code hides Push and "+0 −0" then (PR #25251, `quietEmptyDraft`).
+    fn is_quiet_until_work(&self, has_turns: bool) -> bool {
+        !has_turns
+            && self
+                .base_changes
+                .as_ref()
+                .is_none_or(|changes| changes.additions == 0 && changes.deletions == 0)
+    }
+
+    /// The branch's block: its row, whose menu switches or makes one, and how that went.
+    pub(crate) fn render_branch_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.is_chat(cx) {
             return None;
         }
         let (branch, branch_icon) = self.branch(cx)?;
         let is_busy = self.busy.is_some();
-        let chevron = |open: bool| {
-            Icon::new(if open {
-                IconName::ChevronUp
-            } else {
-                IconName::ChevronDown
-            })
-            .size(IconSize::XSmall)
-            .color(Color::Muted)
-        };
-        let branches_open = self.open_menu == Some(InspectorMenu::Branches);
-        let commit_open = self.open_menu == Some(InspectorMenu::Commit);
+        let open = self.open_menu == Some(InspectorMenu::Branches);
+        Some(
+            v_flex()
+                .child(
+                    Self::render_row("inspector-branch", cx)
+                        .cursor_pointer()
+                        .when(open, |row| row.bg(rows::row_hover(cx)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_menu(InspectorMenu::Branches, window, cx)
+                        }))
+                        .child(rows::row_icon(branch_icon))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(rows::row_label(branch, cx).truncate()),
+                        )
+                        .when(is_busy && open, |row| row.child(spinner()))
+                        .child(chevron(open)),
+                )
+                .when(open, |block| block.child(self.render_branch_menu(cx)))
+                .children(self.render_outcome(InspectorMenu::Branches))
+                .into_any_element(),
+        )
+    }
+
+    /// Commit's block: its row, whose menu commits, or commits and pushes, and how that went.
+    /// A thread that has done nothing yet has nothing to commit or push.
+    pub(crate) fn render_commit_block(
+        &self,
+        has_turns: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.is_chat(cx) {
+            return None;
+        }
+        self.branch(cx)?;
+        let open = self.open_menu == Some(InspectorMenu::Commit);
+        let has_outcome = self
+            .outcome
+            .as_ref()
+            .is_some_and(|(menu, _)| *menu == InspectorMenu::Commit);
+        if !open && !has_outcome && self.is_quiet_until_work(has_turns) {
+            return None;
+        }
+        let is_busy = self.busy.is_some();
+        Some(
+            v_flex()
+                .child(
+                    Self::render_row("inspector-commit", cx)
+                        .cursor_pointer()
+                        .when(open, |row| row.bg(rows::row_hover(cx)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_menu(InspectorMenu::Commit, window, cx)
+                        }))
+                        .child(rows::row_icon(IconName::GitCommit))
+                        .child(div().flex_1().child(rows::row_label("Commit", cx)))
+                        .when(is_busy && open, |row| row.child(spinner()))
+                        .child(chevron(open)),
+                )
+                .when(open, |block| block.child(self.render_commit_menu(cx)))
+                .children(self.render_outcome(InspectorMenu::Commit))
+                .into_any_element(),
+        )
+    }
+
+    /// The changes against the base, with the lines added and removed. With the Changes panel
+    /// open, the row hides it, as the header's changes button did. A thread that has done
+    /// nothing yet has no "+0 −0".
+    pub(crate) fn render_changes_block(
+        &self,
+        is_diff_open: bool,
+        has_turns: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.is_chat(cx) {
+            return None;
+        }
+        self.branch(cx)?;
+        if !is_diff_open && self.is_quiet_until_work(has_turns) {
+            return None;
+        }
         let changes = self.base_changes.clone();
         let base = changes
             .as_ref()
@@ -408,118 +485,65 @@ impl ThreadInspector {
             .unwrap_or_else(|| "base".to_string());
         let show_changes: SharedString = format!("Show Changes vs {base}").into();
         Some(
-            Self::render_section(cx)
-                .child(
-                    Self::render_row("inspector-branch", cx)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_menu(InspectorMenu::Branches, window, cx)
-                        }))
-                        .child(
-                            Icon::new(branch_icon)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Label::new(branch).truncate()),
-                        )
-                        .when(is_busy && branches_open, |row| {
-                            row.child(
-                                Icon::new(IconName::LoadCircle)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted)
-                                    .with_rotate_animation(2),
-                            )
-                        })
-                        .child(chevron(branches_open)),
-                )
-                .when(branches_open, |section| {
-                    section.child(self.render_branch_menu(cx))
+            Self::render_row("inspector-changes", cx)
+                .cursor_pointer()
+                .when(is_diff_open, |row| row.bg(rows::row_hover(cx)))
+                .tooltip(move |_, cx| {
+                    if is_diff_open {
+                        Tooltip::for_action("Hide Changes", &ToggleDiff, cx)
+                    } else {
+                        Tooltip::simple(show_changes.clone(), cx)
+                    }
                 })
-                .children(self.render_outcome(InspectorMenu::Branches))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    if is_diff_open {
+                        window.dispatch_action(Box::new(ToggleDiff), cx)
+                    } else {
+                        cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)
+                    }
+                }))
+                .child(rows::row_icon(IconName::FileDiff))
                 .child(
-                    Self::render_row("inspector-commit", cx)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_menu(InspectorMenu::Commit, window, cx)
-                        }))
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(rows::row_label("Changes", cx))
                         .child(
-                            Icon::new(IconName::GitCommit)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Label::new("Commit").color(Color::Muted)),
-                        )
-                        .when(is_busy && commit_open, |row| {
-                            row.child(
-                                Icon::new(IconName::LoadCircle)
-                                    .size(IconSize::XSmall)
+                            div().min_w_0().child(
+                                rows::row_label(format!("vs {base}"), cx)
                                     .color(Color::Muted)
-                                    .with_rotate_animation(2),
-                            )
-                        })
-                        .child(chevron(commit_open)),
-                )
-                .when(commit_open, |section| {
-                    section.child(self.render_commit_menu(cx))
-                })
-                .children(self.render_outcome(InspectorMenu::Commit))
-                .child(
-                    Self::render_row("inspector-changes", cx)
-                        .cursor_pointer()
-                        .when(is_diff_open, |row| {
-                            row.bg(cx.theme().colors().ghost_element_selected)
-                        })
-                        .tooltip(move |_, cx| {
-                            if is_diff_open {
-                                Tooltip::for_action("Hide Changes", &ToggleDiff, cx)
-                            } else {
-                                Tooltip::simple(show_changes.clone(), cx)
-                            }
-                        })
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            if is_diff_open {
-                                window.dispatch_action(Box::new(ToggleDiff), cx)
-                            } else {
-                                cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)
-                            }
-                        }))
-                        .child(
-                            Icon::new(IconName::FileDiff)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(Label::new("Changes"))
-                                .child(
-                                    div().min_w_0().child(
-                                        Label::new(format!("vs {base}"))
-                                            .color(Color::Muted)
-                                            .truncate(),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "inspector-changes-stat".into())
-                                .flex_none()
-                                .child(diff_stat(
-                                    changes.as_ref().map_or(0, |changes| changes.additions),
-                                    changes.as_ref().map_or(0, |changes| changes.deletions),
-                                )),
+                                    .truncate(),
+                            ),
                         ),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "inspector-changes-stat".into())
+                        .flex_none()
+                        .child(diff_stat(
+                            changes.as_ref().map_or(0, |changes| changes.additions),
+                            changes.as_ref().map_or(0, |changes| changes.deletions),
+                        )),
                 )
                 .into_any_element(),
         )
     }
+}
+
+/// A row's chevron, up while its menu is open below it.
+fn chevron(open: bool) -> Icon {
+    rows::row_chevron(if open {
+        IconName::ChevronUp
+    } else {
+        IconName::ChevronDown
+    })
+}
+
+/// A branch switch or a commit on its way.
+fn spinner() -> impl IntoElement {
+    Icon::new(IconName::LoadCircle)
+        .size(IconSize::XSmall)
+        .color(Color::Muted)
+        .with_rotate_animation(2)
 }

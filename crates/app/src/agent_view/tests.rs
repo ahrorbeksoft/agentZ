@@ -17,6 +17,7 @@ mod machines;
 mod models;
 mod new_thread;
 mod notices;
+mod panel_blocks;
 mod permissions;
 mod subagents;
 mod tool_calls;

@@ -528,15 +528,11 @@ pub(super) fn picker_chip(
             ),
         ChipStyle::PanelRow => ButtonLike::new(id)
             .style(ButtonStyle::Subtle)
-            .height(px(30.).into())
+            .height(crate::thread_inspector::rows::ROW_HEIGHT.into())
             .full_width()
-            .child(
-                panel_row_content(icon, label).child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                ),
-            ),
+            .child(panel_row_content(icon, label).child(
+                crate::thread_inspector::rows::row_chevron(IconName::ChevronDown),
+            )),
     }
 }
 
@@ -567,7 +563,10 @@ pub(super) fn static_chip(
     match style {
         ChipStyle::Strip => chip_content(icon, label).id(id).h(px(22.)).px_1p5(),
         // As wide inside as a picker row, whose button pads its content too.
-        ChipStyle::PanelRow => panel_row_content(icon, label).id(id).h(px(30.)).px_2(),
+        ChipStyle::PanelRow => panel_row_content(icon, label)
+            .id(id)
+            .h(crate::thread_inspector::rows::ROW_HEIGHT)
+            .px_1p5(),
     }
 }
 

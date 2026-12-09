@@ -3,12 +3,12 @@
 //! opens the page, with Stop. Hidden while none listen.
 
 use agentz_protocol::Request;
-use gpui::{AnyElement, Context, px};
+use gpui::{AnyElement, Context};
 use projects::LocalServer;
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::ThreadInspector;
+use super::{ThreadInspector, rows};
 use crate::machines::MachineId;
 
 impl ThreadInspector {
@@ -28,7 +28,7 @@ impl ThreadInspector {
             v_flex()
                 .children(rows)
                 .children(self.server_error.clone().map(|error| {
-                    div().px_2().pb_1().child(
+                    div().px(rows::ROW_PADDING).pb_1().child(
                         Label::new(error)
                             .size(LabelSize::XSmall)
                             .color(Color::Error),
@@ -49,18 +49,14 @@ impl ThreadInspector {
         let address = format!("localhost:{}", server.port);
         let stopping = self.stopping_servers.contains(&server.pid);
         let pid = server.pid;
-        h_flex()
-            .id(("inspector-server", index))
+        let hover = rows::row_hover(cx);
+        rows::row_frame(("inspector-server", index))
             .debug_selector(move || format!("inspector-server-{index}"))
-            .min_h(px(30.))
-            .pl_2()
-            .pr_0p5()
-            .gap_2()
-            .rounded_md()
+            .pr_1()
             .when(is_local, |row| {
                 let url = url.clone();
                 row.cursor_pointer()
-                    .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+                    .hover(move |style| style.bg(hover))
                     .on_click(move |_, _, cx| cx.open_url(&url))
             })
             .tooltip(move |_, cx| {
@@ -72,17 +68,13 @@ impl ThreadInspector {
                 };
                 Tooltip::with_meta(title, None, url.clone(), cx)
             })
-            .child(
-                Icon::new(IconName::Public)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
+            .child(rows::row_icon(IconName::Public))
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_1p5()
-                    .child(Label::new(address).truncate())
+                    .child(rows::row_label(address, cx).truncate())
                     .children(server.process_name.map(|name| {
                         Label::new(name)
                             .size(LabelSize::Small)

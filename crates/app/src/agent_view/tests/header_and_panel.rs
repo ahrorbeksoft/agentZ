@@ -766,12 +766,15 @@ fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
         .debug_bounds("inspector-server-0")
         .expect("the server's row");
     assert!(panel.contains(&row.center()));
-    // The servers sit right under the thread's place, above its agents and chats.
+    // The servers sit right under the thread's place, in a section of their own, above its
+    // agents and chats.
     let servers = cx.debug_bounds("inspector-servers").expect("the servers");
-    let top = cx
-        .debug_bounds("thread-panel-top")
-        .expect("the thread's place");
-    assert!((servers.top() - top.bottom()).abs() < px(1.));
+    let place = cx.debug_bounds("panel-open").expect("the thread's place");
+    assert!(servers.top() >= place.bottom());
+    assert!(
+        servers.top() - place.bottom() < px(12.),
+        "{servers:?} {place:?}"
+    );
     if let Some(lineage) = cx.debug_bounds("thread-panel-lineage") {
         assert!(servers.bottom() <= lineage.top() + px(1.));
     }
