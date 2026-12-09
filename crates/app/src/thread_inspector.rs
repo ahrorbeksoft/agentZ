@@ -1,13 +1,14 @@
 //! The thread's details (t3code's `ThreadDetailsCard`): where the thread works (its machine
 //! and folder), its branch, which switches or makes another, Commit, its changes against the
-//! base branch, its lineage (its parent, the subthreads it delegated and its subchats, with
-//! New Subchat) and how full the agent's context is. The thread's view lays these sections out
+//! base branch, the local servers it started, its lineage (its parent, the subthreads it
+//! delegated and its subchats, with New Subchat) and how full the agent's context is. The thread's view lays these sections out
 //! in its panel, among its own rows (`AgentView::render_thread_panel`).
 
 mod git;
 mod lineage;
+mod servers;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use gpui::{
@@ -35,15 +36,13 @@ const KEY_CONTEXT: &str = "ThreadInspector";
 
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
-/// The lineage's rows scroll past this height, as t3code's lineage panel does.
 /// The foot's labels' width, so its bars line up.
 const METER_LABEL_WIDTH: Pixels = px(56.);
 /// The foot's values' width ("229k / 1M", "63% left"), so its bars end together too.
 const METER_VALUE_WIDTH: Pixels = px(72.);
-/// t3code's lineage lists: six rows at first, twelve more a click, scrolling past 13.5rem.
+/// t3code's lineage lists: six rows at first, twelve more a click.
 const LINEAGE_INITIAL_ROWS: usize = 6;
 const LINEAGE_PAGE_ROWS: usize = 12;
-const LINEAGE_LIST_HEIGHT: Pixels = px(216.);
 
 /// t3code's context bar turns amber at 80% and red at 90%.
 const CONTEXT_WARNING: f32 = 0.8;
@@ -113,6 +112,10 @@ pub struct ThreadInspector {
     busy: Option<Task<()>>,
     creating_subchat: Option<Task<()>>,
     subchat_error: Option<SharedString>,
+    /// The servers whose Stop is on its way, by process.
+    stopping_servers: HashSet<u32>,
+    /// Why the last Stop of a server failed.
+    server_error: Option<SharedString>,
     /// Whether the lineage's finished subthreads are shown (t3code's "Previous agents",
     /// folded at first).
     previous_expanded: bool,
@@ -161,6 +164,8 @@ impl ThreadInspector {
             busy: None,
             creating_subchat: None,
             subchat_error: None,
+            stopping_servers: HashSet::default(),
+            server_error: None,
             previous_expanded: false,
             shown_rows: HashMap::default(),
             card_row: None,

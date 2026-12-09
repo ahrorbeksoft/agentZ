@@ -216,6 +216,11 @@ impl Server {
                     | Request::ImageFile { .. }
                     | Request::UploadFile { .. }),
             } => self.attachment_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::StopLocalServer { pid },
+            } => self.stop_local_server(client, id, pid),
             Input::Respond { client, id, result } => {
                 self.send(client, ServerMessage::Response { id, result })
             }
@@ -781,6 +786,9 @@ impl Server {
             }
             Request::ClearStorage(_) => Err(anyhow!("clearing storage is handled separately")),
             Request::CleanUpNow => Err(anyhow!("cleaning up is handled separately")),
+            Request::StopLocalServer { .. } => {
+                Err(anyhow!("stopping local servers is handled separately"))
+            }
             Request::CheckCloud
             | Request::ChangeCloudMachine { .. }
             | Request::CreateCloudMachine { .. }

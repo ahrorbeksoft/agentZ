@@ -1,6 +1,9 @@
-//! What terminal threads and drawer terminals are running, and where.
+//! What terminal threads and drawer terminals are running, and where, and the local servers
+//! threads started.
 
-use crate::{ProjectStore, TerminalFolder, ThreadId};
+use std::collections::BTreeMap;
+
+use crate::{LocalServer, ProjectStore, TerminalFolder, ThreadId};
 
 impl ProjectStore {
     /// The agent CLI a terminal thread runs, if any.
@@ -58,6 +61,24 @@ impl ProjectStore {
             None => self.drawer_commands.remove(&(id, number)).is_some(),
         };
         if changed {
+            self.changed();
+        }
+    }
+
+    /// The local servers the thread's agent and terminals started.
+    pub fn local_servers(&self, id: ThreadId) -> &[LocalServer] {
+        self.local_servers.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Records the servers listening now, by thread, in place of those before. Those of
+    /// threads that are gone are dropped.
+    pub fn set_local_servers(&mut self, servers: BTreeMap<ThreadId, Vec<LocalServer>>) {
+        let servers: BTreeMap<ThreadId, Vec<LocalServer>> = servers
+            .into_iter()
+            .filter(|(id, servers)| !servers.is_empty() && self.thread(*id).is_some())
+            .collect();
+        if servers != self.local_servers {
+            self.local_servers = servers;
             self.changed();
         }
     }

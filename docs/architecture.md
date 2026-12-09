@@ -978,16 +978,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   composer's context ring opens a menu with Compact Context); otherwise they only have their
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
-- **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs` and
-  `thread_inspector/lineage.rs`, `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel`; t3code's
+- **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
+  `thread_inspector/lineage.rs` and `thread_inspector/servers.rs`, `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel`; t3code's
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
   (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
-  draws its sections; the view lays them out among its own rows, in one list with rules
-  between, which scrolls over a foot that stays at the panel's bottom
-  (`thread-panel-foot`). The list: the machine, with the folder's Reveal in Finder (this Mac
+  draws its sections; the view lays them out among its own rows, with rules between, over a
+  foot that stays at the panel's bottom (`thread-panel-foot`): the thread's place at its own
+  height, then its agents and chats, which take the room left and scroll with a scrollbar
+  (`thread-panel-lineage`), then its Servers, 68 to 190 px high, scrolling with their own
+  (the user's layout of December 9, 2026). The place: the machine, with the folder's Reveal in Finder (this Mac
   only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
   menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
   makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
@@ -999,7 +1001,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   there is one: "Lineage · 1 running" over the parent (t3code's corner-up arrow), the subthreads
   still working, newest first, then the finished ones folded under "Previous agents" (with "1
   failed", and their count while folded); and the subchats in a section of their own,
-  "Chats". Each group shows six rows, then "Show 12 more", in a list that scrolls past 216 px.
+  "Chats". Each group shows six rows, then "Show 12 more". Servers (t3code's
+  `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
+  listening, "localhost:3000" and the program, which opens the page in the browser (this Mac
+  only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
+  server finds them every 3 seconds while an app is open (`local_servers.rs`,
+  `server/local_server_scans.rs`; t3code's `PortScanner.ts`): the processes listening on a
+  loopback or wildcard port whose environment has `AGENTZ_THREAD_ID` and this server's
+  `AGENTZ_SOCKET`, as every agent and terminal it starts has and what they start inherits
+  (`lsof` and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself, the
+  server's child (`ProjectsSnapshot::local_servers`). Stop signals the server's process group,
+  its job, unless that holds the server, an ancestor or a child of it, then the process alone,
+  and kills it after 3 seconds.
   A row has its kind's icon (a subthread's agent's, a subchat's speech bubbles) with t3code's
   dot (blue running or waiting, green done, red failed, grey otherwise), its title, and at its
   end a subthread's time in t3code's compact form ("12m") or "Failed", or another thread's

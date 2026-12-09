@@ -36,8 +36,8 @@ use crate::transcripts;
 
 use super::{
     Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, cloud_requests,
-    model_preferences, queue_requests, storage_reads, subthread_limit, subthread_roles, tools,
-    workspace_cleanup,
+    local_server_scans, model_preferences, queue_requests, storage_reads, subthread_limit,
+    subthread_roles, tools, workspace_cleanup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -172,6 +172,7 @@ impl Server {
                 ..Storage::default()
             },
             storage_reads: storage_reads::StorageReads::default(),
+            scanning_local_servers: false,
             cloud,
             cleanups: workspace_cleanup::Cleanups::new(&cleanup_file),
             artifacts,
@@ -334,6 +335,16 @@ impl Server {
                     break;
                 }
                 tokio::time::sleep(workspace_cleanup::CLEANUP_INTERVAL).await;
+            }
+        });
+        let inputs = server.inputs.clone();
+        server.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(local_server_scans::SCAN_INTERVAL).await;
+                let scan = Input::Run(Box::new(|server: &mut Server| server.scan_local_servers()));
+                if inputs.unbounded_send(scan).is_err() {
+                    break;
+                }
             }
         });
         let inputs = server.inputs.clone();

@@ -364,6 +364,11 @@ pub enum Request {
         connection: ConnectionId,
         elicitation: u64,
     },
+    /// Stops a local server a thread started ([`projects::LocalServer`]): its job, and its
+    /// process if it doesn't end in a few seconds.
+    StopLocalServer {
+        pid: u32,
+    },
     /// Removes one of the agent's notices. The agent hears nothing, as in Zed.
     DismissNotice {
         connection: ConnectionId,

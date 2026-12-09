@@ -48,6 +48,19 @@ pub struct ProjectsSnapshot {
     /// Drawer terminals running a program in front of their shell: thread, terminal number,
     /// program.
     pub drawer_commands: Vec<(ThreadId, u32, String)>,
+    /// The local servers each thread's agent and terminals started that are listening, by
+    /// port (t3code's thread Servers).
+    pub local_servers: Vec<(ThreadId, LocalServer)>,
+}
+
+/// A process listening on a local port that a thread's agent or terminal started, as t3code's
+/// port discovery finds it (`DiscoveredLocalServer`): a dev server, say.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LocalServer {
+    pub port: u16,
+    pub pid: u32,
+    /// The program's name, such as `node`.
+    pub process_name: Option<String>,
 }
 
 /// What a server sends its clients as the store changes, after the whole of it once: every
@@ -124,6 +137,7 @@ impl ProjectsSnapshot {
             favicons: self.favicons.clone(),
             copy_statuses: self.copy_statuses.clone(),
             drawer_commands: self.drawer_commands.clone(),
+            local_servers: self.local_servers.clone(),
         }
     }
 }

@@ -14,7 +14,9 @@ mod thread;
 
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
 pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of, write_durably};
-pub use snapshot::{CopyStatus, GitHead, ProjectsSnapshot, ProjectsUpdate, TerminalFolder};
+pub use snapshot::{
+    CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
+};
 pub use task::{QueuedStart, RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome};
 pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, TerminalCommand,
@@ -311,6 +313,8 @@ pub struct ProjectStore {
     copy_statuses: BTreeMap<ProjectId, CopyStatus>,
     /// Drawer terminals running a program in front of their shell. Not persisted either.
     drawer_commands: BTreeMap<(ThreadId, u32), String>,
+    /// [`ProjectsSnapshot::local_servers`]. Not persisted either.
+    local_servers: BTreeMap<ThreadId, Vec<LocalServer>>,
     /// Counts changes, so the owner can tell whether a call changed anything.
     revision: u64,
     saver: Option<Saver<PersistedState>>,

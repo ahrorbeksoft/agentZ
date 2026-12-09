@@ -21,6 +21,7 @@ mod git_requests;
 mod hand_off;
 mod key_logins;
 mod limit_waits;
+mod local_server_scans;
 mod login_checks;
 mod mcp_over_acp;
 mod mcp_server_requests;
@@ -225,6 +226,8 @@ pub(crate) struct Server {
     favicon_projects: BTreeMap<ProjectId, Option<PathBuf>>,
     reading_favicons: bool,
     reading_copy_statuses: bool,
+    /// A read of the local servers threads started is running.
+    scanning_local_servers: bool,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,

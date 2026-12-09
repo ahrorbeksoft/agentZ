@@ -54,6 +54,7 @@ impl ProjectStore {
             favicons: BTreeMap::new(),
             copy_statuses: BTreeMap::new(),
             drawer_commands: BTreeMap::new(),
+            local_servers: BTreeMap::new(),
             revision: 0,
             saver: state_path.map(|path| Saver::new(path, "projects-saver")),
         };
@@ -298,6 +299,8 @@ impl ProjectStore {
             .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
         self.drawer_commands
             .retain(|(thread_id, _), _| threads.iter().any(|thread| thread.id == *thread_id));
+        self.local_servers
+            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
         if self.scope == ProjectScope::Project(id) {
             self.scope = ProjectScope::All;
         }
@@ -367,6 +370,11 @@ impl ProjectStore {
                 .iter()
                 .map(|((id, number), command)| (*id, *number, command.clone()))
                 .collect(),
+            local_servers: self
+                .local_servers
+                .iter()
+                .flat_map(|(id, servers)| servers.iter().map(|server| (*id, server.clone())))
+                .collect(),
         }
     }
 
@@ -400,6 +408,9 @@ impl ProjectStore {
             .into_iter()
             .map(|(id, number, command)| ((id, number), command))
             .collect();
+        for (id, server) in snapshot.local_servers {
+            this.local_servers.entry(id).or_default().push(server);
+        }
         this
     }
 

@@ -10,10 +10,7 @@ use projects::{TaskEnd, ThreadId};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::{
-    LINEAGE_INITIAL_ROWS, LINEAGE_LIST_HEIGHT, LINEAGE_PAGE_ROWS, ThreadInspector,
-    ThreadInspectorEvent,
-};
+use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent};
 use crate::agent_icons::agent_icon;
 use crate::agent_view::format_elapsed;
 use crate::project_store::ThreadStatus;
@@ -290,8 +287,8 @@ impl ThreadInspector {
         )
     }
 
-    /// A group's rows: the first six, then "Show 12 more", in a list that scrolls past 216 px
-    /// (t3code's `ThreadLineageRowList`).
+    /// A group's rows: the first six, then "Show 12 more" (t3code's `ThreadLineageRowList`).
+    /// They scroll with the panel's agents and chats, which take the room left.
     fn render_lineage_group(
         &self,
         group: LineageGroup,
@@ -312,8 +309,6 @@ impl ThreadInspector {
                 .child(
                     v_flex()
                         .id(("inspector-lineage-list", group as usize))
-                        .max_h(LINEAGE_LIST_HEIGHT)
-                        .overflow_y_scroll()
                         .children(
                             rows.into_iter()
                                 .take(shown)

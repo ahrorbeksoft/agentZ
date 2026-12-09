@@ -5,9 +5,13 @@ use std::time::Duration;
 
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{Request, Response};
-use gpui::{Anchor, Animation, AnimationExt as _, AnyElement, App, Context, pulsating_between};
+use gpui::{
+    Anchor, Animation, AnimationExt as _, AnyElement, App, Context, Pixels, pulsating_between,
+};
 use projects::ThreadId;
-use ui::{ButtonLike, ContextMenu, LOOPING_ANIMATION_FPS, PopoverMenu, Tooltip, prelude::*};
+use ui::{
+    ButtonLike, ContextMenu, LOOPING_ANIMATION_FPS, PopoverMenu, ScrollAxes, Tooltip, prelude::*,
+};
 
 use crate::controls::AgentIcon;
 use crate::server_client::ServerClient;
@@ -19,7 +23,11 @@ use super::agent_picker::with_agent_options;
 use super::composer::ChipStyle;
 use super::format::{diff_stat, indicator_dot};
 use super::panes::open_with;
-use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT};
+use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
+
+/// The servers' part of the panel: a row at least, and five before it scrolls.
+const SERVERS_MIN_HEIGHT: Pixels = px(68.);
+const SERVERS_MAX_HEIGHT: Pixels = px(190.);
 
 impl AgentView {
     /// The changes, terminal and agent options buttons; a chat's agent options alone.
@@ -102,34 +110,94 @@ impl AgentView {
         &self,
         is_new_thread: bool,
         is_floating: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let inspector = self.inspector.clone()?;
-        let mut sections: Vec<AnyElement> = Vec::new();
+        // Where the thread works, at its own height; then its agents and chats, which take
+        // what's left and scroll; then its servers, between a least and a most height; then
+        // the foot.
+        let mut top: Vec<AnyElement> = Vec::new();
+        let mut lineage: Vec<AnyElement> = Vec::new();
+        let mut servers: Option<AnyElement> = None;
         let mut foot: Vec<AnyElement> = Vec::new();
         if is_new_thread {
-            sections.extend(self.render_panel_pickers(cx));
+            top.extend(self.render_panel_pickers(cx));
         } else {
-            let (machine, git, lineage, context) = inspector.update(cx, |inspector, cx| {
-                (
-                    inspector.render_machine_row(cx),
-                    inspector.render_git_section(self.is_diff_open, cx),
-                    inspector.render_lineage_sections(cx),
-                    inspector.render_context_bar(cx),
-                )
-            });
-            sections.push(
+            let (machine, git, thread_servers, thread_lineage, context) =
+                inspector.update(cx, |inspector, cx| {
+                    (
+                        inspector.render_machine_row(cx),
+                        inspector.render_git_section(self.is_diff_open, cx),
+                        inspector.render_servers(cx),
+                        inspector.render_lineage_sections(cx),
+                        inspector.render_context_bar(cx),
+                    )
+                });
+            top.push(
                 v_flex()
                     .p_1()
                     .child(machine)
                     .children(self.render_panel_open_in(cx))
                     .into_any_element(),
             );
-            sections.extend(git);
-            sections.extend(lineage);
+            top.extend(git);
+            lineage = thread_lineage;
+            servers = thread_servers;
             foot.extend(context);
         }
         foot.extend(self.render_panel_usage(cx));
+        let border = cx.theme().colors().border;
+        let lineage = (!lineage.is_empty()).then(|| {
+            with_scrollbar(
+                v_flex()
+                    .id("thread-panel-lineage")
+                    .debug_selector(|| "thread-panel-lineage".into())
+                    .flex_auto()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(lineage),
+                // As its content high while it fits; floating, the card's height is its
+                // content's, so a basis of nothing would leave none.
+                v_flex().flex_auto().min_h_0(),
+                format!("thread-panel-lineage-{}", self.thread_id.0),
+                ScrollAxes::Vertical,
+                window,
+                cx,
+            )
+        });
+        let fills_below_top = lineage.is_none() && !is_floating;
+        let servers = servers.map(|servers| {
+            v_flex()
+                .debug_selector(|| "inspector-servers".into())
+                .flex_none()
+                .min_h(SERVERS_MIN_HEIGHT)
+                .max_h(SERVERS_MAX_HEIGHT)
+                .border_t_1()
+                .border_color(border)
+                .child(
+                    h_flex().flex_none().min_h(px(28.)).px_3().child(
+                        Label::new("Servers")
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    ),
+                )
+                .child(with_scrollbar(
+                    v_flex()
+                        .id("thread-panel-servers")
+                        .flex_auto()
+                        .min_h_0()
+                        .px_1()
+                        .pb_1()
+                        .overflow_y_scroll()
+                        .child(servers),
+                    v_flex().flex_auto().min_h_0(),
+                    format!("thread-panel-servers-{}", self.thread_id.0),
+                    ScrollAxes::Vertical,
+                    window,
+                    cx,
+                ))
+        });
         let colors = cx.theme().colors();
         let panel = v_flex()
             .debug_selector(|| "thread-inspector".into())
@@ -142,8 +210,11 @@ impl AgentView {
                     // gives way under the card's height.
                     .flex_auto()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .children(sections),
+                    .child(v_flex().flex_none().children(top))
+                    .children(lineage)
+                    // Docked, the space left goes above the servers, which sit on the foot.
+                    .when(fills_below_top, |this| this.child(div().flex_auto()))
+                    .children(servers),
             )
             .when(!foot.is_empty(), |panel| {
                 panel.child(

@@ -474,6 +474,7 @@ impl ProjectStore {
                 self.terminal_folders.remove(&id);
                 self.drawer_commands
                     .retain(|(thread_id, _), _| *thread_id != id);
+                self.local_servers.remove(&id);
             }
             self.changed();
         }

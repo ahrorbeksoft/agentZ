@@ -60,7 +60,7 @@ impl AgentView {
         let panel = (!is_drawer_full_screen && self.shows_inspector())
             .then(|| {
                 let is_new_thread = shows_new_thread_screen && !self.is_fresh_fork(cx);
-                self.render_thread_panel(is_new_thread, is_floating, cx)
+                self.render_thread_panel(is_new_thread, is_floating, window, cx)
             })
             .flatten();
         let (docked_panel, floating_panel) = if is_floating {

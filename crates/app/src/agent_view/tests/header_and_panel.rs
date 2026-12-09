@@ -728,3 +728,62 @@ fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
     click_on("thread-header-parent", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
 }
+
+/// t3code's Servers: what the thread's agent left listening shows in its panel, and Stop asks
+/// the server to stop it.
+#[gpui::test]
+fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.local_servers = vec![(
+        ThreadId(2),
+        projects::LocalServer {
+            port: 3000,
+            pid: 4242,
+            process_name: Some("node".into()),
+        },
+    )];
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the site".into())], cx)
+    });
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            matches!(request, Request::StopLocalServer { .. }).then_some(Response::Ok)
+        });
+    });
+    cx.run_until_parked();
+
+    let panel = cx.debug_bounds("thread-inspector").expect("the panel");
+    let row = cx
+        .debug_bounds("inspector-server-0")
+        .expect("the server's row");
+    assert!(panel.contains(&row.center()));
+    // Docked, the servers sit on the foot, below the thread's place and its agents.
+    let servers = cx.debug_bounds("inspector-servers").expect("the servers");
+    let machine = cx.debug_bounds("inspector-machine").expect("the machine");
+    assert!(machine.bottom() < servers.top());
+    if let Some(foot) = cx.debug_bounds("thread-panel-foot") {
+        assert!((servers.bottom() - foot.top()).abs() < px(1.));
+    } else {
+        assert!((servers.bottom() - panel.bottom()).abs() < px(1.));
+    }
+    let stop = cx
+        .debug_bounds("inspector-server-stop-0")
+        .expect("the server's Stop");
+    cx.simulate_click(stop.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::StopLocalServer { pid: 4242 }))
+    );
+}
