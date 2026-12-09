@@ -3,13 +3,15 @@
 
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use super::rows::render_section_with_actions;
 use super::{SettingsPage, SettingsPageEvent};
 use crate::app_settings::MachineProfile;
+use crate::confirm_dialog::ConfirmRequest;
 use crate::machine_icon_picker::MachineIconPicker;
 use crate::machines::{MachineId, Machines};
-use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
+use crate::server_client::{MachineStatus, ServerClient, ServerUpdate, VERSION};
 
 impl SettingsPage {
     fn confirm_restart_server(
@@ -89,32 +91,31 @@ impl SettingsPage {
             // The old server took its terminals and agents back, so it keeps running them
             // (herdr's failed live handoff); restarting applies the update anyway, ending them.
             if let Err(error) = result {
-                let Ok(label) = cx.update(|_, cx| client.read(cx).label().clone()) else {
-                    return;
-                };
-                let detail = format!(
-                    "agentz-server on {label} couldn't hand its terminals and agents to the new \
-                     server, so it keeps running them, not updated. Restart Server… updates it \
-                     anyway, stopping what runs there.\n\n{error:#}"
-                );
-                let answer = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Warning,
-                        "Couldn't update the server",
-                        Some(&detail),
-                        &["OK", "Restart Server…"],
-                        cx,
-                    )
-                });
-                let Ok(answer) = answer else {
-                    return;
-                };
-                if answer.await == Ok(1) {
-                    this.update_in(cx, |this, window, cx| {
-                        this.confirm_restart_server(client, window, cx)
-                    })
-                    .ok();
-                }
+                this.update(cx, |_, cx| {
+                    let message = {
+                        let client = client.read(cx);
+                        handoff_failed_message(
+                            client.label(),
+                            client.server_version(),
+                            client.running_turns(cx).len(),
+                            client.running_terminals(cx).len(),
+                        )
+                    };
+                    let page = cx.weak_entity();
+                    let request = ConfirmRequest::restart_after_failed_handoff(
+                        message,
+                        format!("{error:#}"),
+                        move |window, cx| {
+                            let client = client.clone();
+                            page.update(cx, |page, cx| {
+                                page.confirm_restart_server(client, window, cx)
+                            })
+                            .log_err();
+                        },
+                    );
+                    cx.emit(SettingsPageEvent::Confirm(request));
+                })
+                .ok();
             }
         })
         .detach();
@@ -436,6 +437,39 @@ impl SettingsPage {
         })
         .detach();
     }
+}
+
+/// What the dialog says when Update Server couldn't hand over (`design/planned-ui`, topic 15
+/// A): the old server still runs, and what restarting it would start and stop.
+pub(super) fn handoff_failed_message(
+    machine: &str,
+    running_version: Option<&str>,
+    turns: usize,
+    terminals: usize,
+) -> String {
+    let still = match running_version {
+        Some(version) => format!("still v{version}"),
+        None => "still running".to_string(),
+    };
+    let count = |count: usize, one: &str, many: &str| {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    let stopped: Vec<String> = [
+        (turns > 0).then(|| count(turns, "running turn", "running turns")),
+        (terminals > 0).then(|| count(terminals, "terminal", "terminals")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let stops = if stopped.is_empty() {
+        String::new()
+    } else {
+        format!(" and stops {}", stopped.join(" and "))
+    };
+    format!(
+        "The server on {machine} is {still}, so nothing stopped. Restarting starts \
+         v{VERSION}{stops}."
+    )
 }
 
 /// How a machine's connection is doing, under its name.

@@ -769,7 +769,9 @@ impl SettingsPage {
             icon: IconName::Trash,
             title: format!("{verb} {name}?").into(),
             message: format!("Threads that use it can't continue until it's {again} again.").into(),
+            detail: None,
             confirm_label: verb.into(),
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {

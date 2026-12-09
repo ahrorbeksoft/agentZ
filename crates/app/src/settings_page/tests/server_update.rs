@@ -1,10 +1,15 @@
 //! Settings › Machines' Update Server when the handoff fails.
 
+use std::rc::Rc;
+
+use crate::confirm_dialog::ConfirmRequest;
+
 use super::*;
 
 /// A failed handoff leaves the old server running its terminals and agents (herdr's failed
-/// live handoff): the app says so instead of restarting it, and restarts only once asked to,
-/// through Restart Server…'s own confirmation.
+/// live handoff): the app asks at once whether to restart it, saying what it still runs and
+/// why it couldn't hand over, and restarts only once asked to, through Restart Server…'s own
+/// confirmation.
 #[gpui::test]
 fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
@@ -17,6 +22,7 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
         );
         client.update(cx, |client, cx| {
             client.add_capability_for_test(agentz_protocol::CAPABILITY_HAND_OFF);
+            client.set_server_version_for_test("0.4.2");
             // Unanswered, the handoff fails as it would on a server that couldn't hand off.
             client.answer_for_test(|_| None);
             client.set_online_for_test(cx);
@@ -25,6 +31,16 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
         client
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    let confirms: Rc<RefCell<Vec<ConfirmRequest>>> = Rc::default();
+    cx.update(|_, cx| {
+        let confirms = confirms.clone();
+        cx.subscribe(&page, move |_, event: &SettingsPageEvent, _| {
+            if let SettingsPageEvent::Confirm(request) = event {
+                confirms.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
     let shutdowns = |cx: &mut gpui::VisualTestContext| {
         client.read_with(cx, |client, _| {
             client
@@ -34,28 +50,37 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
                 .count()
         })
     };
-    let update = |cx: &mut gpui::VisualTestContext| {
-        let client = client.clone();
-        page.update_in(cx, |page, window, cx| {
-            page.update_server(client, window, cx)
-        });
-        cx.run_until_parked();
-    };
 
-    update(cx);
-    let (title, detail) = cx.pending_prompt().expect("the failure is shown");
-    assert_eq!(title, "Couldn't update the server");
-    assert!(detail.contains("keeps running them"), "{detail}");
-    assert_eq!(shutdowns(cx), 0);
-    cx.simulate_prompt_answer("OK");
+    page.update_in(cx, |page, window, cx| {
+        page.update_server(client.clone(), window, cx)
+    });
     cx.run_until_parked();
     assert!(!cx.has_pending_prompt());
+    let request = confirms
+        .borrow_mut()
+        .pop()
+        .expect("the failure is asked about");
+    assert_eq!(
+        request.title.as_ref(),
+        "Couldn't hand over to the new server"
+    );
+    assert_eq!(
+        request.message.as_ref(),
+        format!(
+            "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts \
+             v{}.",
+            crate::server_client::VERSION
+        )
+    );
+    assert!(request.detail.is_some(), "the error is shown");
+    assert_eq!(request.confirm_label.as_ref(), "Restart Server…");
+    assert_eq!(request.cancel_label.as_ref(), "Keep Running");
+    // Keep Running only closes the dialog.
     assert_eq!(shutdowns(cx), 0);
 
     // Restart Server… asks first, and restarting stops the server, which the app starts
     // again from the binary installed now.
-    update(cx);
-    cx.simulate_prompt_answer("Restart Server…");
+    cx.update(|window, cx| (request.on_confirm)(window, cx));
     cx.run_until_parked();
     let (title, _) = cx.pending_prompt().expect("restarting asks first");
     assert_eq!(title, "Restart the background server?");
@@ -63,4 +88,24 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Restart");
     cx.run_until_parked();
     assert_eq!(shutdowns(cx), 1);
+}
+
+/// The dialog counts what restarting would stop, in words.
+#[test]
+fn the_failed_handoff_says_what_restarting_stops() {
+    let version = crate::server_client::VERSION;
+    let message = |machine, running, turns, terminals| {
+        super::super::machines_page::handoff_failed_message(machine, running, turns, terminals)
+    };
+    assert_eq!(
+        message("This Mac", Some("0.4.2"), 2, 5),
+        format!(
+            "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts \
+             v{version} and stops 2 running turns and 5 terminals."
+        )
+    );
+    assert!(message("devbox1", None, 1, 0).ends_with(" and stops 1 running turn."));
+    assert!(message("devbox1", None, 0, 1).ends_with(" and stops 1 terminal."));
+    assert!(message("devbox1", None, 0, 0).ends_with(&format!("Restarting starts v{version}.")));
+    assert!(message("devbox1", None, 0, 0).starts_with("The server on devbox1 is still running,"));
 }

@@ -28,7 +28,10 @@ pub struct ConfirmRequest {
     pub icon: IconName,
     pub title: SharedString,
     pub message: SharedString,
+    /// Under the message, smaller: what went wrong, when that's why it asks.
+    pub detail: Option<SharedString>,
     pub confirm_label: SharedString,
+    pub cancel_label: SharedString,
     pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
@@ -42,6 +45,8 @@ impl ConfirmRequest {
                       can log in again any time."
                 .into(),
             confirm_label: "Log Out".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -69,6 +74,8 @@ impl ConfirmRequest {
             title: format!("Log out of {account_name}?").into(),
             message: message.into(),
             confirm_label: "Log Out".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -119,6 +126,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Use Reset".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -135,6 +144,8 @@ impl ConfirmRequest {
                       in the sidebar, but can't continue."
                 .into(),
             confirm_label: "Remove Account".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -155,6 +166,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Delete".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -174,6 +187,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Delete".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -190,6 +205,26 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Delete".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
+            on_confirm: Rc::new(on_confirm),
+        }
+    }
+
+    /// Restarting a server that couldn't hand over to the new one, which stops what it runs
+    /// (herdr's "stop the old server now?"). `message` says what restarting starts and stops.
+    pub fn restart_after_failed_handoff(
+        message: impl Into<SharedString>,
+        error: impl Into<SharedString>,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: IconName::Warning,
+            title: "Couldn't hand over to the new server".into(),
+            message: message.into(),
+            detail: Some(error.into()),
+            confirm_label: "Restart Server…".into(),
+            cancel_label: "Keep Running".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -205,6 +240,8 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Clear".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
         }
     }
@@ -293,7 +330,16 @@ impl Render for ConfirmDialog {
                         Label::new(self.request.message.clone())
                             .size(LabelSize::Custom(rems_from_px(13_f32)))
                             .color(Color::Muted),
-                    ),
+                    )
+                    .children(self.request.detail.clone().map(|detail| {
+                        div()
+                            .debug_selector(|| "confirm-dialog-detail".into())
+                            .child(
+                                Label::new(detail)
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                    })),
             )
             .child(
                 h_flex()
@@ -305,11 +351,16 @@ impl Render for ConfirmDialog {
                     .border_color(colors.border)
                     .bg(gpui::black().opacity(0.08))
                     .child(
-                        ActionButton::new("confirm-dialog-cancel", "Cancel")
-                            .style(ActionStyle::Ghost)
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        ActionButton::new(
+                            "confirm-dialog-cancel",
+                            self.request.cancel_label.clone(),
+                        )
+                        .style(ActionStyle::Ghost)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.cancel(&menu::Cancel, window, cx)
-                            })),
+                            }),
+                        ),
                     )
                     .child(
                         ActionButton::new(
@@ -358,5 +409,29 @@ mod tests {
         assert_eq!((dismissed.get(), confirmed.get()), (1, 0));
         cx.simulate_keystrokes("enter");
         assert_eq!((dismissed.get(), confirmed.get()), (2, 1));
+    }
+
+    /// A failed server handoff's dialog shows the error under what it says, and Keep Running
+    /// (Escape) leaves the server be.
+    #[gpui::test]
+    fn the_failed_handoff_shows_its_error(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+        });
+        let confirmed = Rc::new(Cell::new(0));
+        let request = {
+            let confirmed = confirmed.clone();
+            ConfirmRequest::restart_after_failed_handoff(
+                "The server on This Mac is still v0.4.2, so nothing stopped.",
+                "The new server didn't take over the terminals.",
+                move |_, _| confirmed.set(confirmed.get() + 1),
+            )
+        };
+        let (_, cx) = cx.add_window_view(|window, cx| ConfirmDialog::new(request, window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("confirm-dialog-detail").is_some());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(confirmed.get(), 0);
     }
 }

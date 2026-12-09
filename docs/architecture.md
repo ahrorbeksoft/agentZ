@@ -2877,11 +2877,16 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   installed SHA-256, on this Mac by the binary's modification time); the title bar shows it and
   Settings › Machines offers Update Server (Restart Server… for servers without the
   `hand_off` capability). When handing off fails, the old server keeps running its terminals
-  and agents (herdr's failed live handoff), and the app says so with the reason; its prompt's
-  Restart Server… (after Restart Server's own confirmation) applies the update anyway,
-  stopping what runs there. `agentz-server update` sends the same handoff from the command
-  line, prints the outcome (the new server's pid), and fails with the reason, the old server
-  still running, when it can't; with no server running it says so.
+  and agents (herdr's failed live handoff), and the app asks at once in its confirm dialog
+  (`ConfirmRequest::restart_after_failed_handoff`, `handoff_failed_message`; herdr's "stop the
+  old server now? [y/N]", `design/planned-ui` topic 15 A): "Couldn't hand over to the new
+  server", "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts
+  v0.4.3 and stops 2 running turns and 5 terminals." (the running server's version, the app's
+  own, and `ServerClient::running_turns` and `running_terminals` counted), the error under it,
+  and Keep Running or Restart Server…, which (after Restart Server's own confirmation) applies
+  the update anyway, stopping what runs there. `agentz-server update` sends the same handoff
+  from the command line, prints the outcome (the new server's pid), and fails with the reason,
+  the old server still running, when it can't; with no server running it says so.
 - **Machines settings** (`settings_page/machines_page.rs`, `machine_modal.rs`, `machine_icon_picker.rs`,
   t3code's `ConnectionsSettings.tsx` and `EnvironmentRow`): one row per machine with its icon,
   name, and one line of transport, status and (when an update is installed) the server's

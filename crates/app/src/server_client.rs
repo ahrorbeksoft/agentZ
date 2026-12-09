@@ -66,7 +66,7 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVER_BINARY_ENV_VAR: &str = "AGENTZ_SERVER_BIN";
 /// A directory of `agentz-server-<rust target>` binaries for other machines.
 const REMOTE_SERVERS_ENV_VAR: &str = "AGENTZ_REMOTE_SERVERS";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The release this app was published as (`v0.4.0`), set by `.github/workflows/release.yml`.
 /// Other machines' servers are downloaded from it. A development build has none, and carries
 /// the servers it was built with instead.
@@ -212,6 +212,9 @@ pub struct ServerClient {
     /// The features a test client's server says it has, as a connection's welcome would.
     #[cfg(test)]
     capabilities_for_test: Vec<String>,
+    /// The version a test client's server says it runs, as a connection's welcome would.
+    #[cfg(test)]
+    server_version_for_test: Option<String>,
     _maintain_connection: Task<()>,
 }
 
@@ -273,6 +276,8 @@ impl ServerClient {
                 answer_for_test: None,
                 #[cfg(test)]
                 capabilities_for_test: Vec::new(),
+                #[cfg(test)]
+                server_version_for_test: None,
                 _maintain_connection: cx.spawn(async move |this, cx| {
                     maintain_connection(this, connect_transport, cx).await
                 }),
@@ -415,12 +420,28 @@ impl ServerClient {
     /// What restarting the machine's server would stop: turns in progress, programs running in
     /// front of a terminal's shell, and agent CLIs in workspace panes. Idle shells come back.
     pub fn running(&self, cx: &App) -> Vec<String> {
+        let mut running = self.running_turns(cx);
+        running.extend(self.running_terminals(cx));
+        running
+    }
+
+    /// The turns in progress, by their threads.
+    pub fn running_turns(&self, cx: &App) -> Vec<String> {
+        let store = self.projects.read(cx);
+        store
+            .threads()
+            .iter()
+            .filter(|thread| store.is_thread_working(thread.id))
+            .map(|thread| format!("the turn in {}", thread.title))
+            .collect()
+    }
+
+    /// The programs running in terminals: in front of a thread's terminal or drawer's shell,
+    /// and agent CLIs in workspace panes.
+    pub fn running_terminals(&self, cx: &App) -> Vec<String> {
         let store = self.projects.read(cx);
         let mut running = Vec::new();
         for thread in store.threads() {
-            if store.is_thread_working(thread.id) {
-                running.push(format!("the turn in {}", thread.title));
-            }
             running.extend(store.terminal_command(thread.id).map(str::to_string));
             running.extend(
                 store
@@ -433,6 +454,17 @@ impl ServerClient {
                 .filter_map(|pane| pane.agent.as_ref().map(|agent| agent.name.clone())),
         );
         running
+    }
+
+    /// The version of agentZ the machine's server runs.
+    pub fn server_version(&self) -> Option<&str> {
+        #[cfg(test)]
+        if let Some(version) = &self.server_version_for_test {
+            return Some(version);
+        }
+        self.connection
+            .as_ref()
+            .map(|connection| connection.welcome().server_version.as_str())
     }
 
     /// Stops the machine's server. The connection drops, and reconnecting starts the server
@@ -675,6 +707,11 @@ impl ServerClient {
     #[cfg(test)]
     pub fn add_capability_for_test(&mut self, capability: &str) {
         self.capabilities_for_test.push(capability.to_string());
+    }
+
+    #[cfg(test)]
+    pub fn set_server_version_for_test(&mut self, version: &str) {
+        self.server_version_for_test = Some(version.to_string());
     }
 
     /// Reads as connected, though a test client has no connection.
