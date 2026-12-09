@@ -213,6 +213,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `state.json` | server | Projects, threads, workspaces |
 | `spaces.json` | server | Workspaces view: spaces, tabs, pane trees |
 | `queues.json` | server | Each thread's queued messages, and whether the first one steers |
+| `terminal-agents.json` | server | The agent CLI each workspace pane and terminal thread runs, with its folder and session, to resume it after a restart |
 | `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went, the session's settings and its context's last fill |
 | `attachments/<thread id>/` | server | Images in the thread's messages (named by their hash), their thumbnails, and files uploaded from another machine (`files/`) |
 | `handoffs/<thread id>.json` | server | What goes with a thread's next message, written by agentZ: what its new agent or account hasn't seen of it, the conversation it was forked with or its new session couldn't load, or what happened in a fork merged back into it; removed once the agent takes the message |
@@ -2867,6 +2868,33 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   the foreground process (via `tcgetpgrp`, since a pane's `/usr/bin/login` runs as root) names
   the agent. Each agent CLI maps to the ACP Registry agent whose icon stands for it
   (`terminal_programs::registry_agent`, `PaneAgent::registry_agent`). Runs in workspace panes and terminal threads.
+- **Resuming agents after a restart** (`agent_resume.rs` with `agent_resume/agent_files.rs`,
+  `server/terminal_requests/agent_resume.rs`; herdr's `agent_resume.rs` and deferred
+  resumes): the handoff keeps terminals running across Update Server, but a full restart or
+  a reboot ends them. So for each pane's and terminal thread's agent CLI the server keeps its
+  folder and session in `terminal-agents.json`. herdr learns sessions from its hooks, which
+  agentZ doesn't have; here they come from the agent's own files, where they name the
+  session, else from the command line it was run with (`claude --resume <id>`,
+  `codex resume <id>`, `opencode --session <id>`, … for every agent in herdr's table):
+  Claude Code's record of its process (`sessions/<pid>.json` in its config folder, which
+  follows `/clear` and `/resume`), and Codex's newest rollout in the agent's folder written
+  since it started that no other terminal's agent runs (`sessions/YYYY/MM/DD/`; one resumed
+  from an older day's folder by its picker isn't found). Their folders are where the agent's
+  environment puts them (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HOME`), which only Linux shows
+  of another process; on macOS, the server's own and the home's
+  (`ServerConfig::agent_cli_home` stands in for the home in tests). The session is looked up
+  as detection first sees the agent and as its state changes (its turns start and end), and
+  every 2 seconds while it isn't known; it's forgotten once the shell has been back in front
+  for 5 seconds (a machine shutting down ends the agents before the server, which mustn't
+  take that for the user quitting them), and when the pane or thread is closed. On the next
+  start, the terminals whose agents were lost, still there and not handed over, start again
+  after the plain shells, one at a time 100 ms apart (herdr's
+  `startup_per_agent_delay_ms`), terminal threads too (which otherwise start once opened),
+  each in the agent's folder with herdr's resume command (`claude --resume <id>`,
+  `codex resume <id>`, `agy --conversation <id>`, …) typed into its shell, or run in place
+  of its command if it was opened with one. Opening one before its turn starts it with its
+  agent at once. A session two terminals ran resumes in the first only (herdr's dedupe), and
+  an agent whose session isn't known, or a folder that's gone, comes back as a shell.
 
 ### Machines over SSH
 
@@ -2997,7 +3025,8 @@ since a thread's workspace is its checkout.
 - **Server** (`spaces.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
   with tabs of split-pane trees (`agentz_protocol::layout`, herdr's `TileLayout` with its tests).
   Saved in `spaces.json` and restored after a restart: terminals as new shells in their folders
-  (after a handoff, the same ones), threads reattached. A workspace is where most of its tabs are: each tab by its top-left pane's
+  (after a handoff, the same ones), or with the agent CLIs that ran there resumed (Terminals ›
+  Resuming agents after a restart), threads reattached. A workspace is where most of its tabs are: each tab by its top-left pane's
   folder (a shell's foreground process, as terminal threads are followed; a thread pane's
   terminal folder or checkout), a tie going to the earliest tab. That folder, not the one it was
   opened in, names it unless renamed, and its branch and ahead/behind are looked up every

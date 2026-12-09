@@ -1,7 +1,7 @@
 //! The server's terminals: starting them for threads, applying clients' input, and streaming
 //! screens to the clients watching (herdr's "surface interest"), at most once a frame.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,13 +15,16 @@ use futures::channel::mpsc;
 use projects::ThreadId;
 
 use super::{ClientId, Input, Server, send_to};
+use crate::agent_resume::AgentSessions;
 use crate::detect::{self, AgentState, AgentTracker};
 use crate::terminals::{Terminal, TerminalSize, TerminalSpawn, frame_changes};
 
 mod agent_detection;
+mod agent_resume;
 mod agent_terminals;
 mod folders;
 
+use agent_resume::AgentWatch;
 use folders::CheckpointJob;
 pub(super) use folders::home_relative;
 
@@ -58,6 +61,8 @@ pub(super) struct RunningTerminal {
     /// For a terminal thread or workspace pane: the folder last seen in front. It names a
     /// shell, and a workspace follows the folders of its tabs.
     pub(super) folder: Option<PathBuf>,
+    /// For a pane's or terminal thread's terminal: its agent, to learn the session it runs.
+    agent_watch: AgentWatch,
 }
 
 /// The server's terminal bookkeeping.
@@ -77,6 +82,20 @@ pub(super) struct Terminals {
     /// Takes terminal threads' checkpoints one after another, so a turn's end follows its
     /// start. Started with the first.
     checkpoint_queue: Option<mpsc::UnboundedSender<CheckpointJob>>,
+    /// The session each pane's and terminal thread's agent CLI runs, to resume it after a
+    /// restart ([`crate::agent_resume`]).
+    pub(super) sessions: AgentSessions,
+    /// The terminals to start again with their agents, after the server before ended.
+    pending_resumes: VecDeque<TerminalKey>,
+}
+
+impl Terminals {
+    pub(super) fn new(sessions: AgentSessions) -> Self {
+        Self {
+            sessions,
+            ..Self::default()
+        }
+    }
 }
 
 impl Server {
@@ -177,8 +196,15 @@ impl Server {
         if self.terminals.running.contains_key(key) {
             return Ok(());
         }
-        let spawn = self.terminal_spawn(key)?;
-        self.start_terminal(key.clone(), spawn, TerminalSize::default())
+        let mut spawn = self.terminal_spawn(key)?;
+        let typed = self.take_agent_resume(key, &mut spawn);
+        self.start_terminal(key.clone(), spawn, TerminalSize::default())?;
+        if let Some(command) = typed
+            && let Some(running) = self.terminals.running.get(key)
+        {
+            running.terminal.write(format!("{command}\r").into_bytes());
+        }
+        Ok(())
     }
 
     /// What a thread's terminal or drawer, or a pane's terminal, runs.
@@ -305,6 +331,7 @@ impl Server {
                 activity_recorded_at: None,
                 redraw_until: None,
                 folder: None,
+                agent_watch: AgentWatch::default(),
             },
         );
         self.terminal_changed(key);
@@ -432,6 +459,7 @@ impl Server {
                     activity_recorded_at: None,
                     redraw_until: None,
                     folder: handed.folder,
+                    agent_watch: AgentWatch::default(),
                 },
             );
             self.terminal_changed(key);
@@ -440,6 +468,11 @@ impl Server {
     }
 
     pub(super) fn close_terminal(&mut self, key: &TerminalKey) {
+        // Closed by the user, or with its pane or thread: its agent isn't coming back.
+        self.terminals.sessions.forget(key);
+        self.terminals
+            .pending_resumes
+            .retain(|pending| pending != key);
         if self.terminals.running.remove(key).is_none() {
             return;
         }

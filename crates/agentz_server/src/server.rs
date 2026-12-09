@@ -179,6 +179,7 @@ pub(crate) struct Server {
     /// Agents' login pages go to the clients: this machine is reached over SSH.
     hands_pages_to_clients: bool,
     terminal_shell: Option<String>,
+    agent_cli_home: Option<PathBuf>,
     /// Commands wait for it to have the user's `PATH`.
     shell_environment_ready: registry::ShellEnvironmentReady,
     /// The socket clients connect to, for handing off.

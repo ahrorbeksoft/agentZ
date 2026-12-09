@@ -77,9 +77,28 @@ mod platform {
             .collect();
         let name = String::from_utf8(name).ok()?;
         let argv = kern_procargs2(process_group_id)
-            .and_then(|buffer| procargs2_argv(&buffer))
+            .and_then(|buffer| procargs2_strings(&buffer))
+            .map(|(argv, _)| argv)
             .unwrap_or_default();
         Some(ForegroundProcess::new(name, argv))
+    }
+
+    pub(crate) fn process_group(pid: u32) -> Option<u32> {
+        Some(bsd_info(pid)?.pbi_pgid)
+    }
+
+    /// A variable of a process's environment, which `KERN_PROCARGS2` has after its arguments.
+    pub(crate) fn environment_variable(pid: u32, name: &str) -> Option<String> {
+        let buffer = kern_procargs2(pid)?;
+        let (_, environment_start) = procargs2_strings(&buffer)?;
+        let rest = buffer.get(4 + environment_start..)?;
+        let rest = &rest[rest.iter().position(|&byte| byte != 0)?..];
+        rest.split(|&byte| byte == 0)
+            .take_while(|entry| !entry.is_empty())
+            .find_map(|entry| {
+                let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+                Some(String::from_utf8_lossy(value).into_owned())
+            })
     }
 
     /// A process's working directory (herdr's `process_cwd`): `pvi_cdir` from
@@ -187,8 +206,8 @@ mod platform {
     }
 
     /// `argv` from `KERN_PROCARGS2`'s layout: `argc`, the executable's path, NUL padding,
-    /// then the arguments.
-    fn procargs2_argv(buffer: &[u8]) -> Option<Vec<String>> {
+    /// then the arguments, and where the environment after them starts (past `argc`).
+    fn procargs2_strings(buffer: &[u8]) -> Option<(Vec<String>, usize)> {
         let argc = i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?);
         if argc < 1 {
             return None;
@@ -214,7 +233,7 @@ mod platform {
             argv.push(String::from_utf8_lossy(&rest[current..end]).into_owned());
             current = end + 1;
         }
-        Some(argv)
+        Some((argv, current))
     }
 }
 
@@ -260,6 +279,18 @@ mod platform {
         Some(ForegroundProcess::new(name, argv))
     }
 
+    pub(crate) fn process_group(pid: u32) -> Option<u32> {
+        stat_fields(pid)?.1.get(2)?.parse().ok()
+    }
+
+    pub(crate) fn environment_variable(pid: u32, name: &str) -> Option<String> {
+        let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        environment.split(|&byte| byte == 0).find_map(|entry| {
+            let value = entry.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+            Some(String::from_utf8_lossy(value).into_owned())
+        })
+    }
+
     /// A process's working directory (herdr's `process_cwd`).
     pub(crate) fn process_cwd(pid: u32) -> Option<std::path::PathBuf> {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
@@ -297,13 +328,22 @@ mod platform {
         None
     }
 
+    pub(crate) fn process_group(_pid: u32) -> Option<u32> {
+        None
+    }
+
+    pub(crate) fn environment_variable(_pid: u32, _name: &str) -> Option<String> {
+        None
+    }
+
     pub(crate) fn session_processes(_session_id: u32) -> Vec<u32> {
         Vec::new()
     }
 }
 
 pub(crate) use platform::{
-    foreground_process_group_id, group_leader, process_cwd, session_processes,
+    environment_variable, foreground_process_group_id, group_leader, process_cwd, process_group,
+    session_processes,
 };
 
 /// Ends processes as herdr ends a closed pane's: hang up, then terminate, then kill, giving
@@ -332,5 +372,17 @@ pub(crate) fn end_processes(pids: Vec<u32>) {
     let left: Vec<u32> = pids.into_iter().filter(|pid| is_alive(*pid)).collect();
     if !left.is_empty() {
         log::warn!("processes still running after their terminal closed: {left:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_process_environment_is_read() {
+        let pid = std::process::id();
+        assert_eq!(
+            super::environment_variable(pid, "PATH"),
+            std::env::var("PATH").ok()
+        );
     }
 }

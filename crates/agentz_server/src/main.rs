@@ -239,6 +239,7 @@ async fn serve(
             }),
             hands_pages_to_clients: agentz_server::browser::hands_pages_to_clients(),
             terminal_shell: None,
+            agent_cli_home: None,
             title_generation_path: None,
             keep_awake: agentz_server::KeepAwakeCommand::system(),
             listener: Some(listener.as_raw_fd()),
