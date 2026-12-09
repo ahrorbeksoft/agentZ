@@ -227,7 +227,6 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number |
-| `subthread-roles.json` | server | What each role of delegated task runs on (researcher, reviewer, worker, other): the user's picks of agent, accounts, model and effort, in the order added, and whether to choose by usage |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models, favorites, their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
@@ -546,7 +545,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   picture behind the window, and Zed's Reduce motion), Notifications (sounds and system
   notifications, see Attention states). Threads: Threads (order, sending, thinking, the
   Working group, auto-archive, the composer's usage window, and Chats), Subthreads
-  (Subthreads at once, and the roles: `settings_page/subthread_roles.rs`, see Subthreads),
+  (Subthreads at once, see Subthreads),
   Thread titles (its machine picker in the header, with Shared, below) and Artifacts.
   Agents: Agents, Usage, Skills, MCP Servers. Machines: Machines,
   Storage. Then Projects, a page per project (below). As in Zed's settings, a page is a `list` of its header and sections
@@ -1103,8 +1102,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   state ("Done", "Idle"); a running subthread's Stop takes the time's place on hover. Half a
   second's hover shows a card at the row's left, top-aligned (t3code's `side="left"`; an
   anchored element, as GPUI's tooltips follow the pointer), in the sidebar's details card:
-  a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and model with the
-  role, "✓ Completed 7m 38s" and its result's first line; the others' the title and what a
+  a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and model,
+  "✓ Completed 7m 38s" and its result's first line; the others' the title and what a
   click does ("Open parent agent in this chat"). Each opens full screen. The foot
   has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
   and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
@@ -2497,40 +2496,18 @@ for `t3_`.
 
 t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSubagentBar.tsx`).
 
-- A subthread is a thread with a `task` (`projects::Task`): parent, prompt, role, outcome. It
+- A subthread is a thread with a `task` (`projects::Task`): parent, prompt, outcome. It
   gets the task prompt only, and the parent's mode, never broader. `delegate_tasks` starts
   up to 100 at once (each `task` with the shared `instructions` after it, its results in order,
   a `clientRequestId` that's each one's with `#1`, `#2`, … after it). A subthread may
   delegate tasks of its own only with `canDelegate` (`Task::can_delegate`, false by default;
   `capability_denied` otherwise).
-- **Roles** (`server/subthread_roles.rs`, `agentz_protocol::subthread_roles`): t3code's six
-  task roles, implementation, research, review, design, test or general (`role`, general when
-  not given). The ids and settings of agentZ's earlier four (worker, researcher, reviewer,
-  other) load as the role each became (`TaskRole::from_id`, serde aliases). The user
-  picks what each role runs on, a list of agent, accounts (All, or some), model and effort
-  in the order added (`SubthreadRoles`, `RolePick`, `Request::SetSubthreadRoles`, the app's
-  setting given to every server), and agents see the picks in `orchestrator_capabilities`
-  (`roles`). A task that names no agent, account or model runs on one of the accounts its
-  role's picks may use (`choose_for_role`): installed, logged in, not used up, offering the
-  pick's model, and among the pick's accounts. With Choose by usage on (`by_usage`, the
-  default), the one with the most usage to spare, across every pick: the one whose usage
-  would go to waste soonest (`accounts::spare_per_hour`: what the pace projects to be left
-  at each window's reset, as far as its other windows allow, per hour until it; 60% left
-  resetting in an hour before 80% left resetting in 6 days), ties going to the earlier pick,
-  then the account for new threads. Off, the first in order with usage left. With none, the
-  call fails (`role_unavailable`) saying why, each pick in turn. A task on another machine is
-  left to that machine's picks, where its accounts are: the app sends other machines the
-  picks with All accounts, since the accounts chosen are This Mac's
-  (`Machines::sync_subthread_roles`). A role without picks is left to the agent, as is a task
-  that names its own agent, account or model (the user asked for other agents).
-- **Settings › Subthreads' Roles** (`settings_page/subthread_roles.rs`, `design/settings-2`
-  topic 4 D): the Choose by usage switch, then a row per role with its picks as chips
-  ("Claude Agent (Work) · Sonnet 5.5 · High"), dragged to reorder, and + for a menu of the
-  agents installed on any machine. A chip's menu (kept open while its checks change) has the
-  agent, This Mac's accounts (All, or some, at least one) when it has more than one, the model
-  and effort from the account's known options (or another machine's), and Remove. The Model
-  menu offers the models the account's pickers show, in the user's order, and keeps a pick's
-  hidden model (`PickChoices::shown_models`, `design/model-visibility` topic 15 B).
+- **Agent and model** (`Server::launch_spec`): a task runs on the agent, account and model
+  it names (`agentId`, `account`, `model`), else on the delegating thread's agent and the
+  agent's account for new threads. On the delegating thread's agent it takes that thread's
+  model where its account offers it.
+  A task on another machine is sent the delegating thread's agent, since that machine has no
+  calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`
   telling the agent to end its turn: the end of each task reaches it as a message.
   `agentz_thread_wait` on one's own task answers at once with its status and that note, and

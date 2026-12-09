@@ -106,7 +106,6 @@ impl Server {
             Task {
                 parent,
                 prompt: subagent.task.clone().unwrap_or_default(),
-                role: None,
                 client_request_id: None,
                 outcome: None,
                 delivered: false,

@@ -103,16 +103,10 @@ impl ThreadInspector {
                 .agent_id
                 .as_ref()
                 .and_then(|agent| agent_icon(&AgentId::new(agent.clone()), cx));
-            let detail: Vec<String> = thread
-                .model
-                .clone()
-                .into_iter()
-                .chain(task.role.clone())
-                .collect();
             let card = SubthreadCard {
                 title: thread.title.clone().into(),
                 icon: icon.clone(),
-                detail: detail.join(" · ").into(),
+                detail: thread.model.clone().unwrap_or_default().into(),
                 state,
                 elapsed: thread.created_at.and_then(|started_at| {
                     let until = outcome.map_or(now, |outcome| outcome.ended_at);
@@ -546,8 +540,8 @@ struct LineageRow {
     can_stop: bool,
 }
 
-/// t3code's `SubagentTooltipContent`: the title, the agent and model with the role, how it
-/// stands with its full time, and the first line of its result.
+/// t3code's `SubagentTooltipContent`: the title, the agent and model, how it stands with its
+/// full time, and the first line of its result.
 #[derive(Clone)]
 struct SubthreadCard {
     title: SharedString,
@@ -571,8 +565,8 @@ enum LineageKind {
 }
 
 /// A subthread's card (t3code's `SubagentTooltipContent`), in the sidebar's details card:
-/// its title over the agent and model with the role, how it stands with its full time, and
-/// its result's first line.
+/// its title over the agent and model, how it stands with its full time, and its result's
+/// first line.
 fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElement {
     let (icon, color) = match card.state {
         LineageState::Done => (IconName::Check, Color::Success),

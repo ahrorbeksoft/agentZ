@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::subthread_roles::TaskRole;
 use futures::FutureExt as _;
 use projects::{QueuedStart, RemoteThread, Task, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
@@ -168,7 +167,7 @@ impl Server {
             }
             return self.prepare_elsewhere(caller, parent, machine, arguments, prompt, delegation);
         }
-        let mut spec = self.launch_spec(caller, arguments, "task", Some(delegation.role))?;
+        let mut spec = self.launch_spec(caller, arguments, "task")?;
         spec.prompt = Some(prompt.clone());
         Ok(Delegated::Here {
             spec,
@@ -301,9 +300,6 @@ impl Server {
             model: spec
                 .model
                 .map(|(config_id, value)| (config_id.0.to_string(), value)),
-            effort: spec
-                .effort
-                .map(|(config_id, value)| (config_id.0.to_string(), value)),
             mode: spec.mode.map(|mode| mode.0.to_string()),
             mode_option: spec
                 .mode_option
@@ -397,7 +393,7 @@ impl Server {
         if let Some(task) = existing {
             return Ok(Step::Done(self.task_result(task, false)));
         }
-        let mut spec = self.launch_spec(caller, arguments, "task", Some(delegation.role))?;
+        let mut spec = self.launch_spec(caller, arguments, "task")?;
         let Some(prompt) = spec.prompt.clone() else {
             return Err(invalid("task is required."));
         };
@@ -433,11 +429,9 @@ impl Server {
     }
 }
 
-/// What a delegation asks besides the task's thread: the task's role, whether it may
-/// delegate in turn, and its idempotency key.
+/// What a delegation asks besides the task's thread: whether it may delegate in turn, and its
+/// idempotency key.
 pub(super) struct Delegation {
-    /// `None` when the parent gave none, which is [`TaskRole::General`].
-    pub(super) role: Option<TaskRole>,
     can_delegate: bool,
     pub(super) client_request_id: Option<String>,
 }
@@ -468,15 +462,7 @@ enum Slot {
 
 impl Delegation {
     fn new(arguments: &Arguments) -> Result<Self, Failure> {
-        let role = match arguments.string("role", 32)? {
-            Some(role) => Some(TaskRole::from_id(role).ok_or_else(|| {
-                let roles: Vec<&str> = TaskRole::ALL.iter().map(|role| role.id()).collect();
-                invalid(format!("Unknown role {role}. Roles: {}.", roles.join(", ")))
-            })?),
-            None => None,
-        };
         Ok(Self {
-            role,
             can_delegate: arguments.bool("canDelegate")?.unwrap_or(false),
             client_request_id: arguments.string("clientRequestId", 256)?.map(String::from),
         })
@@ -486,7 +472,6 @@ impl Delegation {
         Task {
             parent,
             prompt,
-            role: self.role.map(|role| role.id().to_string()),
             client_request_id: self.client_request_id.clone(),
             outcome: None,
             delivered: false,

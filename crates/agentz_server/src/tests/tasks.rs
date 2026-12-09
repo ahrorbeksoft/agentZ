@@ -252,7 +252,7 @@ async fn agents_delegate_tasks_to_subthreads() {
         .tool(
             parent,
             "delegate_task",
-            json!({"task": "hello", "title": "Helper", "role": "researcher"}),
+            json!({"task": "hello", "title": "Helper"}),
         )
         .await;
     let helper = task_id(&delegated);
@@ -544,14 +544,6 @@ async fn agents_delegate_tasks_to_subthreads() {
         )
         .await;
     assert_eq!(code, "capability_denied");
-    let code = client
-        .tool_failure(
-            ToolCaller::Thread(parent),
-            "delegate_task",
-            json!({"task": "hello", "role": "boss"}),
-        )
-        .await;
-    assert_eq!(code, "invalid_request");
     let code = client
         .tool_failure(
             ToolCaller::Thread(helper),

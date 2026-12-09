@@ -282,7 +282,6 @@ fn subthreads_belong_to_their_parent() {
     let task = |parent| Task {
         parent,
         prompt: "Look into it".into(),
-        role: None,
         client_request_id: None,
         outcome: None,
         delivered: false,
@@ -312,6 +311,23 @@ fn subthreads_belong_to_their_parent() {
     store.delete_thread(parent);
     assert!(store.threads().is_empty());
     assert!(!store.is_thread_blocked(grandchild));
+}
+
+/// A task saved while tasks had roles, and a queued one with its pick's effort, still loads.
+#[test]
+fn tasks_saved_with_roles_still_load() {
+    let task: Task = serde_json::from_value(serde_json::json!({
+        "parent": 1,
+        "prompt": "Look into it",
+        "role": "research",
+        "queued": {"model": ["model", "haiku"], "effort": ["effort", "high"]},
+    }))
+    .expect("an old task loads");
+    assert_eq!(task.parent, ThreadId(1));
+    assert_eq!(
+        task.queued.and_then(|queued| queued.model),
+        Some(("model".to_string(), "haiku".to_string()))
+    );
 }
 
 /// An update carries only the threads that changed, and brings an older snapshot to the
@@ -476,7 +492,6 @@ fn threads_work_in_workspaces() {
             Task {
                 parent: lead,
                 prompt: "Help".into(),
-                role: None,
                 client_request_id: None,
                 outcome: None,
                 delivered: false,
@@ -558,7 +573,6 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
             Task {
                 parent: in_src,
                 prompt: "Help".into(),
-                role: None,
                 client_request_id: None,
                 outcome: None,
                 delivered: false,

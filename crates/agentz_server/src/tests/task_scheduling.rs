@@ -1,47 +1,12 @@
-//! Where and when tasks run: the agents, models and accounts roles pick, and the
-//! subthread limit.
+//! Where and when tasks run: the agent and model a task inherits, and the subthread limit.
 
 use super::*;
 
-/// A task delegated by role runs on the user's picks for it, on the account of the pick's
-/// agent with the most to spare: not one used up. A role whose picks can't run says why, and
-/// the agents see the picks.
+/// A task that names no agent or model runs on its parent's agent and model. A `role` from an
+/// agent that still passes one is ignored, and agents aren't told of roles.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_roles_task_runs_on_the_users_picks() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_secs();
-    let read = |used_percent: u32| {
-        json!({
-            "status": {"windows": [{
-                "label": "5-hour",
-                "used_percent": used_percent,
-                "resets_at": {"secs_since_epoch": now + 3600, "nanos_since_epoch": 0},
-                "length": {"secs": 5 * 3600, "nanos": 0},
-            }]},
-            "read_at": {"secs_since_epoch": now, "nanos_since_epoch": 0},
-        })
-    };
-    let agents = data_dir.path().join("agents");
-    std::fs::create_dir_all(&agents).expect("create agents");
-    std::fs::write(
-        agents.join("accounts.json"),
-        json!({"mock": {
-            "accounts": [
-                {"id": 1, "logged_in": true, "status": read(100)},
-                {"id": 2, "logged_in": true, "status": read(20)},
-            ],
-            "last_id": 2,
-        }})
-        .to_string(),
-    )
-    .expect("write accounts.json");
-    account_home(data_dir.path(), AccountId(1));
-    account_home(data_dir.path(), AccountId(2));
-    let Some(server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
-    else {
+async fn a_task_runs_on_its_parents_agent_and_model() {
+    let Some(server) = TestServer::start() else {
         return;
     };
     let mut client = server.connect().await;
@@ -52,172 +17,46 @@ async fn a_roles_task_runs_on_the_users_picks() {
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     client.wait_until_ready(parent).await;
-    let pick = |agent: &str| agentz_protocol::subthread_roles::RolePick {
-        agent: AgentId::new(agent),
-        accounts: None,
-        model: None,
-        effort: None,
-    };
     client
-        .ok(Request::SetSubthreadRoles(
-            agentz_protocol::subthread_roles::SubthreadRoles {
-                implementation: vec![pick("mock")],
-                review: vec![pick("missing")],
-                ..Default::default()
-            },
-        ))
+        .ok(Request::SetConfigOption {
+            connection: ConnectionId::Thread(parent),
+            config_id: acp::SessionConfigId::new("model"),
+            value: acp::SessionConfigOptionValue::value_id("haiku"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            config_value(client.thread(ConnectionId::Thread(parent)), "model").as_deref()
+                == Some("haiku")
+        })
         .await;
 
     let capabilities = client
         .tool(parent, "orchestrator_capabilities", json!({}))
         .await;
-    assert_eq!(
-        capabilities["roles"]["picks"]["implementation"][0]["agentId"],
-        json!("mock"),
-        "{capabilities}"
-    );
-    assert_eq!(capabilities["roles"]["picks"]["research"], json!([]));
+    assert!(capabilities.get("roles").is_none(), "{capabilities}");
 
     let delegated = client
         .tool(
             parent,
             "delegate_task",
-            json!({"task": "hello", "role": "worker"}),
+            json!({"task": "hello", "role": "review"}),
         )
         .await;
-    let worker = task_id(&delegated);
+    let task = task_id(&delegated);
+    assert!(delegated.get("role").is_none(), "{delegated}");
+    client.wait_until_ready(task).await;
     assert_eq!(
         client
-            .project_thread(worker)
-            .and_then(|thread| thread.account),
-        Some(AccountId(2)),
-        "the account with usage to spare, not the one used up"
-    );
-    assert_eq!(
-        client
-            .task(worker)
-            .and_then(|task| task.role.clone())
+            .project_thread(task)
+            .and_then(|thread| thread.agent_id.clone())
             .as_deref(),
-        // Asked for by the role's earlier name, which still works.
-        Some("implementation")
+        Some("mock")
     );
-
-    let code = client
-        .tool_failure(
-            ToolCaller::Thread(parent),
-            "delegate_task",
-            json!({"task": "hello", "role": "reviewer"}),
-        )
-        .await;
-    assert_eq!(code, "role_unavailable");
-    // Named by the agent, the task runs as it says.
-    let named = client
-        .tool(
-            parent,
-            "delegate_task",
-            json!({"task": "hello", "role": "reviewer", "agentId": "mock", "account": "1"}),
-        )
-        .await;
     assert_eq!(
-        client
-            .project_thread(task_id(&named))
-            .and_then(|thread| thread.account),
-        Some(AccountId(1))
+        config_value(client.thread(ConnectionId::Thread(task)), "model").as_deref(),
+        Some("haiku")
     );
-}
-
-/// A role's pick may keep to some of its agent's accounts. With the switch for usage on, the
-/// one with the most to spare runs the task; off, the first in order with usage left does.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_roles_task_takes_the_most_usage_or_the_first_with_some() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_secs();
-    let read = |used_percent: u32| {
-        json!({
-            "status": {"windows": [{
-                "label": "5-hour",
-                "used_percent": used_percent,
-                "resets_at": {"secs_since_epoch": now + 3600, "nanos_since_epoch": 0},
-                "length": {"secs": 5 * 3600, "nanos": 0},
-            }]},
-            "read_at": {"secs_since_epoch": now, "nanos_since_epoch": 0},
-        })
-    };
-    let agents = data_dir.path().join("agents");
-    std::fs::create_dir_all(&agents).expect("create agents");
-    std::fs::write(
-        agents.join("accounts.json"),
-        json!({"mock": {
-            "accounts": [
-                {"id": 1, "logged_in": true, "status": read(100)},
-                {"id": 2, "logged_in": true, "status": read(60)},
-                {"id": 3, "logged_in": true, "status": read(10)},
-            ],
-            "last_id": 3,
-        }})
-        .to_string(),
-    )
-    .expect("write accounts.json");
-    for id in 1..=3 {
-        account_home(data_dir.path(), AccountId(id));
-    }
-    let Some(server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
-    else {
-        return;
-    };
-    let mut client = server.connect().await;
-    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
-        panic!("expected a session snapshot");
-    };
-    client.projects = Some(session.projects);
-    let project_id = client.add_project(server.project_dir.path()).await;
-    let parent = client.create_thread_in(project_id).await;
-    client.wait_until_ready(parent).await;
-    let chosen = vec![Some(AccountId(1)), Some(AccountId(2)), Some(AccountId(3))];
-    for (by_usage, expected, why) in [
-        (
-            true,
-            AccountId(3),
-            "the most to spare, not the External account, which isn't chosen",
-        ),
-        (
-            false,
-            AccountId(2),
-            "the first in order with usage left, past the used-up one",
-        ),
-    ] {
-        client
-            .ok(Request::SetSubthreadRoles(
-                agentz_protocol::subthread_roles::SubthreadRoles {
-                    implementation: vec![agentz_protocol::subthread_roles::RolePick {
-                        agent: AgentId::new("mock"),
-                        accounts: Some(chosen.clone()),
-                        model: None,
-                        effort: None,
-                    }],
-                    by_usage,
-                    ..Default::default()
-                },
-            ))
-            .await;
-        let delegated = client
-            .tool(
-                parent,
-                "delegate_task",
-                json!({"task": "hello", "role": "worker"}),
-            )
-            .await;
-        assert_eq!(
-            client
-                .project_thread(task_id(&delegated))
-                .and_then(|thread| thread.account),
-            Some(expected),
-            "{why}"
-        );
-    }
 }
 
 /// A parent can hand a hundred tasks to subthreads in one call, which run a few at a time and

@@ -12,9 +12,6 @@ pub struct Task {
     pub parent: ThreadId,
     /// What the task's agent was asked to do, its only prompt from the parent.
     pub prompt: String,
-    /// The kind of work, as the parent described it: implementation, research, review…
-    #[serde(default)]
-    pub role: Option<String>,
     /// The parent's idempotency key, so a retried delegation finds this task.
     #[serde(default)]
     pub client_request_id: Option<String>,
@@ -61,9 +58,6 @@ pub struct QueuedStart {
     /// The model's setting and value.
     #[serde(default)]
     pub model: Option<(String, String)>,
-    /// The effort's setting and value, from the user's pick for the task's role.
-    #[serde(default)]
-    pub effort: Option<(String, String)>,
     /// The parent's mode, which it may not go beyond.
     #[serde(default)]
     pub mode: Option<String>,

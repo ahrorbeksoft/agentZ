@@ -363,9 +363,6 @@ impl Server {
             model: queued
                 .model
                 .map(|(config_id, value)| (acp::SessionConfigId::new(config_id), value)),
-            effort: queued
-                .effort
-                .map(|(config_id, value)| (acp::SessionConfigId::new(config_id), value)),
             mode: queued.mode.map(acp::SessionModeId::new),
             mode_option: queued
                 .mode_option

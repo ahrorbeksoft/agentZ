@@ -4,14 +4,13 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::agents::{AgentId, InstallState};
-use agentz_protocol::subthread_roles::TaskRole;
 use projects::{AccountId, ProjectId, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{
     Arguments, Caller, Failure, Folder, MAX_BATCH_THREADS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS,
-    Outcome, Placement, RoleUnavailable, Server, Step, account_key, failure, invalid,
-    model_choices, select_choices, workspace_strategy,
+    Outcome, Placement, Server, Step, account_key, failure, invalid, model_choices, select_choices,
+    workspace_strategy,
 };
 
 impl Server {
@@ -28,9 +27,7 @@ impl Server {
         let mut specs = requests
             .iter()
             .map(|request| match request {
-                Value::Object(request) => {
-                    self.launch_spec(caller, &Arguments(request), "prompt", None)
-                }
+                Value::Object(request) => self.launch_spec(caller, &Arguments(request), "prompt"),
                 _ => Err(invalid("Each thread must be an object.")),
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -48,14 +45,13 @@ impl Server {
         })
     }
 
-    /// What a launched thread or delegated task starts with. A task (`role` given) that names
-    /// no agent, account or model runs on the user's picks for its role, when it has any.
+    /// What a launched thread or delegated task starts with: the agent, account and model it
+    /// names, else the calling thread's agent and, for that agent, its model.
     pub(super) fn launch_spec(
         &self,
         caller: Caller,
         arguments: &Arguments,
         prompt_key: &str,
-        role: Option<Option<TaskRole>>,
     ) -> Result<LaunchSpec, Failure> {
         caller.project()?;
         let prompt = arguments
@@ -67,35 +63,9 @@ impl Server {
         let caller_thread = caller
             .thread_id
             .and_then(|thread_id| self.projects.thread(thread_id));
-        let names_its_own = arguments.string("agentId", 256)?.is_some()
-            || arguments.string("model", 256)?.is_some()
-            || arguments.0.contains_key("account");
-        let role_choice = match role {
-            Some(role) if !names_its_own => {
-                let role = role.unwrap_or_default();
-                match self.choose_for_role(role) {
-                    None => None,
-                    Some(Ok(choice)) => Some(choice),
-                    Some(Err(RoleUnavailable(reasons))) => {
-                        return Err(failure(
-                            "role_unavailable",
-                            format!(
-                                "None of the user's picks for the {} role can run a task now. \
-                                 {} Wait for a limit to reset, or, if the user asked for \
-                                 another agent, name it with agentId.",
-                                role.id(),
-                                reasons.join(" ")
-                            ),
-                        ));
-                    }
-                }
-            }
-            _ => None,
-        };
-        let agent_id = match (&role_choice, arguments.string("agentId", 256)?) {
-            (Some(choice), _) => choice.pick.agent.clone(),
-            (None, Some(agent_id)) => AgentId::new(agent_id.to_string()),
-            (None, None) => caller_thread
+        let agent_id = match arguments.string("agentId", 256)? {
+            Some(agent_id) => AgentId::new(agent_id.to_string()),
+            None => caller_thread
                 .and_then(|thread| thread.agent_id.clone())
                 .map(AgentId::new)
                 .ok_or_else(|| invalid("agentId is required outside a thread."))?,
@@ -121,10 +91,7 @@ impl Server {
             ));
         }
 
-        let account = match &role_choice {
-            Some(choice) => choice.account,
-            None => self.launch_account(&agent_id, arguments)?,
-        };
+        let account = self.launch_account(&agent_id, arguments)?;
         if let Err(error) = self.runs_on(&agent_id, account) {
             return Err(failure("account_unavailable", format!("{error:#}")));
         }
@@ -151,14 +118,7 @@ impl Server {
         } else {
             caller_options.clone()
         };
-        let requested_model = match &role_choice {
-            Some(choice) => choice.pick.model.as_deref(),
-            None => arguments.string("model", 256)?,
-        };
-        let model = match requested_model {
-            // An account that hasn't said which models it offers starts a role's task with
-            // its default.
-            Some(_) if role_choice.is_some() && model_choices(&known_options).is_none() => None,
+        let model = match arguments.string("model", 256)? {
             Some(requested) => {
                 let Some((config_id, choices, _)) = model_choices(&known_options) else {
                     return Err(failure(
@@ -197,27 +157,12 @@ impl Server {
             }
             None => None,
         };
-        // The pick's effort, where the account offers it; else the model's own.
-        let effort = role_choice
-            .as_ref()
-            .and_then(|choice| choice.pick.effort.as_deref())
-            .and_then(|requested| {
-                let (config_id, choices, _) = select_choices(
-                    &known_options,
-                    acp::SessionConfigOptionCategory::ThoughtLevel,
-                )?;
-                let (value, _) = choices.iter().find(|(id, name)| {
-                    id.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)
-                })?;
-                Some((config_id, value.clone()))
-            });
         Ok(LaunchSpec {
             prompt,
             title,
             agent_id,
             account,
             model,
-            effort,
             mode,
             mode_option,
             placement: workspace_strategy(arguments)?,
@@ -344,12 +289,7 @@ impl Server {
         let mut defaults = self
             .account_settings(&spec.agent_id, spec.account)
             .session_defaults();
-        for (config_id, value) in spec
-            .model
-            .iter()
-            .chain(&spec.effort)
-            .chain(&spec.mode_option)
-        {
+        for (config_id, value) in spec.model.iter().chain(&spec.mode_option) {
             defaults.config_options.retain(|(id, _)| id != config_id);
             defaults.config_options.push((
                 config_id.clone(),
@@ -376,8 +316,6 @@ pub(super) struct LaunchSpec {
     pub(super) agent_id: AgentId,
     pub(super) account: Option<AccountId>,
     pub(super) model: Option<(acp::SessionConfigId, String)>,
-    /// The effort a role's pick runs with: the setting and value.
-    pub(super) effort: Option<(acp::SessionConfigId, String)>,
     /// The caller's mode, for a thread of the same agent: a delegated task never gets more
     /// room than its parent.
     pub(super) mode: Option<acp::SessionModeId>,

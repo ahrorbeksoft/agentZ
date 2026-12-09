@@ -197,7 +197,6 @@ pub struct ServerClient {
     auto_archive_sent: Option<Option<u32>>,
     /// How many subthreads the server was last told a thread runs at once, this connection.
     subthread_limit_sent: Option<u32>,
-    subthread_roles_sent: Option<agentz_protocol::subthread_roles::SubthreadRoles>,
     model_preferences_sent: Option<BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>>,
     /// Whether the server was last told to ask agents for ACP v2, this connection.
     acp_v2_sent: Option<bool>,
@@ -261,7 +260,6 @@ impl ServerClient {
                 design_settings_sent: None,
                 auto_archive_sent: None,
                 subthread_limit_sent: None,
-                subthread_roles_sent: None,
                 model_preferences_sent: None,
                 acp_v2_sent: None,
                 shared_titles_sent: None,
@@ -576,19 +574,6 @@ impl ServerClient {
         }
         self.send(Request::SetSubthreadLimit(limit), cx);
         self.subthread_limit_sent = Some(limit);
-    }
-
-    /// Tells the server what each role of delegated task runs on, when that's changed.
-    pub(crate) fn set_subthread_roles(
-        &mut self,
-        roles: &agentz_protocol::subthread_roles::SubthreadRoles,
-        cx: &App,
-    ) {
-        if !self.is_online() || self.subthread_roles_sent.as_ref() == Some(roles) {
-            return;
-        }
-        self.send(Request::SetSubthreadRoles(roles.clone()), cx);
-        self.subthread_roles_sent = Some(roles.clone());
     }
 
     /// Tells the server Shared's model preferences for each agent, when they've changed.

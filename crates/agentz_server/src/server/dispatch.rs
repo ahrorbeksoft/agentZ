@@ -831,10 +831,6 @@ impl Server {
                 self.set_subthread_limit(limit)?;
                 Ok(Response::Ok)
             }
-            Request::SetSubthreadRoles(roles) => {
-                self.set_subthread_roles(roles)?;
-                Ok(Response::Ok)
-            }
             Request::SetModelPreferences(preferences) => {
                 self.set_model_preferences(preferences)?;
                 Ok(Response::Ok)

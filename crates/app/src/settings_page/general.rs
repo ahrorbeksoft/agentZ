@@ -98,12 +98,13 @@ impl SettingsPage {
         ]
     }
 
-    /// How subthreads run: how many at once, and what each role runs on.
+    /// How subthreads run: how many at once.
     pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            render_section("Subthreads", vec![self.render_subthread_limit_row(cx)], cx),
-            self.render_roles_section(cx),
-        ]
+        vec![render_section(
+            "Subthreads",
+            vec![self.render_subthread_limit_row(cx)],
+            cx,
+        )]
     }
 
     /// Asks agents for ACP v2 on every machine, which most agents don't speak reliably yet.
