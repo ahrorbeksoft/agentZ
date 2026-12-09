@@ -127,6 +127,8 @@ that `session/load` replays for it. Listing needs a login, as sessions do.
 With MOCK_FORK set, it forks sessions (`session/fork`), as Claude Agent does: the fork, named
 "<session>-fork", knows the messages of the session it forks from its recorded history, which
 "recall" names ("Remembered: hello, build the page"). With MOCK_FORK=fail, forking fails.
+So does a session told the user's messages by a handoff agentZ embedded in a prompt, from its
+`<message from="user">` items.
 
 Its settings are the process's: a new process's sessions, loaded ones too, start on its own,
 as Claude Agent's do. A prompt of "settings" replies "Settings: <model> <effort>", the ones
@@ -167,6 +169,7 @@ tool call id that starts with `interaction_`. From version 1.5.0, a prompt sent 
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1372,6 +1375,10 @@ for message in incoming():
         for block in params["prompt"]:
             if block.get("type") == "resource":
                 prompt_resources.append(block["resource"]["uri"])
+                if block["resource"]["uri"] == "agentz://handoff":
+                    forked_messages.extend(re.findall(
+                        r'<message from="user"[^>]*>\n(.*?)\n</message>',
+                        block["resource"].get("text", ""), re.S))
             elif block.get("type") == "resource_link":
                 prompt_resources.append(block["uri"])
             elif block.get("type") == "image":

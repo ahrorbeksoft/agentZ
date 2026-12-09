@@ -602,6 +602,7 @@ impl Server {
             // A fork starts on the account's defaults.
             choices: None,
             usage: None,
+            edits: &[],
         };
         transcripts::save(&self.data_dir, fork, transcript).log_err();
         continuations::save(&self.data_dir, fork, &handoffs).log_err();
@@ -619,6 +620,7 @@ impl Server {
                 handoffs: state.handoffs,
                 choices: None,
                 usage: None,
+                edits: Vec::new(),
             });
             thread.set_handoffs(handoffs);
             if let Some(source_session) = source_session {
@@ -1105,7 +1107,7 @@ async fn is_inside(path: &Path, folder: &Path) -> bool {
 
 /// The window of a new session of the agent whose session reported `usage`: the same model's,
 /// with nothing in it yet.
-fn new_session_window(usage: Option<ContextUsage>) -> Option<ContextUsage> {
+pub(super) fn new_session_window(usage: Option<ContextUsage>) -> Option<ContextUsage> {
     usage.map(|usage| ContextUsage {
         used: 0,
         size: usage.size,

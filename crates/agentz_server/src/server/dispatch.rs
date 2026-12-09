@@ -103,6 +103,22 @@ impl Server {
                 client,
                 id,
                 request:
+                    Request::EditMessage {
+                        thread_id,
+                        entry,
+                        prompt,
+                        put_files_back,
+                    },
+            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back),
+            Input::Request {
+                client,
+                id,
+                request: Request::ChangesSinceMessage { thread_id, entry },
+            } => self.changes_since_message(client, id, thread_id, entry),
+            Input::Request {
+                client,
+                id,
+                request:
                     request @ (Request::ListBranches { .. }
                     | Request::SwitchBranch { .. }
                     | Request::GitCommit { .. }),
@@ -475,6 +491,9 @@ impl Server {
             } => Ok(Response::ThreadCreated(
                 self.fork_subchat(thread_id, prompt, draft)?,
             )),
+            Request::ReplacedEntries { thread_id, made_at } => {
+                self.replaced_entries(thread_id, made_at)
+            }
             Request::MergeBack(thread_id) => {
                 self.merge_back(thread_id)?;
                 Ok(Response::Ok)
@@ -785,6 +804,9 @@ impl Server {
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. } | Request::RestoreCheckpoint { .. } => {
                 Err(anyhow!("diffs are handled separately"))
+            }
+            Request::EditMessage { .. } | Request::ChangesSinceMessage { .. } => {
+                Err(anyhow!("edits are handled separately"))
             }
             Request::ListBranches { .. }
             | Request::SwitchBranch { .. }

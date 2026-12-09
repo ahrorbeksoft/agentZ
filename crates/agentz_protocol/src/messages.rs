@@ -159,6 +159,10 @@ pub enum Response {
     TurnsRunning(Vec<String>),
     /// What a finished action did, to show the user.
     Message(String),
+    /// The files [`Request::ChangesSinceMessage`] found changed, relative to the thread's folder.
+    ChangedFiles(Vec<String>),
+    /// What an edit replaced ([`Request::ReplacedEntries`]).
+    Entries(Vec<crate::thread::Entry>),
     /// The ids of the editors installed on the machine ([`Request::ListEditors`]).
     Editors(Vec<String>),
     Artifact(ArtifactReply),

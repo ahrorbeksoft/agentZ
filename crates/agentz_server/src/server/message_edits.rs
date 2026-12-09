@@ -1,0 +1,223 @@
+//! Edit from Here (`design/planned-ui`, topics 7 to 10, t3code's "Edit from here"): the user's
+//! message is replaced, and the conversation from it on. ACP can't cut an agent's
+//! conversation, so the thread goes on in a new session of the same agent and account, whose
+//! first message, the edited one, brings the conversation before it, as a fork's does
+//! ([`edit_handoff`]). What was replaced stays in the transcript for its divider, and the
+//! files can go back to the checkpoint the message's turn started from.
+
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::thread::{
+    Entry, HandoffSource, PendingHandoff, ThreadState, ThreadView, edit_handoff, handoff_budget,
+};
+use agentz_protocol::{ConnectionId, PromptPart, Response};
+use anyhow::{Context as _, Result, anyhow};
+use projects::ThreadId;
+use util::ResultExt as _;
+
+use crate::continuations;
+use crate::transcripts;
+
+use super::workspace_requests::new_session_window;
+use super::{ClientId, Server};
+
+impl Server {
+    /// [`agentz_protocol::Request::EditMessage`]: with `put_files_back`, the files go back
+    /// first, and the edit is made once they have.
+    pub(super) fn edit_message(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        entry: usize,
+        prompt: Vec<PromptPart>,
+        put_files_back: bool,
+    ) {
+        if let Err(error) = self.check_edit(thread_id, entry) {
+            return self.respond(client, id, Err(error));
+        }
+        if !put_files_back {
+            let result = self.replace_from(thread_id, entry, prompt);
+            return self.respond(client, id, result);
+        }
+        let checkpoints = match self.restorable_checkpoints(thread_id) {
+            Ok(checkpoints) => checkpoints,
+            Err(error) => return self.respond(client, id, Err(error)),
+        };
+        self.spawn_then(
+            async move { checkpoints.restore_message(entry).await },
+            move |server, restored| {
+                let result = restored.and_then(|()| server.replace_from(thread_id, entry, prompt));
+                server.respond(client, id, result);
+            },
+        );
+    }
+
+    /// [`agentz_protocol::Request::ChangesSinceMessage`]: none where the files can't go back.
+    pub(super) fn changes_since_message(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        entry: usize,
+    ) {
+        let Ok(checkpoints) = self.restorable_checkpoints(thread_id) else {
+            return self.respond(client, id, Ok(Response::ChangedFiles(Vec::new())));
+        };
+        self.spawn_then(
+            async move { checkpoints.changed_since_message(entry).await },
+            move |server, files| server.respond(client, id, files.map(Response::ChangedFiles)),
+        );
+    }
+
+    /// [`agentz_protocol::Request::ReplacedEntries`], from the running thread, or its
+    /// transcript.
+    pub(super) fn replaced_entries(
+        &self,
+        thread_id: ThreadId,
+        made_at: std::time::SystemTime,
+    ) -> Result<Response> {
+        if let Some(thread) = self.threads.get(&thread_id)
+            && let Some(entries) = thread.replaced_entries(made_at)
+        {
+            return Ok(Response::Entries(entries.to_vec()));
+        }
+        let transcript = transcripts::load(&self.data_dir, thread_id)?
+            .context("the thread has no saved conversation")?;
+        transcript
+            .edits
+            .into_iter()
+            .find(|part| part.mark.made_at == made_at)
+            .map(|part| Response::Entries(part.entries))
+            .context("no such edit")
+    }
+
+    /// Whether the user's message at `entry` can be edited now: Fork's rules (not a
+    /// subthread's or subchat's), and between turns.
+    fn check_edit(&mut self, thread_id: ThreadId, entry: usize) -> Result<()> {
+        let thread = self.projects.thread(thread_id).context("no such thread")?;
+        anyhow::ensure!(
+            thread.terminal.is_none(),
+            "a terminal thread has no conversation to edit"
+        );
+        anyhow::ensure!(thread.agent_id.is_some(), "the thread has no agent");
+        anyhow::ensure!(
+            thread.parent().is_none() && thread.remote_parent().is_none(),
+            "a subthread's or subchat's messages can't be edited"
+        );
+        self.ensure_takes_messages(thread_id)?;
+        self.refuse_during_setup(thread_id)?;
+        if !self.threads.contains_key(&thread_id) {
+            self.update_thread(ConnectionId::Thread(thread_id), |_| {})?;
+        }
+        let running = self.threads.get(&thread_id).context("no such thread")?;
+        anyhow::ensure!(
+            running.conversation_revision().is_some(),
+            "the thread is still loading its conversation"
+        );
+        anyhow::ensure!(
+            !running.is_working() && !self.has_waiting_prompt(thread_id),
+            "the thread is working; stop it or wait for it to finish first"
+        );
+        anyhow::ensure!(
+            matches!(running.entries.get(entry), Some(Entry::UserMessage(_)))
+                && running.prompt_sender(entry).is_none()
+                && !running.is_task_notice(entry),
+            "only your own messages can be edited"
+        );
+        Ok(())
+    }
+
+    /// The thread's checkpoints, where its files may go back to one.
+    fn restorable_checkpoints(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<crate::checkpoints::Checkpoints> {
+        if let agentz_protocol::diff::RestoreAvailability::Unavailable(reason) =
+            self.restore_availability(thread_id)
+        {
+            return Err(anyhow!(reason));
+        }
+        self.checkpoints(thread_id).context("no such thread")
+    }
+
+    /// Cuts the conversation before the message at `entry`, opens a new session told what
+    /// came before it, and sends `prompt` there.
+    fn replace_from(
+        &mut self,
+        thread_id: ThreadId,
+        entry: usize,
+        prompt: Vec<PromptPart>,
+    ) -> Result<Response> {
+        // The files went back meanwhile, but a turn may have started since.
+        self.check_edit(thread_id, entry)?;
+        let thread = self
+            .projects
+            .thread(thread_id)
+            .context("no such thread")?
+            .clone();
+        let running = self.threads.get(&thread_id).context("no such thread")?;
+        let agent_name = thread
+            .agent_id
+            .clone()
+            .map(|agent_id| self.agent_name(&AgentId::new(agent_id)).to_string())
+            .unwrap_or_else(|| running.agent_name().to_string());
+        let state = &running.state;
+        let before = ThreadView {
+            entries: running.entries[..entry].to_vec(),
+            state: ThreadState {
+                plan: state.plan.clone(),
+                finished_turns: state
+                    .finished_turns
+                    .iter()
+                    .filter(|turn| turn.entries_end <= entry)
+                    .cloned()
+                    .collect(),
+                handoffs: state
+                    .handoffs
+                    .iter()
+                    .filter(|mark| mark.entry < entry)
+                    .cloned()
+                    .collect(),
+                ..ThreadState::default()
+            },
+        };
+        // The same agent's session, with nothing in it yet.
+        let budget = handoff_budget(new_session_window(state.usage), 0);
+        // Forks merged back still go; whatever else waited told the conversation that's
+        // replaced.
+        let mut handoffs: Vec<PendingHandoff> = state
+            .pending_handoffs
+            .iter()
+            .filter(|handoff| matches!(handoff.source, HandoffSource::Merge { .. }))
+            .cloned()
+            .collect();
+        handoffs.splice(
+            0..0,
+            edit_handoff(&before, thread_id, &thread.title, &agent_name, budget),
+        );
+        let connection = ConnectionId::Thread(thread_id);
+        self.update_thread(connection, |thread| thread.replace_from(entry))?
+            .context("only your own messages can be edited")?;
+        // Saves the cut conversation, which the new agent starts with.
+        self.stop_agent(thread_id);
+        self.tool_sessions
+            .retain(|_, session_thread| *session_thread != thread_id);
+        // Every session the thread had knows what's replaced.
+        self.projects.forget_thread_session(thread_id);
+        continuations::save(&self.data_dir, thread_id, &handoffs).log_err();
+        if let Some(mut fork_point) = thread.forked_from
+            && fork_point.entries > entry
+        {
+            fork_point.entries = entry;
+            self.projects.set_forked_from(thread_id, fork_point);
+        }
+        // The edited message marks its own as its turn starts.
+        if let Some(checkpoints) = self.checkpoints(thread_id) {
+            self.runtime.spawn(async move {
+                checkpoints.forget_messages_from(entry + 1).await.log_err();
+            });
+        }
+        // Starts the agent in a new session, which takes the handoff from its file.
+        self.prompt(connection, prompt, None)
+    }
+}

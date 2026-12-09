@@ -25,7 +25,7 @@ impl Server {
 
     /// A checkpoint is the whole folder, so restoring is only for a thread alone in its own
     /// worktree or pasture, with its own subthreads (t3code's isolation rule).
-    fn restore_availability(&self, thread_id: ThreadId) -> RestoreAvailability {
+    pub(super) fn restore_availability(&self, thread_id: ThreadId) -> RestoreAvailability {
         let Some(folder) = self.projects.thread_folder(thread_id) else {
             return RestoreAvailability::Unavailable("There's no such thread.".into());
         };

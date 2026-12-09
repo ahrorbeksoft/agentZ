@@ -1,5 +1,5 @@
 //! The context a handoff brings to an agent new to a thread's conversation, or a fork,
-//! merge, session or subchat of it.
+//! merge, session, edit or subchat of it.
 
 use std::time::SystemTime;
 
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{ContextUsage, Entry, ThreadAgent, ThreadView, ToolAnswer, ToolCall, TurnOutcome};
 
 /// Opens the context a handoff brings with a message: [`switch_handoff`], [`fork_handoff`],
-/// [`merge_handoff`], [`session_handoff`], [`subchat_handoff`].
+/// [`merge_handoff`], [`session_handoff`], [`edit_handoff`], [`subchat_handoff`].
 pub const HANDOFF_OPENING: &str = "<agentz-handoff";
 const HANDOFF_CLOSING: &str = "</agentz-handoff>";
 /// The most a handoff brings, in bytes: a long thread's gist without filling much of the next
@@ -75,6 +75,9 @@ pub enum HandoffSource {
         fork: projects::ThreadId,
         title: String,
     },
+    /// The conversation before the message the user edited, for the new session the edited
+    /// message goes to ([`edit_handoff`]): the agent's own session knows what was replaced.
+    Edit,
     /// What a subchat is, beside `parent`, with what the parent's agent was doing when it
     /// started ([`subchat_handoff`], t3code's side chat context).
     Subchat { parent: projects::ThreadId },
@@ -98,7 +101,10 @@ impl HandoffSource {
     /// Whether it tells the whole conversation, which a thread's new agent then needs no
     /// switch handoff for.
     pub fn tells_everything(&self) -> bool {
-        matches!(self, HandoffSource::Fork { .. } | HandoffSource::NewSession)
+        matches!(
+            self,
+            HandoffSource::Fork { .. } | HandoffSource::NewSession | HandoffSource::Edit
+        )
     }
 }
 
@@ -245,6 +251,41 @@ pub fn fork_handoff(
     );
     Some(PendingHandoff {
         source: HandoffSource::Fork { source },
+        text,
+        messages: conversation_count(&items),
+        made_at: SystemTime::now(),
+    })
+}
+
+/// The conversation before the message the user edited, `view` cut there, for the session
+/// that takes the edited message in place of the thread's, which knows what came after it
+/// (ACP can't cut an agent's conversation). `None` when nothing came before it.
+pub fn edit_handoff(
+    view: &ThreadView,
+    thread: projects::ThreadId,
+    title: &str,
+    agent_name: &str,
+    budget: usize,
+) -> Option<PendingHandoff> {
+    let items = handoff_items(view, 0, agent_name);
+    if items.is_empty() {
+        return None;
+    }
+    let body = handoff_body(view, &items, title, budget);
+    let id = thread.0;
+    let text = format!(
+        "{HANDOFF_OPENING} thread=\"{id}\" from=\"{agent}\">\n\
+         Context handoff: the user edited one of their messages in agentZ thread {id}, \
+         “{title}”, and goes on from there with you, in a new session: what came after it is \
+         gone. This is the conversation before it, oldest first ({told}). {}\n\n{}\n\
+         {HANDOFF_CLOSING}",
+        handoff_guidance(thread, body.left_out),
+        body.text,
+        told = body.told,
+        agent = attribute(agent_name),
+    );
+    Some(PendingHandoff {
+        source: HandoffSource::Edit,
         text,
         messages: conversation_count(&items),
         made_at: SystemTime::now(),

@@ -136,7 +136,8 @@ impl Server {
         let Some(transcript) = thread.transcript() else {
             return;
         };
-        if !transcript.entries.is_empty()
+        // An edit of the first message leaves no entries, only what it replaced.
+        if !(transcript.entries.is_empty() && transcript.edits.is_empty())
             && transcripts::save(&self.data_dir, thread_id, transcript)
                 .log_err()
                 .is_none()

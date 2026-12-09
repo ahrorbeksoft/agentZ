@@ -399,6 +399,35 @@ pub enum Request {
         thread_id: ThreadId,
         entry: usize,
     },
+    /// Edit from Here: the user's message at `entry` is replaced by `prompt`, and with it the
+    /// conversation from there on, kept for its divider ([`thread::ThreadState::edits`]). ACP
+    /// can't cut an agent's conversation, so the thread's agent goes on in a new session, on the
+    /// same agent and account, whose first message, `prompt`, brings the conversation before
+    /// it ([`thread::edit_handoff`]), as a fork's does. With `put_files_back`, the thread's
+    /// files go back first to the checkpoint taken as that message's turn started
+    /// ([`Request::ChangesSinceMessage`]). Not while the thread works, nor in a subthread or
+    /// subchat. [`Response::Ok`] once it's sent.
+    EditMessage {
+        thread_id: ThreadId,
+        entry: usize,
+        prompt: Vec<PromptPart>,
+        #[serde(default)]
+        put_files_back: bool,
+    },
+    /// The files that changed since the checkpoint taken as the turn of the user's message at
+    /// `entry` started, which [`Request::EditMessage`] with `put_files_back` puts back:
+    /// [`Response::ChangedFiles`], none when there's no such checkpoint or the thread's files
+    /// can't be restored.
+    ChangesSinceMessage {
+        thread_id: ThreadId,
+        entry: usize,
+    },
+    /// What the edit made at `made_at` replaced ([`thread::ReplacedPart`]):
+    /// [`Response::Entries`].
+    ReplacedEntries {
+        thread_id: ThreadId,
+        made_at: std::time::SystemTime,
+    },
     /// Opens a subchat beside the thread, as t3code's side chat starts: a thread on the same
     /// agent and account, in the same folder, linked to it ([`projects::Thread::subchat`]), so
     /// it opens full screen under it as a subthread does. The thread's turn and folder go on

@@ -94,6 +94,14 @@ mod tests {
                 outcome: agent_thread::TurnOutcome::Stopped,
             }],
             sent_times: vec![(0, std::time::SystemTime::UNIX_EPOCH)],
+            edits: vec![agentz_protocol::thread::ReplacedPart {
+                mark: agentz_protocol::thread::EditMark {
+                    entry: 0,
+                    messages: 1,
+                    made_at: std::time::SystemTime::UNIX_EPOCH,
+                },
+                entries: vec![agent_thread::Entry::UserMessage("helo".into())],
+            }],
             ..Transcript::default()
         };
         let saved = TranscriptRef {
@@ -108,6 +116,7 @@ mod tests {
             handoffs: &transcript.handoffs,
             choices: transcript.choices.as_ref(),
             usage: transcript.usage,
+            edits: &transcript.edits,
         };
         save(data_dir.path(), thread_id, saved).expect("saved");
         assert_eq!(
@@ -117,5 +126,27 @@ mod tests {
         assert_eq!(list(data_dir.path()), [thread_id]);
         remove(data_dir.path(), thread_id).expect("removed");
         assert!(list(data_dir.path()).is_empty());
+    }
+
+    /// One saved before edits were kept loads with none.
+    #[test]
+    fn transcripts_from_before_edits_load() {
+        let data_dir = tempfile::tempdir().expect("temp dir");
+        let thread_id = ThreadId(5);
+        let file = path(data_dir.path(), thread_id);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("created");
+        std::fs::write(
+            &file,
+            r#"{"entries":[{"UserMessage":"hello"}],"sent_times":[]}"#,
+        )
+        .expect("written");
+        let transcript = load(data_dir.path(), thread_id)
+            .expect("readable")
+            .expect("a transcript");
+        assert_eq!(
+            transcript.entries,
+            [agent_thread::Entry::UserMessage("hello".into())]
+        );
+        assert!(transcript.edits.is_empty());
     }
 }

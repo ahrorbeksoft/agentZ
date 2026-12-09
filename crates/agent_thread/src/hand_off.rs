@@ -124,6 +124,7 @@ impl AgentThread {
                 mcp_servers: self.mcp_servers.clone(),
                 defaults: self.defaults.clone(),
                 choices: self.choices.clone(),
+                replaced: self.replaced.clone(),
                 stderr_lines: self.stderr_lines.iter().cloned().collect(),
                 pid,
                 prompt_id: wire.prompt_id,
@@ -207,6 +208,7 @@ impl AgentThread {
         this.mcp_servers = snapshot.mcp_servers;
         this.defaults = snapshot.defaults;
         this.choices = snapshot.choices;
+        this.replaced = snapshot.replaced;
         this.stderr_lines = snapshot.stderr_lines.into();
         this.subagent_sessions = snapshot.subagent_sessions;
         this.stoppable_subagents = snapshot.stoppable_subagents;

@@ -25,6 +25,7 @@ mod login_checks;
 mod machine_load_requests;
 mod mcp_over_acp;
 mod mcp_server_requests;
+mod message_edits;
 mod model_preferences;
 mod prompt_requests;
 mod queue_requests;
