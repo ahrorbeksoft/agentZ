@@ -137,6 +137,9 @@ pub struct ThreadState {
     /// Where handoffs went with messages, in order: the conversation shows each one there.
     #[serde(default)]
     pub handoffs: Vec<HandoffMark>,
+    /// Where the agent was updated, in order: the conversation shows a divider at each.
+    #[serde(default)]
+    pub agent_updates: Vec<AgentUpdate>,
     /// The page the agent tried to open in a browser while logging in, on a machine agentZ
     /// reaches over SSH. A browser there isn't one the user sees, so agentZ gives agents its own
     /// `xdg-open`, which hands the page to the clients to open instead.
@@ -249,6 +252,20 @@ pub enum TurnOutcome {
     Stopped,
     /// The agent's prompt failed ([`ThreadState::turn_error`]).
     Failed,
+    /// The agent refused to respond (ACP's stop reason `refusal`).
+    Refused,
+    /// The agent stopped at its output-token limit (ACP's `max_tokens`).
+    OutputLimit,
+}
+
+/// Where the thread's agent started again on a new version of itself, for the conversation's
+/// divider: after the entries before `entry`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentUpdate {
+    pub entry: usize,
+    pub agent_id: String,
+    pub name: String,
+    pub version: String,
 }
 
 /// An agent on one of its accounts, as a thread goes on with it: who answered a turn, and

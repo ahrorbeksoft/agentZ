@@ -127,6 +127,8 @@ impl AgentView {
                         .into_any_element()
                 }
             }
+            Row::TurnEnd(record) => self.render_turn_end(record, cx),
+            Row::AgentUpdate(mark) => self.render_agent_update(mark, cx),
             Row::Thinking => self.render_thinking_row(cx),
             Row::Tail => v_flex()
                 .w_full()

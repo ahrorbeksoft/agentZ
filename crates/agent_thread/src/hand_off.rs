@@ -132,6 +132,7 @@ impl AgentThread {
                 stoppable_subagents: self.stoppable_subagents.clone(),
                 handoff_in_flight: self.handoff_in_flight.clone(),
                 agent: self.agent.clone(),
+                agent_version: self.agent_version.clone(),
                 unanswered: wire.unanswered,
                 stdout_rest: wire.stdout_rest,
                 stderr_rest: wire.stderr_rest,
@@ -203,6 +204,7 @@ impl AgentThread {
         this.previous_session = snapshot.previous_session;
         this.handoff_in_flight = snapshot.handoff_in_flight;
         this.agent = snapshot.agent;
+        this.agent_version = snapshot.agent_version;
         this.pending_title = snapshot.pending_title;
         this.mcp_servers = snapshot.mcp_servers;
         this.defaults = snapshot.defaults;

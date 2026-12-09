@@ -337,6 +337,26 @@ impl AgentThread {
         }
     }
 
+    /// How the agent ended its prompt, for the turn's record: stopped, refused, or cut at its
+    /// output limit. A stop or failure earlier in the turn holds; otherwise the last answer
+    /// says how the turn ended.
+    pub(crate) fn note_stop_reason(&mut self, stop_reason: acp::StopReason) {
+        match stop_reason {
+            acp::StopReason::Cancelled => {
+                self.stop_running_tool_calls();
+                self.turn_outcome = TurnOutcome::Stopped;
+            }
+            _ if matches!(
+                self.turn_outcome,
+                TurnOutcome::Stopped | TurnOutcome::Failed
+            ) => {}
+            acp::StopReason::Refusal => self.turn_outcome = TurnOutcome::Refused,
+            acp::StopReason::MaxTokens => self.turn_outcome = TurnOutcome::OutputLimit,
+            _ => self.turn_outcome = TurnOutcome::Completed,
+        }
+        self.view.state.last_stop_reason = Some(stop_reason);
+    }
+
     pub(crate) fn set_working(&mut self, working: bool) {
         if working {
             // The agent went on, with the result it was due to bring or with a new prompt.

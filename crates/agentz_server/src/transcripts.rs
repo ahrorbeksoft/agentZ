@@ -106,6 +106,7 @@ mod tests {
             announced_tasks: &transcript.announced_tasks,
             sent_times: &transcript.sent_times,
             handoffs: &transcript.handoffs,
+            agent_updates: &transcript.agent_updates,
             choices: transcript.choices.as_ref(),
             usage: transcript.usage,
         };

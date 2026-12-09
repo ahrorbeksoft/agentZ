@@ -5,7 +5,7 @@
 use std::time::SystemTime;
 
 use agentz_protocol::thread::{
-    ContextUsage, Entry, HandoffMark, KeyedPlan, PlanItem, SessionDefaults, TurnTime,
+    AgentUpdate, ContextUsage, Entry, HandoffMark, KeyedPlan, PlanItem, SessionDefaults, TurnTime,
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +26,7 @@ pub struct Transcript {
     pub announced_tasks: Vec<(usize, Vec<projects::ThreadId>)>,
     pub sent_times: Vec<(usize, SystemTime)>,
     pub handoffs: Vec<HandoffMark>,
+    pub agent_updates: Vec<AgentUpdate>,
     /// The session's settings as the thread last had them, for its next session.
     pub choices: Option<SessionDefaults>,
     /// How full the agent's context was when it last said, shown until it says again.
@@ -46,6 +47,7 @@ pub struct TranscriptRef<'a> {
     pub announced_tasks: &'a [(usize, Vec<projects::ThreadId>)],
     pub sent_times: &'a [(usize, SystemTime)],
     pub handoffs: &'a [HandoffMark],
+    pub agent_updates: &'a [AgentUpdate],
     pub choices: Option<&'a SessionDefaults>,
     pub usage: Option<ContextUsage>,
 }
@@ -62,6 +64,7 @@ impl From<TranscriptRef<'_>> for Transcript {
             announced_tasks: transcript.announced_tasks.to_vec(),
             sent_times: transcript.sent_times.to_vec(),
             handoffs: transcript.handoffs.to_vec(),
+            agent_updates: transcript.agent_updates.to_vec(),
             choices: transcript.choices.cloned(),
             usage: transcript.usage,
         }
@@ -84,6 +87,7 @@ impl AgentThread {
         self.view.state.announced_tasks = transcript.announced_tasks;
         self.view.state.sent_times = transcript.sent_times;
         self.view.state.handoffs = transcript.handoffs;
+        self.view.state.agent_updates = transcript.agent_updates;
         self.choices = transcript.choices;
         self.view.state.usage = transcript.usage;
         self.entry_changed(0);
@@ -108,8 +112,25 @@ impl AgentThread {
             announced_tasks: &self.view.state.announced_tasks,
             sent_times: &self.view.state.sent_times,
             handoffs: &self.view.state.handoffs,
+            agent_updates: &self.view.state.agent_updates,
             choices: self.choices.as_ref(),
             usage: self.view.state.usage,
         })
+    }
+
+    /// Marks where the agent started again on a new version of itself, after what the
+    /// conversation has so far, for its divider. A conversation with nothing in it has nowhere
+    /// to show it.
+    pub fn mark_agent_updated(&mut self, agent_id: &str, name: &str, version: &str) {
+        if self.view.entries.is_empty() {
+            return;
+        }
+        self.view.state.agent_updates.push(AgentUpdate {
+            entry: self.view.entries.len(),
+            agent_id: agent_id.to_string(),
+            name: name.to_string(),
+            version: version.to_string(),
+        });
+        self.conversation_revision += 1;
     }
 }

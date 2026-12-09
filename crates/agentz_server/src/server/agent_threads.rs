@@ -231,6 +231,7 @@ impl Server {
             self.acp_v2,
         );
         agent_thread.set_session_login(session_login);
+        agent_thread.set_agent_version(self.agent_version(&agent_id));
         agent_thread.set_agent(ThreadAgent {
             agent_id: agent_id.0.to_string(),
             name: self.agent_name(&agent_id).to_string(),

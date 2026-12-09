@@ -10,6 +10,7 @@ mod modes;
 mod sessions;
 mod steering;
 mod subagents;
+mod turn_endings;
 mod v2;
 
 use futures::{FutureExt as _, StreamExt as _};
