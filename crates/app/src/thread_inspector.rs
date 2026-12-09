@@ -12,12 +12,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, KeyBinding, Pixels, Stateful, Subscription,
-    Task, Window, px,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, KeyBinding, Pixels, Stateful,
+    Subscription, Task, Window, px,
 };
 use projects::ThreadId;
 use text_input::TextInput;
-use ui::{Tooltip, prelude::*};
+use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use crate::agent_view::humanize_token_count;
 use crate::machines::{MachineId, Machines};
@@ -62,7 +63,7 @@ pub enum ThreadInspectorEvent {
     StopSubthread(ThreadId),
     /// The changes row: show the diff panel against the base branch.
     OpenChangesAgainstBase,
-    /// The context bar, with the agent's own compact command: compact the context.
+    /// The context bar's menu, with the agent's own compact command: compact the context.
     CompactContext,
 }
 
@@ -315,7 +316,7 @@ impl ThreadInspector {
     }
 
     /// t3code's context bar: how much of the agent's context the thread fills. With the
-    /// agent's own compact command, a click compacts it.
+    /// agent's own compact command, a click opens a menu that compacts it.
     pub(crate) fn render_context_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let usage = thread.context_usage()?;
@@ -338,44 +339,72 @@ impl ThreadInspector {
             humanize_token_count(usage.used),
             humanize_token_count(usage.size)
         );
+        let tooltip = format!("Context: {}% used", (ratio * 100.).round() as u32);
+        let meter = Self::render_meter(
+            "inspector-context",
+            "Context".into(),
+            ratio,
+            fill,
+            label.clone().into(),
+            cx,
+        );
+        if !can_compact {
+            return Some(
+                div()
+                    .id("inspector-context")
+                    .debug_selector(|| "inspector-context".into())
+                    .mx_1()
+                    .h(px(28.))
+                    // The usage bar under it is a button, padded as buttons are: the same
+                    // inset lines the two bars up.
+                    .px(DynamicSpacing::Base04.rems(cx))
+                    .flex()
+                    .items_center()
+                    .tooltip(Tooltip::text(tooltip))
+                    .child(meter)
+                    .into_any_element(),
+            );
+        }
+        // A click opens a menu that compacts, as the composer's ring does: compacting on the
+        // click itself was too easy to do by accident.
+        let inspector = cx.weak_entity();
+        let header = format!("{label} used");
         Some(
             div()
-                .id("inspector-context")
                 .debug_selector(|| "inspector-context".into())
-                .mx_1()
-                .h(px(28.))
-                // The usage bar under it is a button, padded as buttons are: the same inset
-                // lines the two bars up.
-                .px(DynamicSpacing::Base04.rems(cx))
-                .flex()
-                .items_center()
-                .rounded_md()
-                .tooltip(Tooltip::text(format!(
-                    "Context: {}% used{}",
-                    (ratio * 100.).round() as u32,
-                    if can_compact {
-                        " · Click to Compact"
-                    } else {
-                        ""
-                    }
-                )))
-                .when(can_compact, |row| {
-                    row.cursor_pointer()
-                        .hover(|style| style.bg(colors.ghost_element_hover))
-                        .on_click(
-                            cx.listener(|_, _, _, cx| {
-                                cx.emit(ThreadInspectorEvent::CompactContext)
-                            }),
+                .px_1()
+                .child(
+                    PopoverMenu::new("inspector-context-menu")
+                        .full_width(true)
+                        .trigger_with_tooltip(
+                            ButtonLike::new("inspector-context")
+                                .style(ButtonStyle::Subtle)
+                                .height(px(28.).into())
+                                .full_width()
+                                .child(meter),
+                            Tooltip::text(tooltip),
                         )
-                })
-                .child(Self::render_meter(
-                    "inspector-context",
-                    "Context".into(),
-                    ratio,
-                    fill,
-                    label.into(),
-                    cx,
-                ))
+                        .menu(move |window, cx| {
+                            let inspector = inspector.clone();
+                            let header = header.clone();
+                            Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                                menu.header(header).item(
+                                    ContextMenuEntry::new("Compact Context")
+                                        .icon(IconName::Compact)
+                                        .icon_color(Color::Muted)
+                                        .handler(move |_, cx| {
+                                            inspector
+                                                .update(cx, |_, cx| {
+                                                    cx.emit(ThreadInspectorEvent::CompactContext)
+                                                })
+                                                .log_err();
+                                        }),
+                                )
+                            }))
+                        })
+                        .anchor(Anchor::BottomRight)
+                        .offset(gpui::point(px(0.), px(-4.))),
+                )
                 .into_any_element(),
         )
     }

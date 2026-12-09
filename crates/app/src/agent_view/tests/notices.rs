@@ -93,7 +93,7 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.run_until_parked();
     // The context is a bar in the details card, not a ring in the composer, and with the
-    // agent's compact command, a click on it compacts.
+    // agent's compact command, a click on it opens a menu that compacts.
     assert!(cx.debug_bounds("context-usage").is_none());
     let bar = cx
         .debug_bounds("inspector-context")
@@ -103,10 +103,17 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         .expect("the details card");
     assert!(card.contains(&bar.center()));
     click_on("inspector-context", cx);
-    assert!(sent(&client, cx).iter().any(|request| matches!(
-        request,
-        Request::Prompt { prompt, .. } if *prompt == PromptPart::text("/compact")
-    )));
+    let compacts = |client: &Entity<ServerClient>, cx: &mut VisualTestContext| {
+        sent(client, cx).iter().any(|request| {
+            matches!(
+                request,
+                Request::Prompt { prompt, .. } if *prompt == PromptPart::text("/compact")
+            )
+        })
+    };
+    assert!(!compacts(&client, cx), "a click alone doesn't compact");
+    click_on("MENU_ITEM-Compact Context", cx);
+    assert!(compacts(&client, cx));
 }
 
 /// An archived thread takes no messages, so there's nothing to start.

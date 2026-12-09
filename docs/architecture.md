@@ -974,8 +974,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  panel's context bar sends `/compact` (in a workspace pane, which has no panel, the
-  composer's context ring opens a menu with Compact Context); otherwise they only have their
+  panel's context bar opens a menu with Compact Context, which sends `/compact` (a click
+  alone compacted too easily by accident; in a workspace pane, which has no panel, the
+  composer's context ring opens the same menu); otherwise they only have their
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
