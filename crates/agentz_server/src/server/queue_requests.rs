@@ -342,6 +342,8 @@ impl Server {
                 || *thread.status() != ConnectionStatus::Ready
                 || thread.waits_for_resend()
                 || self.has_waiting_prompt(thread_id)
+                // The turn a restart cut short goes on first.
+                || self.has_pending_continuation(thread_id)
             {
                 continue;
             }

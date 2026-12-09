@@ -59,6 +59,7 @@ mod machines;
 mod pasture_cleanup;
 mod project_details;
 mod queued_messages;
+mod restarts;
 mod server;
 mod sessions;
 mod spaces;

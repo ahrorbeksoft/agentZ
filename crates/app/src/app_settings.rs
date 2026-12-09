@@ -270,6 +270,9 @@ pub struct AppSettings {
     /// Agents are asked for ACP v2 before v1, on every machine. Experimental and off by
     /// default: most agents' v2 isn't stable yet.
     pub acp_v2: bool,
+    /// Threads a restart of the server cut short go on by themselves once it's back, on every
+    /// machine (t3code's "Continue threads after restarts", on by default).
+    pub continue_after_restarts: bool,
     /// When a published artifact's page opens in the browser.
     pub artifact_auto_open: ArtifactAutoOpen,
     /// Which of an account's windows the composer's usage gauge and its agent picker show.
@@ -342,6 +345,7 @@ impl Default for AppSettings {
             subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
             model_preferences: Default::default(),
             acp_v2: false,
+            continue_after_restarts: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
             design_defaults: DesignDefaults::default(),

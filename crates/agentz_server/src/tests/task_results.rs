@@ -99,11 +99,13 @@ async fn a_parent_completes_after_its_last_task() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tasks_running_when_the_server_stops_end_as_interrupted() {
+async fn tasks_running_when_the_server_stops_end_as_interrupted_with_continuing_off() {
     let Some(server) = TestServer::start() else {
         return;
     };
     let mut client = server.connect().await;
+    // Switched on, the task would go on after the restart (`tests::restarts`).
+    client.ok(Request::SetContinueAfterRestarts(false)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     let child = task_id(

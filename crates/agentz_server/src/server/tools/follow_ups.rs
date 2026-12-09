@@ -208,6 +208,8 @@ impl Server {
                         && !task.is_agents_own()
                         && task.runs_on.is_none()
                 })
+                // Its agent starts once this server has taken over from the one before.
+                && !self.restarts.will_continue(thread.id)
             })
             .map(|thread| thread.id)
             .collect();

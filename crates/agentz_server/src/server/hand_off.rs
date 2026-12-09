@@ -171,6 +171,7 @@ impl Server {
         self.projects.flush_saves();
         self.spaces.flush_saves();
         self.terminals.sessions.flush_saves();
+        self.restarts.flush();
         self.save_transcripts();
         let (terminals, ptys): (Vec<_>, Vec<_>) =
             self.pause_terminals(&handed_threads).into_iter().unzip();
@@ -255,6 +256,7 @@ impl Server {
                 self.projects.stop_saving();
                 self.spaces.stop_saving();
                 self.terminals.sessions.stop_saving();
+                self.restarts.stop_saving();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
                 self.respond(client, id, Ok(Response::Ok));

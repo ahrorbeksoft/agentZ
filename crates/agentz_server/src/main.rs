@@ -258,6 +258,7 @@ async fn serve(
             std::process::exit(1);
         }
         log::info!("took over from the server before");
+        server.taken_over();
         write_pid_file()?;
     }
     let pid_file = paths::server_pid_file();

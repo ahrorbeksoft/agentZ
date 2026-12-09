@@ -231,6 +231,7 @@ impl Server {
                 task.delivered = true;
                 task.queued = None;
             });
+            self.stop_requested(thread_id);
             self.follow_ups.remove(&thread_id);
             if self
                 .threads
@@ -422,10 +423,14 @@ impl Server {
     }
 }
 
-/// Ends the tasks that were running when the server last stopped. Their parents are told once
-/// it's running again. The agent's own subagents go on if their agent was handed over, and end
+/// Ends the tasks that were running when the server last stopped, but those that `go_on` (their
+/// agents handed over, or continued after the restart). Their parents are told once it's
+/// running again. The agent's own subagents go on if their agent was handed over, and end
 /// with it otherwise; tasks on other machines went on there.
-pub(in crate::server) fn interrupt_unfinished_tasks(projects: &mut ProjectStore) {
+pub(in crate::server) fn interrupt_unfinished_tasks(
+    projects: &mut ProjectStore,
+    go_on: impl Fn(ThreadId) -> bool,
+) {
     let unfinished: Vec<ThreadId> = projects
         .threads()
         .iter()
@@ -436,7 +441,7 @@ pub(in crate::server) fn interrupt_unfinished_tasks(projects: &mut ProjectStore)
                     && task.queued.is_none()
                     && !task.is_agents_own()
                     && task.runs_on.is_none()
-            })
+            }) && !go_on(thread.id)
         })
         .map(|thread| thread.id)
         .collect();
