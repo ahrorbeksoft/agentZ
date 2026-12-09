@@ -16,6 +16,7 @@ use super::rows::{render_rows, render_status_row};
 use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsPageEvent};
 use crate::controls::{ActionButton, ActionStyle, spinner, status_dot};
 use crate::machines::ThreadKey;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::sidebar::format_relative_time;
 
 impl SettingsPage {
@@ -358,7 +359,7 @@ impl SettingsPage {
             .is_some_and(|panel| !panel.importing.is_empty());
         h_flex()
             .gap_3()
-            .child(DropdownMenu::new("sessions-project", project.name(), menu))
+            .child(DropdownMenu::new("sessions-project", project.name(), menu).settings_select())
             .child(
                 Label::new(summary)
                     .size(LabelSize::Small)

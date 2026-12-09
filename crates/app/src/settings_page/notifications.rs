@@ -6,6 +6,7 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use super::SettingsPage;
 use super::rows::{render_row, render_section};
 use crate::app_settings::PlaySound;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::slider::Slider;
 use crate::sound::{self, Sound};
 
@@ -152,7 +153,7 @@ impl SettingsPage {
             description,
             div()
                 .debug_selector(|| id.to_string())
-                .child(DropdownMenu::new(id, current.label(), menu))
+                .child(DropdownMenu::new(id, current.label(), menu).settings_select())
                 .into_any_element(),
             cx,
         )

@@ -5,6 +5,8 @@
 //! section starts with a "Use shared settings" switch: off, the machine keeps a copy to change;
 //! back on, Shared's replace it.
 
+use agentz_protocol::storage::CleanupRules;
+use agentz_protocol::title_generation::TitleGeneration;
 use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, PopoverMenu, Switch, ToggleState, prelude::*};
 use util::ResultExt as _;
@@ -13,6 +15,7 @@ use super::SettingsPage;
 use super::render_row;
 use super::skills::join_with_and;
 use crate::machines::MachineId;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::{SharedMachineSettings, SharedSection};
 
 /// What a page that can share shows: Shared, or one machine's own.
@@ -180,7 +183,7 @@ impl SettingsPage {
             .into_any_element();
         div()
             .debug_selector(move || id.to_string())
-            .child(DropdownMenu::new_with_element(id, trigger, menu))
+            .child(DropdownMenu::new_with_element(id, trigger, menu).settings_select())
             .into_any_element()
     }
 
@@ -248,7 +251,10 @@ impl SettingsPage {
         )
     }
 
-    /// "Devbox 1 sets its own.", for a section on Shared.
+    /// "Devbox 1 sets its own.", for a section on Shared: only the machines whose own value
+    /// isn't Shared's, as t3code marks a setting only where something overrides it
+    /// (`SettingsRow`, `SettingInheritance`). Turning "Use shared settings" off copies Shared's,
+    /// which overrides nothing until it's changed.
     pub(super) fn own_note(&self, section: SharedSection, cx: &App) -> Option<String> {
         let shared = self.shared_settings(cx);
         let names: Vec<String> = self
@@ -256,8 +262,11 @@ impl SettingsPage {
             .read(cx)
             .clients()
             .iter()
-            .filter(|client| shared.sets_own(client.read(cx).machine(), section))
-            .map(|client| client.read(cx).label().to_string())
+            .map(|client| client.read(cx))
+            .filter(|client| {
+                shared.sets_own(client.machine(), section) && overrides(shared, section, client)
+            })
+            .map(|client| client.label().to_string())
             .collect();
         match names.len() {
             0 => None,
@@ -362,6 +371,29 @@ impl SettingsPage {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// Whether a machine that sets its own of `section` has something other than Shared's. A
+/// machine's own skills and MCP servers take the place of Shared's, whatever they are.
+fn overrides(
+    shared: &SharedMachineSettings,
+    section: SharedSection,
+    client: &crate::server_client::ServerClient,
+) -> bool {
+    match section {
+        SharedSection::ThreadTitles => {
+            let default = TitleGeneration::default();
+            let shared = shared.title_generation.as_ref().unwrap_or(&default);
+            let own = &client.title_generation().settings;
+            // Neither titles anything, so their other rows don't apply.
+            own != shared && (own.enabled || shared.enabled)
+        }
+        SharedSection::CleanupRules => {
+            let default = CleanupRules::default();
+            client.storage().cleanup.rules != *shared.cleanup_rules.as_ref().unwrap_or(&default)
+        }
+        SharedSection::Skills | SharedSection::McpServers => true,
     }
 }
 
@@ -551,5 +583,42 @@ pub(super) mod tests {
         click("cleanup-deleted", cx);
         assert!(shared(cx).cleanup_rules.is_some_and(|rules| rules.deleted));
         assert!(!local.read_with(cx, |client, _| client.storage().cleanup.rules.deleted));
+    }
+
+    /// A machine that sets its own cleanup rules is named on Shared only once they differ:
+    /// turning "Use shared settings" off copies Shared's, which overrides nothing.
+    #[gpui::test]
+    fn shared_names_only_machines_that_override_it(cx: &mut TestAppContext) {
+        let (_local, devbox) = machines_with_copies(cx);
+        let storage = Storage {
+            measured: true,
+            ..Storage::default()
+        };
+        cx.update(|cx| {
+            devbox.update(cx, |client, cx| {
+                client.set_storage_for_test(storage.clone(), cx)
+            })
+        });
+        update_shared(
+            |shared| {
+                shared.cleanup_rules = Some(Default::default());
+                shared.set_own(DEVBOX, SharedSection::CleanupRules, true);
+            },
+            cx,
+        );
+        let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+        let own_note = |cx: &mut VisualTestContext| {
+            page.read_with(cx, |page, cx| {
+                page.own_note(SharedSection::CleanupRules, cx)
+            })
+        };
+        assert_eq!(own_note(cx), None);
+
+        cx.update(|_, cx| {
+            let mut storage = storage.clone();
+            storage.cleanup.rules.merged = true;
+            devbox.update(cx, |client, cx| client.set_storage_for_test(storage, cx))
+        });
+        assert_eq!(own_note(cx).as_deref(), Some("Devbox 1 sets its own."));
     }
 }

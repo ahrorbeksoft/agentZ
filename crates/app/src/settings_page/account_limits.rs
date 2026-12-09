@@ -20,6 +20,7 @@ use super::agent_panel::AgentPanel;
 use super::rows::on_page;
 use super::{AVATAR_SIZE, SettingsPage, SettingsPageEvent};
 use crate::confirm_dialog::ConfirmRequest;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::usage_limits::render_limit_windows;
 
 impl SettingsPage {
@@ -198,7 +199,7 @@ impl SettingsPage {
                     let id = id.clone();
                     move || id
                 })
-                .child(DropdownMenu::new(SharedString::from(id), label, menu))
+                .child(DropdownMenu::new(SharedString::from(id), label, menu).settings_select())
                 .into_any_element(),
         )
     }

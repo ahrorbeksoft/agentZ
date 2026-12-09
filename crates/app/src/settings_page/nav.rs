@@ -1,5 +1,6 @@
 //! The settings page's list of pages on the left, under t3code's small headings, with an entry
-//! per project after them.
+//! per project after them. Pages are in the sidebar's muted text, the open one in full text, as
+//! t3code's settings nav.
 
 use gpui::{AnyElement, Context, Window};
 use ui::{Tooltip, WithScrollbar as _, prelude::*};
@@ -185,9 +186,22 @@ impl SettingsPage {
             )
             .into(),
         };
+        // t3code's settings nav (`SettingsSidebarNav`, `sidebarMenuButtonVariants`): pages in
+        // the sidebar's muted text, the open one and the hovered one in full text.
+        let (text, icon_color) = if is_selected {
+            (colors.text, Color::Default)
+        } else {
+            (colors.text_muted, Color::Muted)
+        };
+        let full_text = colors.text;
+        let label: SharedString = label.into();
         h_flex()
             .id(id.clone())
-            .debug_selector(move || id.to_string())
+            .group(id.clone())
+            .debug_selector({
+                let id = id.clone();
+                move || id.to_string()
+            })
             .h(px(28.))
             .px_2()
             .gap_2()
@@ -198,11 +212,23 @@ impl SettingsPage {
             .children(icon.map(|icon| {
                 Icon::new(icon)
                     .size(IconSize::Small)
-                    .color(Color::Muted)
+                    .color(icon_color)
                     .into_any_element()
             }))
             .children(icon_element)
-            .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
+            .child(
+                // Text rather than a `Label`, whose own color a hover can't change.
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_ui(cx)
+                    .text_color(text)
+                    .group_hover(id, move |style| style.text_color(full_text))
+                    .child(label),
+            )
             .on_click(cx.listener(move |this, _, window, cx| this.select(section, window, cx)))
             .into_any_element()
     }

@@ -14,6 +14,7 @@ use super::SettingsPage;
 use super::rows::{render_row, render_section_with_note};
 use crate::app_settings::ArtifactAutoOpen;
 use crate::machines::GroupKey;
+use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
     /// What a publish opens, and the design defaults given to agents.
@@ -64,11 +65,10 @@ impl SettingsPage {
             "When a page an agent publishes opens by itself. Otherwise its card's Open does it.",
             div()
                 .debug_selector(|| "artifact-auto-open".to_string())
-                .child(DropdownMenu::new(
-                    "artifact-auto-open",
-                    current.label(),
-                    menu,
-                ))
+                .child(
+                    DropdownMenu::new("artifact-auto-open", current.label(), menu)
+                        .settings_select(),
+                )
                 .into_any_element(),
             cx,
         )

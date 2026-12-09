@@ -18,6 +18,7 @@ use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Switch, ToggleState, Toolti
 use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
+use super::rows::render_row_title;
 use super::sharing::{MachineScope, count_summary};
 use super::skills::{join_with_and, render_error};
 use super::{EnvRow, SettingsPage, account_tag, on_page, render_section_with_actions};
@@ -316,7 +317,7 @@ impl SettingsPage {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(Label::new(server.name.clone()))
+                            .child(render_row_title(server.name.clone()))
                             .child(account_tag(
                                 if server.is_agentz() {
                                     "Built-in"

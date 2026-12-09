@@ -8,6 +8,7 @@ use util::ResultExt as _;
 use super::rows::{render_row, render_section};
 use super::{SettingsPage, skills};
 use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::slider::Slider;
 use crate::window_background;
 
@@ -96,19 +97,25 @@ impl SettingsPage {
                 render_row(
                     "Mode",
                     "Follow macOS, or always use the light or dark theme.",
-                    DropdownMenu::new("theme-mode", mode_label, mode_menu).into_any_element(),
+                    DropdownMenu::new("theme-mode", mode_label, mode_menu)
+                        .settings_select()
+                        .into_any_element(),
                     cx,
                 ),
                 render_row(
                     "Light theme",
                     "Used when the appearance is light.",
-                    DropdownMenu::new("light-theme", light_theme, light_menu).into_any_element(),
+                    DropdownMenu::new("light-theme", light_theme, light_menu)
+                        .settings_select()
+                        .into_any_element(),
                     cx,
                 ),
                 render_row(
                     "Dark theme",
                     "Used when the appearance is dark.",
-                    DropdownMenu::new("dark-theme", dark_theme, dark_menu).into_any_element(),
+                    DropdownMenu::new("dark-theme", dark_theme, dark_menu)
+                        .settings_select()
+                        .into_any_element(),
                     cx,
                 ),
             ],
@@ -175,6 +182,7 @@ impl SettingsPage {
             "Background",
             "What shows behind the window.",
             DropdownMenu::new("window-background", current.label(), background_menu)
+                .settings_select()
                 .into_any_element(),
             cx,
         )];

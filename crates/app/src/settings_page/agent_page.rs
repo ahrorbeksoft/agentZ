@@ -9,10 +9,7 @@ use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::{TextInput, TextInputEvent};
-use ui::{
-    ContextMenu, DropdownMenu, DropdownStyle, PopoverMenu, ScrollableHandle as _, Tooltip,
-    prelude::*,
-};
+use ui::{ContextMenu, DropdownMenu, PopoverMenu, ScrollableHandle as _, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::account_dialog::DialogContent;
@@ -35,6 +32,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::{ActionButton, ActionStyle, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::thread_entity::AgentThread;
 
 impl SettingsPage {
@@ -402,7 +400,7 @@ impl SettingsPage {
                 .child(
                     div().debug_selector(|| "account-picker".into()).child(
                         DropdownMenu::new_with_element("account-picker", label, menu)
-                            .style(DropdownStyle::Outlined)
+                            .settings_select()
                             .trigger_size(ButtonSize::Compact),
                     ),
                 )

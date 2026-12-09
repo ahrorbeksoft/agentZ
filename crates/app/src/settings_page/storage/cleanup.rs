@@ -17,6 +17,7 @@ use super::super::{SettingsPage, render_row, render_row_with_note, render_sectio
 use super::{SIZE_WIDTH, format_size, long_ago, render_tag};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::SharedSection;
 
 /// The last cleanup run's results shown; the rest are counted.
@@ -393,11 +394,10 @@ impl SettingsPage {
                  and conversation stay.",
                 div()
                     .debug_selector(|| "cleanup-archived".into())
-                    .child(DropdownMenu::new(
-                        "cleanup-archived",
-                        archived.label(),
-                        menu,
-                    ))
+                    .child(
+                        DropdownMenu::new("cleanup-archived", archived.label(), menu)
+                            .settings_select(),
+                    )
                     .into_any_element(),
                 cx,
             ),

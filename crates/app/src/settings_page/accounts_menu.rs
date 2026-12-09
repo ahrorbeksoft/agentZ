@@ -9,10 +9,11 @@ use agentz_protocol::Request;
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, AgentListing, InstallState};
 use gpui::{AnyElement, App, Entity, Window};
-use ui::{ContextMenu, DropdownMenu, DropdownStyle, prelude::*};
+use ui::{ContextMenu, DropdownMenu, prelude::*};
 
 use super::{AccountEntry, account_entries, account_selector, render_account_entry};
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::SettingsSelect as _;
 
 /// One of agentZ's skills or MCP servers, by its name.
 #[derive(Clone, Debug)]
@@ -182,7 +183,7 @@ pub(super) fn render_accounts_menu(
             })
             .child(
                 DropdownMenu::new(SharedString::from(selector), label, menu)
-                    .style(DropdownStyle::Outlined)
+                    .settings_select()
                     .trigger_size(ButtonSize::Compact),
             )
             .into_any_element(),

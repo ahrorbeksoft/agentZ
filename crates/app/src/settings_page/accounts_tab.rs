@@ -17,7 +17,7 @@ use super::account_entries::{
     render_entry_avatar,
 };
 use super::agent_panel::{AccountRename, AccountState};
-use super::rows::{ContentRow, render_status_row};
+use super::rows::{ContentRow, render_section_title, render_status_row};
 use super::{
     ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING, SettingsPage,
     SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_WIDTH,
@@ -323,12 +323,9 @@ impl SettingsPage {
             .disabled(panel.adding_account.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.add_account(window, cx)));
         let header = h_flex()
+            .min_h(rems(1.75))
             .justify_between()
-            .child(
-                Label::new("Accounts")
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            )
+            .child(render_section_title("Accounts"))
             .child(div().debug_selector(|| "account-add".into()).child(add))
             .into_any_element();
         let error = panel.account_error.clone().map(|error| {

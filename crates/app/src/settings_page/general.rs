@@ -11,6 +11,7 @@ use super::rows::{render_row, render_section};
 use super::{MAX_SUBTHREAD_LIMIT, MIN_SUBTHREAD_LIMIT, SettingsPage};
 use crate::app_settings::{AutoArchive, UsageWindow};
 use crate::machines::{Machines, ProjectGroupingMode};
+use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
     /// General keeps what's about agentZ itself: combining projects, the server and what's
@@ -80,7 +81,9 @@ impl SettingsPage {
                     render_row(
                         "Thread order",
                         "How threads are sorted in the sidebar.",
-                        DropdownMenu::new("thread-order", label, menu).into_any_element(),
+                        DropdownMenu::new("thread-order", label, menu)
+                            .settings_select()
+                            .into_any_element(),
                         cx,
                     ),
                     self.render_modifier_to_send_row(cx),
@@ -213,7 +216,7 @@ impl SettingsPage {
              stay.",
             div()
                 .debug_selector(|| "auto-archive".to_string())
-                .child(DropdownMenu::new("auto-archive", current.label(), menu))
+                .child(DropdownMenu::new("auto-archive", current.label(), menu).settings_select())
                 .into_any_element(),
             cx,
         )
@@ -310,7 +313,7 @@ impl SettingsPage {
              window is used up: then that one shows, since nothing works until it resets.",
             div()
                 .debug_selector(|| "usage-window".to_string())
-                .child(DropdownMenu::new("usage-window", current.label(), menu))
+                .child(DropdownMenu::new("usage-window", current.label(), menu).settings_select())
                 .into_any_element(),
             cx,
         )
@@ -403,7 +406,9 @@ impl SettingsPage {
             rows.push(render_row(
                 "Combine by",
                 grouping.description(),
-                DropdownMenu::new("project-grouping", grouping.label(), menu).into_any_element(),
+                DropdownMenu::new("project-grouping", grouping.label(), menu)
+                    .settings_select()
+                    .into_any_element(),
                 cx,
             ));
         }
