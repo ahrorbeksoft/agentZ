@@ -35,7 +35,7 @@ use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
     self, CloseSheet, MachineFilter, Reach, join_names, machine_items, machine_reach,
-    render_filter_menu, render_refresh_button, render_sheet_header,
+    machine_state, render_filter_menu, render_refresh_button, render_sheet_header,
 };
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
 use accounts::{
@@ -334,10 +334,8 @@ impl UsageView {
     /// A machine's state in the menu (topic 15 A).
     fn machine_state(&self, machine: MachineId, cx: &App) -> Option<(SharedString, Color)> {
         match machine_reach(machine, cx) {
-            Reach::Connecting => Some(("Connecting…".into(), Color::Muted)),
-            Reach::Unreachable => Some(("Can't be reached".into(), Color::Warning)),
             Reach::Online if self.is_reading(machine) => Some(("Reading…".into(), Color::Muted)),
-            Reach::Online => None,
+            _ => machine_state(machine, cx),
         }
     }
 

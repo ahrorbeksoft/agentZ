@@ -21,7 +21,7 @@ use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
-    self, CloseSheet, Filter, MenuItem, Reach, machine_items, machine_reach, render_filter_menu,
+    self, CloseSheet, Filter, MenuItem, machine_items, machine_state, render_filter_menu,
     render_refresh_button, render_sheet_header,
 };
 use body::StatsBody;
@@ -109,12 +109,7 @@ impl StatsView {
             .iter()
             .filter_map(|client| {
                 let machine = client.read(cx).machine();
-                let state = match machine_reach(machine, cx) {
-                    Reach::Online => return None,
-                    Reach::Connecting => ("Connecting…".into(), Color::Muted),
-                    Reach::Unreachable => ("Can't be reached".into(), Color::Warning),
-                };
-                Some((machine, state))
+                Some((machine, machine_state(machine, cx)?))
             })
             .collect();
         let machines = render_filter_menu(
