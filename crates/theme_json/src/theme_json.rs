@@ -341,7 +341,8 @@ mod tests {
         let json_paths = std::fs::read_dir(&themes_dir)
             .expect("themes directory exists")
             .map(|entry| entry.expect("readable entry").path())
-            .filter(|path| path.is_dir())
+            // `src/` holds what the themes are made from, which the assets leave out.
+            .filter(|path| path.is_dir() && !path.ends_with("src"))
             .flat_map(|family_dir| {
                 std::fs::read_dir(family_dir)
                     .expect("readable theme folder")
@@ -377,6 +378,8 @@ mod tests {
                 .iter()
                 .any(|name| name == "One Dark Classic Atom")
         );
-        assert_eq!(theme_names.len(), 13, "{theme_names:?}");
+        assert!(theme_names.iter().any(|name| name == "T3 Code Dark"));
+        assert!(theme_names.iter().any(|name| name == "T3 Chat Light"));
+        assert_eq!(theme_names.len(), 25, "{theme_names:?}");
     }
 }

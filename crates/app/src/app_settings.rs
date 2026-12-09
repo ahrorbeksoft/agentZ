@@ -552,6 +552,7 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
     let registry = ThemeRegistry::global(cx);
     match registry.get(name).or_else(|_| registry.get(fallback)) {
         Ok(theme) => {
+            let theme = crate::theme_colors::quiet_fills(theme, cx);
             let (theme, picture_changed) = window_background::apply(theme, settings, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".
@@ -663,6 +664,18 @@ mod tests {
                 "Claude Onyx Dark",
                 "Claude Warm",
                 "Claude Warm Light",
+                "T3 Code Dark",
+                "T3 Code Light",
+                "Ocean Dark",
+                "Ocean Light",
+                "Grove Dark",
+                "Grove Light",
+                "Ember Dark",
+                "Ember Light",
+                "Iris Dark",
+                "Iris Light",
+                "T3 Chat Dark",
+                "T3 Chat Light",
             ] {
                 assert!(registry.get(name).is_ok(), "{name} isn't loaded");
             }

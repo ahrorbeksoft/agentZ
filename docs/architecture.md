@@ -800,13 +800,24 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and a failure shows its step and error with Retry and no Use Local. With the deleted rule
   on, deleting a thread says its worktree or pasture goes too
   (`ProjectStore::workspace_removed_on_delete`).
-- **Themes** (`app_settings.rs`, `theme_json`): System/Light/Dark with one theme for each, Zed's.
-  Bundled in `assets/themes`, as Zed theme files: One and JetBrains (light and dark), and
-  t3themes.com's T3 Soft, Vesper (dark only), Whirl, Claude Soft and Claude, the user's picks of
-  December 8, 2026. Those are T3 Code palettes, converted to Zed's keys (`assets/themes/t3/`):
-  the canvas is the panel and editor background, the sidebar color the title bar's, the
-  overlay surface the popovers', the sidebar's row colors the ghost elements', and their
-  syntax, terminal ANSI and collaborator colors, which T3 Code's palettes lack, are One's.
+- **Themes** (`app_settings.rs`, `theme_json`, `theme_colors.rs`; `design/theme-colors`,
+  `design/t3-colors`): System/Light/Dark with one theme for each, Zed's. Bundled in
+  `assets/themes`, as Zed theme files: One and JetBrains (light and dark), JetBrains Islands,
+  Zed themes from the user's Zed (One Dark Classic Atom, One Dark Pro Night Flat, the Claude
+  ones), and t3code's built-in palettes, each dark and light: T3 Code, Ocean, Grove, Ember,
+  Iris and T3 Chat (`assets/themes/t3code/`). `assets/themes/src/t3code.py` converts those from
+  t3code's roles (`src/t3code-palettes.json`) to Zed's keys: the canvas is the thread (the
+  editor), the sidebar the docks (the panel), the chrome the title bar, the overlay surface the
+  popovers, the sidebar's row colors the ghost elements, the message surface the element
+  color; their syntax, terminal ANSI and player colors, which the palettes lack, are One's. It
+  also writes their action colors (`theme_colors/t3code_actions.json`). Every other theme gets
+  t3code's quiet fills as it's applied (`theme_colors::quiet_fills`, before the picture's
+  see-through copy): hovered rows, elements (your message, filled buttons, code blocks) and
+  lines are the theme's text at 8%, selected and pressed ones at 11%, translucent over whatever
+  is under them, as t3code draws its own dark theme, since a Zed theme's element colors step
+  far from its surfaces and read as heavy blocks. Send is t3code's round button in the theme's
+  action color (`theme_colors::action_colors`: a t3code palette's own, else the accent with a
+  white icon, or black where white falls under 3:1), at 64% while it can't send.
 - **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
   iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
   picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a
@@ -1017,10 +1028,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the card alone; in a workspace pane, which has no panel, the context ring sits before the
   settings and the strip under the card (`render_composer_strip`) says where the thread works,
   and on its new thread screen has the checkout and machine pickers at the left and the branch
-  at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send, Queue and
-  Stop are Zed's message editor buttons (`design/theme-colors` topic 3): Send and Queue
-  `ButtonStyle::Filled` with the icon in the accent (muted and disabled with nothing to send),
-  Stop `Tinted(Error)`. The card is `elevated_surface_background` with the border and a
+  at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send and Queue are
+  t3code's round button in the theme's action color (`design/t3-colors` topic 3,
+  `theme_colors::action_colors`), at 64% with nothing to send; Stop is Zed's
+  `Tinted(Error)` (`design/theme-colors` topic 3), in the same 26 px box. The card is `elevated_surface_background` with the border and a
   shadow, raised over the editor-colored thread (topic 2). The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
   from Codex's /model, with the user's search): its menu searches the models (fuzzy, under
   their groups' headers; Up, Down and Enter pick), eight at a time (16rem). It lists only the

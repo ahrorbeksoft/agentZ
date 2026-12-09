@@ -20,6 +20,9 @@ use super::agent_picker::PickerFor;
 use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
 
+/// t3code's Send is 32 px beside 14 px text; agentZ's composer is a little smaller.
+const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(26.);
+
 impl AgentView {
     /// Follows the thread's agent as it goes on with another ([`Request::SwitchAgent`]).
     pub(super) fn sync_agent(&mut self, cx: &mut Context<Self>) {
@@ -122,8 +125,9 @@ impl AgentView {
                 )
         });
 
-        // Zed's message editor buttons (`design/theme-colors`, topic 3): Stop tinted red, Send
-        // filled with the theme's element color and its icon in the accent.
+        // Stop is Zed's, tinted red (`design/theme-colors`, topic 3); Send is t3code's round
+        // button in the theme's action color (`design/t3-colors`, topic 3). Both sit in the same
+        // box, so the row keeps its height as one replaces the other.
         let send_button = if is_generating && is_editor_empty {
             IconButton::new("stop-generation", IconName::Stop)
                 .icon_color(Color::Error)
@@ -138,13 +142,30 @@ impl AgentView {
                 IconName::Send
             };
             let can_send = !(is_editor_empty || has_failed || needs_login);
-            IconButton::new("send-message", icon)
-                .style(ButtonStyle::Filled)
+            let action = crate::theme_colors::action_colors(cx);
+            div()
+                .id("send-message")
+                .size(SEND_BUTTON_SIZE)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(action.background)
+                .child(
+                    Icon::new(icon)
+                        .size(IconSize::Small)
+                        .color(Color::Custom(action.foreground)),
+                )
                 .map(|button| {
                     if can_send {
-                        button.icon_color(Color::Accent)
+                        button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(action.hover))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(menu::Confirm), cx)
+                            })
                     } else {
-                        button.disabled(true).icon_color(Color::Muted)
+                        button.opacity(crate::theme_colors::DISABLED_ACTION_OPACITY)
                     }
                 })
                 .tooltip(Tooltip::text(if needs_login {
@@ -156,9 +177,15 @@ impl AgentView {
                 } else {
                     "Send Message"
                 }))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Confirm), cx))
                 .into_any_element()
         };
+        let send_button = div()
+            .size(SEND_BUTTON_SIZE)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(send_button);
         h_flex()
             .key_context({
                 let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);

@@ -49,6 +49,7 @@ mod terminal_entity;
 mod terminal_mouse;
 mod terminal_thread_view;
 mod terminal_view;
+mod theme_colors;
 mod thread_entity;
 mod thread_find;
 mod thread_inspector;
