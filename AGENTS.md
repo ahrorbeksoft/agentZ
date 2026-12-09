@@ -207,7 +207,8 @@ From Zed's guidelines, which this code follows:
   `MOCK_SESSIONS_FILE` (a JSON array of ACP session infos, each with an optional `history` to
   replay) it answers `session/list`, two sessions a page, and loads them, for thread import.
   With `MOCK_FORK` it forks sessions (`session/fork`; `fail` fails them), and `recall` names
-  the messages the fork's source had ("Remembered: hello"), from the history path. With
+  the messages the fork's source had ("Remembered: hello"), from the history path, and the
+  user's messages a handoff in its prompt told it (as an edited message's brings). With
   `MOCK_RESUME` it resumes sessions (`session/resume`, no replay; `fail` fails them). With
   `MOCK_DELETED_FILE` it deletes sessions (`session/delete`), noting each there and dropping
   it from `MOCK_SESSIONS_FILE`'s ("Resource not found" for one deleted already), and names its

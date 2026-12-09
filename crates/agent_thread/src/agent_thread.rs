@@ -56,9 +56,9 @@ pub use agentz_protocol::thread::{
     AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
     ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FileDiff, HandoffMark,
     HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, ModeSwitch, PendingHandoff,
-    PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage, SessionDefaults,
-    SessionNotice, SessionRestore, ThreadAgent, ThreadState, ThreadView, ToolAnswer, ToolCall,
-    TurnOutcome, TurnTime,
+    PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage, ReplacedPart,
+    SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState, ThreadView,
+    ToolAnswer, ToolCall, TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
@@ -148,7 +148,10 @@ pub type TurnHook = Arc<dyn Fn(TurnPoint) -> BoxFuture<'static, ()> + Send + Syn
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnPoint {
-    Starting,
+    /// A turn starts, on the user message at `message`, if it's on one.
+    Starting {
+        message: Option<usize>,
+    },
     Ended,
 }
 
@@ -442,6 +445,9 @@ pub struct AgentThread {
     /// The session's settings as the thread last had them, kept with its transcript and
     /// applied to each session it opens ([`Self::apply_choices`]).
     choices: Option<SessionDefaults>,
+    /// What the user's edits of earlier messages replaced, kept with its transcript: the
+    /// view has only where they were ([`ThreadState::edits`]).
+    replaced: Vec<ReplacedPart>,
     /// The settings being applied to the session that just opened.
     choices_run: Option<choices::ChoicesRun>,
     events: Vec<AgentThreadEvent>,
@@ -598,6 +604,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::choices`].
     #[serde(default)]
     choices: Option<SessionDefaults>,
+    /// [`AgentThread::replaced`].
+    #[serde(default)]
+    replaced: Vec<ReplacedPart>,
     stderr_lines: Vec<String>,
     pid: u32,
     /// The prompt the agent works on, by its JSON-RPC id.
@@ -720,6 +729,7 @@ impl AgentThread {
             waits_for_login: false,
             defaults: SessionDefaults::default(),
             choices: None,
+            replaced: Vec::new(),
             choices_run: None,
             events: Vec::new(),
             runtime,

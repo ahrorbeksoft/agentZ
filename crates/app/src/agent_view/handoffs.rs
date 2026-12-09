@@ -38,6 +38,7 @@ impl AgentView {
                 }
                 HandoffSource::Fork { .. }
                 | HandoffSource::NewSession
+                | HandoffSource::Edit
                 | HandoffSource::Subchat { .. } => None,
             })
             .collect()

@@ -48,6 +48,7 @@ impl AgentView {
             self.sync_entry(index, &entry, cx);
         }
         self.synced_revisions = revisions;
+        self.drop_stale_edit(cx);
         if !changed.is_empty() {
             self.sync_delegated_summaries(cx);
         }

@@ -479,6 +479,64 @@ impl ProjectStore {
         )
     }
 
+    /// Edit from Here: the user's message at `entry` and the conversation after it give way
+    /// to `prompt`, sent to a new session of the thread's agent, with the files put back first
+    /// if asked ([`Request::EditMessage`]).
+    pub fn edit_message(
+        &mut self,
+        thread_id: ThreadId,
+        entry: usize,
+        prompt: Vec<agentz_protocol::PromptPart>,
+        put_files_back: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        self.request(
+            Request::EditMessage {
+                thread_id,
+                entry,
+                prompt,
+                put_files_back,
+            },
+            |response| matches!(response, Response::Ok).then_some(()),
+            cx,
+        )
+    }
+
+    /// The files changed since the user's message at `entry`, which an edit of it can put
+    /// back ([`Request::ChangesSinceMessage`]).
+    pub fn changes_since_message(
+        &mut self,
+        thread_id: ThreadId,
+        entry: usize,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Vec<String>>> {
+        self.request(
+            Request::ChangesSinceMessage { thread_id, entry },
+            |response| match response {
+                Response::ChangedFiles(files) => Some(files),
+                _ => None,
+            },
+            cx,
+        )
+    }
+
+    /// What the edit made at `made_at` replaced ([`Request::ReplacedEntries`]).
+    pub fn replaced_entries(
+        &mut self,
+        thread_id: ThreadId,
+        made_at: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Vec<agentz_protocol::thread::Entry>>> {
+        self.request(
+            Request::ReplacedEntries { thread_id, made_at },
+            |response| match response {
+                Response::Entries(entries) => Some(entries),
+                _ => None,
+            },
+            cx,
+        )
+    }
+
     /// Merges a fork back into the thread it was forked from, for that thread's next message.
     pub fn merge_back(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) -> Task<Result<()>> {
         self.request(

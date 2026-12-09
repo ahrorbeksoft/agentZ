@@ -5,7 +5,8 @@
 use std::time::SystemTime;
 
 use agentz_protocol::thread::{
-    AgentUpdate, ContextUsage, Entry, HandoffMark, KeyedPlan, PlanItem, SessionDefaults, TurnTime,
+    AgentUpdate, ContextUsage, EditMark, Entry, HandoffMark, KeyedPlan, PlanItem, ReplacedPart,
+    SessionDefaults, TurnTime, replaced_message_count,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,8 @@ pub struct Transcript {
     pub choices: Option<SessionDefaults>,
     /// How full the agent's context was when it last said, shown until it says again.
     pub usage: Option<ContextUsage>,
+    /// What the user's edits of earlier messages replaced, in order.
+    pub edits: Vec<ReplacedPart>,
 }
 
 /// A [`Transcript`] borrowed from its thread, which saves in the same form. The server saves
@@ -50,6 +53,7 @@ pub struct TranscriptRef<'a> {
     pub agent_updates: &'a [AgentUpdate],
     pub choices: Option<&'a SessionDefaults>,
     pub usage: Option<ContextUsage>,
+    pub edits: &'a [ReplacedPart],
 }
 
 impl From<TranscriptRef<'_>> for Transcript {
@@ -67,6 +71,7 @@ impl From<TranscriptRef<'_>> for Transcript {
             agent_updates: transcript.agent_updates.to_vec(),
             choices: transcript.choices.cloned(),
             usage: transcript.usage,
+            edits: transcript.edits.to_vec(),
         }
     }
 }
@@ -75,7 +80,8 @@ impl AgentThread {
     /// Starts with the conversation the server kept ([`Self::transcript`]). Set it right after
     /// starting: the session opens once the agent has connected.
     pub fn restore_transcript(&mut self, transcript: Transcript) {
-        if transcript.entries.is_empty() {
+        // An edit of the first message leaves no entries, only what it replaced.
+        if transcript.entries.is_empty() && transcript.edits.is_empty() {
             return;
         }
         self.view.entries = transcript.entries;
@@ -90,6 +96,8 @@ impl AgentThread {
         self.view.state.agent_updates = transcript.agent_updates;
         self.choices = transcript.choices;
         self.view.state.usage = transcript.usage;
+        self.view.state.edits = transcript.edits.iter().map(|part| part.mark).collect();
+        self.replaced = transcript.edits;
         self.entry_changed(0);
         self.has_conversation = true;
     }
@@ -115,6 +123,7 @@ impl AgentThread {
             agent_updates: &self.view.state.agent_updates,
             choices: self.choices.as_ref(),
             usage: self.view.state.usage,
+            edits: &self.replaced,
         })
     }
 
@@ -132,5 +141,54 @@ impl AgentThread {
             version: version.to_string(),
         });
         self.conversation_revision += 1;
+    }
+
+    /// Cuts the conversation before the user message at `entry`, for an edit of it: what
+    /// comes from there on is kept to show where it was ([`ThreadState::edits`]), and the
+    /// records of the turns, marks and times there go. The server then starts the agent again
+    /// in a new session ([`agentz_protocol::Request::EditMessage`]). `None` when `entry` isn't
+    /// a user message.
+    ///
+    /// [`ThreadState::edits`]: crate::ThreadState::edits
+    pub fn replace_from(&mut self, entry: usize) -> Option<EditMark> {
+        if !matches!(self.view.entries.get(entry), Some(Entry::UserMessage(_))) {
+            return None;
+        }
+        let entries = self.view.entries.split_off(entry);
+        let mark = EditMark {
+            entry,
+            messages: replaced_message_count(&entries),
+            made_at: SystemTime::now(),
+        };
+        let state = &mut self.view.state;
+        state
+            .finished_turns
+            .retain(|turn| turn.entries_end <= entry);
+        state
+            .prompts_from_agents
+            .retain(|(index, _)| *index < entry);
+        state.task_notices.retain(|index| *index < entry);
+        state.announced_tasks.retain(|(index, _)| *index < entry);
+        state.sent_times.retain(|(index, _)| *index < entry);
+        state.handoffs.retain(|mark| mark.entry < entry);
+        // An update marked at `entry` came before the edited message, so it stays.
+        state.agent_updates.retain(|mark| mark.entry <= entry);
+        // Edits within what's replaced go with it.
+        state.edits.retain(|mark| mark.entry < entry);
+        state.edits.push(mark);
+        // The new session's context holds none of it.
+        state.usage = None;
+        self.replaced.retain(|part| part.mark.entry < entry);
+        self.replaced.push(ReplacedPart { mark, entries });
+        self.entry_changed(entry);
+        Some(mark)
+    }
+
+    /// What the edit made at `made_at` replaced.
+    pub fn replaced_entries(&self, made_at: SystemTime) -> Option<&[Entry]> {
+        self.replaced
+            .iter()
+            .find(|part| part.mark.made_at == made_at)
+            .map(|part| part.entries.as_slice())
     }
 }

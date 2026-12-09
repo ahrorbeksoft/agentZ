@@ -16,6 +16,7 @@ mod formatting;
 mod header_and_panel;
 mod limits;
 mod machines;
+mod message_edits;
 mod models;
 mod new_thread;
 mod notices;

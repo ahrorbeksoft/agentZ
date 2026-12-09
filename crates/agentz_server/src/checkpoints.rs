@@ -21,7 +21,11 @@ use projects::ThreadId;
 
 use crate::git::{base_ref, git, git_limited, is_repository};
 
+mod messages;
+
 pub(crate) const REF_ROOT: &str = "refs/agentz/checkpoints";
+/// Where each user message's turn started from ([`messages`]).
+const MESSAGE_REF_ROOT: &str = "refs/agentz/messages";
 /// Git's empty tree, what an unborn branch's working tree is compared with.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// t3code's limit. Larger patches are cut short.
@@ -47,6 +51,8 @@ const AUTHOR: [(&str, &str); 4] = [
 pub(crate) struct Checkpoints {
     cwd: PathBuf,
     prefix: String,
+    /// The refs of the checkpoints messages' turns started from, by entry ([`messages`]).
+    message_prefix: String,
 }
 
 /// A diff between two checkpoints, as git prints it.
@@ -71,6 +77,7 @@ impl Checkpoints {
         Self {
             cwd,
             prefix: format!("{REF_ROOT}/{machine}/{}", thread_id.0),
+            message_prefix: format!("{MESSAGE_REF_ROOT}/{machine}/{}", thread_id.0),
         }
     }
 
@@ -86,6 +93,16 @@ impl Checkpoints {
                 self.cwd.display()
             );
         }
+        if let TurnPoint::Starting {
+            message: Some(entry),
+        } = point
+            && let Err(error) = self.mark_message(entry).await
+        {
+            log::error!(
+                "failed to mark the checkpoint of message {entry} in {}: {error:#}",
+                self.cwd.display()
+            );
+        }
     }
 
     async fn try_on_turn(&self, point: TurnPoint) -> Result<()> {
@@ -93,11 +110,11 @@ impl Checkpoints {
             return Ok(());
         }
         match (point, self.latest().await?) {
-            (TurnPoint::Starting, None) => self.capture(0).await,
+            (TurnPoint::Starting { .. }, None) => self.capture(0).await,
             (TurnPoint::Ended, Some(latest)) => self.capture(latest + 1).await,
             // Without a baseline (it failed, or the folder wasn't a repository yet) a turn's
             // checkpoint would have nothing to compare with.
-            (TurnPoint::Starting, Some(_)) | (TurnPoint::Ended, None) => Ok(()),
+            (TurnPoint::Starting { .. }, Some(_)) | (TurnPoint::Ended, None) => Ok(()),
         }
     }
 
@@ -369,7 +386,15 @@ impl Checkpoints {
             &[],
         )
         .await?;
-        let commit = commit.trim();
+        self.put_back(commit.trim()).await?;
+        for turn in target + 1..=turns {
+            git(&self.cwd, &["update-ref", "-d", &self.turn_ref(turn)], &[]).await?;
+        }
+        Ok(())
+    }
+
+    /// Puts the folder back as it was at `commit`, one of its checkpoints. Ignored files stay.
+    async fn put_back(&self, commit: &str) -> Result<()> {
         let tracked = git(
             &self.cwd,
             &[
@@ -411,9 +436,6 @@ impl Checkpoints {
         if has_head {
             git(&self.cwd, &["reset", "--quiet", "--", "."], &[]).await?;
         }
-        for turn in target + 1..=turns {
-            git(&self.cwd, &["update-ref", "-d", &self.turn_ref(turn)], &[]).await?;
-        }
         Ok(())
     }
 
@@ -428,6 +450,7 @@ impl Checkpoints {
                 "for-each-ref",
                 "--format=%(refname)",
                 &format!("{}/", self.prefix),
+                &format!("{}/", self.message_prefix),
             ],
             &[],
         )
@@ -575,10 +598,14 @@ mod tests {
 
         // A change from before the first turn belongs to the baseline.
         std::fs::write(cwd.join("README.md"), "one\ntwo\nthree\n").expect("a change");
-        checkpoints.on_turn(TurnPoint::Starting).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
         std::fs::write(cwd.join("notes.txt"), "new\n").expect("an untracked file");
         checkpoints.on_turn(TurnPoint::Ended).await;
-        checkpoints.on_turn(TurnPoint::Starting).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
         std::fs::remove_file(cwd.join("README.md")).expect("a deletion");
         checkpoints.on_turn(TurnPoint::Ended).await;
         assert_eq!(checkpoints.latest().await.expect("refs"), Some(2));
@@ -639,11 +666,15 @@ mod tests {
         let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(3));
         let readme = || std::fs::read_to_string(cwd.join("README.md")).unwrap_or_default();
 
-        checkpoints.on_turn(TurnPoint::Starting).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
         std::fs::write(cwd.join("README.md"), "one\ntwo\nthree\n").expect("a change");
         std::fs::write(cwd.join("notes.txt"), "new\n").expect("an untracked file");
         checkpoints.on_turn(TurnPoint::Ended).await;
-        checkpoints.on_turn(TurnPoint::Starting).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
         std::fs::remove_file(cwd.join("README.md")).expect("a deletion");
         std::fs::write(cwd.join("other.txt"), "other\n").expect("another file");
         std::fs::create_dir(cwd.join("build")).expect("an ignored folder");
@@ -691,7 +722,9 @@ mod tests {
         let empty = tempfile::tempdir().expect("a temporary directory");
         run(empty.path(), &["init", "-q"]).await;
         let checkpoints = Checkpoints::new(empty.path().to_path_buf(), "m", ThreadId(1));
-        checkpoints.on_turn(TurnPoint::Starting).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
         std::fs::write(empty.path().join("a.txt"), "a\n").expect("a file");
         checkpoints.on_turn(TurnPoint::Ended).await;
         let diff = checkpoints
@@ -702,7 +735,9 @@ mod tests {
 
         let plain = tempfile::tempdir().expect("a temporary directory");
         let checkpoints = Checkpoints::new(plain.path().to_path_buf(), "m", ThreadId(1));
-        checkpoints.on_turn(TurnPoint::Starting).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
         checkpoints.on_turn(TurnPoint::Ended).await;
         let diff = checkpoints.diff(DiffScope::All).await.expect("a diff");
         assert_eq!(diff.status, DiffStatus::NotRepository);

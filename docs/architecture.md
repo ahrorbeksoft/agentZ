@@ -1455,7 +1455,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `title_bar_background` (the user's ask of December 10, 2026), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
-  23:30") and Copy on hover. On a dark theme the bubble is the sidebar's selected row
+  23:30"), Edit from Here (below) and Copy on hover. On a dark theme the bubble is the sidebar's selected row
   (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
   sent messages since #25323: a t3code palette's `sidebarRowActive`, a Zed theme's text at 11%.
   On a light theme, which #25323 left alone, it's `element_background` (`design/theme-colors`
@@ -1832,6 +1832,29 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   message it goes with gets a Merged back from <fork> divider, whose title opens the fork.
   Several handoffs can wait at once (`ThreadState::pending_handoffs`): a switch's, a merge
   for each fork, and they go together.
+- **Edit from Here** (`Request::{EditMessage, ChangesSinceMessage, ReplacedEntries}`,
+  `server/message_edits.rs`, `AgentThread::replace_from`, `agentz_protocol::thread::{edit_handoff,
+  EditMark, ReplacedPart}`, `checkpoints/messages.rs`, `agent_view/message_edits.rs`; t3code's
+  "Edit from here", `useTimelineRewind.ts` and `TimelineUserMessageRow`, and Zed's edit overlay;
+  `design/planned-ui/`, topics 7 A, 8 C, 9 B and 10 B): hovering one of the user's own sent
+  messages shows its time, a pencil ("Edit from Here") and Copy under the bubble, between turns
+  only, and where Fork is offered (not in a subthread or subchat). Edit puts the message back in
+  the composer, its mentions as chips (`message_prompt`), under a chip, "Editing your message
+  from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
+  thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
+  cancels, giving the composer back what was typed before. When files changed since the
+  message, an unticked box under the chip, "Put back the 3 files changed since", whose count
+  lists them, puts them back before sending. Sending does what a fork does, in the same thread:
+  ACP can't cut an agent's conversation, so the server cuts the transcript before the message
+  (`replace_from`: what it replaced is kept in the transcript's `edits`, and the turns, marks and
+  times from there go), forgets every session the thread had, and sends the edited message to a
+  new session of the same agent and account with the conversation before it
+  (`HandoffSource::Edit`; forks merged back still go). Where the replaced part was, a divider
+  "Edited · 2 messages replaced" (`ThreadState::edits`, which holds only where and how many)
+  opens to the replaced messages, read from the server then (`ReplacedEntries`), dimmed and
+  read-only above the edited message. Editing the message again replaces the earlier edit's
+  part. The files go back to the checkpoint the message's turn started from (Diffs, below);
+  messages sent before these marks have none, so they offer no box.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
   `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
   `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside
@@ -2941,6 +2964,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
 - **Checkpoints** (`checkpoints.rs`): a commit of the whole tree with a private index, under
   `refs/agentz/checkpoints/<machine>/<thread>/<turn>`. Turn 0 when the first turn starts, turn N
   when it ends, through `agent_thread`'s turn hook. Never touches branches or the user's index.
+  Each user message's turn also marks the checkpoint it started from,
+  `refs/agentz/messages/<machine>/<thread>/<entry>` (`checkpoints/messages.rs`), since Revert
+  and the agent's own turns shift turn numbers: Edit from Here puts the files back to it, and
+  drops the later turns' checkpoints as Revert does.
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
   changes, and with them the task's result.

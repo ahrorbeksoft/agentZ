@@ -268,6 +268,7 @@ impl AgentView {
                     )
                     // A draft can still be typed, but the composer reads as waiting on the login.
                     .when(needs_login, |this| this.opacity(0.55))
+                    .children(self.render_edit_chip(cx))
                     .children(self.render_handoff_chips(window, cx))
                     .child(
                         v_flex()

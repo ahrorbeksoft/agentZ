@@ -92,6 +92,7 @@ impl AgentView {
         let Some(row) = self.rows.get(index).cloned() else {
             return div().into_any_element();
         };
+        let is_replaced = self.is_replaced_by_edit(&row, cx);
         let content = match row {
             Row::Head => match self.render_parent_divider(cx) {
                 Some(divider) => divider,
@@ -137,6 +138,11 @@ impl AgentView {
                 .pb_4()
                 .children(self.render_tail_rows(cx))
                 .into_any_element(),
+        };
+        let content = if is_replaced {
+            self.with_edit_backdrop(index, content, cx)
+        } else {
+            content
         };
         div()
             .debug_selector(|| format!("conversation-row-{index}"))

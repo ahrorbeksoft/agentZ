@@ -1,5 +1,6 @@
 //! A thread's conversation as the server keeps it and clients see it.
 
+mod edits;
 mod elicitation;
 mod entries;
 mod file_diff;
@@ -7,6 +8,7 @@ mod handoff;
 mod login;
 mod model_switch;
 
+pub use edits::{EditMark, ReplacedPart, replaced_message_count};
 pub use elicitation::{
     Elicitation, FormQuestion, PermissionOption, PermissionRequest, form_answer, form_questions,
     other_field_of, property_title, recommended_choice,
@@ -17,9 +19,9 @@ pub use entries::{
 };
 pub use file_diff::{DiffLineKind, FileDiff};
 pub use handoff::{
-    HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, fork_handoff,
-    handoff_budget, mentioned_thread, merge_handoff, session_handoff, subchat_handoff,
-    switch_handoff, without_handoff,
+    HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, edit_handoff,
+    fork_handoff, handoff_budget, mentioned_thread, merge_handoff, session_handoff,
+    subchat_handoff, switch_handoff, without_handoff,
 };
 pub use login::{
     AuthAccount, AuthStatus, LoginInput, api_key_meta, gateway_meta, login_code, login_input,
@@ -140,6 +142,10 @@ pub struct ThreadState {
     /// Where the agent was updated, in order: the conversation shows a divider at each.
     #[serde(default)]
     pub agent_updates: Vec<AgentUpdate>,
+    /// Where the user edited an earlier message and the conversation from it on was replaced,
+    /// in order. What each replaced stays on the server ([`ReplacedPart`]).
+    #[serde(default)]
+    pub edits: Vec<EditMark>,
     /// The page the agent tried to open in a browser while logging in, on a machine agentZ
     /// reaches over SSH. A browser there isn't one the user sees, so agentZ gives agents its own
     /// `xdg-open`, which hands the page to the clients to open instead.

@@ -255,7 +255,7 @@ impl Server {
         let working = matches!(state, AgentState::Working | AgentState::Blocked);
         let was_working = self.projects.is_thread_working(thread_id);
         if started || (working && !was_working) {
-            self.take_terminal_checkpoint(thread_id, TurnPoint::Starting, None);
+            self.take_terminal_checkpoint(thread_id, TurnPoint::Starting { message: None }, None);
         }
         if working {
             self.projects.set_thread_working(thread_id, true);

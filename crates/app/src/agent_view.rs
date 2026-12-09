@@ -41,6 +41,7 @@ mod images;
 mod layout;
 mod limit_notice;
 mod mentions;
+mod message_edits;
 mod messages;
 mod model_settings;
 mod new_thread;
@@ -553,6 +554,10 @@ pub struct AgentView {
     continue_error: Option<SharedString>,
     /// Fork from This Response, while the fork is being made.
     forking: Option<Task<()>>,
+    /// The user's message being edited in the composer (Edit from Here).
+    editing: Option<message_edits::EditingMessage>,
+    /// What the edits whose divider was opened replaced, by when each was made.
+    replaced_messages: HashMap<SystemTime, message_edits::ReplacedMessages>,
     /// The header's Merge Back, while it's on its way.
     merging: Option<Task<()>>,
     /// The composer's switch to another agent or account, while it's on its way.
@@ -787,6 +792,8 @@ impl AgentView {
             synced_fork_rows: Vec::new(),
             continue_error: None,
             forking: None,
+            editing: None,
+            replaced_messages: HashMap::default(),
             merging: None,
             switching_agent: None,
             using_limit_reset: None,

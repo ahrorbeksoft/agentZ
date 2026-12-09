@@ -297,8 +297,13 @@ impl AgentThread {
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         self.turn_cancelled = Some(cancelled.clone());
+        let message = self
+            .view
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::UserMessage(_)));
         self.spawn(async move {
-            hook(TurnPoint::Starting).await;
+            hook(TurnPoint::Starting { message }).await;
             let response = if cancelled.load(Ordering::SeqCst) {
                 Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))
             } else {

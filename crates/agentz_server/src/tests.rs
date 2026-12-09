@@ -56,6 +56,7 @@ mod diffs;
 mod logins;
 mod machine_load;
 mod machines;
+mod message_edits;
 mod pasture_cleanup;
 mod project_details;
 mod queued_messages;
