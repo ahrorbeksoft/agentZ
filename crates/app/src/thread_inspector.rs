@@ -40,8 +40,9 @@ const KEY_CONTEXT: &str = "ThreadInspector";
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
 /// The foot's labels' width, so its bars line up.
 pub(crate) const METER_LABEL_WIDTH: Pixels = px(56.);
-/// The foot's values' width ("229k / 1M", "63% left"), so its bars end together too.
-const METER_VALUE_WIDTH: Pixels = px(72.);
+/// The foot's values' width, the machine's widest ("178 GB / 228 GB") with Context's
+/// ("229k / 1M") and the usage's ("63% left"), so every bar there ends at one place.
+pub(crate) const METER_VALUE_WIDTH: Pixels = px(100.);
 /// t3code's lineage lists: six rows at first, twelve more a click.
 const LINEAGE_INITIAL_ROWS: usize = 6;
 const LINEAGE_PAGE_ROWS: usize = 12;

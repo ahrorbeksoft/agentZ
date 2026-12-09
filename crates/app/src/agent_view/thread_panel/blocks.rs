@@ -19,7 +19,8 @@ pub(crate) enum BlockGroup {
     Workspace,
     /// Its branch, Commit and its changes.
     VersionControl,
-    /// The bars of the panel's foot: the context, the account's usage and the machine's load.
+    /// The thread's bars at the panel's foot: its context and its account's usage. The
+    /// machine's load is a section of its own under them.
     Meters,
 }
 
@@ -43,6 +44,8 @@ pub(crate) struct PanelBlock {
     pub fills: bool,
     /// Sits at the panel's foot while it's among the last blocks, as the meters do.
     pub at_foot: bool,
+    /// Its first row leads with an icon, which drags the block as its grip does.
+    pub leads_with_icon: bool,
     /// Shown until the user hides it.
     pub shown_by_default: bool,
     pub render: RenderBlock,
@@ -56,6 +59,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::Workspace),
         fills: false,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_machine_block,
     },
@@ -65,6 +69,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::Workspace),
         fills: false,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_open_in_block,
     },
@@ -74,6 +79,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::VersionControl),
         fills: false,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_branch_block,
     },
@@ -83,6 +89,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::VersionControl),
         fills: false,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_commit_block,
     },
@@ -92,6 +99,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::VersionControl),
         fills: false,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_changes_block,
     },
@@ -101,6 +109,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: None,
         fills: false,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_servers_block,
     },
@@ -110,6 +119,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: None,
         fills: true,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_lineage_block,
     },
@@ -119,6 +129,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: None,
         fills: true,
         at_foot: false,
+        leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_chats_block,
     },
@@ -128,6 +139,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::Meters),
         fills: false,
         at_foot: true,
+        leads_with_icon: false,
         shown_by_default: true,
         render: AgentView::render_context_block,
     },
@@ -137,15 +149,17 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         group: Some(BlockGroup::Meters),
         fills: false,
         at_foot: true,
+        leads_with_icon: false,
         shown_by_default: true,
         render: AgentView::render_usage_block,
     },
     PanelBlock {
         id: "machine_load",
         label: "Machine load",
-        group: Some(BlockGroup::Meters),
+        group: None,
         fills: false,
         at_foot: true,
+        leads_with_icon: false,
         shown_by_default: true,
         render: AgentView::render_machine_load_block,
     },

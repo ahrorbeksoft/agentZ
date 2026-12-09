@@ -160,20 +160,22 @@ fn blocks_hide_and_show_from_choose_what_to_show(cx: &mut TestAppContext) {
     assert_eq!(panel_settings(cx), (Vec::new(), Default::default()));
 }
 
-/// A block's grip, shown on hover, drags it to another place: an accent line marks where it
-/// lands (above a block when it moves up), and the order is kept in the settings.
-#[gpui::test]
-fn a_block_drags_to_another_place(cx: &mut TestAppContext) {
-    let (view, cx) = open_on_main(cx);
-    has_worked(&view, cx);
-    let changes = bounds("panel-block-changes", cx);
-    cx.simulate_mouse_move(changes.center(), None, Default::default());
+/// Drags `block` by its `handle` onto the Machine and folder block, which it lands above:
+/// an accent line marks where while it moves, and the order is kept in the settings.
+fn drag_onto_machine(
+    block: &'static str,
+    handle: &'static str,
+    cx: &mut VisualTestContext,
+) -> gpui::Bounds<Pixels> {
+    let frame = bounds(block, cx);
+    cx.simulate_mouse_move(frame.center(), None, Default::default());
     cx.run_until_parked();
-    let grip = bounds("panel-block-grip-changes", cx).center();
-    cx.simulate_mouse_down(grip, gpui::MouseButton::Left, Default::default());
+    let handle = bounds(handle, cx);
+    let start = handle.center();
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
     let machine = bounds("panel-block-machine", cx);
     for step in 1..=4 {
-        let y = grip.y + (machine.center().y - grip.y) * (step as f32 / 4.);
+        let y = start.y + (machine.center().y - start.y) * (step as f32 / 4.);
         cx.simulate_mouse_move(
             gpui::point(machine.center().x, y),
             gpui::MouseButton::Left,
@@ -192,9 +194,33 @@ fn a_block_drags_to_another_place(cx: &mut TestAppContext) {
         Default::default(),
     );
     cx.run_until_parked();
-
     assert!(cx.debug_bounds("panel-block-drop-line").is_none());
+    handle
+}
+
+/// A block's grip, shown on hover in its section's gutter, clear of its rows, drags it to
+/// another place.
+#[gpui::test]
+fn a_block_drags_to_another_place(cx: &mut TestAppContext) {
+    let (view, cx) = open_on_main(cx);
+    has_worked(&view, cx);
+    let row = bounds("inspector-changes", cx);
+    let grip = drag_onto_machine("panel-block-changes", "panel-block-grip-changes", cx);
+    assert!(grip.right() <= row.left(), "{grip:?} {row:?}");
     let (order, _) = panel_settings(cx);
     assert_eq!(order.first().map(String::as_str), Some("changes"));
     assert!(bounds("inspector-changes", cx).bottom() <= bounds("inspector-machine", cx).top());
+}
+
+/// The icon a block's first row leads with drags it as its grip does.
+#[gpui::test]
+fn a_block_drags_by_its_icon(cx: &mut TestAppContext) {
+    let (view, cx) = open_on_main(cx);
+    has_worked(&view, cx);
+    let row = bounds("inspector-branch", cx);
+    let handle = drag_onto_machine("panel-block-branch", "panel-block-icon-handle-branch", cx);
+    assert!(row.contains(&handle.center()), "{handle:?} {row:?}");
+    let (order, _) = panel_settings(cx);
+    assert_eq!(order.first().map(String::as_str), Some("branch"));
+    assert!(bounds("inspector-branch", cx).bottom() <= bounds("inspector-machine", cx).top());
 }

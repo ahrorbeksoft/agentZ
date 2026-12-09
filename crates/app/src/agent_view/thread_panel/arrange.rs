@@ -1,7 +1,7 @@
 //! The panel's blocks laid out, as t3code's `ThreadDetailsBlocks.tsx`: in the saved order,
 //! neighbors of one group in one section, a faint line between sections, each block with a
-//! grip in its left gutter on hover that drags it to another place (an accent line marks
-//! where it lands), and "Choose what to show" (`ThreadDetailsItemsMenu.tsx`) on a right-click
+//! grip in its section's left gutter on hover that drags it to another place (an accent line
+//! marks where it lands), as does the icon its first row leads with, and "Choose what to show" (`ThreadDetailsItemsMenu.tsx`) on a right-click
 //! or, with every block hidden, as the panel's only row.
 
 use gpui::{
@@ -16,8 +16,14 @@ use crate::app_settings::AppSettingsStore;
 use crate::theme_colors::action_colors;
 use crate::thread_inspector::rows;
 
-/// The grip's width, in the block's left gutter (t3code's `w-2.5`).
-const GRIP_WIDTH: Pixels = px(10.);
+/// A section's left gutter, where its blocks' grips sit clear of their rows (t3code's
+/// sections' `px-2`, with its grip's `w-2.5`, which our 12 px grip needs whole).
+const GUTTER: Pixels = px(10.);
+/// The width of a block's first row's icon, with the row's padding before it and half a gap
+/// after: what drags the block from there.
+const ICON_HANDLE_WIDTH: Pixels = px(31.);
+/// The meters' rows, where a grip centers on a meter's first.
+const METER_ROW_HEIGHT: Pixels = px(28.);
 
 /// The panel's drag in progress and its menu, kept by the thread's view.
 #[derive(Default)]
@@ -126,18 +132,12 @@ impl AgentView {
                      cx: &mut Context<Self>| {
             this.render_block_frame(block, content, &position, cx)
         };
-        let mut units: Vec<Unit> = Vec::new();
-        for (block, content) in drawn {
-            let framed = frame(self, (block, content), cx);
-            match units.last_mut() {
-                Some(Unit::Fills(blocks)) if block.fills => blocks.push(framed),
-                Some(Unit::Section(Some(group), blocks)) if block.group == Some(*group) => {
-                    blocks.push(framed)
-                }
-                _ if block.fills => units.push(Unit::Fills(vec![framed])),
-                _ => units.push(Unit::Section(block.group, vec![framed])),
-            }
-        }
+        let units = group_units(
+            drawn
+                .into_iter()
+                .map(|drawn| (drawn.0, frame(self, drawn, cx)))
+                .collect(),
+        );
         let fills = units.iter().any(|unit| matches!(unit, Unit::Fills(_)));
         let hairline = rows::hairline(cx);
         let body = units
@@ -173,15 +173,21 @@ impl AgentView {
                 }
             })
             .collect();
-        let foot = if foot.is_empty() {
-            Vec::new()
-        } else {
-            let blocks = foot
-                .into_iter()
-                .map(|drawn| frame(self, drawn, cx))
-                .collect();
-            vec![section(blocks, false, hairline).into_any_element()]
-        };
+        // The foot's meters part by group too: the thread's Context and usage, then the
+        // machine's load, a line between them (t3code's ungrouped blocks are a section each).
+        let foot = group_units(
+            foot.into_iter()
+                .map(|drawn| (drawn.0, frame(self, drawn, cx)))
+                .collect(),
+        )
+        .into_iter()
+        .enumerate()
+        .map(|(index, unit)| match unit {
+            Unit::Section(_, blocks) | Unit::Fills(blocks) => {
+                section(blocks, index > 0, hairline).into_any_element()
+            }
+        })
+        .collect();
         ArrangedBlocks { body, foot, fills }
     }
 
@@ -202,14 +208,22 @@ impl AgentView {
         let line = drop
             .filter(|drop| drop.over == id && drop.dragged != id)
             .map(|drop| position(drop.dragged) < position(id));
+        let dragged = DraggedBlock {
+            id,
+            label: block.label,
+        };
         let grip = div()
             .id(("panel-block-grip", id_index(id)))
             .debug_selector(move || format!("panel-block-grip-{id}"))
             .absolute()
             .top_0()
-            .left(-px(4.))
-            .h(rows::ROW_HEIGHT)
-            .w(GRIP_WIDTH)
+            .left(-GUTTER)
+            .h(if block.at_foot {
+                METER_ROW_HEIGHT
+            } else {
+                rows::ROW_HEIGHT
+            })
+            .w(GUTTER)
             .flex()
             .items_center()
             .justify_center()
@@ -227,16 +241,23 @@ impl AgentView {
                     .size(IconSize::XSmall)
                     .color(Color::Custom(cx.theme().colors().text_muted.opacity(0.7))),
             )
-            .on_drag(
-                DraggedBlock {
-                    id,
-                    label: block.label,
-                },
-                |dragged, _, _, cx| {
-                    let label = dragged.label;
-                    cx.new(|_| DraggedBlockView { label })
-                },
-            );
+            .on_drag(dragged.clone(), drag_view);
+        // The icon a block's first row leads with drags it too. It takes the press, so letting
+        // go where it started doesn't click the row (and open the editor), but not the
+        // pointer, so the row still lights under it.
+        let icon_handle = block.leads_with_icon.then(|| {
+            div()
+                .id(("panel-block-icon-handle", id_index(id)))
+                .debug_selector(move || format!("panel-block-icon-handle-{id}"))
+                .absolute()
+                .top_0()
+                .left_0()
+                .h(rows::ROW_HEIGHT)
+                .w(ICON_HANDLE_WIDTH)
+                .cursor_grab()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_drag(dragged, drag_view)
+        });
         let accent = action_colors(cx).background;
         div()
             .id(("panel-block", id_index(id)))
@@ -263,6 +284,7 @@ impl AgentView {
                 this.drop_panel_block(dragged.id, id, cx)
             }))
             .child(content)
+            .children(icon_handle)
             .child(grip)
             .children(line.map(|below| {
                 div()
@@ -390,11 +412,39 @@ impl AgentView {
     }
 }
 
-/// A section of the panel, with a faint line above it after the first.
+/// Neighbors of one group in a section, and blocks that take the room left together.
+fn group_units(framed: Vec<(&'static PanelBlock, AnyElement)>) -> Vec<Unit> {
+    let mut units: Vec<Unit> = Vec::new();
+    for (block, framed) in framed {
+        match units.last_mut() {
+            Some(Unit::Fills(blocks)) if block.fills => blocks.push(framed),
+            Some(Unit::Section(Some(group), blocks)) if block.group == Some(*group) => {
+                blocks.push(framed)
+            }
+            _ if block.fills => units.push(Unit::Fills(vec![framed])),
+            _ => units.push(Unit::Section(block.group, vec![framed])),
+        }
+    }
+    units
+}
+
+fn drag_view(
+    dragged: &DraggedBlock,
+    _: Point<Pixels>,
+    _: &mut Window,
+    cx: &mut App,
+) -> Entity<DraggedBlockView> {
+    let label = dragged.label;
+    cx.new(|_| DraggedBlockView { label })
+}
+
+/// A section of the panel, with a faint line above it after the first, and a gutter at its
+/// left for its blocks' grips.
 fn section(blocks: Vec<AnyElement>, has_line: bool, hairline: gpui::Hsla) -> Div {
     v_flex()
         .flex_none()
-        .p_1()
+        .py_1()
+        .px(GUTTER)
         .when(has_line, |section| {
             section.border_t_1().border_color(hairline)
         })

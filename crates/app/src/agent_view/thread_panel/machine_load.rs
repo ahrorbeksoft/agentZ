@@ -14,7 +14,7 @@ use ui::{Tooltip, prelude::*};
 use super::AgentView;
 use super::blocks::BlockInputs;
 use crate::server_client::{MachineLoadFeed, ServerClient};
-use crate::thread_inspector::{METER_LABEL_WIDTH, rows};
+use crate::thread_inspector::{METER_LABEL_WIDTH, METER_VALUE_WIDTH, rows};
 use storage::{PrimarySource, StorageSummary, format_bytes, percent_of, summarize_storage};
 
 /// As high as the foot's Context and usage meters, so the meters keep one rhythm.
@@ -63,7 +63,7 @@ impl MachineLoadHold {
 }
 
 impl AgentView {
-    /// The Machine load block, under Usage limits among the meters: the thread's machine's
+    /// The Machine load block, a section of its own under the thread's meters: the machine's
     /// rows, once its server sent a sample.
     pub(super) fn render_machine_load_block(
         &self,
@@ -313,7 +313,7 @@ fn disk_tooltip(storage: StorageSummary, level: PressureLevel) -> TooltipContent
 }
 
 /// t3code's grid of rows: labels, bars and values in columns, so the values share the widest
-/// one's width and the bars end together; each row's hover and tooltip span all three.
+/// one's width and the bars end together, with the foot's other meters'; each row's hover and tooltip span all three.
 fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
     let rows = machine_rows(load);
     let colors = cx.theme().colors();
@@ -363,8 +363,10 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
             });
             cell().w_full().children(fill)
         }));
+    // At least as wide as Context's and the usage's values, so the bars end with theirs.
     let values = v_flex()
         .flex_none()
+        .min_w(METER_VALUE_WIDTH)
         .items_end()
         .children(rows.iter().map(|row| {
             cell().child(Label::new(row.value.clone()).size(LabelSize::Small).color(

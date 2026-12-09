@@ -1045,16 +1045,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
   and folder, Open in editor, Branch, Commit, Changes, Servers, Lineage, Chats, Context window,
   Usage limits and Machine load, each with its id (kept in the settings, never renamed), its name, its
-  group, whether it takes the room left, whether it sits at the foot, whether it shows by
-  default, and the `AgentView` method that draws it (a new block is one line there). Shown
+  group, whether it takes the room left, whether it sits at the foot, whether its first row
+  leads with an icon, whether it shows by default, and the `AgentView` method that draws it (a new block is one line there). Shown
   blocks follow the user's order (`AppSettings::thread_panel_order`, t3code's
   `threadDetailsOrder`; empty is the default, and a block the saved order doesn't name keeps
-  its default neighbor); neighbors of one group (Workspace, Version control, Meters) share a
-  section, with a faint line (the border at 65%) between sections; Lineage and Chats take the
+  its default neighbor); neighbors of one group (Workspace, Version control, Meters: Context and
+  Usage limits) share a section, and Machine load is a section of its own, at the foot too, with a faint line (the border at 65%) between sections; Lineage and Chats take the
   room left and scroll with a scrollbar (`thread-panel-lineage`); Servers scroll past 190 px;
   and the meters that end the order sit in a foot at the panel's bottom (`thread-panel-foot`),
-  so the default order is the user's layout of December 9, 2026. Each block has a grip in its
-  left gutter, clear until the block is hovered (t3code's `opacity-0`), that drags it
+  so the default order is the user's layout of December 9, 2026. Each section has a 10 px
+  gutter at its left (t3code's `px-2`), where each block has a grip clear of its rows, clear
+  until the block is hovered (t3code's `opacity-0`), that drags it, as does the icon its first
+  row leads with (the user's ask of December 9, 2026: it takes the press, so letting go where
+  it started doesn't click the row)
   (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
   (`theme_colors::action_colors`) marks where it lands, below a block when it moves down and
   above when it moves up (dnd-kit's `arrayMove`), and the drop saves the order. A right-click in
@@ -1115,7 +1118,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
   their label width, thin muted bars that turn amber or red only under pressure, values in
   the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
-  the widest (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
+  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 100 px), so
+  every bar in the foot ends at one place (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
   t3code's: the CPU count, the memory available, and the disk's free space with its
   warning and, with several disks or one that isn't the gauge's, each disk
   (`summarizeHostStorage`). The machine's server samples it (`agentz_server/src/machine_load.rs`,
