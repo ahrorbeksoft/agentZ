@@ -35,6 +35,7 @@ pub mod terminal_keys;
 pub mod thread;
 pub mod title_generation;
 mod tool_calls;
+pub mod usage_stats;
 pub mod workspace;
 
 pub use framing::{MAX_FRAME_SIZE, read_message, write_message};
@@ -85,6 +86,10 @@ pub const CAPABILITY_HAND_OFF: &str = "hand_off";
 /// [`ServerWelcome::capabilities`]: the server lists agents' sessions and imports them as
 /// threads ([`Request::ListAgentSessions`], [`Request::ImportAgentSessions`]).
 pub const CAPABILITY_IMPORT_SESSIONS: &str = "import_sessions";
+/// [`ServerWelcome::capabilities`]: the server reads its agents' history for Stats
+/// ([`Request::UsageStats`], [`Request::SetModelPrice`]). A machine without it is shown as
+/// needing an update.
+pub const CAPABILITY_USAGE_STATS: &str = "usage_stats";
 
 /// How many delegated tasks a thread runs at once until the user picks another number
 /// ([`Request::SetSubthreadLimit`]).

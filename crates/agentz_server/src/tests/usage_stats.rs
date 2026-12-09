@@ -1,0 +1,252 @@
+//! Stats against the server: the mock agent writes Claude Code's transcript lines into its
+//! account's home as it answers (`MOCK_HISTORY`), and the server counts them. Its own home
+//! is a temporary folder, never the user's.
+
+use std::collections::BTreeSet;
+
+use agentz_protocol::usage_stats::{
+    ModelPrice, SourceStatus, UsageAccount, UsagePlace, UsageRange, UsageStats, UsageStatsQuery,
+};
+
+use super::*;
+
+fn history_description(own_home: &Path) -> crate::AgentDescription {
+    crate::AgentDescription {
+        normal_home: own_home.to_string_lossy().into_owned(),
+        variables: BTreeMap::from([("MOCK_HISTORY".into(), "1".into())]),
+        history: Some(crate::accounts::HistoryFiles {
+            format: crate::accounts::HistoryFormat::ClaudeCode,
+            folder: "projects".into(),
+            title_runs: false,
+        }),
+        ..mock_accounts()
+    }
+}
+
+fn today() -> String {
+    jiff::Timestamp::now()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date()
+        .to_string()
+}
+
+fn query(external: &[&str], refresh: bool) -> UsageStatsQuery {
+    UsageStatsQuery {
+        range: UsageRange::Days {
+            since: today(),
+            until: today(),
+        },
+        time_zone: "UTC".into(),
+        external: external
+            .iter()
+            .map(|agent| AgentId::new(agent.to_string()))
+            .collect(),
+        refresh,
+    }
+}
+
+impl TestClient {
+    async fn usage_stats(&mut self, query: UsageStatsQuery) -> UsageStats {
+        match self.ok(Request::UsageStats(query)).await {
+            Response::UsageStats(stats) => stats,
+            response => panic!("unexpected response: {response:?}"),
+        }
+    }
+}
+
+fn calls_of(stats: &UsageStats, account: &UsageAccount) -> u64 {
+    stats
+        .buckets
+        .iter()
+        .filter(|bucket| bucket.account == *account)
+        .map(|bucket| bucket.calls)
+        .sum()
+}
+
+/// A line of the mock's own home, as a `claude` run outside agentZ would leave.
+fn own_line(message: &str) -> String {
+    let now = jiff::Timestamp::now().to_string();
+    format!(
+        "{{\"type\":\"assistant\",\"sessionId\":\"outside\",\"cwd\":\"/elsewhere\",\
+         \"requestId\":\"r-{message}\",\"timestamp\":\"{now}\",\"message\":{{\"id\":\"{message}\",\
+         \"model\":\"sonnet\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":5}}}}}}\n"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stats_count_an_accounts_turns_under_their_project() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let own_home = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with_description(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        history_description(own_home.path()),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    assert!(
+        client
+            .welcome
+            .capabilities
+            .iter()
+            .any(|capability| capability == agentz_protocol::CAPABILITY_USAGE_STATS)
+    );
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, thread_id, "hello").await;
+    let project_id = client
+        .project_thread(thread_id)
+        .expect("the thread")
+        .project_id;
+
+    let stats = client.usage_stats(query(&[], false)).await;
+    assert_eq!(stats.machine_id, client.welcome.machine.id);
+    assert_eq!(stats.scanning, None);
+    assert_eq!(stats.buckets.len(), 1);
+    let bucket = &stats.buckets[0];
+    assert_eq!(bucket.account, UsageAccount::Account(AccountId(1)));
+    assert_eq!(bucket.place, UsagePlace::Project(project_id));
+    assert_eq!(bucket.model, "sonnet");
+    assert_eq!(bucket.tokens.input, 1000);
+    assert_eq!(bucket.tokens.cache_read, 2000);
+    assert_eq!(bucket.tokens.output, 100);
+    assert_eq!(bucket.period.day, today());
+    // "sonnet" alone names no generation, so it has no published price.
+    assert_eq!(bucket.unpriced_tokens, 3100);
+    assert_eq!(stats.sessions.len(), 1);
+    let source = stats
+        .sources
+        .iter()
+        .find(|source| source.account == UsageAccount::Account(AccountId(1)))
+        .expect("the account's source");
+    assert_eq!(source.status, SourceStatus::Read);
+    assert_eq!(source.files, 1);
+    // The own home isn't read with External off.
+    assert!(
+        !stats
+            .sources
+            .iter()
+            .any(|source| source.account == UsageAccount::External)
+    );
+
+    // Set Price, kept on the machine: the next answer prices with it.
+    client
+        .ok(Request::SetModelPrice {
+            model: "sonnet".into(),
+            price: Some(ModelPrice::PerMillion {
+                input: 1.0,
+                output: 10.0,
+                cache_read: Some(0.1),
+                cache_write: None,
+            }),
+        })
+        .await;
+    prompt_and_wait(&mut client, thread_id, "hello again").await;
+    // Within the minute an answer comes from the last scan; Refresh scans again, reading
+    // on from where the transcript was read.
+    let cached = client.usage_stats(query(&[], false)).await;
+    assert_eq!(calls_of(&cached, &UsageAccount::Account(AccountId(1))), 1);
+    let refreshed = client.usage_stats(query(&[], true)).await;
+    assert_eq!(
+        calls_of(&refreshed, &UsageAccount::Account(AccountId(1))),
+        2
+    );
+    let cost: f64 = refreshed.buckets.iter().map(|bucket| bucket.cost_usd).sum();
+    // Twice 1,000 in at $1, 2,000 read at $0.10 and 100 out at $10, per million.
+    assert!(
+        (cost - 2.0 * (0.001 + 0.0002 + 0.001)).abs() < 1e-9,
+        "{cost}"
+    );
+    assert!(refreshed.prices.set.contains_key("sonnet"));
+    assert!(server.data_dir.path().join("model-prices.json").exists());
+    // The scan is kept for the next start.
+    client
+        .wait_until(|_| server.data_dir.path().join("usage-history.json").exists())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn external_is_read_only_while_named_and_never_counts_an_account_twice() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let own_home = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with_description(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        history_description(own_home.path()),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, thread_id, "hello").await;
+
+    // The own home holds a call of its own, and a copy of the account's transcript, as a
+    // session copied by hand would.
+    let account_projects = account_home(server.data_dir.path(), AccountId(1)).join("projects");
+    let own_projects = own_home.path().join("projects");
+    write_copy(&account_projects, &own_projects.join("copied"));
+    let outside = own_projects.join("-elsewhere/outside.jsonl");
+    std::fs::create_dir_all(outside.parent().expect("a folder")).expect("the folder");
+    std::fs::write(&outside, own_line("m-outside")).expect("written");
+
+    let off = client.usage_stats(query(&[], true)).await;
+    assert_eq!(calls_of(&off, &UsageAccount::External), 0);
+    assert_eq!(calls_of(&off, &UsageAccount::Account(AccountId(1))), 1);
+
+    let on = client.usage_stats(query(&["mock"], true)).await;
+    assert_eq!(calls_of(&on, &UsageAccount::External), 1);
+    assert_eq!(calls_of(&on, &UsageAccount::Account(AccountId(1))), 1);
+    let external = on
+        .sources
+        .iter()
+        .find(|source| source.account == UsageAccount::External)
+        .expect("the own home's source");
+    assert_eq!(external.status, SourceStatus::Read);
+    assert_eq!(external.folder, own_projects);
+    let place = on
+        .buckets
+        .iter()
+        .find(|bucket| bucket.account == UsageAccount::External)
+        .map(|bucket| bucket.place.clone());
+    assert_eq!(place, Some(UsagePlace::NotInProject));
+
+    // Switched off, its history leaves the cache with the next scan.
+    let off_again = client.usage_stats(query(&[], true)).await;
+    assert_eq!(calls_of(&off_again, &UsageAccount::External), 0);
+    client
+        .wait_until(|_| {
+            std::fs::read_to_string(server.data_dir.path().join("usage-history.json"))
+                .is_ok_and(|cache| !cache.contains("External"))
+        })
+        .await;
+}
+
+/// Copies every transcript under `from` into `to`, keeping their names.
+fn write_copy(from: &Path, to: &Path) {
+    let mut found = BTreeSet::new();
+    let mut folders = vec![from.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("the folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                found.insert(path);
+            }
+        }
+    }
+    assert!(!found.is_empty(), "the account has a transcript");
+    for path in found {
+        let target = to.join(path.strip_prefix(from).expect("inside"));
+        std::fs::create_dir_all(target.parent().expect("a folder")).expect("the folder");
+        std::fs::copy(&path, &target).expect("copied");
+    }
+}

@@ -21,6 +21,7 @@ use crate::skills::SkillFile;
 use crate::spaces::SpaceRequest;
 use crate::storage::{CleanupRules, StorageCache};
 use crate::terminal::{TerminalCommand, TerminalInput, TerminalKey};
+use crate::usage_stats::{ModelPrice, UsageStatsQuery};
 use crate::workspace::WorkspaceChoice;
 use crate::{
     ConnectionId, MachineKind, Peers, PromptPart, ThreadId, ToolCaller, ToolResult, accounts,
@@ -622,6 +623,18 @@ pub enum Request {
     /// the path, or with `None` of every pasture, keeping the pastures. A pasture whose thread
     /// is working is skipped, and refused when named. Answers [`Response::BuildOutputCleaned`].
     CleanBuildOutput(Option<PathBuf>),
+
+    /// Stats: what the machine's agents used in a range, read from their history files.
+    /// Answered with [`Response::UsageStats`], from a scan of the last minute or once a scan
+    /// ends; a long scan is answered with what it has so far, marked as scanning, and the
+    /// client asks again.
+    UsageStats(UsageStatsQuery),
+    /// Sets the price of a model (Set Price), on this machine, or with `None` goes back to
+    /// the published one. The next [`Request::UsageStats`] prices with it.
+    SetModelPrice {
+        model: String,
+        price: Option<ModelPrice>,
+    },
 
     /// Answers [`Response::Ok`] at once, to show the connection still carries messages, as
     /// herdr's heartbeat does after the Mac wakes.

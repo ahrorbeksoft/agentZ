@@ -11,7 +11,9 @@ use serde::Deserialize;
 
 use super::login_checks::{account_command, run_with_account_env};
 use super::readers::{Read, format_number};
-use super::{AgentDescription, LoggedIn, LoginCheck, Reader, StatusCommand};
+use super::{
+    AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, Reader, StatusCommand,
+};
 
 /// The adapter runs Claude Code itself with the arguments around this one, as its terminal
 /// logins do.
@@ -112,6 +114,11 @@ pub(super) fn description() -> AgentDescription {
         key_login: None,
         usage_page: Some("https://claude.ai/settings/usage".into()),
         no_usage_polling: false,
+        history: Some(HistoryFiles {
+            format: HistoryFormat::ClaudeCode,
+            folder: "projects".into(),
+            title_runs: true,
+        }),
     }
 }
 

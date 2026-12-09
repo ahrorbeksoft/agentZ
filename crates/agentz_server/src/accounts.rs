@@ -27,8 +27,8 @@ pub use antigravity::{
     TERMINAL_LOGIN as ANTIGRAVITY_TERMINAL_LOGIN, prepare as prepare_antigravity,
 };
 pub use descriptions::{
-    AgentDescription, BUILT_IN as BUILT_IN_DESCRIPTIONS, KeyLogin, SHARED_SKILLS_FOLDER,
-    built_in as built_in_description,
+    AgentDescription, BUILT_IN as BUILT_IN_DESCRIPTIONS, HistoryFiles, HistoryFormat, KeyLogin,
+    SHARED_SKILLS_FOLDER, built_in as built_in_description,
 };
 pub use login_checks::{LoggedIn, LoginCheck, StatusCommand};
 pub use readers::{LimitResetOutcome, LimitResetUse, Read, Reader, ReaderCommand};

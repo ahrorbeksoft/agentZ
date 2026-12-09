@@ -71,6 +71,36 @@ pub struct AgentDescription {
     pub key_login: Option<KeyLogin>,
     /// The vendor's page for an account's usage or billing (Open Usage Page).
     pub usage_page: Option<String>,
+    /// Where the agent writes the history Stats reads its tokens from, and in what format.
+    /// Without it, its usage isn't counted.
+    pub history: Option<HistoryFiles>,
+}
+
+/// An agent's history files, which Stats reads ([`crate::usage_history`]). A custom agent
+/// names them in `agents/custom.json`: `"history": {"format": "claude-code", "folder":
+/// "projects"}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryFiles {
+    pub format: HistoryFormat,
+    /// The folder they're in, by its path in a home.
+    pub folder: String,
+    /// agentZ's thread titles run on the agent's CLI in its own home (Claude Code's `-p`),
+    /// so their sessions there are agentZ's and read with External off too.
+    #[serde(default)]
+    pub title_runs: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryFormat {
+    /// Claude Code's transcripts, a JSON line per event, as Qoder writes them too.
+    ClaudeCode,
+    /// Codex's rollouts, cumulative token counts, compressed with zstd once finished.
+    Codex,
+    /// Grok's `updates.jsonl`, the ACP updates of each session.
+    Grok,
+    /// Devin's `sessions.db`, an SQLite database.
+    Devin,
 }
 
 /// A login method that reads its key from the agent's environment rather than from
@@ -137,7 +167,7 @@ impl AgentDescription {
     /// agentZ kept every login): the folder the server's environment moves the whole home to,
     /// as Claude takes `CLAUDE_CONFIG_DIR`, else the agent's normal one. No agent runs there,
     /// but every account links what `external_links` names from it.
-    fn external_home(&self) -> PathBuf {
+    pub(crate) fn external_home(&self) -> PathBuf {
         self.home_variables
             .iter()
             .filter(|(_, folder)| folder.is_empty())
@@ -148,7 +178,7 @@ impl AgentDescription {
 
     /// `path` in the External account's home, or in the folder a variable set in the server's
     /// environment moves it to (Devin's `.config`, by `XDG_CONFIG_HOME`).
-    fn external_path(&self, path: &str) -> Result<PathBuf> {
+    pub(crate) fn external_path(&self, path: &str) -> Result<PathBuf> {
         for (variable, folder) in &self.home_variables {
             if folder.is_empty() {
                 continue;
@@ -474,6 +504,7 @@ mod tests {
             }),
             usage_page: None,
             no_usage_polling: false,
+            history: None,
         };
         let registry_command = AgentCommand {
             env: [

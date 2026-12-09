@@ -186,6 +186,11 @@ impl Server {
                 id,
                 request: Request::StopLocalServer { pid },
             } => self.stop_local_server(client, id, pid),
+            Input::Request {
+                client,
+                id,
+                request: request @ (Request::UsageStats(_) | Request::SetModelPrice { .. }),
+            } => self.usage_stats_request(client, id, request),
             Input::Respond { client, id, result } => {
                 self.send(client, ServerMessage::Response { id, result })
             }
@@ -756,6 +761,9 @@ impl Server {
                 Err(anyhow!("regenerating titles is handled separately"))
             }
             Request::ClearStorage(_) => Err(anyhow!("clearing storage is handled separately")),
+            Request::UsageStats(_) | Request::SetModelPrice { .. } => {
+                Err(anyhow!("Stats requests are handled separately"))
+            }
             Request::CleanUpNow => Err(anyhow!("cleaning up is handled separately")),
             Request::CleanBuildOutput(_) => {
                 Err(anyhow!("cleaning build output is handled separately"))

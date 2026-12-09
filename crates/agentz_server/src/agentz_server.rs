@@ -37,6 +37,7 @@ mod terminal_programs;
 mod terminals;
 mod title_generation;
 mod transcripts;
+mod usage_history;
 mod workspaces;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,6 +208,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             agentz_protocol::CAPABILITY_MACHINE_ICON.to_string(),
             agentz_protocol::CAPABILITY_DRAWER_TERMINALS.to_string(),
             agentz_protocol::CAPABILITY_IMPORT_SESSIONS.to_string(),
+            agentz_protocol::CAPABILITY_USAGE_STATS.to_string(),
         ]
         .into_iter()
         .chain(can_hand_off.then(|| agentz_protocol::CAPABILITY_HAND_OFF.to_string()))

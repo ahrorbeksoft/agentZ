@@ -15,7 +15,10 @@ use serde::Deserialize;
 
 use super::login_checks::run_with_account_env;
 use super::readers::{Read, account_variable, format_number, send};
-use super::{AgentDescription, LoggedIn, LoginCheck, Reader, SHARED_SKILLS_FOLDER, StatusCommand};
+use super::{
+    AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, Reader,
+    SHARED_SKILLS_FOLDER, StatusCommand,
+};
 
 /// The ACP server is Devin's program with `acp`; its other commands are the program alone.
 const ACP: &str = "acp";
@@ -77,6 +80,11 @@ pub(super) fn description() -> AgentDescription {
         key_login: None,
         usage_page: Some("https://app.devin.ai/settings/usage".into()),
         no_usage_polling: false,
+        history: Some(HistoryFiles {
+            format: HistoryFormat::Devin,
+            folder: ".local/share/devin/cli".into(),
+            title_runs: false,
+        }),
     }
 }
 

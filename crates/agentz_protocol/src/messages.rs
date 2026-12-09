@@ -19,6 +19,7 @@ use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
 use crate::thread::{ThreadUpdate, ThreadView};
+use crate::usage_stats::UsageStats;
 use crate::workspace::{ProjectGit, RepositoryCheckouts, WorkspaceRemoval};
 use crate::{
     DirectoryListing, FileListing, MachineIcon, MachineInfo, RelayToolCall, Request, ThreadId,
@@ -164,6 +165,8 @@ pub enum Response {
     Artifact(ArtifactReply),
     /// The bytes [`Request::CleanBuildOutput`] freed.
     BuildOutputCleaned(u64),
+    /// [`Request::UsageStats`]'s answer.
+    UsageStats(UsageStats),
     /// From a newer version.
     #[serde(untagged)]
     Unknown(serde_json::Value),
