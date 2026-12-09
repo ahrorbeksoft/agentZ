@@ -1518,7 +1518,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   running read opens is a placeholder until it's done. Each is at most 160 px high, and a
   click opens the viewer with arrows through the row's images. Markdown images in messages, thoughts and tool output
   load as t3code's `classifyMarkdownImageSource` sorts them (`classify_markdown_image`):
-  `http(s)` from the web, `agentz://attachment/` links from the store, and any other path
+  `http(s)` from the web (GPUI's image loader, with Zed's limits of 8cfe0494: at most 32 MiB,
+  refused before downloading when `Content-Length` says more, within 60 seconds; a local file
+  at most 128 MiB, and a regular file), `agentz://attachment/` links from the store, and any other path
   (absolute, `~`, `file://`, or relative to the folder the thread works in) from the thread's
   machine (`Request::ImageFile`, image types only, up to 32 MiB). The markdown crate's
   `image_renderer` (added for this) draws them as t3code does: at their own size up to
