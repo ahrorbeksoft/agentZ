@@ -1,5 +1,5 @@
 //! What the main area shows: opening and starting threads, the Agents and Workspaces tabs,
-//! opening and closing Settings over them, Go To's places, and the sidebar and terminal drawer
+//! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
 //! toggles.
 
 use agentz_protocol::agents::AgentId;
@@ -65,7 +65,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != MainView::Agents || self.settings_page.is_some() {
+        if self.view != MainView::Agents || self.has_sheet() {
             return;
         }
         let view = self
@@ -86,7 +86,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != MainView::Agents || self.settings_page.is_some() {
+        if self.view != MainView::Agents || self.has_sheet() {
             return;
         }
         let view = self
@@ -153,8 +153,11 @@ impl Shell {
                             cx,
                         ),
                     });
+                // From Usage or Stats, focus goes back where it would have from them.
+                if !self.replace_sheet() {
+                    self.sheet_previous_focus = window.focused(cx);
+                }
                 self.settings_page = Some((page.clone(), subscription));
-                self.settings_previous_focus = window.focused(cx);
                 page
             }
         };
@@ -180,18 +183,7 @@ impl Shell {
             return;
         }
         self.account_dialog = None;
-        // Back where it was, unless that's gone meanwhile.
-        match self
-            .settings_previous_focus
-            .take()
-            .filter(|focus| focus.is_rendered(window))
-        {
-            Some(focus) => window.focus(&focus, cx),
-            None => self.focus_main(window, cx),
-        }
-        self.mark_active_thread_viewed(window, cx);
-        self.open_pending_draft(window, cx);
-        cx.notify();
+        self.give_back_sheet_focus(window, cx);
     }
 
     pub(super) fn open_machine_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,7 +202,8 @@ impl Shell {
         // A task delegated to another machine opens there.
         let thread_id = self.machines.read(cx).working_thread(thread_id, cx);
         self.settings_page = None;
-        self.settings_previous_focus = None;
+        self.usage_sheet = None;
+        self.sheet_previous_focus = None;
         if self.view != MainView::Agents {
             self.view = MainView::Agents;
             self.spaces_view
@@ -249,7 +242,7 @@ impl Shell {
         window: &Window,
         cx: &App,
     ) -> bool {
-        if !window.is_window_active() || self.settings_page.is_some() {
+        if !window.is_window_active() || self.has_sheet() {
             return false;
         }
         match self.view {
@@ -394,6 +387,10 @@ impl Shell {
             window.focus(&page.focus_handle(cx), cx);
             return;
         }
+        if let Some(focus) = self.usage_sheet_focus(cx) {
+            window.focus(&focus, cx);
+            return;
+        }
         match self.view {
             MainView::Agents => match self
                 .active_thread
@@ -410,7 +407,8 @@ impl Shell {
 
     pub(super) fn set_view(&mut self, view: MainView, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_page = None;
-        self.settings_previous_focus = None;
+        self.usage_sheet = None;
+        self.sheet_previous_focus = None;
         if self.view != view {
             self.view = view;
             self.spaces_view.update(cx, |spaces_view, cx| {

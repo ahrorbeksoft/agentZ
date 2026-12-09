@@ -106,7 +106,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let is_visible = window.is_window_active()
-            && self.settings_page.is_none()
+            && !self.has_sheet()
             && self.view == MainView::Workspaces
             && self.spaces_view.read(cx).shows_pane(key, cx);
         sound::play_for_status(status, is_visible, window.is_window_active(), cx);

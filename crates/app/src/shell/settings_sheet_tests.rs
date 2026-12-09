@@ -9,7 +9,9 @@ use super::*;
 use crate::server_client::ServerClient;
 
 /// A shell with a terminal thread open and focused, which holds the focus Settings gives back.
-fn shell_with_a_terminal(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+pub(super) fn shell_with_a_terminal(
+    cx: &mut TestAppContext,
+) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(
@@ -62,7 +64,7 @@ fn shell_with_a_terminal(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Visual
     (shell, cx)
 }
 
-fn terminal_is_focused(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn terminal_is_focused(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     shell.update_in(cx, |shell, window, cx| {
         let view = shell
             .active_thread

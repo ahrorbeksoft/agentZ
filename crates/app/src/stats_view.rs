@@ -1,0 +1,231 @@
+//! The Stats sheet (`design/usage-stats` topics 2 B, 6 A, 8 A, 15 A, 18 B and D): its header,
+//! t3code's Usage page's, with the name, "All machines ⌄" and "All agents ⌄", the range, Cost
+//! | Tokens and ↻, over its body. What the header picks is [`StatsFilters`], kept in the app's
+//! settings; `body.rs` draws what it shows.
+//!
+//! `filters.rs` has the header's state and `body.rs` the figures under it.
+
+mod body;
+mod filters;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use agentz_protocol::agents::AgentId;
+use chrono::Local;
+use gpui::{AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Window};
+use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
+
+use crate::agent_icons::agent_icon;
+use crate::app_settings::AppSettingsStore;
+use crate::machines::{MachineId, Machines};
+use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
+use crate::sheet_header::{
+    self, CloseSheet, Filter, MenuItem, Reach, machine_items, machine_reach, render_filter_menu,
+    render_refresh_button, render_sheet_header,
+};
+use body::StatsBody;
+pub use filters::{StatsFilters, StatsMetric, StatsRange};
+
+pub enum StatsViewEvent {
+    Close,
+}
+
+pub struct StatsView {
+    focus_handle: FocusHandle,
+    body: StatsBody,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<StatsViewEvent> for StatsView {}
+
+impl Focusable for StatsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl StatsView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![
+            cx.observe(&Machines::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&AppSettingsStore::global(cx), |_, _, cx| cx.notify()),
+        ];
+        Self {
+            focus_handle: cx.focus_handle(),
+            body: StatsBody::default(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub(crate) fn filters(cx: &App) -> StatsFilters {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .stats_filters
+            .clone()
+    }
+
+    fn update_filters(change: impl FnOnce(&mut StatsFilters), cx: &mut App) {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| change(&mut settings.stats_filters), cx)
+        });
+    }
+
+    /// Every agent installed on a machine, by name, as the first machine that has it names it.
+    fn agent_items(cx: &App) -> Vec<MenuItem<AgentId>> {
+        let mut agents: Vec<MenuItem<AgentId>> = Vec::new();
+        for client in Machines::global(cx).read(cx).clients() {
+            for agent in client.read(cx).registry().read(cx).agents() {
+                if !counts_as_installed(&agent.install_state)
+                    || agents.iter().any(|known| known.item == *agent.id())
+                {
+                    continue;
+                }
+                agents.push(MenuItem {
+                    item: agent.id().clone(),
+                    name: agent.name().clone(),
+                    icon: Some(match agent_icon(agent.id(), cx) {
+                        Some(markup) => Icon::from_svg_markup(markup),
+                        None => Icon::new(IconName::Sparkle),
+                    }),
+                    state: None,
+                });
+            }
+        }
+        agents.sort_by_key(|agent| agent.name.to_lowercase());
+        agents
+    }
+
+    fn render_header(
+        &self,
+        filters: &StatsFilters,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let states: HashMap<MachineId, (SharedString, Color)> = Machines::global(cx)
+            .read(cx)
+            .clients()
+            .iter()
+            .filter_map(|client| {
+                let machine = client.read(cx).machine();
+                let state = match machine_reach(machine, cx) {
+                    Reach::Online => return None,
+                    Reach::Connecting => ("Connecting…".into(), Color::Muted),
+                    Reach::Unreachable => ("Can't be reached".into(), Color::Warning),
+                };
+                Some((machine, state))
+            })
+            .collect();
+        let machines = render_filter_menu(
+            "stats-machines",
+            "All machines",
+            "machines",
+            machine_items(cx, move |machine, _| states.get(&machine).cloned()),
+            Rc::new(|cx| Self::filters(cx).machines),
+            Rc::new(|machines, cx| Self::update_filters(|filters| filters.machines = machines, cx)),
+            window,
+            cx,
+        );
+        let agents = render_filter_menu(
+            "stats-agents",
+            "All agents",
+            "agents",
+            Self::agent_items(cx),
+            Rc::new(|cx| Self::filters(cx).agents),
+            Rc::new(|agents: Filter<AgentId>, cx| {
+                Self::update_filters(|filters| filters.agents = agents, cx)
+            }),
+            window,
+            cx,
+        );
+        let span = Label::new(filters.range.span_label(Local::now()))
+            .size(LabelSize::XSmall)
+            .color(Color::Placeholder)
+            .into_any_element();
+        let ranges = StatsRange::ALL.map(|range| {
+            ToggleButtonSimple::new(range.short_label(), move |_, _, cx| {
+                Self::update_filters(|filters| filters.range = range, cx)
+            })
+            .tooltip(Tooltip::text(range.label()))
+        });
+        let range_index = StatsRange::ALL
+            .iter()
+            .position(|range| *range == filters.range)
+            .unwrap_or_default();
+        let metrics = StatsMetric::ALL.map(|metric| {
+            ToggleButtonSimple::new(metric.label(), move |_, _, cx| {
+                Self::update_filters(|filters| filters.metric = metric, cx)
+            })
+        });
+        let metric_index = StatsMetric::ALL
+            .iter()
+            .position(|metric| *metric == filters.metric)
+            .unwrap_or_default();
+        let segments = |id: &'static str, group: AnyElement| {
+            div()
+                .debug_selector(move || id.to_string())
+                .child(group)
+                .into_any_element()
+        };
+        let refresh = render_refresh_button(
+            "stats-refresh",
+            "Refresh Stats",
+            self.body.is_refreshing(),
+            cx.listener(|this, _, _, cx| {
+                let filters = Self::filters(cx);
+                this.body.refresh(&filters, cx);
+                cx.notify();
+            }),
+        );
+        render_sheet_header(
+            "Stats",
+            vec![machines, agents],
+            vec![
+                span,
+                segments(
+                    "stats-range",
+                    ToggleButtonGroup::single_row("stats-range", ranges)
+                        .style(ToggleButtonGroupStyle::Outlined)
+                        .label_size(LabelSize::Small)
+                        .auto_width()
+                        .selected_index(range_index)
+                        .into_any_element(),
+                ),
+                segments(
+                    "stats-metric",
+                    ToggleButtonGroup::single_row("stats-metric", metrics)
+                        .style(ToggleButtonGroupStyle::Outlined)
+                        .label_size(LabelSize::Small)
+                        .auto_width()
+                        .selected_index(metric_index)
+                        .into_any_element(),
+                ),
+            ],
+            refresh,
+            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::Close)),
+            cx,
+        )
+    }
+}
+
+impl Render for StatsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors().clone();
+        let filters = Self::filters(cx);
+        let header = self.render_header(&filters, window, cx);
+        let body = self.body.render(&filters, window, cx);
+        v_flex()
+            .key_context(sheet_header::KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_, _: &CloseSheet, _, cx| cx.emit(StatsViewEvent::Close)))
+            .size_full()
+            .rounded(SETTINGS_CORNER_RADIUS)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.editor_background)
+            .overflow_hidden()
+            .child(header)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}

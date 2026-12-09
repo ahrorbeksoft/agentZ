@@ -34,6 +34,7 @@ mod save_layout_modal;
 mod server_client;
 mod settings_page;
 mod shared_settings;
+mod sheet_header;
 mod shell;
 mod shortcut_sheet;
 mod sidebar;
@@ -42,6 +43,7 @@ mod slider;
 mod snooze;
 mod sound;
 mod spaces_view;
+mod stats_view;
 mod terminal_drawer;
 mod terminal_element;
 mod terminal_entity;
@@ -55,6 +57,7 @@ mod thread_inspector;
 mod tool_calls;
 mod usage_limits;
 mod usage_timeline;
+mod usage_view;
 mod welcome;
 mod window_background;
 mod window_decorations;
@@ -90,6 +93,10 @@ actions!(
         NewChat,
         /// Opens the settings page.
         OpenSettings,
+        /// Opens the Usage sheet: every account's limits, on every machine.
+        OpenUsage,
+        /// Opens the Stats sheet: tokens and cost over time.
+        OpenStats,
         /// Shows or hides the open thread's changes.
         ToggleDiff,
         /// Shows or hides the sidebar.
@@ -182,6 +189,7 @@ fn init_for_test(cx: &mut App) {
     branch_picker::init(cx);
     model_picker::init(cx);
     spaces_view::init(cx);
+    sheet_header::init(cx);
     bind_keys(cx);
 }
 
@@ -306,6 +314,7 @@ fn main() {
             terminal_view::init(cx);
             terminal_thread_view::init(cx);
             settings_page::init(cx);
+            sheet_header::init(cx);
             agent_icons::init(cx);
             machines::init(cx);
             init_actions(cx);

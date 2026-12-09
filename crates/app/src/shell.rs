@@ -43,15 +43,18 @@ mod drafts;
 mod modal_tests;
 mod modals;
 mod navigation;
-mod settings_sheet;
 #[cfg(test)]
 mod settings_sheet_tests;
+mod sheets;
+#[cfg(test)]
+mod sheets_tests;
 #[cfg(test)]
 mod tests;
 mod title_bar;
 
 use attention::thread_from_notification_tag;
 use changes_panel::{DiffLayout, DraggedDiffEdge, MIN_DIFF_PANEL_WIDTH, MIN_THREAD_WIDTH};
+use sheets::UsageSheet;
 
 pub const KEY_CONTEXT: &str = "Shell";
 
@@ -173,8 +176,10 @@ pub struct Shell {
     overlay: Option<Overlay>,
     /// Shown as a sheet over the window while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
-    /// What had focus as Settings opened, which gets it back as it closes.
-    settings_previous_focus: Option<FocusHandle>,
+    /// Usage or Stats, each a sheet of its own; one sheet shows at a time.
+    usage_sheet: Option<(UsageSheet, Subscription)>,
+    /// What had focus as a sheet opened, which gets it back as it closes.
+    sheet_previous_focus: Option<FocusHandle>,
     open_threads: HashMap<ThreadKey, OpenThread>,
     active_thread: Option<ThreadKey>,
     /// The active thread's project, kept for after the thread is deleted.
@@ -289,10 +294,11 @@ impl Shell {
                 // New Thread would be dispatched from the window's root, above the shell's
                 // handlers, and do nothing.
                 if closed_active_thread {
-                    // Settings keeps it, and gives it to the shell as it closes.
-                    match this.settings_page {
-                        Some(_) => this.settings_previous_focus = None,
-                        None => window.focus(&this.focus_handle, cx),
+                    // A sheet keeps it, and gives it to the shell as it closes.
+                    if this.has_sheet() {
+                        this.sheet_previous_focus = None;
+                    } else {
+                        window.focus(&this.focus_handle, cx);
                     }
                     this.sync_diff_panel(cx);
                     // As t3code after deleting the open thread: the project's next thread, or
@@ -408,7 +414,8 @@ impl Shell {
             account_dialog: None,
             overlay: None,
             settings_page: None,
-            settings_previous_focus: None,
+            usage_sheet: None,
+            sheet_previous_focus: None,
             open_threads: HashMap::default(),
             active_thread: None,
             active_project: None,
@@ -431,9 +438,9 @@ impl Shell {
             .cloned()
     }
 
-    /// Whether the Agents view's thread area is on screen, rather than Workspaces or Settings.
+    /// Whether the Agents view's thread area is on screen, rather than Workspaces or a sheet.
     fn shows_agents(&self) -> bool {
-        self.view == MainView::Agents && self.settings_page.is_none()
+        self.view == MainView::Agents && !self.has_sheet()
     }
 
     /// The Agents view with no thread open. Before the first project, Zed's Welcome page.
@@ -512,7 +519,7 @@ impl Render for Shell {
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;
-        let settings_page = self.settings_page.as_ref().map(|(page, _)| page.clone());
+        let sheet = self.shown_sheet();
         let is_dialog = self.machine_modal.is_some()
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
@@ -546,6 +553,8 @@ impl Render for Shell {
                 shell.on_action(cx.listener(Self::new_chat))
             })
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_usage))
+            .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
             // The Agents view's title bar and thread, which Workspaces doesn't show, so the
             // command palette leaves them out there.
@@ -672,8 +681,8 @@ impl Render for Shell {
                         }),
                 )
             })
-            .when_some(settings_page, |shell, page| {
-                shell.child(self.render_settings_sheet(page, cx))
+            .when_some(sheet, |shell, (name, sheet)| {
+                shell.child(self.render_sheet(name, sheet, cx))
             })
             .when_some(
                 self.new_thread_modal

@@ -1,4 +1,4 @@
-//! Settings › Usage's timeline of every account's limit windows (design/subscription-timeline),
+//! The Usage sheet's timeline of every account's limit windows (design/subscription-timeline),
 //! drawn as CLIProxyAPI's management UI draws its credentials' quota windows
 //! (`QuotaTimeline.tsx`): a lane per account with its longest window that fits the view, the
 //! current one from when it opened to its reset, filled with what's used, then those to come,
@@ -9,12 +9,11 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{LimitResets, LimitWindow};
-use agentz_protocol::agents::AgentId;
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Weekday};
 use gpui::{AnyElement, App, Hsla, canvas, relative};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
-use crate::settings_page::{AccountEntry, account_selector, render_entry_avatar};
+use crate::settings_page::{AccountEntry, render_entry_avatar};
 use crate::usage_limits::{
     Pace, fill_color, format_countdown, format_duration, is_resetting, pace, pace_projection,
 };
@@ -62,12 +61,18 @@ impl TimelineZoom {
     }
 }
 
-/// An agent's lanes: its accounts as the Usage page's table lists them.
+/// An agent's lanes: its accounts as the Usage sheet's cards list them.
 pub(crate) struct TimelineAgent {
-    pub(crate) id: AgentId,
     pub(crate) name: SharedString,
     pub(crate) icon: Option<SharedString>,
-    pub(crate) accounts: Vec<AccountEntry>,
+    pub(crate) accounts: Vec<TimelineAccount>,
+}
+
+/// An account's lane.
+pub(crate) struct TimelineAccount {
+    /// Names the lane (`timeline-<key>`) and says which account it opens.
+    pub(crate) key: String,
+    pub(crate) entry: AccountEntry,
 }
 
 /// What the view shows: from today's midnight, the zoom's days.
@@ -304,7 +309,7 @@ fn resets_tooltip(
 
 /// What a lane draws, worked out before its elements.
 struct Lane<'a> {
-    agent: &'a AgentId,
+    key: &'a str,
     entry: &'a AccountEntry,
     window: &'a LimitWindow,
 }
@@ -317,7 +322,8 @@ pub(crate) struct UsageTimeline<'a> {
     pub(crate) track_width: Pixels,
     pub(crate) now: SystemTime,
     pub(crate) on_zoom: Rc<dyn Fn(TimelineZoom, &mut Window, &mut App)>,
-    pub(crate) on_open: Rc<dyn Fn(&AgentId, &mut Window, &mut App)>,
+    /// A lane's click, given its account's key.
+    pub(crate) on_open: Rc<dyn Fn(&str, &mut Window, &mut App)>,
     pub(crate) on_track_width: Rc<dyn Fn(Pixels, &mut Window, &mut App)>,
 }
 
@@ -333,11 +339,11 @@ impl UsageTimeline<'_> {
             let lanes: Vec<Lane> = agent
                 .accounts
                 .iter()
-                .filter_map(|entry| {
+                .filter_map(|account| {
                     Some(Lane {
-                        agent: &agent.id,
-                        entry,
-                        window: lane_window(&entry.windows, self.zoom)?,
+                        key: &account.key,
+                        entry: &account.entry,
+                        window: lane_window(&account.entry.windows, self.zoom)?,
                     })
                 })
                 .collect();
@@ -511,11 +517,7 @@ impl UsageTimeline<'_> {
 
     fn render_lane(&self, lane: &Lane, span: &Span, cells: &[AxisCell], cx: &App) -> AnyElement {
         let colors = cx.theme().colors().clone();
-        let key = format!(
-            "timeline-{}-{}",
-            lane.agent.0,
-            account_selector(lane.entry.account)
-        );
+        let key = format!("timeline-{}", lane.key);
         let window = lane.window;
         let now = self.now;
         let accent = colors.text_accent;
@@ -746,7 +748,7 @@ impl UsageTimeline<'_> {
             .collect::<Vec<_>>()
             .join(" · ");
         let group = SharedString::from(key.clone());
-        let agent = lane.agent.clone();
+        let account_key = lane.key.to_string();
         let on_open = self.on_open.clone();
         let selector = key.clone();
         h_flex()
@@ -795,7 +797,7 @@ impl UsageTimeline<'_> {
                     ),
             )
             .child(track)
-            .on_click(move |_, window, cx| on_open(&agent, window, cx))
+            .on_click(move |_, window, cx| on_open(&account_key, window, cx))
             .into_any_element()
     }
 }

@@ -27,7 +27,6 @@ use projects::{ImportedSession, Project, ProjectIcon, ProjectId, ProjectsSnapsho
 use super::account_entries::login_method_subject;
 use super::agent_panel::{AccountState, SessionList};
 use super::project_page::{copy_label, kept_copies};
-use super::usage::UsageTable;
 use super::*;
 use crate::app_settings::{AutoArchive, PlaySound};
 use crate::server_client::ServerClient;
@@ -40,7 +39,6 @@ mod general;
 mod project_page;
 mod search;
 mod server_update;
-mod usage;
 
 pub(super) fn listing(id: &str, name: &str, install_state: InstallState) -> AgentListing {
     AgentListing {

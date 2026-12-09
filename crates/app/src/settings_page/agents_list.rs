@@ -737,7 +737,7 @@ pub(super) fn installed_version(agent: &AgentListing) -> Option<(SharedString, b
 
 /// Whether an agent belongs with the installed ones. An agent being updated reports
 /// Installing, so an agent being installed for the first time joins them a little early.
-pub(super) fn counts_as_installed(state: &InstallState) -> bool {
+pub(crate) fn counts_as_installed(state: &InstallState) -> bool {
     matches!(
         state,
         InstallState::Installed { .. } | InstallState::Installing
