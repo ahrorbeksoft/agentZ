@@ -183,8 +183,8 @@ impl AgentView {
                         .child(text)
                         .into_any_element(),
                 };
-                // t3code's bubble: on the right, soft, at most four fifths wide; its time and
-                // Copy under it on hover.
+                // t3code's bubble: on the right, soft, at most four fifths wide; its time, Edit
+                // from Here and Copy under it on hover.
                 let message = v_flex()
                     .id(("user-message", index))
                     .group(group.clone())
@@ -206,6 +206,28 @@ impl AgentView {
                                     .children(sent_at.map(|time| {
                                         Label::new(time).size(LabelSize::XSmall).color(Color::Muted)
                                     }))
+                                    .when(self.can_edit_message(index, cx), |row| {
+                                        row.child(
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("edit-message-{index}")
+                                                })
+                                                .child(
+                                                    IconButton::new(
+                                                        ("edit-user-message", index),
+                                                        IconName::Pencil,
+                                                    )
+                                                    .icon_size(IconSize::XSmall)
+                                                    .icon_color(Color::Muted)
+                                                    .tooltip(Tooltip::text("Edit from Here"))
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.edit_message(index, window, cx)
+                                                        },
+                                                    )),
+                                                ),
+                                        )
+                                    })
                                     .child(
                                         IconButton::new(
                                             ("copy-user-message", index),
@@ -229,7 +251,11 @@ impl AgentView {
                             )
                             .children(self.render_not_sent(index, cx)),
                     );
-                let mut dividers = self.render_handoff_dividers(index, cx);
+                let mut dividers: Vec<AnyElement> = self
+                    .render_edit_divider(index, window, cx)
+                    .into_iter()
+                    .collect();
+                dividers.extend(self.render_handoff_dividers(index, cx));
                 dividers.extend(self.render_model_switch_divider(index, cx));
                 if dividers.is_empty() {
                     message.into_any_element()

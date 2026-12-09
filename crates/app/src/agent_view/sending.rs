@@ -233,6 +233,12 @@ impl AgentView {
             }
         }
         let prompt = self.composer_prompt(cx);
+        // An edit's composer empties once the edit has gone.
+        if self.editing.is_some() {
+            self.attachment_error = None;
+            self.send_edit(prompt, cx);
+            return;
+        }
         // The mentions stay, so undo brings the message back whole, as in Zed.
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
@@ -283,6 +289,9 @@ impl AgentView {
         }
         // Zed's: Escape in the message editor closes the search before it stops the turn.
         if self.close_find(window, cx) {
+            return;
+        }
+        if self.cancel_edit(cx) {
             return;
         }
         self.thread.update(cx, |thread, cx| thread.cancel(cx));
