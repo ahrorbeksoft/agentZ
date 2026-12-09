@@ -177,7 +177,8 @@ From Zed's guidelines, which this code follows:
   `mcp <tool> <json>`), `slow`, `demo`, `form`, `write <path> <text>`, `delete <path>` and
   `tool-call <json>` (tool calls as given, as any agent would send them) script different
   turns (see its docstring), and `network-error` fails its first turn as a lost connection
-  does, and `running` leaves a command running until the turn is stopped. `question` and
+  does, and `running` leaves a command running until the turn is stopped. `relogin` has its login
+  run out mid-turn and opens a login page with `xdg-open`, as `agy acp` does. `question` and
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open
   a page. `notice` sends ACP notices, and `/compact` compacts the context with a summary
@@ -315,10 +316,13 @@ From Zed's guidelines, which this code follows:
   names their own status command as the login check. Read a stored login only where nothing else
   gives the quota (`design/accounts/plan.md`, reader kind 7), and never change, refresh or copy
   it: every agent stores its login differently, and many vendors' refresh tokens work once, so
-  a refresh by agentZ logs the agent out. Antigravity's reader runs the official
-  `agy usage --json`, as OpenUsage does, which uses and renews the CLI's own login, run where
-  `open` does nothing; Google asks that its quota not be polled, so it's read only after a
-  login or a turn and on Refresh (`no_usage_polling`). Don't read an agent's terminal UI for its quota.
+  a refresh by agentZ logs the agent out. The one exception is Antigravity's, which the user
+  allowed on December 10, 2026 for Antigravity only (the rule holds for every other agent):
+  its reader runs the official `agy usage --json`, as OpenUsage does, on a copy of the agent's
+  login file (`antigravity-oauth-token`) in the account's `usage-home`, made before each read
+  and removed as the account logs out, as t3code does, so the CLI's renewal never writes the
+  login the agent runs on; it runs where `open` does nothing. Google asks that its quota not be
+  polled, so it's read only after a login or a turn and on Refresh (`no_usage_polling`). Don't read an agent's terminal UI for its quota.
 - **Threads from older builds may lack `session_id` or `model`.** They fill in the next time the
   thread is opened.
 - **`agentz-server proxy` must not wait for stdin when it exits.** Tokio reads stdin on a

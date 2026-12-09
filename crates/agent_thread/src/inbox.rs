@@ -72,6 +72,7 @@ impl AgentThread {
                 }
                 self.view.state.auth_methods = connected.auth_methods;
                 self.mark_key_method();
+                self.merge_terminal_login();
                 self.view.state.agent_info = connected.agent_info;
                 if let Some(status) = connected.auth_status {
                     self.apply_auth_status(status);

@@ -287,6 +287,23 @@ impl Server {
         accounts.with_shared(account, own)
     }
 
+    /// The account logged out: its reader forgets what it kept of the login (Antigravity's
+    /// copy of it).
+    pub(super) fn reader_logged_out(&self, agent_id: &AgentId, account: Option<AccountId>) {
+        let Some(account) = account else {
+            return;
+        };
+        let Ok((description, home)) = self.account_home(agent_id, account) else {
+            return;
+        };
+        if let Some(reader) = description.reader {
+            reader
+                .logged_out(&home)
+                .with_context(|| format!("forgetting the login {agent_id}'s reader kept"))
+                .log_err();
+        }
+    }
+
     /// Changes the account's settings, if it's still there.
     pub(super) fn update_account_settings(
         &mut self,

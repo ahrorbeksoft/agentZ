@@ -1893,15 +1893,21 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   connection (`ssh -O forward`), then opens it; the forward is cancelled 30 seconds after the
   login ends, so a fixed port (Codex's 1455) isn't left taken on the Mac.
 - **No login pages nobody asked for** (`AgentThread::open_login_page`,
-  `started_login_unasked`): every server writes those programs, and puts them first for every
-  agent on any machine. A page an agent opens while its session opens, with nobody asking it
-  to log in, is a login it started on its own (Antigravity's `session/new`, with a login
-  method in its `settings.json` and none stored, opens Google's and waits minutes on it). The
-  server drops the page, the agent is found logged out, and it starts again without a session
-  (`waits_for_login`): a thread (a new thread's draft too) shows its login, Settings its login
+  `started_login_unasked`, `logins::is_login_page`): every server writes those programs, and
+  puts them first for every agent on any machine. A page an agent opens while its session
+  opens, with nobody asking it to log in, is a login it started on its own (Antigravity's
+  `session/new`, with a login method in its `settings.json` and none stored, opens Google's
+  and waits minutes on it), and so is a login's page (one naming a `redirect_uri`, as OAuth's
+  do) it opens at any other time outside a login, as an agent whose login ran out while it
+  works does (`agy acp`, where it doesn't believe it runs over SSH). The server drops the page,
+  the agent is found logged out, and it starts again without a session (`waits_for_login`): a
+  thread (a new thread's draft too) shows its login, the message whose turn it cut waits for
+  the login (`FailedMessage::NeedsLogin`, sent again once logged in), Settings shows its login
   rows, and the server's own login check closes. A login session opens no page at all unless
   it's logging in. Elsewhere than an SSH machine, a page from a login the user started, or a
-  thread's page outside a login, opens in the real browser.
+  thread's other pages outside a login (which the user may have asked for), opens in the real
+  browser. The mock agent's `relogin` prompt drives the case of a login that runs out
+  (`tests/browser.rs`).
 - **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/steps.rs` and
   `agent_login/login_dialog.rs`, the login round's picks, in the look of Add Account's
   dialog, since Zed only has a callout): one look everywhere (topic 6), only the frame differs.
@@ -2011,32 +2017,61 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Monthly window of its usage pool, and "Pay as you go", its on-demand cap in cents, or Off).
   A team's own login has no usage of its own, and a key login, with nothing to read, is left
   to the session check. The outputs it's tested on are in `accounts/grok_reads/`.
-  Antigravity's description (`accounts/antigravity.rs`) moves its home with `GEMINI_HOME`
-  pointing to `.gemini` in the account's folder, and sets both `AGY_ACP_FORCE_FILE_STORAGE`
-  and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` so logins stay in files there rather than in a
-  keychain entry every home would share. When `agy` is installed (on the account's `PATH`, or
-  in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`), `Server::agent_command` runs
-  `antigravity-acp` through `agy acp --disable-telemetry --gemini-dir <home>/.gemini`
-  (`antigravity::use_cli_acp`) so ACP logins and `agy usage --json` share
-  `.gemini/antigravity-cli` without overriding `HOME` for tools the agent runs; without `agy`,
-  it falls back to the registry's `agy_acp_server` (which writes `.gemini/antigravity-acp/acp_token.json`).
+  Antigravity's description (`accounts/antigravity.rs`, tests in `accounts/antigravity/`)
+  moves its home with `GEMINI_HOME` pointing to `.gemini` in the account's folder, and sets
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` (which `agy acp` 1.5.26 honors: its log says "Using
+  file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set") and, for the
+  registry's older `agy_acp_server`, `AGY_ACP_FORCE_FILE_STORAGE` (which `agy` 1.5 doesn't
+  know), so logins stay in files there rather than in a keychain entry every home would share,
+  the user's own login included, which any other `agy` sign-in replaces. When `agy` is
+  installed (on the account's `PATH`, or in `~/.local/bin`, `/opt/homebrew/bin` or
+  `/usr/local/bin`), `Server::agent_command` runs `antigravity-acp` through `agy acp
+  --disable-telemetry --gemini-dir <home>/.gemini` (`antigravity::prepare`), which keeps its
+  login in `.gemini/antigravity-cli` without overriding `HOME` for tools the agent runs;
+  without `agy`, it falls back to the registry's `agy_acp_server` (which writes
+  `.gemini/antigravity-acp/acp_token.json`). Either way, as in t3code
+  (`antigravityAuthSupport.ts`), it runs believing it runs over SSH: `SSH_CONNECTION` is
+  `127.0.0.1 0 127.0.0.1 0` unless the server has a real one (and a server that inherits that
+  value, started from one of its threads, doesn't take itself for an SSH machine). So it keeps
+  Google logins out of the shared keychain entry (1.5 before 1.5.26 did so only over SSH),
+  never opens a browser itself, and refuses `authenticate` for its Google login ("No browser
+  is available here"). It runs without the variables t3code takes from it: the Google
+  project, Vertex and OAuth switches are among its `login_variables`, and `PYTHONUNBUFFERED`,
+  `ELECTRON_RUN_AS_NODE` and `CHROME_CRASHPAD_PIPE_NAME` are removed.
+  Its Google login ("Log in with Google", `oauth-personal`) runs the terminal login `agy acp`
+  offers clients that take terminal logins (`terminal-login`, `agy acp --login`), as t3code's
+  `codeLogin` does: in the login terminal it prints Google's link (the row under the terminal
+  opens it) and reads back the code the page shows, with no callback on this machine, then
+  exits once the login is stored, and the agent restarts on it. `Server::set_login_methods`
+  tells its threads and login sessions so (`AgentThread::set_terminal_login`): the Google
+  method becomes that terminal method under its own name, and the terminal method isn't
+  offered apart from it. Its Gemini Enterprise login still goes through `authenticate`, which
+  `agy acp` refuses while it believes it runs over SSH.
   A new account's folder starts empty: with a login method named in its `settings.json` and
   no login stored, a session waits minutes on a browser login, which agentZ doesn't open
   (see "No login pages nobody asked for"). Its login check is a session.
   Nothing over ACP gives the quota, so its reader (`Reader::AntigravityCli`, OpenUsage's
   Antigravity provider) runs the Antigravity CLI's `agy usage --json` (`agy` 1.5.22 or later),
   which asks Google with the CLI's own login and renews it itself: agentZ reads and sends no
-  login. `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, so an account's
-  CLI runs with `HOME` set to the account's home (derived from `GEMINI_HOME`) and
-  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, reading the same `.gemini/antigravity-cli` profile that
-  `agy acp` logs into, which the user's keychain login never stands in for. It runs in the reader folder with an `open`, `xdg-open` and `BROWSER` there that do
-  nothing, `NO_BROWSER`, and no auto-update. Only Gemini's 5-hour and Weekly windows are read
+  login. `agy` keeps its login in `$HOME/.gemini` whatever `GEMINI_HOME` says, so it runs with
+  `HOME` set to `usage-home` in the account's home, on a copy of the agent's login there, as
+  t3code's usage probe does (`antigravityUsageLimits.ts`): before each read, the agent's
+  `.gemini/antigravity-cli/antigravity-oauth-token` is copied to
+  `usage-home/.gemini/antigravity-cli/` (mode 0600), so the CLI's renewal writes only its copy,
+  never the login the running agent uses. Without the agent's login the copy goes and nothing
+  is read, and the copy goes as the account logs out (`Reader::logged_out`, from
+  `Server::reader_logged_out`). This copy is the user's exception for Antigravity only
+  (December 10, 2026): agentZ reads no other agent's stored login to copy or change it. It
+  runs with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, the same `SSH_CONNECTION`, an `open`,
+  `xdg-open` and `BROWSER` in the reader folder that do nothing, `NO_BROWSER`, and no
+  auto-update. Only Gemini's 5-hour and Weekly windows are read
   (Argon and third-party Claude/GPT pools are ignored); the CLI gives the epoch for an unused
   window's reset, read as none. An unknown or disabled quota is left out, and a known Gemini
   quota it can't read fails the read, as in OpenUsage.
-  A CLI that isn't signed in reads nothing (it says nothing of the ACP server's login), and
-  one older than `usage` fails the read asking for 1.5.22. It gives no email or plan. Google
-  asks that Antigravity's quota not be polled, so its description sets `no_usage_polling`.
+  A copy the CLI finds signed out reads nothing (it says nothing of the ACP server's login),
+  and a CLI older than `usage` fails the read asking for 1.5.22. It gives no email or plan.
+  Google asks that Antigravity's quota not be polled, so its description sets
+  `no_usage_polling`.
   Its key login is "Gemini API key" (`GEMINI_API_KEY`). Its answers in a new home, and the
   CLI's usage in the shape OpenUsage's tests give it, are in `accounts/antigravity_reads/`.
   `agy acp` offers the modes `default`, `accept-edits`, `auto` and `plan` and refuses `yolo`,

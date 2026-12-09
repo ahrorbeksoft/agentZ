@@ -261,9 +261,7 @@ impl Server {
         agent_thread.set_queued_messages(queued_messages, steering);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread.set_defaults(self.account_settings(&agent_id, account).session_defaults());
-        if let Some(key_login) = self.key_login(&agent_id, account) {
-            agent_thread.set_key_method(acp::AuthMethodId::new(key_login.method));
-        }
+        self.set_login_methods(&mut agent_thread, &agent_id, account);
         let connection = ConnectionId::Thread(thread_id);
         self.forward(inbox, move |message| Input::Thread(connection, message));
         Ok(agent_thread)

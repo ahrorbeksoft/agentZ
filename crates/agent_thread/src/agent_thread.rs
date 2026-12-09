@@ -426,6 +426,9 @@ pub struct AgentThread {
     /// The login method that reads a key from the agent's environment, which clients are asked
     /// for ([`Self::set_key_method`]).
     key_method: Option<acp::AuthMethodId>,
+    /// A login method that runs the agent's terminal login in its place, with that one
+    /// ([`Self::set_terminal_login`]).
+    terminal_login: Option<(acp::AuthMethodId, acp::AuthMethodId)>,
     /// The login to start once the restarted agent is up ([`Self::restart_with`]).
     authenticate_once_connected: Option<acp::AuthMethodId>,
     /// The restarted agent waits for the user to log in instead of opening a session
@@ -704,6 +707,7 @@ impl AgentThread {
             auth_status_updated: false,
             acp_v2: false,
             key_method: None,
+            terminal_login: None,
             authenticate_once_connected: None,
             waits_for_login: false,
             defaults: SessionDefaults::default(),
