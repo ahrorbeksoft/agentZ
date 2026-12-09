@@ -95,7 +95,7 @@ impl Server {
         let auto_archive_days = auto_archive::load(&data_dir).log_err().flatten();
         let subthread_limit = subthread_limit::load(&data_dir)
             .log_err()
-            .unwrap_or(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT);
+            .unwrap_or(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
         let acp_v2 = acp_v2::load(&data_dir).log_err().unwrap_or(false);
         let model_preferences = model_preferences::load(&data_dir)
             .log_err()

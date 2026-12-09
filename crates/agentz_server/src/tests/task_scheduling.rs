@@ -181,7 +181,7 @@ async fn a_parent_runs_a_hundred_subthreads() {
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     client.wait_until_ready(parent).await;
-    client.ok(Request::SetSubthreadLimit(16)).await;
+    client.ok(Request::SetSubthreadLimit(Some(16))).await;
 
     let tasks: Vec<Value> = (0..100)
         .map(|index| json!({"task": "hello", "title": format!("Part {index}")}))
@@ -234,7 +234,7 @@ async fn tasks_over_the_subthread_limit_wait_their_turn() {
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     client.wait_until_ready(parent).await;
-    client.ok(Request::SetSubthreadLimit(1)).await;
+    client.ok(Request::SetSubthreadLimit(Some(1))).await;
 
     let running = task_id(
         &client
@@ -290,7 +290,7 @@ async fn tasks_over_the_subthread_limit_wait_their_turn() {
     );
 
     // A higher limit starts the next.
-    client.ok(Request::SetSubthreadLimit(2)).await;
+    client.ok(Request::SetSubthreadLimit(Some(2))).await;
     task_notice(&mut client, parent, later).await;
     let status = client
         .tool(parent, "task_status", json!({"taskId": later.0}))
@@ -310,4 +310,140 @@ async fn tasks_over_the_subthread_limit_wait_their_turn() {
     client
         .tool(parent, "task_cancel", json!({"taskId": running.0}))
         .await;
+}
+
+/// With no limit, every task starts at once: the one waiting starts as the limit goes, and
+/// none delegated after waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_limit_every_task_starts_at_once() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    client.wait_until_ready(parent).await;
+    client.ok(Request::SetSubthreadLimit(Some(1))).await;
+
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let delegated = client
+            .tool(parent, "delegate_task", json!({"task": "running"}))
+            .await;
+        tasks.push(task_id(&delegated));
+    }
+    client
+        .wait_until(|client| client.task(tasks[1]).is_some_and(|task| task.is_queued()))
+        .await;
+
+    client.ok(Request::SetSubthreadLimit(None)).await;
+    client
+        .wait_until(|client| {
+            client
+                .task(tasks[1])
+                .is_some_and(|task| !task.is_queued() && task.started_at.is_some())
+        })
+        .await;
+    for _ in 0..4 {
+        let delegated = client
+            .tool(parent, "delegate_task", json!({"task": "running"}))
+            .await;
+        assert_eq!(delegated["status"], json!("running"), "{delegated}");
+        tasks.push(task_id(&delegated));
+    }
+    assert!(tasks.iter().all(|task| {
+        client
+            .task(*task)
+            .is_some_and(|task| task.outcome.is_none() && !task.is_queued())
+    }));
+    client
+        .ok(Request::CancelWithSubthreads(ConnectionId::Thread(parent)))
+        .await;
+}
+
+/// Stop with its subthreads (the box ticked) stops the parent's turn, the running subthreads
+/// and the queued ones, which never start; the parent isn't told. Stop alone leaves them.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_parent_with_its_subthreads_stops_them_all() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    client.wait_until_ready(parent).await;
+    client.ok(Request::SetSubthreadLimit(Some(1))).await;
+
+    let running = task_id(
+        &client
+            .tool(parent, "delegate_task", json!({"task": "running"}))
+            .await,
+    );
+    let queued = task_id(
+        &client
+            .tool(parent, "delegate_task", json!({"task": "hello"}))
+            .await,
+    );
+    client
+        .wait_until(|client| client.task(queued).is_some_and(|task| task.is_queued()))
+        .await;
+
+    let connection = ConnectionId::Thread(parent);
+    let run_a_turn = async |client: &mut TestClient| {
+        client
+            .ok(Request::Prompt {
+                connection,
+                prompt: PromptPart::text("running"),
+            })
+            .await;
+        client
+            .wait_until(|client| client.thread(connection).is_working())
+            .await;
+    };
+    run_a_turn(&mut client).await;
+    client.ok(Request::Cancel(connection)).await;
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
+    assert_eq!(
+        client.task(running).map(|task| task.outcome.is_none()),
+        Some(true)
+    );
+    assert_eq!(client.task(queued).map(|task| task.is_queued()), Some(true));
+
+    run_a_turn(&mut client).await;
+    client.ok(Request::CancelWithSubthreads(connection)).await;
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
+    for task in [running, queued] {
+        client
+            .wait_until(|client| {
+                client.task(task).is_some_and(|task| {
+                    task.outcome
+                        .as_ref()
+                        .is_some_and(|outcome| outcome.end == projects::TaskEnd::Cancelled)
+                        && task.delivered
+                        && task.queued.is_none()
+                })
+            })
+            .await;
+    }
+    let status = client
+        .tool(parent, "task_status", json!({"taskId": queued.0}))
+        .await;
+    assert_eq!(status["status"], json!("cancelled"), "{status}");
+    // The queued one never started.
+    assert_eq!(
+        client.task(queued).map(|task| task.started_at.is_none()),
+        Some(true)
+    );
 }

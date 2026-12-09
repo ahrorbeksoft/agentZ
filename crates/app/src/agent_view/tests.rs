@@ -372,6 +372,7 @@ fn subthreads_snapshot(running: &[u64]) -> ProjectsSnapshot {
             queued: None,
             can_delegate: false,
             changes: None,
+            started_at: None,
         });
         snapshot.threads.push(subthread);
     }
@@ -441,6 +442,7 @@ fn delegated_snapshots() -> (ProjectsSnapshot, ProjectsSnapshot) {
         queued: None,
         can_delegate: false,
         changes: None,
+        started_at: None,
     });
     devbox.threads.push(working);
     (mac, devbox)

@@ -285,6 +285,6 @@ impl AgentView {
         if self.close_find(window, cx) {
             return;
         }
-        self.thread.update(cx, |thread, cx| thread.cancel(cx));
+        self.stop_turn(cx);
     }
 }

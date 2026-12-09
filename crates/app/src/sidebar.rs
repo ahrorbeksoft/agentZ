@@ -41,7 +41,7 @@ pub(crate) use details::{
 use drag::{DraggedThread, ThreadDrag};
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, render_chat_icon, render_folder_icon,
-    render_footer_item, render_status_dot, render_status_pill, repository_branch, subthread_rank,
+    render_footer_item, render_status_dot, render_status_pill, repository_branch,
     thread_agent_icon, with_regenerate_title,
 };
 use snoozing::{SnoozeMenu, UndoNotice};

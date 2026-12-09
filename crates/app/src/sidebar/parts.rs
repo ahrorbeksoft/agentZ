@@ -124,25 +124,6 @@ pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App
 /// one, and `Color::Player` skips the first (the local user's).
 pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
 
-/// Where a subthread goes among its parent's: waiting for the user first, then running, then
-/// queued, and ended ones last.
-pub(crate) fn subthread_rank(store: &projects::ProjectStore, thread: &projects::Thread) -> u8 {
-    let Some(task) = thread.task.as_ref() else {
-        return 3;
-    };
-    if task.outcome.is_some() {
-        3
-    } else if task.is_queued() {
-        2
-    } else if store.is_thread_or_subthread_blocked(thread.id)
-        || store.is_thread_awaiting_input(thread.id)
-    {
-        0
-    } else {
-        1
-    }
-}
-
 /// The thread's subthreads, and how many of them still run their task. The agent's own
 /// subagents count only while they run, as the inspector's Lineage lists them.
 pub(super) fn subthread_counts(

@@ -257,6 +257,9 @@ pub enum Request {
         prompt: Vec<PromptPart>,
     },
     Cancel(ConnectionId),
+    /// Stops the thread's turn, as [`Request::Cancel`] does, and every subthread it delegated
+    /// that hasn't ended: the running ones stop and the queued ones never start.
+    CancelWithSubthreads(ConnectionId),
     /// Adds a message to the thread's queue ([`thread::ThreadState::queued_messages`]), which
     /// the server keeps and sends one at a time whenever the agent is free, as Zed's queue does.
     QueueMessage {
@@ -665,9 +668,10 @@ pub enum Request {
     /// archives none. The app's setting, given to each server as it connects and as it
     /// changes. The server keeps it, so threads archive while the app is closed.
     SetAutoArchive(Option<u32>),
-    /// How many delegated tasks each thread runs at once; more wait their turn. The app's
-    /// setting, given to each server as it connects and as it changes.
-    SetSubthreadLimit(u32),
+    /// How many delegated tasks each thread runs at once; more wait their turn. `None` is no
+    /// limit: every task starts at once. The app's setting, given to each server as it
+    /// connects and as it changes.
+    SetSubthreadLimit(Option<u32>),
     /// Shared's model preferences for each agent: the models its pickers leave out, its
     /// favorites and the user's order. The app's setting, given to each server as it connects
     /// and as it changes, for what `orchestrator_capabilities` tells agents.

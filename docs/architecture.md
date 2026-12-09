@@ -228,7 +228,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
-| `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number |
+| `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models, favorites, their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
@@ -466,7 +466,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   awaiting input or waiting, open in some client, or with something for their agent to do.
   Workspaces threads, drafts, subthreads and terminal threads are never archived.
 - **Subthreads at once** (`AppSettings::subthread_limit`, Settings › Subthreads, a
-  stepper from 1 to 16, 4 by default, `DEFAULT_SUBTHREAD_LIMIT`;
+  stepper from 1 to 16, then "No limit" (`None`), from which − goes back to 16; 4 by
+  default, `DEFAULT_SUBTHREAD_LIMIT`; picked in `design/planned-ui/`, topic 5 A;
   `agentz_server::server::subthread_limit`): sent to every server as auto-archive's days are
   (`Request::SetSubthreadLimit`, `Machines::sync_subthread_limit`) and kept in
   `subthread-limit.json`, so tasks delegated while the app is closed keep to it. See
@@ -1138,10 +1139,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   turn ends), which opens the diff panel at that scope
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
   open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl`), only when
-  there is one: "Lineage · 1 running" over the parent (t3code's corner-up arrow), the subthreads
-  still working, newest first, then the finished ones folded under "Previous agents" (with "1
-  failed", and their count while folded); and the subchats in a section of their own,
-  "Chats". Each group shows six rows, then "Show 12 more". Servers (t3code's
+  there is one: "Lineage · 4 running · 2 queued" over the parent (t3code's corner-up arrow),
+  then the subthreads at work in two groups (picked in `design/planned-ui/`, topic 3 A):
+  Running, in the order they started (oldest first, so rows don't jump; a queued one starts
+  when its wait ends, `Task::started_at`), with how long each has run, then Queued, in the
+  order they'll start (the server's, oldest first), each with a clock and its place ("Next",
+  "#2", …); then the finished ones folded under "Previous agents" (with "1 failed", and
+  their count while folded); and the subchats in a section of their own, "Chats". Each
+  group shows six rows, then "Show 12 more". Servers (t3code's
   `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
   listening, "localhost:3000" and the program, which opens the page in the browser (this Mac
   only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
@@ -2638,11 +2643,12 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   failure, the server stopping) is told again. One the parent reads with `task_status` while
   it waits, or whose task it sends more work, is dropped (`AgentThread::forget_task_notice`),
   so it doesn't cost the parent a turn.
-- **The subthread limit** (`start_task_here`, `start_queued_tasks`, `running_tasks`): a
-  parent runs as many tasks at once as the setting allows (Subthreads at once, 4 by default);
-  more wait their turn (`Task::queued`, with the model and mode to start with:
-  `QueuedStart`), with status `queued` and work state `waiting_to_start`, and start oldest
-  first after every batch as others end or the limit rises. Queued tasks stay queued across a
+- **The subthread limit** (`start_task_here`, `start_queued_tasks`, `at_subthread_limit`,
+  `running_tasks`): a parent runs as many tasks at once as the setting allows (Subthreads at
+  once, 4 by default, or every one at once with No limit); more wait their turn
+  (`Task::queued`, with the model and mode to start with: `QueuedStart`), with status
+  `queued` and work state `waiting_to_start`, and start oldest first after every batch as
+  others end or the limit rises, noting when (`Task::started_at`). Queued tasks stay queued across a
   restart; one cancelled never starts, and those of a parent that ended are cancelled with it.
 - **More work** (`task_send`, picked in `design/subthreads-machines/`): the parent sends a
   task more work as a message from it, steered directly into a running turn when its agent
@@ -2719,15 +2725,29 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the subthreads a `delegate_tasks` call started, or `delegate_task` calls one after
   another (`delegation_batch`), share one card in place of the calls' rows
   (`ToolCallKind::delegated_subthreads`, kept by entry in `delegated_subthreads`):
-  "Started 4 subthreads · 2 running", then a row each (`render_started_subthread`): its
-  state (a spinner, Queued, a check, a cross or a faint circle), the agent's icon, the title,
-  the model, its worktree or pasture, the lines it changed, Stop while it runs
-  (`Request::Cancel`) or how long it ran, and Open. A click on a row opens Zed's preview of
+  "Started 8 subthreads · 4 running · 2 queued", then a row each (`render_started_subthread`)
+  in the order the agent started them, for good, each changing in place (picked in
+  `design/planned-ui/`, topic 4 A): its state (a spinner, a clock, a check, a cross or a
+  faint circle), the agent's icon, the title, the model, its worktree or pasture, the lines
+  it changed, Stop while it runs (`Request::Cancel`), Queued, "Done · 4m 20s", "Failed ·
+  1m 35s" (red) or a stopped one's time, and Open. A click on a row opens Zed's preview of
   its work under it (`render_subagent_work`, with `sync_subagent_threads` following it):
   its last 8 steps, its summary once it ended (`TaskOutcome::summary` as markdown,
   `SUMMARY_PART`) and the strip that opens it full screen. Delegations aren't work, so a
-  finished run doesn't fold them. The rows go in the sidebar's order (the agent's within
-  each state), the first 6, then "Show 12 more" (`shown_subthreads`).
+  finished run doesn't fold them. The first 6 rows show, then "Show 12 more"
+  (`shown_subthreads`).
+- **Stop with subthreads at work** (`AgentView::stop_turn`, `ConfirmRequest::stop_thread`;
+  picked in `design/planned-ui/`, topic 6 A): Stop in the composer, Escape there and the
+  command palette's Stop Generation, while the turn runs and subthreads it delegated run or
+  wait, ask first in the app's confirm dialog: "Stop “<title>”?", "Its turn stops now.", and
+  a box, ticked, "Also stop its 6 subthreads (4 running, 2 queued)" (`ConfirmCheck`); Cancel
+  or Stop. Ticked, the server stops the turn and every task it delegated that hasn't ended
+  (`Request::CancelWithSubthreads`, `Server::cancel_subthreads`, as t3code's Stop on a parent
+  stops its subagents, `cascadeTerminalizeRunOwnedSubagents`): the running ones stop, the
+  queued ones never start, each Cancelled, "Stopped with the thread that delegated it.", and
+  the parent isn't told. Unticked, only the turn stops (`Request::Cancel`). Without
+  subthreads at work, Stop doesn't ask. The agent's own subagents stop with its turn and
+  aren't counted.
 - **The results** (`render_task_results`): the notice that tells the parent its subthreads
   ended shows in its place as their rows (`ThreadView::announced_tasks`): one row for one
   result, and for several "4 subthreads finished · 1 failed" (the failures in red), which

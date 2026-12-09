@@ -309,7 +309,7 @@ fn the_subthread_limit_goes_to_every_machine(cx: &mut TestAppContext) {
     };
     assert_eq!(
         last_sent(&local, cx),
-        Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT)
+        Some(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT))
     );
 
     let bounds = cx
@@ -320,8 +320,73 @@ fn the_subthread_limit_goes_to_every_machine(cx: &mut TestAppContext) {
     for client in [&local, &devbox] {
         assert_eq!(
             last_sent(client, cx),
-            Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT + 1)
+            Some(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT + 1))
         );
+    }
+}
+
+/// The stepper goes from 1 to 16, then No limit, which every server is sent; − from No limit
+/// goes back to 16. A saved number keeps loading.
+#[gpui::test]
+fn the_subthread_limit_steps_past_16_to_no_limit(cx: &mut TestAppContext) {
+    let (local, _) = machines_with_copies(cx);
+    cx.update(|cx| local.update(cx, |client, cx| client.set_online_for_test(cx)));
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Subthreads, window, cx)
+    });
+    cx.run_until_parked();
+    let limit = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            page.app_settings.read(cx).settings().subthread_limit
+        })
+    };
+    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx.debug_bounds(selector).expect("the stepper is shown");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let narrow = cx
+        .debug_bounds("subthread-limit-value")
+        .expect("the value")
+        .size
+        .width;
+    for _ in agentz_protocol::DEFAULT_SUBTHREAD_LIMIT..16 {
+        click("more-subthreads", cx);
+    }
+    assert_eq!(limit(cx), Some(16));
+    click("more-subthreads", cx);
+    assert_eq!(limit(cx), None);
+    // "No limit" takes more room than a number.
+    assert!(
+        cx.debug_bounds("subthread-limit-value")
+            .expect("the value")
+            .size
+            .width
+            > narrow
+    );
+    let sent_no_limit = local.read_with(cx, |client, _| {
+        client
+            .sent_for_test()
+            .into_iter()
+            .any(|request| matches!(request, Request::SetSubthreadLimit(None)))
+    });
+    assert!(sent_no_limit);
+    // + stops at No limit; − goes back to 16.
+    click("more-subthreads", cx);
+    assert_eq!(limit(cx), None);
+    click("fewer-subthreads", cx);
+    assert_eq!(limit(cx), Some(16));
+
+    for (saved, loaded) in [
+        ("{\"subthread_limit\": 8}", Some(8)),
+        ("{\"subthread_limit\": null}", None),
+        ("{}", Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT)),
+    ] {
+        let settings: crate::app_settings::AppSettings =
+            serde_json::from_str(saved).expect("the settings load");
+        assert_eq!(settings.subthread_limit, loaded, "{saved}");
     }
 }
 

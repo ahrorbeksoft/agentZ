@@ -49,6 +49,10 @@ pub struct Task {
     /// and when it couldn't be read: outside git, or before this was kept.
     #[serde(default)]
     pub changes: Option<TaskChanges>,
+    /// When it started after waiting its turn ([`Task::queued`]). One that never waited
+    /// started as it was delegated, its thread's `created_at`.
+    #[serde(default)]
+    pub started_at: Option<SystemTime>,
 }
 
 /// How a queued task starts once its turn comes: the settings it was delegated with, which
@@ -99,6 +103,12 @@ impl Task {
     /// agentZ stop it.
     pub fn can_stop(&self) -> bool {
         self.outcome.is_none() && (!self.is_agents_own() || self.stoppable)
+    }
+
+    /// When it started working: after its wait, or as it was delegated (`delegated_at`, its
+    /// thread's `created_at`).
+    pub fn started_at(&self, delegated_at: Option<SystemTime>) -> Option<SystemTime> {
+        self.started_at.or(delegated_at)
     }
 
     /// Waiting for its turn to start ([`Task::queued`]).

@@ -292,6 +292,7 @@ fn subthreads_belong_to_their_parent() {
         queued: None,
         can_delegate: false,
         changes: None,
+        started_at: None,
     };
     let child = store.add_subthread(task(parent), None).expect("subthread");
     let grandchild = store.add_subthread(task(child), None).expect("subthread");
@@ -507,6 +508,7 @@ fn threads_work_in_workspaces() {
                 queued: None,
                 can_delegate: false,
                 changes: None,
+                started_at: None,
             },
             None,
         )
@@ -588,6 +590,7 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
                 queued: None,
                 can_delegate: false,
                 changes: None,
+                started_at: None,
             },
             None,
         )

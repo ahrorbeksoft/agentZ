@@ -196,7 +196,7 @@ pub struct ServerClient {
     /// connection.
     auto_archive_sent: Option<Option<u32>>,
     /// How many subthreads the server was last told a thread runs at once, this connection.
-    subthread_limit_sent: Option<u32>,
+    subthread_limit_sent: Option<Option<u32>>,
     model_preferences_sent: Option<BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>>,
     /// Whether the server was last told to ask agents for ACP v2, this connection.
     acp_v2_sent: Option<bool>,
@@ -581,7 +581,7 @@ impl ServerClient {
     }
 
     /// Tells the server how many subthreads a thread runs at once, when that's changed.
-    pub(crate) fn set_subthread_limit(&mut self, limit: u32, cx: &App) {
+    pub(crate) fn set_subthread_limit(&mut self, limit: Option<u32>, cx: &App) {
         if !self.is_online() || self.subthread_limit_sent == Some(limit) {
             return;
         }
