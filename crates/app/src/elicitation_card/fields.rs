@@ -292,7 +292,7 @@ impl ElicitationCard {
                         .any(|required| required == name),
                     _ => false,
                 };
-                let focused_background = cx.theme().colors().element_hover;
+                let focus_ring = crate::theme_colors::focus_ring(cx);
                 let state = if *value {
                     ToggleState::Selected
                 } else {
@@ -303,7 +303,8 @@ impl ElicitationCard {
                     .tab_index(0)
                     .gap_2()
                     .cursor_pointer()
-                    .focus_visible(move |this| this.bg(focused_background))
+                    .rounded_sm()
+                    .focus_visible(move |this| this.shadow(focus_ring))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(form) = &mut this.form {
                             form.set(&field_name, Field::Boolean(next_value));

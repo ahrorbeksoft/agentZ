@@ -822,6 +822,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   white icon, or black where white falls under 3:1); with nothing to send it's the text at 12%
   with a muted icon, as t3code's. On a t3code palette the composer is the palette's surface
   (`theme_colors::composer_background`), as t3code's composer has no fill of its own.
+  Color where it means something (t3code #25251): structure stays neutral, while action and
+  state take the action color: a switch that's on, a checked checkbox, a picked radio button
+  and a slider's fill (`theme_colors::control_accent`, which the app gives `ui` with
+  `ui::set_control_accent`, as t3code fills them with its `--primary`; a switch's knob on it is
+  the background, a slider's knob the background ringed in it, `slider.rs` after t3code's
+  `.settings-slider`). Settings › Appearance marks the picked theme with the accent check of
+  Zed's menus, which on a t3code palette is its focus color, as t3code's picked tile ring.
+  Keyboard focus, where a row takes it (a form's checkbox row and choice cards), is a neutral
+  2 px ring inside it in the theme's focus color (`theme_colors::focus_ring`, t3code's
+  `focus-visible:ring-2 ring-inset`), never a fill, so it doesn't look like a second pick.
+  Changes are added in the theme's created color, deleted in its deleted color and modified in
+  a muted blue (`theme_colors::diff_colors`, t3code's `--diff-modified-icon` in `index.css`:
+  the info color halfway to the muted text on a light theme, at 65% on a dark one), in the
+  diff panel, the inspector's Changes, tool calls, tasks and the project's git aside; a count
+  of `+0` or `−0` is muted (`diff_count_color`, as t3code's `GitActionsControl`). Light
+  themes' darker diff pair is the theme's own: no colors are hard-coded.
 - **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
   iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
   picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a

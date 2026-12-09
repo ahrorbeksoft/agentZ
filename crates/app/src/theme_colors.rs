@@ -1,5 +1,7 @@
 //! The colors agentZ draws over a theme's own (`design/t3-colors`): t3code's quiet fills on Zed
-//! themes, and the action color Send is filled with.
+//! themes, the action color Send, switches, checkboxes and sliders are filled with, the neutral
+//! ring keyboard focus draws, and the colors of added, deleted and modified changes (t3code's
+//! #25251, "color where it means something").
 //!
 //! Zed themes are made for an editor, and their element colors step far from their surfaces (a
 //! selected row #43454a on #191a1c), so in agentZ's window they read as heavy blocks. t3code
@@ -10,7 +12,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use gpui::{App, Global, Hsla, Rgba};
+use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, point, px};
 use serde::Deserialize;
 use theme::{ActiveTheme as _, Theme};
 use util::ResultExt as _;
@@ -106,6 +108,75 @@ pub fn composer_background(cx: &App) -> Hsla {
         colors.surface_background
     } else {
         colors.elevated_surface_background
+    }
+}
+
+/// What a control that's on is filled with: a switch's track, a checked checkbox or radio
+/// button, a slider's fill. t3code fills them with its `--primary`, which on its palettes is
+/// the message action color (`index.css`), so it's Send's color here too.
+pub fn control_accent(cx: &App) -> ui::ControlAccent {
+    let action = action_colors(cx);
+    ui::ControlAccent {
+        fill: action.background,
+        mark: action.foreground,
+        thumb: cx.theme().colors().background,
+    }
+}
+
+/// The width of the keyboard focus ring, as t3code's `focus-visible:ring-2`.
+const FOCUS_RING_WIDTH: Pixels = px(2.);
+
+/// Keyboard focus, as t3code draws it (`focus-visible:ring-2 ring-inset ring-ring`): a 2 px ring
+/// inside the element in the theme's focus color, so it takes no room and never looks like a
+/// second pick, which is marked with a fill or the accent. Set it from `focus_visible`.
+pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: cx.theme().colors().border_focused,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: FOCUS_RING_WIDTH,
+        inset: true,
+    }]
+}
+
+/// The colors of a change, as t3code's (#25251): added green and deleted red, so they lead,
+/// and modified a muted blue, so the common case stays quiet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiffColors {
+    pub added: Hsla,
+    pub deleted: Hsla,
+    pub modified: Hsla,
+}
+
+/// The theme's added and deleted colors, and t3code's `--diff-modified-icon`: the info color
+/// halfway to the muted text on a light theme, and at 65% on a dark one, where a gray mix
+/// would stay as bright as the blue. It comes from the info color, which themes keep blue, so
+/// a theme's amber "modified" doesn't make every change look like a warning.
+pub fn diff_colors(cx: &App) -> DiffColors {
+    let theme = cx.theme();
+    let status = theme.status();
+    let modified = if theme.appearance().is_light() {
+        mix(status.info, theme.colors().text_muted, 0.5)
+    } else {
+        Hsla {
+            a: status.info.a * 0.65,
+            ..status.info
+        }
+    };
+    DiffColors {
+        added: status.created,
+        deleted: status.deleted,
+        modified,
+    }
+}
+
+/// A count of added or deleted lines in its color, or muted at zero, as t3code's (`+0` and
+/// `-0` in `text-muted-foreground`, `GitActionsControl.tsx`).
+pub fn diff_count_color(count: usize, color: Hsla, cx: &App) -> Hsla {
+    if count == 0 {
+        cx.theme().colors().text_muted
+    } else {
+        color
     }
 }
 
@@ -207,6 +278,73 @@ mod tests {
             }
         }
         assert_eq!(T3CODE_ACTIONS.len(), 12);
+    }
+
+    fn use_theme(name: &str, cx: &mut App) {
+        let theme = theme::ThemeRegistry::global(cx)
+            .get(name)
+            .expect("a bundled theme");
+        theme::GlobalTheme::update_theme(cx, theme);
+    }
+
+    #[gpui::test]
+    fn controls_that_are_on_are_filled_with_the_action_color(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            for name in ["T3 Code Dark", "Ocean Light", "One Dark"] {
+                use_theme(name, cx);
+                let action = action_colors(cx);
+                let accent = ui::control_accent(cx);
+                assert_eq!(accent.fill, action.background, "{name}");
+                assert_eq!(accent.mark, action.foreground, "{name}");
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn modified_is_a_muted_blue_from_the_info_color(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            use_theme("T3 Code Dark", cx);
+            let info = cx.theme().status().info;
+            let colors = diff_colors(cx);
+            assert_eq!(colors.modified.a, info.a * 0.65);
+            assert_eq!((colors.modified.h, colors.modified.s), (info.h, info.s));
+            assert_eq!(colors.added, cx.theme().status().created);
+            assert_eq!(colors.deleted, cx.theme().status().deleted);
+
+            use_theme("T3 Code Light", cx);
+            let theme = cx.theme();
+            let halfway = mix(theme.status().info, theme.colors().text_muted, 0.5);
+            assert_eq!(diff_colors(cx).modified, halfway);
+            assert_eq!(diff_colors(cx).modified.a, 1.);
+        });
+    }
+
+    #[gpui::test]
+    fn a_count_of_zero_is_muted(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let added = diff_colors(cx).added;
+            assert_eq!(diff_count_color(3, added, cx), added);
+            assert_eq!(
+                diff_count_color(0, added, cx),
+                cx.theme().colors().text_muted
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn keyboard_focus_is_a_ring_inside(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let ring = focus_ring(cx);
+            assert_eq!(ring.len(), 1);
+            assert!(ring[0].inset);
+            assert_eq!(ring[0].spread_radius, px(2.));
+            assert_eq!(ring[0].blur_radius, px(0.));
+            assert_eq!(ring[0].color, cx.theme().colors().border_focused);
+        });
     }
 
     #[test]

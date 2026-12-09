@@ -153,6 +153,7 @@ fn init_theme(cx: &mut App) {
         cx,
     );
     app_settings::init(cx);
+    ui::set_control_accent(theme_colors::control_accent, cx);
 }
 
 /// What the views need in a headless test, without the user's settings or servers.
@@ -168,6 +169,7 @@ fn init_for_test(cx: &mut App) {
         cx,
     );
     app_settings::init_for_test(cx);
+    ui::set_control_accent(theme_colors::control_accent, cx);
     agent_icons::init(cx);
     text_input::init(cx);
     artifacts_list::init(cx);

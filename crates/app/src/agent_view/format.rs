@@ -6,6 +6,8 @@ use std::time::{Duration, SystemTime};
 use gpui::App;
 use ui::prelude::*;
 
+use crate::theme_colors;
+
 /// Like Zed: `950`, `1.2k`, `45k`, `1.5M`.
 pub(crate) fn humanize_token_count(count: u64) -> String {
     match count {
@@ -107,18 +109,34 @@ pub(crate) fn format_elapsed(duration: Duration) -> String {
 }
 
 pub(crate) fn diff_stat(added: usize, removed: usize) -> impl IntoElement {
-    h_flex()
-        .gap_1()
-        .child(
-            Label::new(format!("+{added}"))
-                .size(LabelSize::Small)
-                .color(Color::Created),
-        )
-        .child(
-            Label::new(format!("−{removed}"))
-                .size(LabelSize::Small)
-                .color(Color::Deleted),
-        )
+    DiffStat { added, removed }
+}
+
+/// Lines added in green and removed in red, a count of zero muted, as t3code's (#25251).
+#[derive(IntoElement)]
+pub(crate) struct DiffStat {
+    added: usize,
+    removed: usize,
+}
+
+impl RenderOnce for DiffStat {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = theme_colors::diff_colors(cx);
+        let added = theme_colors::diff_count_color(self.added, colors.added, cx);
+        let removed = theme_colors::diff_count_color(self.removed, colors.deleted, cx);
+        h_flex()
+            .gap_1()
+            .child(
+                Label::new(format!("+{}", self.added))
+                    .size(LabelSize::Small)
+                    .color(Color::Custom(added)),
+            )
+            .child(
+                Label::new(format!("−{}", self.removed))
+                    .size(LabelSize::Small)
+                    .color(Color::Custom(removed)),
+            )
+    }
 }
 
 /// Text for a one-line row: every run of whitespace, newlines included, as one space, as t3code's
