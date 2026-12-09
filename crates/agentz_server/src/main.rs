@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
-    ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, Request, Response, ServerMessage,
-    ServerWelcome, ToolCaller, read_message, write_message,
+    CAPABILITY_HAND_OFF, ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, Request,
+    Response, ServerMessage, ServerWelcome, ToolCaller, read_message, write_message,
 };
 use agentz_server::handoff::{HandedOver, Takeover};
 use agentz_server::{AgentControl, CustomAgent, ServerConfig};
@@ -60,6 +60,14 @@ enum Command {
     Proxy,
     /// Asks the running server to stop its agents and exit.
     Stop,
+    /// Asks the running server to hand its terminals and agents to the binary installed at its
+    /// path now and exit, as Update Server does in the app. When handing off fails, the old
+    /// server keeps running.
+    Update {
+        /// Stops turns that can't be handed over instead of refusing to update.
+        #[arg(long)]
+        stop_running_turns: bool,
+    },
     /// Serves the agent-control tools to an agent over MCP's stdio transport. agentZ gives it
     /// to every agent session, with its credential in `AGENTZ_MCP_TOKEN`.
     McpBridge,
@@ -105,6 +113,7 @@ fn main() {
         Command::Start => start(),
         Command::Proxy => start().and_then(|()| run_proxy()),
         Command::Stop => block_on(stop()),
+        Command::Update { stop_running_turns } => block_on(update(stop_running_turns)),
         Command::McpBridge => block_on(mcp_bridge::run()),
         Command::Tools => block_on(tools()),
         Command::Call {
@@ -529,11 +538,15 @@ fn print_json(value: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-async fn stop() -> Result<()> {
-    let socket = paths::server_socket();
-    let Ok(stream) = UnixStream::connect(&socket).await else {
-        log::info!("no server is running");
-        return Ok(());
+type Reader = tokio::net::unix::OwnedReadHalf;
+type Writer = tokio::net::unix::OwnedWriteHalf;
+
+/// Connects to the server on this data directory as a command-line client; `None` when none is
+/// running. Done by hand rather than with `agentz_client`, so a server refusing the connection
+/// (one on another protocol version) can be told apart.
+async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer, ServerWelcome)>> {
+    let Ok(stream) = UnixStream::connect(socket).await else {
+        return Ok(None);
     };
     let (mut reader, mut writer) = stream.into_split();
     let hello = ClientHello {
@@ -545,19 +558,38 @@ async fn stop() -> Result<()> {
     let welcome: ServerWelcome = read_message(&mut reader)
         .await?
         .context("the server closed the connection")?;
+    Ok(Some((reader, writer, welcome)))
+}
+
+/// Sends `request` and returns its answer, or `None` when the server closes the connection
+/// first.
+async fn request_once(
+    reader: &mut Reader,
+    writer: &mut Writer,
+    request: Request,
+) -> Result<Option<Result<Response, agentz_protocol::ErrorResponse>>> {
+    write_message(writer, &ClientMessage::Request { id: 1, request }).await?;
+    while let Some(message) = read_message::<ServerMessage>(reader).await? {
+        if let ServerMessage::Response { id: 1, result } = message {
+            return Ok(Some(result));
+        }
+    }
+    Ok(None)
+}
+
+async fn stop() -> Result<()> {
+    let socket = paths::server_socket();
+    let Some((mut reader, mut writer, welcome)) = connect_cli(&socket).await? else {
+        log::info!("no server is running");
+        return Ok(());
+    };
     if let Some(error) = welcome.error {
         bail!("the server refused the connection: {error}");
     }
-    let request = ClientMessage::Request {
-        id: 1,
-        request: Request::Shutdown,
-    };
-    write_message(&mut writer, &request).await?;
-    // The server closes the connection once it has stopped.
-    while let Some(message) = read_message::<ServerMessage>(&mut reader).await? {
-        if let ServerMessage::Response { id: 1, result } = message {
-            result.map_err(|error| anyhow!("the server refused to stop: {}", error.message))?;
-        }
+    if let Some(result) = request_once(&mut reader, &mut writer, Request::Shutdown).await? {
+        result.map_err(|error| anyhow!("the server refused to stop: {}", error.message))?;
+        // The server closes the connection once it has stopped.
+        while read_message::<ServerMessage>(&mut reader).await?.is_some() {}
     }
     // It removes its socket just after.
     let deadline = Instant::now() + START_TIMEOUT;
@@ -569,4 +601,72 @@ async fn stop() -> Result<()> {
     }
     log::info!("stopped the server (pid {})", welcome.pid);
     Ok(())
+}
+
+/// Has the running server hand off to the binary installed at its path, as the app's Update
+/// Server does, and waits for the new server to answer.
+async fn update(stop_running_turns: bool) -> Result<()> {
+    let socket = paths::server_socket();
+    let Some((mut reader, mut writer, welcome)) = connect_cli(&socket).await? else {
+        println!("No server is running on {}.", socket.display());
+        return Ok(());
+    };
+    let old_pid = welcome.pid;
+    if let Some(error) = welcome.error {
+        bail!(
+            "the server (pid {old_pid}) refused the connection, so it can't be asked to hand \
+             off: {error}. `agentz-server stop` stops it, ending its terminals and turns"
+        );
+    }
+    if !welcome
+        .capabilities
+        .iter()
+        .any(|capability| capability == CAPABILITY_HAND_OFF)
+    {
+        bail!(
+            "the server (pid {old_pid}) can't hand off. `agentz-server stop` stops it, ending \
+             its terminals and turns"
+        );
+    }
+    let request = Request::HandOff { stop_running_turns };
+    match request_once(&mut reader, &mut writer, request).await? {
+        Some(Ok(Response::Ok)) => {}
+        Some(Ok(Response::TurnsRunning(threads))) => bail!(
+            "the server (pid {old_pid}) wasn't updated: turns that can't be handed over are \
+             running in {}. `agentz-server update --stop-running-turns` stops them and updates",
+            threads.join(", ")
+        ),
+        Some(Ok(response)) => bail!("unexpected response: {response:?}"),
+        Some(Err(error)) => bail!(
+            "handing off failed, so the server (pid {old_pid}) keeps running: {}",
+            error.message
+        ),
+        None => bail!(
+            "the server (pid {old_pid}) closed the connection before it answered; see {}",
+            paths::server_log_file().display()
+        ),
+    }
+    drop((reader, writer));
+    // The new server listens on the same socket; the old one may still accept a connection
+    // as it exits.
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        if let Some((_, _, welcome)) = connect_cli(&socket).await.ok().flatten()
+            && welcome.pid != old_pid
+        {
+            println!(
+                "Updated the server: pid {old_pid} handed its terminals and agents to pid {} \
+                 ({}).",
+                welcome.pid, welcome.server_version
+            );
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "the server (pid {old_pid}) handed off, but the new one doesn't answer; see {}",
+                paths::server_log_file().display()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

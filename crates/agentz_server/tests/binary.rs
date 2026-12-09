@@ -1,4 +1,5 @@
-//! `agentz-server start`, `proxy` and `stop`, run as processes against a scratch data directory.
+//! `agentz-server start`, `proxy`, `stop` and `update`, run as processes against a scratch data
+//! directory.
 
 #![allow(
     clippy::disallowed_methods,
@@ -6,8 +7,10 @@
 )]
 
 use std::io::{Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
 
@@ -72,4 +75,140 @@ fn starts_proxies_and_stops() {
     assert!(status.success());
     assert!(!socket.exists());
     assert!(!pid_file.exists());
+}
+
+fn pid(data_dir: &Path) -> String {
+    std::fs::read_to_string(data_dir.join("server.pid")).expect("pid file")
+}
+
+/// The pages server's port and token, from `artifacts/server.json`, once the server has
+/// written them: it accepts connections a moment before its pages server starts.
+fn pages(data_dir: &Path) -> (u16, String) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let file = std::fs::read_to_string(data_dir.join("artifacts/server.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        if let Some(file) = file
+            && let Some(port) = file["port"].as_u64().filter(|port| *port != 0)
+        {
+            let token = file["token"].as_str().expect("a token").to_string();
+            return (port as u16, token);
+        }
+        assert!(Instant::now() < deadline, "no pages server file");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The status line the pages server answers its home page with.
+fn pages_status(port: u16, token: &str) -> String {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a timeout");
+    write!(
+        stream,
+        "GET /?t={token} HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    )
+    .expect("asks");
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).expect("reads");
+    String::from_utf8_lossy(&reply)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn is_running(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("kill")
+        .success()
+}
+
+fn wait_for_exit(pid: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while is_running(pid) {
+        assert!(Instant::now() < deadline, "pid {pid} didn't exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `update` hands off as the app's Update Server does: a new server takes over, on the same
+/// socket, and the pages server keeps its port, so open pages and links keep working.
+#[test]
+fn updates_by_handing_off() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let output = server(data_dir.path(), "update").output().expect("update");
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("No server is running"));
+
+    let status = server(data_dir.path(), "start").status().expect("start");
+    assert!(status.success());
+    let old_pid = pid(data_dir.path());
+    let (port, token) = pages(data_dir.path());
+    assert_eq!(pages_status(port, &token), "HTTP/1.1 200 OK");
+
+    let output = server(data_dir.path(), "update").output().expect("update");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("Updated the server"), "{stdout}");
+    let new_pid = pid(data_dir.path());
+    assert_ne!(new_pid, old_pid);
+    assert!(data_dir.path().join("server.sock").exists());
+
+    wait_for_exit(&old_pid);
+    assert_eq!(pages(data_dir.path()), (port, token.clone()));
+    assert_eq!(pages_status(port, &token), "HTTP/1.1 200 OK");
+
+    let status = server(data_dir.path(), "stop").status().expect("stop");
+    assert!(status.success());
+    wait_for_exit(&new_pid);
+}
+
+/// When the new server can't take over, the old one keeps running, and `update` says so.
+#[test]
+fn a_failed_update_keeps_the_old_server() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    // The server hands off to the binary at its own path, which is broken here.
+    let bin_dir = tempfile::tempdir().expect("temp dir");
+    let installed = bin_dir.path().join("agentz-server");
+    std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
+    let status = Command::new(&installed)
+        .arg("start")
+        .env("AGENTZ_DATA_DIR", data_dir.path())
+        .env("RUST_LOG", "warn")
+        .status()
+        .expect("start");
+    assert!(status.success());
+    let old_pid = pid(data_dir.path());
+    std::fs::remove_file(&installed).expect("removes the server");
+    std::fs::write(&installed, "#!/bin/sh\nexit 1\n").expect("breaks the server");
+    std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755))
+        .expect("makes it runnable");
+
+    let output = server(data_dir.path(), "update").output().expect("update");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "handing off failed, so the server (pid {old_pid}) keeps running"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(pid(data_dir.path()), old_pid);
+    assert!(is_running(&old_pid));
+    let (port, token) = pages(data_dir.path());
+    assert_eq!(pages_status(port, &token), "HTTP/1.1 200 OK");
+
+    let status = server(data_dir.path(), "stop").status().expect("stop");
+    assert!(status.success());
+    wait_for_exit(&old_pid);
 }

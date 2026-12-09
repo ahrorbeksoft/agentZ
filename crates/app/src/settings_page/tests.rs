@@ -38,6 +38,7 @@ mod accounts;
 mod agents;
 mod general;
 mod project_page;
+mod server_update;
 mod usage;
 
 pub(super) fn listing(id: &str, name: &str, install_state: InstallState) -> AgentListing {

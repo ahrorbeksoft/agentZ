@@ -49,8 +49,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   completions were seen, saved machines.
 - **Lifetimes.** The app starts this Mac's server on demand, detached; quitting the app leaves it
   running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
-  it over (below); `agentz-server stop` stops it for good. `proxy` starts a remote server detached, so a dropped SSH connection never
-  stops agents (Zed's design).
+  it over (below), as `agentz-server update` does; `agentz-server stop` stops it for good.
+  `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
+  (Zed's design).
 - **Agent lifetimes** (`Server::update_thread`, `Server::stop_idle_agents`): a thread's agent
   starts when a client opens the thread or something is sent to it. It stops when the thread is
   deleted, or once it has had nothing to do (no turn, question, login, queued message, unfinished
@@ -150,7 +151,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | Crate | What it is |
 |---|---|
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
-| `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `mcp-bridge`, `tools`, `call`, and the hidden `open-url`). `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, and the tests are in `tests/` by topic. |
+| `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update`, `mcp-bridge`, `tools`, `call`, and the hidden `open-url`). `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, and the tests are in `tests/` by topic. |
 | `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`). |
 | `agentz_client` | A connection to a server, and starting a local one; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`). |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
@@ -2837,8 +2838,12 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 - **Updates**: an older server keeps running beside the new binary (over SSH told by the
   installed SHA-256, on this Mac by the binary's modification time); the title bar shows it and
   Settings › Machines offers Update Server (Restart Server… for servers without the
-  `hand_off` capability). When handing off fails, the app restarts the server instead and
-  says so: what ran there stops, but the new server still takes over.
+  `hand_off` capability). When handing off fails, the old server keeps running its terminals
+  and agents (herdr's failed live handoff), and the app says so with the reason; its prompt's
+  Restart Server… (after Restart Server's own confirmation) applies the update anyway,
+  stopping what runs there. `agentz-server update` sends the same handoff from the command
+  line, prints the outcome (the new server's pid), and fails with the reason, the old server
+  still running, when it can't; with no server running it says so.
 - **Machines settings** (`settings_page/machines_page.rs`, `machine_modal.rs`, `machine_icon_picker.rs`,
   t3code's `ConnectionsSettings.tsx` and `EnvironmentRow`): one row per machine with its icon,
   name, and one line of transport, status and (when an update is installed) the server's
@@ -2851,12 +2856,14 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   handoff): `Request::HandOff` starts the installed binary as `run --handoff` with a socket pair
   as its stdin, flushes `state.json` and `spaces.json`, pauses every terminal's event loop and
   sends a JSON manifest (each terminal's key, spawn, size, title and its screen and scrollback
-  as escape sequences, `screen_replay`), then the listening socket and the PTYs over
-  `SCM_RIGHTS`. The new server adopts them (`Terminal::adopt`: the process isn't its child, so
-  its end is seen by the PTY hanging up or the pid disappearing), sends SIGWINCH so full-screen
-  programs redraw, and says it's ready; the old one commits, stops saving and exits without
-  hanging up on the terminals. Before the commit either side gives up and the old server
-  resumes its terminals.
+  as escape sequences, `screen_replay`), then the listening socket, the pages server's
+  listening socket (`pages.rs`: the old server holds its kept port until it exits, so the new
+  one couldn't bind it, and links would break) and the PTYs over `SCM_RIGHTS`. The new server
+  adopts them (`Terminal::adopt`: the process isn't its child, so its end is seen by the PTY
+  hanging up or the pid disappearing), sends SIGWINCH so full-screen programs redraw, and says
+  it's ready; the old one commits, stops saving and accepting pages, and exits without hanging
+  up on the terminals. Before the commit either side gives up and the old server resumes its
+  terminals.
 - **Agent handoff** (`agent_thread/src/wire.rs`, `AgentThread::{pause, hand_off, adopt}`): an
   agent's pipes run through a wire under the ACP SDK that notes what's unanswered either way
   (the SDK's request ids are UUIDs, so connections can't clash). Handing off pauses each

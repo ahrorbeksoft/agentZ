@@ -209,6 +209,9 @@ pub struct ServerClient {
     /// Answers requests as the server would, for a test client.
     #[cfg(test)]
     answer_for_test: Option<Box<dyn Fn(&Request) -> Option<Response>>>,
+    /// The features a test client's server says it has, as a connection's welcome would.
+    #[cfg(test)]
+    capabilities_for_test: Vec<String>,
     _maintain_connection: Task<()>,
 }
 
@@ -268,6 +271,8 @@ impl ServerClient {
                 sent_for_test: Default::default(),
                 #[cfg(test)]
                 answer_for_test: None,
+                #[cfg(test)]
+                capabilities_for_test: Vec::new(),
                 _maintain_connection: cx.spawn(async move |this, cx| {
                     maintain_connection(this, connect_transport, cx).await
                 }),
@@ -481,6 +486,14 @@ impl ServerClient {
 
     /// Whether the connected server has the feature. An older server lacks newer ones.
     pub fn has_capability(&self, capability: &str) -> bool {
+        #[cfg(test)]
+        if self
+            .capabilities_for_test
+            .iter()
+            .any(|known| known == capability)
+        {
+            return true;
+        }
         self.connection.as_ref().is_some_and(|connection| {
             connection
                 .welcome()
@@ -656,6 +669,12 @@ impl ServerClient {
     #[cfg(test)]
     pub fn answer_for_test(&mut self, answer: impl Fn(&Request) -> Option<Response> + 'static) {
         self.answer_for_test = Some(Box::new(answer));
+    }
+
+    /// Gives a test client's server a feature, as its welcome would.
+    #[cfg(test)]
+    pub fn add_capability_for_test(&mut self, capability: &str) {
+        self.capabilities_for_test.push(capability.to_string());
     }
 
     /// Reads as connected, though a test client has no connection.

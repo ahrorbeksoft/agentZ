@@ -54,8 +54,8 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
 - **Run:**
   ```sh
   pkill -f "target/debug/agentz$"
-  # Only after changing the server. This ends turns in progress.
-  ./target/debug/agentz-server stop
+  # Only after changing the server: hands its terminals and agents to the new binary.
+  ./target/debug/agentz-server update
   python3 -c 'import os, subprocess; env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "FACTORY_", "AGENTZ_")) and k != "AI_AGENT"}; subprocess.Popen(["./target/debug/agentz"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)'
   ```
   Relaunch the user's app this way after each change you ship. Your own session's variables
@@ -64,6 +64,12 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   it's your child session. A plain `open` of the app passes them on too. A plain `nohup … & disown` can be
   killed along with the shell that started it; `start_new_session` avoids that. The server keeps
   running when the app quits, and logs to `logs/server.log` in the data directory.
+  `agentz-server update` does what Settings › Machines' Update Server does: the running
+  server hands its terminals and agents, turns in progress included, to the binary installed
+  at its own path now, and exits. It prints the outcome; when handing off fails, the old server
+  keeps running and it exits with the reason (`--stop-running-turns` stops turns that can't be
+  handed over, which it names). `agentz-server stop` ends the server, its terminals and every
+  turn in progress; use it only when a full stop is really wanted.
 - **The user's own app is `/Applications/agentZ.app`**, and its server is the one your session
   runs on. Update it after each change you ship too: `tooling/bundle-mac.sh` (about a minute
   for a change), then swap the bundle in and relaunch it the same way:
@@ -72,11 +78,13 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   ditto target/bundle/agentZ.app "$tmp/agentZ.app"
   mv /Applications/agentZ.app "$tmp/previous.app" && mv "$tmp/agentZ.app" /Applications/agentZ.app
   pkill -f "^/Applications/agentZ.app/Contents/MacOS/agentz$"
+  # Only if the server changed (compare `shasum` of the two `agentz-server`s first).
+  /Applications/agentZ.app/Contents/MacOS/agentz-server update
   python3 -c '…same as above…' # with "/Applications/agentZ.app/Contents/MacOS/agentz"
   ```
-  Compare `shasum` of the two `agentz-server`s first. If the server changed, its running copy
-  keeps the old binary until it restarts (`agentz-server stop`), which ends every turn in
-  progress, this session's too, so leave that to the user and tell them.
+  Its running server keeps the old binary until it hands off, and handing off keeps every
+  turn in progress, this session's too. If `update` fails, the old server keeps running: tell
+  the user why, and leave a restart (`agentz-server stop`, which ends every turn) to them.
 - **Check:**
   ```sh
   cargo fmt --all
