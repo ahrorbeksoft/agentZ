@@ -279,6 +279,8 @@ impl ThreadInspector {
             .w_full()
             .min_w_0()
             .gap_3()
+            // A button centers its text, which moved a short label in from the left edge.
+            .text_left()
             .child(
                 div().w(METER_LABEL_WIDTH).flex_none().child(
                     Label::new(label)
