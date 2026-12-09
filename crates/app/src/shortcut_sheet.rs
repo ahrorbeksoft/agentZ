@@ -13,10 +13,10 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{WithScrollbar as _, prelude::*};
 
 use crate::agent_view::{
-    self, AcceptSlashCommand, CycleFavoriteModels, CycleModeSelector, DecreaseEffort,
-    DismissThreadSearch, FindInThread, IncreaseEffort, PasteRaw, SelectNextThreadMatch,
-    SelectPreviousThreadMatch, ToggleCaseSensitive, ToggleModelSelector, ToggleRegex,
-    ToggleWholeWord,
+    self, AcceptSlashCommand, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
+    DecreaseEffort, DismissThreadSearch, EditFirstQueuedMessage, FindInThread, IncreaseEffort,
+    PasteRaw, SelectNextThreadMatch, SelectPreviousThreadMatch, SendNextQueuedMessage,
+    ToggleCaseSensitive, ToggleModelSelector, ToggleRegex, ToggleWholeWord,
 };
 use crate::search_text::{SearchText as _, fold_search_text};
 use crate::spaces_view::{
@@ -170,6 +170,9 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Last Queued or Previous Prompt", &text_input::Up),
                 entry("Next Prompt", &text_input::Down),
                 entry("Paste as Plain Text", &PasteRaw),
+                entry("Send Next Queued Message", &SendNextQueuedMessage),
+                entry("Edit First Queued Message", &EditFirstQueuedMessage),
+                entry("Clear Queue", &ClearMessageQueue),
                 entry("Find in Thread", &FindInThread),
             ],
         ));
@@ -512,6 +515,9 @@ mod tests {
         assert!(all.contains(&"Last Queued or Previous Prompt"));
         assert!(all.contains(&"Next Prompt"));
         assert!(all.contains(&"Paste as Plain Text"));
+        assert!(all.contains(&"Send Next Queued Message"));
+        assert!(all.contains(&"Edit First Queued Message"));
+        assert!(all.contains(&"Clear Queue"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
         assert!(!all.contains(&"Split Right"));

@@ -1438,7 +1438,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   moves it to the front and cancels the turn) and ×, and Clear All. The list starts open, as
   Zed's does, and opens again whenever the user queues a message. Its images show as
   thumbnails. Edit takes the message off the queue and back into the composer with its chips
-  (files, folders, threads, images) as they were (`AgentView::restore_prompt`).
+  (files, folders, threads, images) as they were (`AgentView::restore_prompt`). Zed's queue
+  keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
+  `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
+  edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
+  Linux). They're in the shortcut sheet, and in the command palette only while there's a
+  queue. Up in an empty composer edits the last message (see Composer).
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
   `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`). An agent
   on ACP v2 (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2).

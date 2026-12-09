@@ -1,6 +1,6 @@
 //! Tests of the composer's keys for the thread: Up and Down through the queue and the sent
-//! prompts, large pastes and pasting them as they are, and the command palette listing them
-//! where the composer has focus.
+//! prompts, large pastes and pasting them as they are, Zed's queue keys, and the command
+//! palette listing them where the composer has focus.
 
 use super::*;
 
@@ -9,6 +9,17 @@ use super::*;
 #[gpui::test]
 fn the_composers_keys_are_in_the_command_palette(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_queued_messages_for_test(
+            vec![QueuedMessage {
+                id: 3,
+                prompt: PromptPart::text("Then the docs"),
+            }],
+            false,
+            cx,
+        )
+    });
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();
@@ -19,7 +30,13 @@ fn the_composers_keys_are_in_the_command_palette(cx: &mut TestAppContext) {
             .map(|action| action.name())
             .collect()
     });
-    for name in ["agent::CycleModeSelector", "agent::PasteRaw"] {
+    for name in [
+        "agent::CycleModeSelector",
+        "agent::PasteRaw",
+        "agent::SendNextQueuedMessage",
+        "agent::EditFirstQueuedMessage",
+        "agent::ClearMessageQueue",
+    ] {
         assert!(available.contains(&name), "{name} is available");
     }
 }
@@ -234,4 +251,61 @@ fn a_large_paste_becomes_a_file(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-v");
     cx.run_until_parked();
     assert_eq!(composer_text(&view, cx), "short");
+}
+
+/// Zed's queue keys act on the queue's next message as its buttons do: Send Now, Edit, and
+/// Clear All for the whole queue.
+#[gpui::test]
+fn zeds_queue_keys_send_edit_and_clear(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
+        thread.set_working_for_test(true, cx);
+        thread.set_queued_messages_for_test(
+            vec![
+                QueuedMessage {
+                    id: 3,
+                    prompt: PromptPart::text("Then the docs"),
+                },
+                QueuedMessage {
+                    id: 4,
+                    prompt: PromptPart::text("And the changelog"),
+                },
+            ],
+            false,
+            cx,
+        );
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes(crate::platform_keys(
+        "cmd-shift-alt-enter",
+        "ctrl-shift-alt-enter",
+    ));
+    assert!(
+        sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::SendQueuedMessageNow { id: 3, .. }))
+    );
+    cx.simulate_keystrokes(crate::platform_keys("cmd-ctrl-e", "ctrl-alt-e"));
+    cx.run_until_parked();
+    assert_eq!(composer_text(&view, cx), "Then the docs");
+    assert!(
+        sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 3, .. }))
+    );
+    cx.simulate_keystrokes(crate::platform_keys(
+        "cmd-alt-backspace",
+        "ctrl-alt-backspace",
+    ));
+    assert!(
+        sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::ClearQueue(..)))
+    );
 }

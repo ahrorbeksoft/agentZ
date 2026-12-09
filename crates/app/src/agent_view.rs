@@ -133,6 +133,12 @@ gpui::actions!(
         CycleModeSelector,
         /// Pastes the clipboard's text into the message editor as it is, however long.
         PasteRaw,
+        /// Sends the next queued message now, stopping the turn.
+        SendNextQueuedMessage,
+        /// Takes the next queued message back into the message editor to edit.
+        EditFirstQueuedMessage,
+        /// Clears every message from the queue.
+        ClearMessageQueue,
         /// Finds text in the conversation, or, with find open, selects its query to type over.
         FindInThread,
         /// Goes to the next match in the conversation.
@@ -181,6 +187,30 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-tab", CycleModeSelector, Some(KEY_CONTEXT)),
         // Zed's key for pasting as it is, which t3code takes for a large paste typed in.
         KeyBinding::new(secondary!("shift-v"), PasteRaw, Some(KEY_CONTEXT)),
+    ]);
+    // Zed's keys for its message queue.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new(
+                "cmd-shift-alt-enter",
+                SendNextQueuedMessage,
+                Some(KEY_CONTEXT),
+            ),
+            KeyBinding::new("cmd-ctrl-e", EditFirstQueuedMessage, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-alt-backspace", ClearMessageQueue, Some(KEY_CONTEXT)),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new(
+                "ctrl-shift-alt-enter",
+                SendNextQueuedMessage,
+                Some(KEY_CONTEXT),
+            ),
+            KeyBinding::new("ctrl-alt-e", EditFirstQueuedMessage, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-alt-backspace", ClearMessageQueue, Some(KEY_CONTEXT)),
+        ]);
+    }
+    cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(RENAME_KEY_CONTEXT)),
         // Zed's `use_modifier_to_send`: Cmd-Enter sends and Enter makes a new line.
