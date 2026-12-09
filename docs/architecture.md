@@ -2553,6 +2553,25 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   id, title, end, how long it took, the files it changed and its own branch, with its result
   while they fit in 16,000 bytes; the rest point to `task_status`, which also returns
   `canDelegate` and `changes`. Tasks unfinished at shutdown end as Interrupted.
+- **Work past the turn** (`tools/task_holds.rs`, `agent_thread/src/unprompted_work.rs`): a
+  task doesn't end while its agent still goes on by itself. On ACP v2 its thread waiting on
+  background work it goes on with (`AgentThread::is_waiting`: an awaited command, a timer,
+  or the 15 seconds after one ended) counts as busy, so `thread_status` says `running` (and
+  `task_status` `running`, `working`), the task ends once the agent went on with the result
+  and is idle, and its parent hears once, with that result. Any thread waiting so is busy:
+  `agentz_thread_list` and `agentz_thread_wait` see it running, and a server update whose
+  agent can't be handed over names it among the turns it would stop. On v1 nothing says so, so the
+  server goes by what it sees: a tool call the turn left in progress (not one v2 lists in
+  the background, nor one still pending, which never ran: agents show permission questions
+  so and never end them) holds the end for up to 10 minutes (`LEFT_RUNNING_LIMIT`, as an agent may
+  leave one running for good), and so does work the agent shows with no turn running
+  (a message, a thought, a tool call it starts: `AgentThread::unprompted_work_at`) until
+  its result's cost (`usage_update` with a cost, as Claude Agent ends each result) or 15
+  seconds of silence. Claude Agent on v1 ends its turn while a background command runs and
+  reports the command done, so its task still ends with the turn; once it goes on by itself,
+  the completed task runs again (`reopen_tasks_at_work`, as `task_send` reopens one): word of
+  the earlier end the parent hasn't had is dropped, and it's told the new end with the
+  result the agent went on to.
 - In the app: a subthread opens read-only; its permission requests show on the parent,
   which becomes blocked, without a sound. The parent waits for its subthreads and completes
   once, after the last one's end reaches it.

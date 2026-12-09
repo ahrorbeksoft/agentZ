@@ -28,6 +28,7 @@ mod subagents;
 mod tool_calls;
 mod transcripts;
 mod turns;
+mod unprompted_work;
 mod updates;
 mod wire;
 
@@ -506,6 +507,10 @@ pub struct AgentThread {
     /// Counts the times background work the agent waited for ended, so only the latest
     /// one's grace ends [`Self::background_result_due`].
     background_endings: u64,
+    /// When the agent last showed work with no prompt ([`Self::unprompted_work_at`]).
+    unprompted_work_at: Option<std::time::SystemTime>,
+    /// That work ended with a result's cost, or the agent said so (v2).
+    unprompted_work_ended: bool,
     /// The states the agent reported, by session, while the session opened: `session/new`'s
     /// session is known only once it's answered, and v2 reports a resumed session's state
     /// before its answer (Zed's `PendingSessionUpdates`).
@@ -732,6 +737,8 @@ impl AgentThread {
             awaited_tool_calls: HashSet::new(),
             background_result_due: false,
             background_endings: 0,
+            unprompted_work_at: None,
+            unprompted_work_ended: false,
             opening_states: HashMap::new(),
             steered_prompts: VecDeque::new(),
             next_steered_prompt: 0,

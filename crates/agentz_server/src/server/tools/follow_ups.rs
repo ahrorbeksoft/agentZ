@@ -191,9 +191,10 @@ impl Server {
         facts
     }
 
-    /// Ends the tasks whose subthread is done, as its state shows: idle, with its own tasks
-    /// ended and announced to it.
+    /// Ends the tasks whose subthread is done, as its state shows: idle, waiting on nothing
+    /// it goes on with, with its own tasks ended and announced to it.
     pub(in crate::server) fn finish_tasks(&mut self) {
+        self.reopen_tasks_at_work();
         let unfinished: Vec<ThreadId> = self
             .projects
             .threads()
@@ -211,6 +212,7 @@ impl Server {
             .map(|thread| thread.id)
             .collect();
         for task in unfinished {
+            let goes_on = self.task_goes_on(task);
             let outcome = match self.threads.get(&task) {
                 None => Some((
                     TaskEnd::Interrupted,
@@ -223,6 +225,7 @@ impl Server {
                     // More work sent with task_send is still to go.
                     ConnectionStatus::Ready
                         if !self.is_busy(task)
+                            && !goes_on
                             && !self.has_unannounced_tasks(task)
                             && self
                                 .follow_ups
@@ -248,6 +251,7 @@ impl Server {
                 },
             };
             if let Some((end, summary)) = outcome {
+                self.left_running_since.remove(&task);
                 self.projects.update_task(task, |task| {
                     task.outcome = Some(TaskOutcome {
                         end,

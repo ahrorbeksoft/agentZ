@@ -4,7 +4,8 @@
 //! [`Request::CallTool`](agentz_protocol::Request).
 //!
 //! A delegated task runs in a subthread that gets only the task as its prompt. It ends once
-//! its agent is idle and its own tasks have ended and been announced to it; the result is the
+//! its agent is idle, waits on no background work it goes on with, and its own tasks have
+//! ended and been announced to it (`tools/task_holds.rs`); the result is the
 //! agent's last message, or the error. The parent hears of the end in a message sent to it once
 //! it's idle, with the results, or through `task_status`; it never waits in a tool call, so it
 //! ends its turn instead. Both the outcome and whether the parent has it are saved, so a
@@ -26,6 +27,7 @@ mod launch;
 mod pending_requests;
 mod project_tools;
 mod relay;
+mod task_holds;
 mod tasks;
 mod terminals;
 mod threads;
@@ -675,14 +677,16 @@ impl Server {
             ConnectionStatus::AuthRequired => "needs_login",
             _ if !thread.state.permission_requests.is_empty() => "waiting_for_approval",
             _ if thread.is_awaiting_input() => "waiting_for_input",
-            _ if thread.is_working() => "running",
+            // Waiting on background work it goes on with (v2) is part of the work.
+            _ if thread.is_working() || thread.is_waiting() => "running",
             _ if has_follow_ups => "queued",
             ConnectionStatus::Connecting => "starting",
             _ => "idle",
         }
     }
 
-    /// Whether the thread has a turn running, or messages from agents waiting to start one.
+    /// Whether the thread has a turn running or background work its agent waits on, or
+    /// messages from agents waiting to start one.
     pub(super) fn is_busy(&self, thread_id: ThreadId) -> bool {
         matches!(
             self.thread_status(thread_id),

@@ -443,6 +443,7 @@ impl AgentThread {
                 if self.dropping_replay && is_conversation_update(&notification.update) {
                     return;
                 }
+                self.note_unprompted_work(&notification.update);
                 self.apply_update(notification.update);
                 if let Some(title) = self.pending_title.take() {
                     self.emit(AgentThreadEvent::TitleChanged(title));
