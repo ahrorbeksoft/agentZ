@@ -104,7 +104,10 @@ async fn keeps_where_the_agent_was_updated() {
         name: "Mock".into(),
         version: "2.0.0".into(),
     };
-    assert_eq!(thread.thread.state.agent_updates, std::slice::from_ref(&update));
+    assert_eq!(
+        thread.thread.state.agent_updates,
+        std::slice::from_ref(&update)
+    );
 
     let transcript = Transcript::from(thread.thread.transcript().expect("the conversation"));
     assert_eq!(transcript.agent_updates, std::slice::from_ref(&update));
