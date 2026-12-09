@@ -19,6 +19,7 @@ mod login_item;
 mod machine_icon_picker;
 mod machine_modal;
 mod machines;
+mod markdown_text;
 mod mention_menu;
 mod model_picker;
 mod new_space_picker;

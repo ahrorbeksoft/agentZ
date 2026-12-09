@@ -329,6 +329,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   it in its view and focuses it. The palette, Go To, the shortcut sheet, Save Layout and Custom
   snooze are the shell's overlays (`Shell::overlay`): each one's key closes it, one replaces another, and
   focus goes back to what had it.
+- **Previews without Markdown** (`markdown_text.rs`; t3code's `markdownText`,
+  pingdotgg/t3code#51946): every one-line preview of a message's text reads as its words:
+  a folded message's line (`AgentView::folded_summary`), the turn rail's preview, Reply to
+  This Response's chip, the queued and steering messages' rows, a lineage row's result, and a
+  draft's row in the sidebar. Links and images are their text (a mention its `@name`), and
+  bullets, heading marks, backticks, bold and italics go, but only where their delimiters hug
+  words, so globs, products and snake_case stay. t3code's regular expressions look around
+  their matches, which the `regex` crate can't, so they're scanned by hand.
 - **Accents in searches** (`search_text.rs`; t3code's `foldSearchText` in
   `packages/shared/src/path.ts`): everything that matches typed text (the sidebar's and
   Workspaces' searches, the command palette, Go To, the shortcut sheet, the mention and slash
@@ -2600,7 +2608,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   "Subagent of · parent" (a subchat's "Context from · parent"), a pill that opens the parent.
   Messages from other threads' agents, the task among them, fold to t3code's one-line bubble
   (`FoldedMessageHeader`, `render_folded_bubble`): speech bubbles, the sender's title, the
-  first line and ⌄, which opens the whole message under it (replacing
+  first line as plain text (see Previews without Markdown) and ⌄, which opens the whole message under it (replacing
   `design/subthreads-machines` topic 6's four-line fold). A subthread has a composer, as
   t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`): the server
   takes the user's messages to it (`Server::ensure_takes_messages`), without telling its

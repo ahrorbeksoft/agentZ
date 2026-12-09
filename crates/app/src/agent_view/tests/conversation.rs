@@ -125,12 +125,13 @@ fn a_delegated_tasks_notice_is_not_shown(cx: &mut TestAppContext) {
     assert_eq!(row.size.height, px(0.));
 }
 
+/// Each as one run of words, without its Markdown (t3code's `markdownText`).
 #[test]
 fn the_turn_rails_preview_has_the_message_and_the_last_reply() {
     let entries = vec![
         Entry::UserMessage("Fix\n  the   login".into()),
         Entry::AgentMessage("Looking.".into()),
-        Entry::AgentMessage("Fixed it.\n\nThe test passes.".into()),
+        Entry::AgentMessage("## Fixed it.\n\nThe **test** passes.".into()),
         Entry::UserMessage("   ".into()),
     ];
     assert_eq!(

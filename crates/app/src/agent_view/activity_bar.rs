@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, Focusable, ObjectFit, ScrollHandle, Window,
 use ui::{CommonAnimationExt as _, Disclosure, ScrollAxes, Tooltip, prelude::*};
 
 use crate::attachment_image::ImagePreviewTooltip;
+use crate::markdown_text::markdown_text;
 use crate::thread_find::FindTarget;
 
 use super::find::found_text;
@@ -230,11 +231,13 @@ impl AgentView {
                             .min_w_0()
                             .gap_1()
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .child(text.lines().next().unwrap_or_default().to_string()),
+                                div().min_w_0().truncate().text_xs().child(
+                                    markdown_text(&text)
+                                        .lines()
+                                        .next()
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                ),
                             )
                             .children(images),
                     )
@@ -282,11 +285,13 @@ impl AgentView {
                             .min_w_0()
                             .gap_1()
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .child(text.lines().next().unwrap_or_default().to_string()),
+                                div().min_w_0().truncate().text_xs().child(
+                                    markdown_text(&text)
+                                        .lines()
+                                        .next()
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                ),
                             )
                             .children(images),
                     )

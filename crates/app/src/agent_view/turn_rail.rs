@@ -9,6 +9,7 @@ use gpui::{
 use ui::{Tooltip, prelude::*};
 
 use crate::attachment_image::{with_image_names, without_image_links};
+use crate::markdown_text::markdown_text;
 
 use super::{AgentView, MAX_CONTENT_WIDTH};
 
@@ -368,7 +369,9 @@ pub(super) fn turn_preview(
     };
     let end = turns.get(turn + 1).copied().unwrap_or(entries.len());
     let message = match entries.get(start) {
-        Some(Entry::UserMessage(text)) => compact(&with_image_names(without_handoff(text)).0),
+        Some(Entry::UserMessage(text)) => {
+            compact(&markdown_text(&with_image_names(without_handoff(text)).0))
+        }
         _ => None,
     };
     let reply = entries
@@ -380,6 +383,6 @@ pub(super) fn turn_preview(
             Entry::AgentMessage(text) => Some(text),
             _ => None,
         })
-        .and_then(|text| compact(&without_image_links(text)));
+        .and_then(|text| compact(&markdown_text(&without_image_links(text))));
     (message.unwrap_or_else(|| "User message".into()), reply)
 }

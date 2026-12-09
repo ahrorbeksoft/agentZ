@@ -17,6 +17,7 @@ use super::parts::{
 };
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
+use crate::markdown_text::markdown_text;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::window_background;
@@ -630,11 +631,7 @@ impl Sidebar {
                 machines.label(machine, cx),
             )
         });
-        let preview = thread
-            .unsent_text
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
+        let preview = markdown_text(thread.unsent_text.as_deref().unwrap_or_default().trim())
             .lines()
             .next()
             .unwrap_or_default()

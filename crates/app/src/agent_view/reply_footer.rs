@@ -9,6 +9,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::attachment_image::without_image_links;
+use crate::markdown_text::markdown_text;
 use crate::mention_menu::Mention;
 
 use super::AgentView;
@@ -167,7 +168,7 @@ impl AgentView {
         else {
             return;
         };
-        let opening: String = one_line(&without_image_links(&text))
+        let opening: String = one_line(&markdown_text(&without_image_links(&text)))
             .chars()
             .take(REPLY_CHIP_CHARACTERS)
             .collect();

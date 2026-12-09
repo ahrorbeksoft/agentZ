@@ -13,6 +13,7 @@ use util::ResultExt as _;
 use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_icons::agent_icon;
 use crate::agent_view::format_elapsed;
+use crate::markdown_text::markdown_text;
 use crate::project_store::ThreadStatus;
 use crate::sidebar::{DETAILS_DELAY, details_card};
 
@@ -115,8 +116,13 @@ impl ThreadInspector {
                 }),
                 summary: outcome
                     .and_then(|outcome| outcome.summary.as_deref())
-                    .and_then(|summary| summary.lines().find(|line| !line.trim().is_empty()))
-                    .map(|line| line.trim().to_string().into()),
+                    .and_then(|summary| {
+                        markdown_text(summary)
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| !line.is_empty())
+                            .map(|line| line.to_string().into())
+                    }),
             };
             // A failed one says so; the others how long they've worked or took.
             let trailing = match state {
