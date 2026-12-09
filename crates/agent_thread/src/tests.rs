@@ -19,8 +19,8 @@ use crate::client_handlers::without_terminal_escapes;
 use crate::connection::client_capabilities;
 use crate::message_parts::{mention_link, message_markdown};
 use crate::modes::{
-    ANTIGRAVITY_AGENT_NAME, antigravity_steers_with_prompt, antigravity_version, chosen_mode,
-    is_mode_option,
+    ANTIGRAVITY_AGENT_NAMES, antigravity_steers_with_prompt, antigravity_version, chosen_mode,
+    is_antigravity, is_mode_option,
 };
 use crate::sessions::servers_the_agent_takes;
 use crate::subagents::subagent_card_id;

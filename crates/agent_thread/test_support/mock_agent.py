@@ -159,7 +159,7 @@ with MOCK_ACP_V2=mislabeled it answers v2's `initialize` with v1's answer labele
 as Antigravity 1.5.2 does.
 
 With MOCK_ANTIGRAVITY set to a version (such as "1.5.2" or "agy_acp_server_1.4.0"), it reports
-itself as `agy acp` does (`antigravity-acp`, of that version), with its modes `default`,
+itself as `agy acp` does ("Antigravity ACP Server", of that version), with its modes `default`,
 `accept-edits`, `auto` and `plan`, both as modes and as the `mode` option, and refuses any
 other mode (`yolo`), as `agy acp` does. Its "mode" prompt names the mode it's in, and
 "interaction" asks a question as agy's native questions do, on the permission method with a
@@ -1223,7 +1223,7 @@ for message in incoming():
             session_capabilities["resume"] = {}
         agent_info = {"name": "mock-agent", "title": "Mock Agent", "version": "1.2.3"}
         if ANTIGRAVITY:
-            agent_info = {"name": "antigravity-acp", "title": "Google Antigravity",
+            agent_info = {"name": "Antigravity ACP Server", "title": "Google Antigravity",
                           "version": ANTIGRAVITY}
         send({"jsonrpc": "2.0", "id": message["id"],
               "result": {"protocolVersion": 1,

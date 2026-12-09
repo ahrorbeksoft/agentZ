@@ -258,8 +258,9 @@ impl AgentThread {
     }
 }
 
-/// `agy acp`'s name in `initialize`.
-pub(crate) const ANTIGRAVITY_AGENT_NAME: &str = "antigravity-acp";
+/// `agy acp`'s names in `initialize`: "Antigravity ACP Server" now (t3code verifies its
+/// install by it), "antigravity-acp" in earlier releases (1.3).
+pub(crate) const ANTIGRAVITY_AGENT_NAMES: [&str; 2] = ["Antigravity ACP Server", "antigravity-acp"];
 
 /// The mode Antigravity's CLI has and `agy acp` (1.5) refuses. agentZ offers it there itself
 /// ([`AgentThread::synthesizes_yolo`]), as t3code does.
@@ -277,7 +278,7 @@ pub(crate) const ANTIGRAVITY_QUESTION_PREFIX: &str = "interaction_";
 const ANTIGRAVITY_PROMPT_STEERING_RELEASE: [u64; 3] = [1, 5, 0];
 
 pub(crate) fn is_antigravity(agent_info: Option<&acp::Implementation>) -> bool {
-    agent_info.is_some_and(|info| info.name == ANTIGRAVITY_AGENT_NAME)
+    agent_info.is_some_and(|info| ANTIGRAVITY_AGENT_NAMES.contains(&info.name.as_str()))
 }
 
 /// The version `agy acp` reports, as `1.5.2`, `v1.5.2` or `agy_acp_server_1.5.2` (t3code's
@@ -308,7 +309,7 @@ pub(crate) fn antigravity_version(version: &str) -> Option<[u64; 3]> {
 /// Whether the agent is `agy acp` that steers a running turn with the next prompt, on ACP v1.
 pub(crate) fn antigravity_steers_with_prompt(agent_info: Option<&acp::Implementation>) -> bool {
     agent_info
-        .filter(|info| info.name == ANTIGRAVITY_AGENT_NAME)
+        .filter(|info| is_antigravity(Some(info)))
         .and_then(|info| antigravity_version(&info.version))
         .is_some_and(|version| version >= ANTIGRAVITY_PROMPT_STEERING_RELEASE)
 }

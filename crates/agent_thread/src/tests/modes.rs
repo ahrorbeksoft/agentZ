@@ -54,18 +54,21 @@ fn reads_antigravity_versions() {
     assert_eq!(antigravity_version("1.5"), None);
     assert_eq!(antigravity_version("+1.5.0"), None);
     assert_eq!(antigravity_version("unknown"), None);
-    let agy = |version: &str| acp::Implementation::new(ANTIGRAVITY_AGENT_NAME, version);
-    assert!(antigravity_steers_with_prompt(Some(&agy("1.5.0"))));
-    assert!(antigravity_steers_with_prompt(Some(&agy(
-        "agy_acp_server_2.0.0"
-    ))));
-    assert!(!antigravity_steers_with_prompt(Some(&agy("1.4.9"))));
-    assert!(!antigravity_steers_with_prompt(Some(&agy(
-        "agy_acp_server_1.1.1"
-    ))));
-    assert!(!antigravity_steers_with_prompt(Some(
-        &acp::Implementation::new("mock-agent", "1.5.0")
-    )));
+    for name in ANTIGRAVITY_AGENT_NAMES {
+        let agy = |version: &str| acp::Implementation::new(name, version);
+        assert!(is_antigravity(Some(&agy("1.3.0"))));
+        assert!(antigravity_steers_with_prompt(Some(&agy("1.5.0"))));
+        assert!(antigravity_steers_with_prompt(Some(&agy(
+            "agy_acp_server_2.0.0"
+        ))));
+        assert!(!antigravity_steers_with_prompt(Some(&agy("1.4.9"))));
+        assert!(!antigravity_steers_with_prompt(Some(&agy(
+            "agy_acp_server_1.1.1"
+        ))));
+    }
+    let mock = acp::Implementation::new("mock-agent", "1.5.0");
+    assert!(!is_antigravity(Some(&mock)));
+    assert!(!antigravity_steers_with_prompt(Some(&mock)));
     assert!(!antigravity_steers_with_prompt(None));
 }
 
