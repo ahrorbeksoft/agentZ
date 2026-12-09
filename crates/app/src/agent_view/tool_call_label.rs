@@ -63,6 +63,7 @@ impl AgentView {
         let toggle = {
             let tool_call_id = tool_call_id.clone();
             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                this.hold_scroll_for_toggle();
                 if !this.expanded_tool_inputs.remove(&tool_call_id) {
                     this.expanded_tool_inputs.insert(tool_call_id.clone());
                 }

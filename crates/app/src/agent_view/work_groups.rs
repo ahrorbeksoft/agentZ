@@ -54,6 +54,7 @@ impl AgentView {
 
     /// Opens or folds a finished turn (t3code's turn fold).
     fn toggle_turn(&mut self, start: usize, cx: &mut Context<Self>) {
+        self.hold_scroll_for_toggle();
         if !self.opened_turns.remove(&start) {
             self.opened_turns.insert(start);
         }
@@ -63,6 +64,7 @@ impl AgentView {
 
     /// Opens or closes a run of work to its steps (t3code's work group).
     fn toggle_group(&mut self, start: usize, cx: &mut Context<Self>) {
+        self.hold_scroll_for_toggle();
         if !self.opened_groups.remove(&start) {
             self.opened_groups.insert(start);
         }
@@ -464,6 +466,7 @@ impl AgentView {
             .cursor_pointer()
             .hover(|style| style.bg(colors.ghost_element_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.hold_scroll_for_toggle();
                 if !this.toggled_thoughts.remove(&index) {
                     this.toggled_thoughts.insert(index);
                 }

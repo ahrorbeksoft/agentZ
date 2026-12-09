@@ -412,6 +412,8 @@ fn scrolling_over_a_tool_calls_output_scrolls_only_the_output(cx: &mut TestAppCo
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    // The output opened downward, past the conversation's end.
+    click_on("scroll-to-end", cx);
 
     let scroll_at = |position: gpui::Point<Pixels>, delta: f32, cx: &mut VisualTestContext| {
         cx.simulate_event(gpui::ScrollEvent {

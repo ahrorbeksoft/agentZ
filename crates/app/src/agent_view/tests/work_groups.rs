@@ -448,3 +448,35 @@ fn a_run_opens_to_its_steps(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-output-1").is_some());
     assert!(cx.debug_bounds("thinking-content-2").is_some());
 }
+
+/// A fold opens downward: clicked at the end of a conversation, which follows its end, its
+/// line stays where it was instead of being pushed up by what it opens to.
+#[gpui::test]
+fn a_fold_at_the_end_opens_downward(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = Vec::new();
+    for _ in 0..20 {
+        entries.push(Entry::UserMessage("Go on".into()));
+        entries.push(Entry::AgentMessage("A long reply. ".repeat(40)));
+    }
+    // The turn's line and its work are at 41, after the turn's message.
+    assert_eq!(entries.len(), 40);
+    entries.push(Entry::UserMessage("Run the tests".into()));
+    for index in 0..6 {
+        entries.push(work(&format!("run-{index}"), acp::ToolKind::Execute, None));
+    }
+    entries.push(Entry::AgentMessage("They pass.".into()));
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.run_until_parked();
+    let before = cx.debug_bounds("turn-head-41").expect("the turn's line");
+    click_on("turn-head-41", cx);
+    let after = cx
+        .debug_bounds("turn-head-41")
+        .expect("the turn's line, opened");
+    assert_eq!(after.top(), before.top(), "the turn's line stays put");
+    assert!(
+        cx.debug_bounds("work-group-41").is_some(),
+        "its work shows below it"
+    );
+}

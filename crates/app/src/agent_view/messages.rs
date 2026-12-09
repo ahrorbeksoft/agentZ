@@ -437,11 +437,8 @@ impl AgentView {
     }
 
     fn toggle_message(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.hold_scroll_for_toggle();
         if !self.expanded_messages.remove(&index) {
-            // Following the end would scroll to the message's foot, and it's read from the top.
-            if self.list_state.is_following_tail() {
-                self.list_state.pause_following_tail();
-            }
             self.expanded_messages.insert(index);
         }
         self.remeasure_entry(index);
@@ -449,11 +446,8 @@ impl AgentView {
     }
 
     fn toggle_compaction(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.hold_scroll_for_toggle();
         if !self.expanded_compactions.remove(&index) {
-            // Following the end would scroll to the summary's foot, and it's read from the top.
-            if self.list_state.is_following_tail() {
-                self.list_state.pause_following_tail();
-            }
             self.expanded_compactions.insert(index);
         }
         self.remeasure_entry(index);

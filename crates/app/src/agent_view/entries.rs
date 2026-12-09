@@ -122,6 +122,14 @@ impl AgentView {
         }
     }
 
+    /// Keeps the conversation where it is while something in it opens or closes. Following
+    /// the end would hold the bottom still, so an opening fold pushed what's above it up, the
+    /// fold's head with it, where it should open downward. Following picks up again once the
+    /// conversation is back at its end.
+    pub(super) fn hold_scroll_for_toggle(&self) {
+        self.list_state.pause_following_tail();
+    }
+
     /// Has the list measure the row drawing `entry` again.
     pub(super) fn remeasure_entry(&self, entry: usize) {
         if let Some(&row) = self.entry_rows.get(entry) {

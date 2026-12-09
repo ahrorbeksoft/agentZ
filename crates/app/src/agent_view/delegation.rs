@@ -380,6 +380,7 @@ impl AgentView {
         thread_id: ThreadId,
         cx: &mut Context<Self>,
     ) {
+        self.hold_scroll_for_toggle();
         if !self.opened_subthread_previews.remove(&thread_id) {
             self.opened_subthread_previews.insert(thread_id);
         }
@@ -694,6 +695,7 @@ impl AgentView {
     }
 
     fn toggle_result(&mut self, notice: usize, task: Option<ThreadId>, cx: &mut Context<Self>) {
+        self.hold_scroll_for_toggle();
         if !self.opened_results.remove(&(notice, task)) {
             self.opened_results.insert((notice, task));
         }
@@ -764,6 +766,7 @@ impl AgentView {
         let toggle = {
             let tool_call_id = tool_call.id.clone();
             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                this.hold_scroll_for_toggle();
                 if !this.toggled_tool_calls.remove(&tool_call_id) {
                     this.toggled_tool_calls.insert(tool_call_id.clone());
                 }
