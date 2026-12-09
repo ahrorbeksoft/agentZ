@@ -1,127 +1,170 @@
-//! The settings page's list of pages on the left, under t3code's small headings, with an entry
-//! per project after them. Pages are in the sidebar's muted text, the open one in full text, as
-//! t3code's settings nav.
+//! The settings page's list of pages on the left, under Settings and its search and t3code's
+//! small headings, with an entry per project after them; a search leaves the pages that match.
+//! Pages are in the sidebar's muted text, the open one in full text, as t3code's settings nav.
 
-use gpui::{AnyElement, Context, Window};
-use ui::{Tooltip, WithScrollbar as _, prelude::*};
+use gpui::{AnyElement, App, Context, Window};
+use projects::Project;
+use ui::{WithScrollbar as _, prelude::*};
 
-use super::{CloseSettings, Section, SettingsPage, SettingsPageEvent};
-use crate::agent_view::TOOLBAR_HEIGHT;
+use super::{NAV_WIDTH, SETTINGS_CORNER_RADIUS, Section, SettingsPage};
 use crate::machines::{MachineId, ProjectKey};
 use crate::project_info::render_project_icon;
-use crate::sidebar::{SIDEBAR_WIDTH, render_footer_item};
+
+/// The pages before the projects', under their headings.
+const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
+    (
+        "agentZ",
+        &[
+            ("General", IconName::Settings, Section::General),
+            ("Appearance", IconName::Eye, Section::Appearance),
+            ("Notifications", IconName::Bell, Section::Notifications),
+        ],
+    ),
+    (
+        "Threads",
+        &[
+            ("Threads", IconName::Chat, Section::Threads),
+            ("Subthreads", IconName::UserGroup, Section::Subthreads),
+            ("Thread titles", IconName::Pencil, Section::ThreadTitles),
+            ("Artifacts", IconName::File, Section::Artifacts),
+        ],
+    ),
+    (
+        "Agents",
+        &[
+            ("Agents", IconName::Sparkle, Section::Agents),
+            ("Usage", IconName::Gauge, Section::Usage),
+            ("Skills", IconName::Book, Section::Skills),
+            ("MCP Servers", IconName::ToolHammer, Section::McpServers),
+        ],
+    ),
+    (
+        "Machines",
+        &[
+            ("Machines", IconName::Server, Section::Machines),
+            ("Storage", IconName::DatabaseZap, Section::Storage),
+        ],
+    ),
+];
+
+/// A project's entry: one per project, however many copies it combines.
+struct ProjectPage {
+    title: SharedString,
+    section: Section,
+    machine: MachineId,
+    project: Project,
+}
 
 impl SettingsPage {
+    /// Every page in the sections list's order, with its title.
+    pub(super) fn pages(&self, cx: &App) -> Vec<(SharedString, Section)> {
+        PAGES
+            .iter()
+            .flat_map(|(_, pages)| pages.iter())
+            .map(|(title, _, section)| (SharedString::new_static(title), *section))
+            .chain(
+                self.project_pages(cx)
+                    .into_iter()
+                    .map(|page| (page.title, page.section)),
+            )
+            .collect()
+    }
+
+    pub(super) fn page_title(&self, section: Section, cx: &App) -> SharedString {
+        let fixed = PAGES
+            .iter()
+            .flat_map(|(_, pages)| pages.iter())
+            .find(|(_, _, listed)| *listed == section)
+            .map(|(title, _, _)| SharedString::new_static(title));
+        fixed.unwrap_or_else(|| {
+            self.project_pages(cx)
+                .into_iter()
+                .find(|page| page.section == section)
+                .map(|page| page.title)
+                .unwrap_or_default()
+        })
+    }
+
+    /// Each project's entry: it opens on the copy shown, or else on the sidebar's first (This
+    /// Mac's).
+    fn project_pages(&self, cx: &App) -> Vec<ProjectPage> {
+        let machines = self.machines.read(cx);
+        machines
+            .project_groups(cx)
+            .iter()
+            .filter_map(|group| {
+                let (machine, project) = group.primary()?;
+                let copy = match self.section {
+                    Section::Project(open) if group.contains(open.machine, open.project) => open,
+                    _ => ProjectKey {
+                        machine,
+                        project: project.id,
+                    },
+                };
+                let title: SharedString = match group.machines().as_slice() {
+                    [MachineId::Remote(_)] => {
+                        format!("{} · {}", group.name(), machines.label(machine, cx)).into()
+                    }
+                    _ => group.name(),
+                };
+                Some(ProjectPage {
+                    title,
+                    section: Section::Project(copy),
+                    machine,
+                    project: project.clone(),
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn render_nav(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
-        let projects = self.machines.read(cx).project_groups(cx);
-        let groups: [(&str, &[(&str, IconName, Section)]); 4] = [
-            (
-                "agentZ",
-                &[
-                    ("General", IconName::Settings, Section::General),
-                    ("Appearance", IconName::Eye, Section::Appearance),
-                    ("Notifications", IconName::Bell, Section::Notifications),
-                ],
-            ),
-            (
-                "Threads",
-                &[
-                    ("Threads", IconName::Chat, Section::Threads),
-                    ("Subthreads", IconName::UserGroup, Section::Subthreads),
-                    ("Thread titles", IconName::Pencil, Section::ThreadTitles),
-                    ("Artifacts", IconName::File, Section::Artifacts),
-                ],
-            ),
-            (
-                "Agents",
-                &[
-                    ("Agents", IconName::Sparkle, Section::Agents),
-                    ("Usage", IconName::Gauge, Section::Usage),
-                    ("Skills", IconName::Book, Section::Skills),
-                    ("MCP Servers", IconName::ToolHammer, Section::McpServers),
-                ],
-            ),
-            (
-                "Machines",
-                &[
-                    ("Machines", IconName::Server, Section::Machines),
-                    ("Storage", IconName::DatabaseZap, Section::Storage),
-                ],
-            ),
-        ];
         let mut items = Vec::new();
-        for (heading, pages) in groups {
+        for (heading, pages) in PAGES {
+            let pages: Vec<_> = pages
+                .iter()
+                .filter(|(_, _, section)| self.search.shows(*section))
+                .collect();
+            if pages.is_empty() {
+                continue;
+            }
             items.push(render_nav_heading(heading));
             for (label, icon, section) in pages {
                 items.push(self.render_nav_item(*label, Some(*icon), None, *section, cx));
             }
         }
-        let fixed_count = items.len();
-        let mut project_items = Vec::with_capacity(projects.len());
-        // One row per project, however many copies it combines: it opens on the copy shown,
-        // or else on the sidebar's first (This Mac's).
-        for group in &projects {
-            let Some((machine, project)) = group.primary() else {
-                continue;
-            };
-            let copy = match self.section {
-                Section::Project(open) if group.contains(open.machine, open.project) => open,
-                _ => ProjectKey {
-                    machine,
-                    project: project.id,
-                },
-            };
-            let icon = render_project_icon(machine, project, px(14.), cx);
-            let label: SharedString = match group.machines().as_slice() {
-                [MachineId::Remote(_)] => format!(
-                    "{} · {}",
-                    group.name(),
-                    self.machines.read(cx).label(machine, cx)
-                )
-                .into(),
-                _ => group.name(),
-            };
-            project_items.push(self.render_nav_item(
-                label,
-                None,
-                Some(icon),
-                Section::Project(copy),
-                cx,
-            ));
+        let projects: Vec<ProjectPage> = self
+            .project_pages(cx)
+            .into_iter()
+            .filter(|page| self.search.shows(page.section))
+            .collect();
+        if !projects.is_empty() {
+            items.push(render_nav_heading("Projects"));
         }
-        items.extend(project_items);
+        for page in projects {
+            let icon = render_project_icon(page.machine, &page.project, px(14.), cx);
+            items.push(self.render_nav_item(page.title, None, Some(icon), page.section, cx));
+        }
         v_flex()
-            .w(SIDEBAR_WIDTH)
+            .w(NAV_WIDTH)
             .h_full()
             .flex_none()
+            .rounded_l(SETTINGS_CORNER_RADIUS - px(1.))
             .border_r_1()
             .border_color(colors.border)
             .bg(colors.panel_background)
             .child(
-                // Shaped like the search rows atop the other views' sidebars.
-                h_flex()
-                    .h(TOOLBAR_HEIGHT)
+                div()
+                    .px_3()
+                    .pt_3()
                     .flex_none()
-                    .pl_3()
-                    .pr_2()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(Label::new("Settings").weight(gpui::FontWeight::MEDIUM))
-                    .child(
-                        IconButton::new("close-settings", IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(|_, cx| {
-                                Tooltip::for_action("Close Settings", &CloseSettings, cx)
-                            })
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::Close))),
-                    ),
+                    .child(Label::new("Settings").weight(gpui::FontWeight::SEMIBOLD)),
             )
+            .child(self.render_search_box(cx))
             .child(
                 // The scrollbar belongs to this non-scrolling wrapper, as in Zed, so it stays put
                 // while the list moves.
@@ -135,24 +178,13 @@ impl SettingsPage {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.nav_scroll)
-                            .p_1()
+                            .px_1()
+                            .pb_1()
                             .gap_px()
-                            .children(items.drain(..fixed_count))
-                            .when(!projects.is_empty(), |nav| {
-                                nav.child(render_nav_heading("Projects"))
-                            })
                             .children(items),
                     )
                     .vertical_scrollbar_for(&self.nav_scroll, window, cx),
             )
-            // Where the sidebar's Settings row was, so going back needs no mouse movement.
-            .child(render_footer_item(
-                "settings-back",
-                IconName::ArrowLeft,
-                "Back",
-                cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::Close)),
-                cx,
-            ))
     }
 
     fn render_nav_item(

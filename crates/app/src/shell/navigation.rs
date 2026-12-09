@@ -1,5 +1,5 @@
 //! What the main area shows: opening and starting threads, the Agents and Workspaces tabs,
-//! Settings in place of the thread, Go To's places, and the sidebar and terminal drawer
+//! opening and closing Settings over them, Go To's places, and the sidebar and terminal drawer
 //! toggles.
 
 use agentz_protocol::agents::AgentId;
@@ -154,11 +154,13 @@ impl Shell {
                         ),
                     });
                 self.settings_page = Some((page.clone(), subscription));
+                self.settings_previous_focus = window.focused(cx);
                 page
             }
         };
-        window.focus(&page.focus_handle(cx), cx);
-        self.sync_diff_panel(cx);
+        // Zed's settings open on their search.
+        window.focus(&page.read(cx).search_focus_handle(cx), cx);
+        cx.notify();
     }
 
     pub(super) fn open_project_settings(
@@ -178,10 +180,18 @@ impl Shell {
             return;
         }
         self.account_dialog = None;
-        self.focus_main(window, cx);
+        // Back where it was, unless that's gone meanwhile.
+        match self
+            .settings_previous_focus
+            .take()
+            .filter(|focus| focus.is_rendered(window))
+        {
+            Some(focus) => window.focus(&focus, cx),
+            None => self.focus_main(window, cx),
+        }
         self.mark_active_thread_viewed(window, cx);
-        self.sync_diff_panel(cx);
         self.open_pending_draft(window, cx);
+        cx.notify();
     }
 
     pub(super) fn open_machine_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -200,6 +210,7 @@ impl Shell {
         // A task delegated to another machine opens there.
         let thread_id = self.machines.read(cx).working_thread(thread_id, cx);
         self.settings_page = None;
+        self.settings_previous_focus = None;
         if self.view != MainView::Agents {
             self.view = MainView::Agents;
             self.spaces_view
@@ -399,6 +410,7 @@ impl Shell {
 
     pub(super) fn set_view(&mut self, view: MainView, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_page = None;
+        self.settings_previous_focus = None;
         if self.view != view {
             self.view = view;
             self.spaces_view.update(cx, |spaces_view, cx| {

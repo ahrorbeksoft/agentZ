@@ -14,6 +14,7 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
 use super::rows::{on_page, render_row, render_section, render_section_with_note};
+use super::search::wrap_section;
 use super::{Section, SettingsPage, SettingsPageEvent};
 use crate::machines::{GroupKey, MachineId, Machines, ProjectGroupingMode, ProjectKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
@@ -624,12 +625,14 @@ impl SettingsPage {
         .into_iter()
         .chain(render_repository(&project, cx))
         .chain([
-            div()
-                .debug_selector(move || {
-                    format!("project-copy-{}-{}", key.machine.slug(), key.project.0)
-                })
-                .child(render_section(machine_label, copy_rows, cx))
-                .into_any_element(),
+            wrap_section(render_section(machine_label, copy_rows, cx), |section| {
+                div()
+                    .debug_selector(move || {
+                        format!("project-copy-{}-{}", key.machine.slug(), key.project.0)
+                    })
+                    .child(section)
+                    .into_any_element()
+            }),
             self.render_checkouts(key.machine, &project, cx),
             self.render_project_design_defaults(key, cx),
             render_section("Danger", vec![remove_row], cx),

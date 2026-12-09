@@ -5,10 +5,14 @@
 //! at 16 px semibold, a row's at 14 px medium, and descriptions at 12 px in the muted color.
 
 use gpui::{AnyElement, App, Context, FontWeight, WeakEntity, Window};
-use ui::{DropdownMenu, DropdownStyle, prelude::*};
+use ui::{DropdownMenu, DropdownStyle, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use super::search::{is_kept, searchable, searched_section, section_rows, wrap_section};
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
+
+/// Zed's Reset to Default: puts a setting back, offered while it differs from its default.
+pub(super) type ResetToDefault = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// A menu item's handler that acts on the settings page.
 pub(super) fn on_page(
@@ -99,17 +103,21 @@ pub(super) fn render_section_with_actions(
     actions: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    v_flex()
-        .gap_2p5()
-        .child(
-            h_flex()
-                .min_h(rems(1.75))
-                .justify_between()
-                .child(render_section_title(title))
-                .child(actions),
-        )
-        .child(render_rows(rows, cx))
-        .into_any_element()
+    let title = title.into();
+    let section = section_rows(&title, rows, cx).map(|rows| {
+        v_flex()
+            .gap_2p5()
+            .child(
+                h_flex()
+                    .min_h(rems(1.75))
+                    .justify_between()
+                    .child(render_section_title(title))
+                    .child(actions),
+            )
+            .child(render_rows(rows, cx))
+            .into_any_element()
+    });
+    searched_section(section, cx)
 }
 
 /// A section's bordered group of rows, divided by lines.
@@ -138,11 +146,14 @@ pub(super) fn render_section_with_note(
     note: impl Into<SharedString>,
     cx: &App,
 ) -> AnyElement {
-    v_flex()
-        .gap_2()
-        .child(render_section(title, rows, cx))
-        .child(render_row_description(note))
-        .into_any_element()
+    let note = note.into();
+    wrap_section(render_section(title, rows, cx), |section| {
+        v_flex()
+            .gap_2()
+            .child(section)
+            .child(render_row_description(note))
+            .into_any_element()
+    })
 }
 
 /// A setting's title and description on the left, its control on the right.
@@ -152,7 +163,19 @@ pub(super) fn render_row(
     control: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    render_row_with_note(title, None, description, control, cx)
+    render_row_layout(title.into(), None, None, description.into(), control, cx)
+}
+
+/// A row with Reset to Default after its title, given while the setting differs from its
+/// default.
+pub(super) fn render_row_with_reset(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: AnyElement,
+    reset: Option<ResetToDefault>,
+    cx: &App,
+) -> AnyElement {
+    render_row_layout(title.into(), None, reset, description.into(), control, cx)
 }
 
 /// A row with a note after its title, as Zed's rows say where a value was set.
@@ -161,10 +184,38 @@ pub(super) fn render_row_with_note(
     note: Option<AnyElement>,
     description: impl Into<SharedString>,
     control: AnyElement,
-    _cx: &App,
+    cx: &App,
 ) -> AnyElement {
-    let description = description.into();
-    h_flex()
+    render_row_layout(title.into(), note, None, description.into(), control, cx)
+}
+
+/// Zed's `render_settings_item_layout`: the title, then Reset to Default and the note, over the
+/// description, with the control at the right. The search finds it by its title and
+/// description.
+fn render_row_layout(
+    title: SharedString,
+    note: Option<AnyElement>,
+    reset: Option<ResetToDefault>,
+    description: SharedString,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let reset = reset.map(|reset| {
+        let id = SharedString::from(format!("reset-to-default-{title}"));
+        div()
+            .debug_selector({
+                let id = id.clone();
+                move || id.to_string()
+            })
+            .child(
+                IconButton::new(id, IconName::Undo)
+                    .icon_color(Color::Muted)
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::text("Reset to Default"))
+                    .on_click(move |_, window, cx| reset(window, cx)),
+            )
+    });
+    let row = h_flex()
         .px_4()
         .py_3()
         .gap_6()
@@ -177,15 +228,21 @@ pub(super) fn render_row_with_note(
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(render_row_title(title))
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(render_row_title(title.clone()))
+                                .children(reset),
+                        )
                         .children(note),
                 )
                 .when(!description.is_empty(), |column| {
-                    column.child(render_row_description(description))
+                    column.child(render_row_description(description.clone()))
                 }),
         )
         .child(div().flex_none().child(control))
-        .into_any_element()
+        .into_any_element();
+    searchable(&title, &description, row, cx)
 }
 
 /// A row of a page's list, which is laid out on its own.
@@ -206,6 +263,11 @@ impl ContentRow {
     /// One of a page's sections, spaced from the one above as sections are.
     pub(super) fn section(element: AnyElement) -> Self {
         Self::new(element, SECTION_SPACING)
+    }
+
+    /// Whether the page keeps the row under the search it renders under.
+    pub(super) fn is_kept(&mut self, cx: &App) -> bool {
+        is_kept(&mut self.element, cx)
     }
 }
 

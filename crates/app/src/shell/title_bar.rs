@@ -19,7 +19,7 @@ use crate::server_client::MachineStatus;
 use crate::window_decorations::{RoundedTopCorners as _, Side};
 use crate::{ToggleProjectSwitcher, ToggleSidebar, window_decorations};
 
-const TITLE_BAR_HEIGHT: Pixels = px(40.);
+pub(super) const TITLE_BAR_HEIGHT: Pixels = px(40.);
 
 /// Leaves room for the macOS traffic lights.
 pub(super) const TRAFFIC_LIGHTS_WIDTH: Pixels = px(80.);

@@ -7,7 +7,8 @@ use projects::ThreadOrder;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
-use super::rows::{render_row, render_section};
+use super::defaults::reset_app_setting;
+use super::rows::{ResetToDefault, render_row, render_row_with_reset, render_section};
 use super::{MAX_SUBTHREAD_LIMIT, MIN_SUBTHREAD_LIMIT, SettingsPage};
 use crate::app_settings::{AutoArchive, UsageWindow};
 use crate::machines::{Machines, ProjectGroupingMode};
@@ -54,6 +55,7 @@ impl SettingsPage {
     ) -> Vec<AnyElement> {
         let current = self.machines.read(cx).thread_order(cx);
         let store = Machines::local(cx).read(cx).projects().clone();
+        let reset_store = store.clone();
         let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
             for (order, label) in [
                 (ThreadOrder::LastActivity, "Latest activity"),
@@ -78,12 +80,19 @@ impl SettingsPage {
             render_section(
                 "Threads",
                 vec![
-                    render_row(
+                    render_row_with_reset(
                         "Thread order",
                         "How threads are sorted in the sidebar.",
                         DropdownMenu::new("thread-order", label, menu)
                             .settings_select()
                             .into_any_element(),
+                        (current != ThreadOrder::default()).then(|| -> ResetToDefault {
+                            Box::new(move |_, cx| {
+                                reset_store.update(cx, |store, cx| {
+                                    store.set_thread_order(ThreadOrder::default(), cx)
+                                })
+                            })
+                        }),
                         cx,
                     ),
                     self.render_modifier_to_send_row(cx),
@@ -111,7 +120,7 @@ impl SettingsPage {
     fn render_acp_v2_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.app_settings.read(cx).settings().acp_v2;
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "ACP v2",
             "Asks agents for the draft ACP v2 before v1, on every machine. Most agents' v2 \
              isn't stable yet. Agents started after it changes use it.",
@@ -126,6 +135,7 @@ impl SettingsPage {
                     }),
                 )
                 .into_any_element(),
+            reset_app_setting!(self, cx, acp_v2),
             cx,
         )
     }
@@ -134,7 +144,7 @@ impl SettingsPage {
     fn render_modifier_to_send_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.app_settings.read(cx).settings().use_modifier_to_send;
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "Use modifier to send",
             "Whether to always use cmd-enter (or ctrl-enter on Linux or Windows) to send \
              messages.",
@@ -146,6 +156,7 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+            reset_app_setting!(self, cx, use_modifier_to_send),
             cx,
         )
     }
@@ -153,7 +164,7 @@ impl SettingsPage {
     fn render_show_thinking_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.app_settings.read(cx).settings().show_thinking;
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "Show thinking",
             "Whether the agent's thoughts show in threads, each as a row that opens to it.",
             Switch::new("show-thinking", enabled.into())
@@ -164,6 +175,7 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+            reset_app_setting!(self, cx, show_thinking),
             cx,
         )
     }
@@ -172,7 +184,7 @@ impl SettingsPage {
     fn render_working_group_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.app_settings.read(cx).settings().working_group;
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "Group working threads",
             "Whether the sidebar groups the threads whose agents are working under Working. \
              Threads waiting for you, and pinned ones, stay where they are.",
@@ -184,6 +196,7 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+            reset_app_setting!(self, cx, working_group),
             cx,
         )
     }
@@ -210,7 +223,7 @@ impl SettingsPage {
             }
             menu
         });
-        render_row(
+        render_row_with_reset(
             "Auto-archive threads",
             "Archives a thread nobody has used for this long, going by its last activity. \
              Pinned threads, ones that are working or waiting for you, and ones that are open \
@@ -219,6 +232,7 @@ impl SettingsPage {
                 .debug_selector(|| "auto-archive".to_string())
                 .child(DropdownMenu::new("auto-archive", current.label(), menu).settings_select())
                 .into_any_element(),
+            reset_app_setting!(self, cx, auto_archive),
             cx,
         )
     }
@@ -278,10 +292,11 @@ impl SettingsPage {
                             .on_click(change(|limit| limit + 1)),
                     ),
             );
-        render_row(
+        render_row_with_reset(
             "Subthreads at once",
             "How many subthreads a thread runs at once; more wait their turn.",
             stepper.into_any_element(),
+            reset_app_setting!(self, cx, subthread_limit),
             cx,
         )
     }
@@ -307,7 +322,7 @@ impl SettingsPage {
             }
             menu
         });
-        render_row(
+        render_row_with_reset(
             "Usage shown in the composer",
             "The window of an account's limits the composer's gauge and its agent picker \
              show. The current session is the shortest window, the 5-hour one, unless a longer \
@@ -316,6 +331,7 @@ impl SettingsPage {
                 .debug_selector(|| "usage-window".to_string())
                 .child(DropdownMenu::new("usage-window", current.label(), menu).settings_select())
                 .into_any_element(),
+            reset_app_setting!(self, cx, usage_window),
             cx,
         )
     }
@@ -323,7 +339,7 @@ impl SettingsPage {
     fn render_chats_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.app_settings.read(cx).settings().chats;
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "Chats",
             "Threads for general conversation, outside every project. They show among the \
              threads, with Chat in place of a project.",
@@ -335,6 +351,7 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+            reset_app_setting!(self, cx, chats),
             cx,
         )
     }
@@ -369,11 +386,24 @@ impl SettingsPage {
                 });
             },
         );
-        let mut rows = vec![render_row(
+        // The default combines, by repository.
+        let reset = (!grouping.combines()).then(|| -> ResetToDefault {
+            let app_settings = self.app_settings.clone();
+            Box::new(move |_, cx| {
+                app_settings.update(cx, |store, cx| {
+                    store.update(
+                        |settings| settings.project_grouping = ProjectGroupingMode::default(),
+                        cx,
+                    )
+                })
+            })
+        });
+        let mut rows = vec![render_row_with_reset(
             "Combine matching repositories across machines",
             "Checkouts of one repository, on this machine or others, share one entry in the \
              projects list.",
             switch.into_any_element(),
+            reset,
             cx,
         )];
         if grouping.combines() {
@@ -404,18 +434,19 @@ impl SettingsPage {
                 }
                 menu
             });
-            rows.push(render_row(
+            rows.push(render_row_with_reset(
                 "Combine by",
                 grouping.description(),
                 DropdownMenu::new("project-grouping", grouping.label(), menu)
                     .settings_select()
                     .into_any_element(),
+                reset_app_setting!(self, cx, project_grouping),
                 cx,
             ));
         }
         let show_owner = self.app_settings.read(cx).settings().show_repository_owner;
         let app_settings = self.app_settings.clone();
-        rows.push(render_row(
+        rows.push(render_row_with_reset(
             "Show repository owner",
             "Combined projects named by their repository show it as owner/repo.",
             Switch::new("show-repository-owner", show_owner.into())
@@ -426,6 +457,7 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+            reset_app_setting!(self, cx, show_repository_owner),
             cx,
         ));
         rows

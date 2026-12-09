@@ -19,6 +19,7 @@ use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
 use super::rows::render_row_title;
+use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::skills::{join_with_and, render_error};
 use super::{EnvRow, SettingsPage, account_tag, on_page, render_section_with_actions};
@@ -186,19 +187,22 @@ impl SettingsPage {
                 })
                 .collect()
         };
-        let list = v_flex()
-            .gap_2()
-            .child(render_section_with_actions(
-                "Every machine that uses shared settings gives these to every agent and account.",
-                rows,
-                self.render_add_mcp_server_menu(cx),
-                cx,
-            ))
-            .children(
-                self.own_note(SharedSection::McpServers, cx)
-                    .map(|note| Label::new(note).size(LabelSize::Small).color(Color::Muted)),
-            )
-            .into_any_element();
+        let section = render_section_with_actions(
+            "Every machine that uses shared settings gives these to every agent and account.",
+            rows,
+            self.render_add_mcp_server_menu(cx),
+            cx,
+        );
+        let list = wrap_section(section, |section| {
+            v_flex()
+                .gap_2()
+                .child(section)
+                .children(
+                    self.own_note(SharedSection::McpServers, cx)
+                        .map(|note| Label::new(note).size(LabelSize::Small).color(Color::Muted)),
+                )
+                .into_any_element()
+        });
         let error = self
             .mcp_server_error
             .clone()

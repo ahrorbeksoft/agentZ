@@ -13,6 +13,7 @@ use ui::{
 use util::ResultExt as _;
 
 use super::rows::{ContentRow, render_section_with_actions};
+use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_icon;
 use crate::machines::MachineId;
@@ -183,7 +184,8 @@ impl SettingsPage {
             .iter()
             .enumerate()
             .map(|(index, agent)| {
-                self.render_installed_agent(agent, index == 0, index + 1 == count, cx)
+                let row = self.render_installed_agent(agent, index == 0, index + 1 == count, cx);
+                searchable(agent.name(), "", row, cx)
             })
             .collect();
         if rows.is_empty() {

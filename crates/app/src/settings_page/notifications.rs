@@ -4,7 +4,8 @@ use gpui::{AnyElement, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 
 use super::SettingsPage;
-use super::rows::{render_row, render_section};
+use super::defaults::reset_app_setting;
+use super::rows::{render_row_with_reset, render_section};
 use crate::app_settings::PlaySound;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::slider::Slider;
@@ -50,7 +51,7 @@ impl SettingsPage {
             ),
             render_section(
                 "System notifications",
-                vec![render_row(
+                vec![render_row_with_reset(
                     "Notify when agentZ isn't focused",
                     "Shows a system notification when an agent finishes or needs input while \
                      another app is in front.",
@@ -63,6 +64,7 @@ impl SettingsPage {
                             })
                         })
                         .into_any_element(),
+                    reset_app_setting!(self, cx, notify_when_unfocused),
                     cx,
                 )],
                 cx,
@@ -74,7 +76,7 @@ impl SettingsPage {
     /// finished sound at the new level.
     fn render_volume_row(&self, volume: f32, cx: &mut Context<Self>) -> AnyElement {
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "Volume",
             "How loud agentZ's sounds play. Letting go plays the finished sound.",
             h_flex()
@@ -98,6 +100,7 @@ impl SettingsPage {
                         .color(Color::Muted),
                 )
                 .into_any_element(),
+            reset_app_setting!(self, cx, sound_volume),
             cx,
         )
     }
@@ -148,13 +151,20 @@ impl SettingsPage {
             Sound::Finished | Sound::Waiting => "sound-when-finished",
             Sound::NeedsInput => "sound-when-input-needed",
         };
-        render_row(
+        let reset = match sound {
+            Sound::Finished | Sound::Waiting => {
+                reset_app_setting!(self, cx, play_sound_when_finished)
+            }
+            Sound::NeedsInput => reset_app_setting!(self, cx, play_sound_when_input_needed),
+        };
+        render_row_with_reset(
             title,
             description,
             div()
                 .debug_selector(|| id.to_string())
                 .child(DropdownMenu::new(id, current.label(), menu).settings_select())
                 .into_any_element(),
+            reset,
             cx,
         )
     }

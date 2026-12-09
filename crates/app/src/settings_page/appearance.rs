@@ -5,7 +5,8 @@ use theme::{Appearance, ThemeRegistry};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
-use super::rows::{render_row, render_section};
+use super::defaults::reset_app_setting;
+use super::rows::{render_row, render_row_with_reset, render_section};
 use super::{SettingsPage, skills};
 use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
 use crate::settings_page::rows::SettingsSelect as _;
@@ -94,28 +95,31 @@ impl SettingsPage {
         let theme_section = render_section(
             "Theme",
             vec![
-                render_row(
+                render_row_with_reset(
                     "Mode",
                     "Follow macOS, or always use the light or dark theme.",
                     DropdownMenu::new("theme-mode", mode_label, mode_menu)
                         .settings_select()
                         .into_any_element(),
+                    reset_app_setting!(self, cx, theme_mode),
                     cx,
                 ),
-                render_row(
+                render_row_with_reset(
                     "Light theme",
                     "Used when the appearance is light.",
                     DropdownMenu::new("light-theme", light_theme, light_menu)
                         .settings_select()
                         .into_any_element(),
+                    reset_app_setting!(self, cx, light_theme),
                     cx,
                 ),
-                render_row(
+                render_row_with_reset(
                     "Dark theme",
                     "Used when the appearance is dark.",
                     DropdownMenu::new("dark-theme", dark_theme, dark_menu)
                         .settings_select()
                         .into_any_element(),
+                    reset_app_setting!(self, cx, dark_theme),
                     cx,
                 ),
             ],
@@ -139,7 +143,7 @@ impl SettingsPage {
     fn render_reduce_motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.app_settings.read(cx).settings().reduce_motion;
         let app_settings = self.app_settings.clone();
-        render_row(
+        render_row_with_reset(
             "Reduce motion",
             "Whether to reduce non-essential motion, such as loading spinners, by rendering \
              them in a static state.",
@@ -151,6 +155,7 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+            reset_app_setting!(self, cx, reduce_motion),
             cx,
         )
     }
@@ -178,12 +183,13 @@ impl SettingsPage {
             }
             menu
         });
-        let mut rows = vec![render_row(
+        let mut rows = vec![render_row_with_reset(
             "Background",
             "What shows behind the window.",
             DropdownMenu::new("window-background", current.label(), background_menu)
                 .settings_select()
                 .into_any_element(),
+            reset_app_setting!(self, cx, window_background),
             cx,
         )];
         if current == WindowBackground::Picture {
@@ -194,7 +200,7 @@ impl SettingsPage {
                 cx,
             ));
             let app_settings = self.app_settings.clone();
-            rows.push(render_row(
+            rows.push(render_row_with_reset(
                 "Soften picture",
                 "Blur it, so it reads as color rather than detail.",
                 Switch::new(
@@ -215,10 +221,11 @@ impl SettingsPage {
                     })
                 })
                 .into_any_element(),
+                reset_app_setting!(self, cx, soften_background_picture),
                 cx,
             ));
             let app_settings = self.app_settings.clone();
-            rows.push(render_row(
+            rows.push(render_row_with_reset(
                 "Shows through",
                 "How much of the picture shows through the theme's colors.",
                 h_flex()
@@ -262,6 +269,7 @@ impl SettingsPage {
                         .color(Color::Muted),
                     )
                     .into_any_element(),
+                reset_app_setting!(self, cx, background_picture_opacity),
                 cx,
             ));
         }
