@@ -142,7 +142,11 @@ impl AgentView {
                 IconName::Send
             };
             let can_send = !(is_editor_empty || has_failed || needs_login);
-            let action = crate::theme_colors::action_colors(cx);
+            let action = if can_send {
+                crate::theme_colors::action_colors(cx)
+            } else {
+                crate::theme_colors::disabled_action_colors(cx)
+            };
             div()
                 .id("send-message")
                 .size(SEND_BUTTON_SIZE)
@@ -156,17 +160,13 @@ impl AgentView {
                         .size(IconSize::Small)
                         .color(Color::Custom(action.foreground)),
                 )
-                .map(|button| {
-                    if can_send {
-                        button
-                            .cursor_pointer()
-                            .hover(|style| style.bg(action.hover))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(menu::Confirm), cx)
-                            })
-                    } else {
-                        button.opacity(crate::theme_colors::DISABLED_ACTION_OPACITY)
-                    }
+                .when(can_send, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.bg(action.hover))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(menu::Confirm), cx)
+                        })
                 })
                 .tooltip(Tooltip::text(if needs_login {
                     "Log In to Send"
@@ -220,9 +220,7 @@ impl AgentView {
                     .rounded_lg()
                     .border_1()
                     .border_color(colors.border)
-                    // Raised over the editor-colored thread, as Zed's popovers are
-                    // (`design/theme-colors`, topic 2).
-                    .bg(colors.elevated_surface_background)
+                    .bg(crate::theme_colors::composer_background(cx))
                     .shadow_md()
                     // A draft can still be typed, but the composer reads as waiting on the login.
                     .when(needs_login, |this| this.opacity(0.55))

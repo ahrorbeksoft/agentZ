@@ -20,8 +20,8 @@ use util::ResultExt as _;
 const QUIET: f32 = 0.08;
 /// The text's share of a selected or pressed row, as t3code's active sidebar row.
 const QUIET_SELECTED: f32 = 0.11;
-/// t3code dims a Send that can't send (`disabled:opacity-64`).
-pub const DISABLED_ACTION_OPACITY: f32 = 0.64;
+/// The text's share of a Send that can't send, as t3code's (`disabled:bg-foreground/12`).
+const DISABLED_ACTION: f32 = 0.12;
 
 /// The color of the one thing to press, and of its icon.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +79,33 @@ pub fn action_colors(cx: &App) -> ActionColors {
         background,
         hover: mix(foreground, background, 0.12),
         foreground,
+    }
+}
+
+/// A Send that can't send: the theme's text at 12% with a muted icon, as t3code's.
+pub fn disabled_action_colors(cx: &App) -> ActionColors {
+    let colors = cx.theme().colors();
+    let background = Hsla {
+        a: colors.text.a * DISABLED_ACTION,
+        ..colors.text
+    };
+    ActionColors {
+        background,
+        hover: background,
+        foreground: colors.text_muted,
+    }
+}
+
+/// The composer's fill. On a t3code palette it's the palette's surface, as t3code's composer
+/// has no fill of its own and shows the thread's color inside its outline; on other themes it's
+/// raised over the thread, as Zed's popovers are (`design/theme-colors`, topic 2).
+pub fn composer_background(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let colors = theme.colors();
+    if is_t3code_palette(theme) {
+        colors.surface_background
+    } else {
+        colors.elevated_surface_background
     }
 }
 

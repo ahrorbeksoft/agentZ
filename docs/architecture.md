@@ -819,7 +819,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   is under them, as t3code draws its own dark theme, since a Zed theme's element colors step
   far from its surfaces and read as heavy blocks. Send is t3code's round button in the theme's
   action color (`theme_colors::action_colors`: a t3code palette's own, else the accent with a
-  white icon, or black where white falls under 3:1), at 64% while it can't send.
+  white icon, or black where white falls under 3:1); with nothing to send it's the text at 12%
+  with a muted icon, as t3code's. On a t3code palette the composer is the palette's surface
+  (`theme_colors::composer_background`), as t3code's composer has no fill of its own.
 - **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
   iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
   picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a
@@ -1055,7 +1057,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and on its new thread screen has the checkout and machine pickers at the left and the branch
   at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send and Queue are
   t3code's round button in the theme's action color (`design/t3-colors` topic 3,
-  `theme_colors::action_colors`), at 64% with nothing to send; Stop is Zed's
+  `theme_colors::action_colors`), the text at 12% with nothing to send; Stop is Zed's
   `Tinted(Error)` (`design/theme-colors` topic 3), in the same 26 px box. The card is `elevated_surface_background` with the border and a
   shadow, raised over the editor-colored thread (topic 2). The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
   from Codex's /model, with the user's search): its menu searches the models (fuzzy, under
