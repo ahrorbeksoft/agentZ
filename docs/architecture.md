@@ -15,7 +15,9 @@ source there first and keep agentZ's behavior and wording the same.
 Code or data ported from herdr keeps its Apache-2.0 notice (`crates/agentz_server/src/detect/`).
 The sounds in `assets/sounds/` are Zed's `agent_done.wav` and t3code's
 `notification-input.mp3` (`agent_needs_input.mp3`, from "Notification Sound 3" by deadrobotmusic
-on freesound.org, CC0).
+on freesound.org, CC0) and `snap-shot-click.mp3` (`agent_waiting.mp3`, from "Contarex camera
+shutter.wav" by Tonik1105 on freesound.org, CC0), the soft click of a turn that ends with its
+agent waiting on background work (`Sound::Waiting`), so Zed's finish sound means it's done.
 
 ## Architecture
 

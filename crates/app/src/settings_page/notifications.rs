@@ -30,7 +30,7 @@ impl SettingsPage {
                     self.render_volume_row(volume, cx),
                     self.render_sound_row(
                         "Sound when finished",
-                        "When to play a sound as an agent finishes its turn.",
+                        "When to play a sound as an agent finishes its turn, and a soft click as it waits on background work.",
                         Sound::Finished,
                         when_finished,
                         window,
@@ -125,7 +125,9 @@ impl SettingsPage {
                         app_settings.update(cx, |store, cx| {
                             store.update(
                                 |settings| match sound {
-                                    Sound::Finished => settings.play_sound_when_finished = value,
+                                    Sound::Finished | Sound::Waiting => {
+                                        settings.play_sound_when_finished = value
+                                    }
                                     Sound::NeedsInput => {
                                         settings.play_sound_when_input_needed = value
                                     }
@@ -142,7 +144,7 @@ impl SettingsPage {
             menu
         });
         let id = match sound {
-            Sound::Finished => "sound-when-finished",
+            Sound::Finished | Sound::Waiting => "sound-when-finished",
             Sound::NeedsInput => "sound-when-input-needed",
         };
         render_row(

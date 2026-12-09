@@ -44,7 +44,9 @@ pub enum ThreadStatus {
 }
 
 pub enum ProjectStoreEvent {
-    /// The thread finished a turn, or started waiting for a permission answer or input.
+    /// The thread finished a turn, or started waiting for a permission answer or input, or
+    /// its turn ended with its agent waiting on background work
+    /// ([`ThreadStatus::Waiting`], which only plays a soft sound).
     NeedsAttention(ThreadId, ThreadStatus),
     /// The user archived the thread from this app, rather than an agent or another app.
     Archiving(ThreadId),
@@ -137,6 +139,11 @@ impl ProjectStore {
                             .store
                             .thread(thread.id)
                             .and_then(|thread| thread.completed_at);
+                // The turn ended, and the agent goes on once its background work ends.
+                let started_waiting = store.is_thread_waiting(thread.id)
+                    && !store.is_thread_working(thread.id)
+                    && (self.store.is_thread_working(thread.id)
+                        || !self.store.is_thread_waiting(thread.id));
                 if became_blocked {
                     cx.emit(ProjectStoreEvent::NeedsAttention(
                         thread.id,
@@ -151,6 +158,11 @@ impl ProjectStore {
                     cx.emit(ProjectStoreEvent::NeedsAttention(
                         thread.id,
                         ThreadStatus::Completed,
+                    ));
+                } else if started_waiting {
+                    cx.emit(ProjectStoreEvent::NeedsAttention(
+                        thread.id,
+                        ThreadStatus::Waiting,
                     ));
                 }
             }
@@ -948,13 +960,19 @@ mod tests {
         store.set_thread_waiting(thread, true);
         store.set_thread_working(thread, false);
         // Its work goes on after the turn, so it isn't complete: it shows as Waiting, as in
-        // t3code, with no attention.
+        // t3code, with only the soft sound for it.
         assert_eq!(show(&store, cx), Some(ThreadStatus::Waiting));
-        assert!(attention.borrow().is_empty());
+        assert_eq!(*attention.borrow(), vec![(thread, ThreadStatus::Waiting)]);
 
         store.set_thread_waiting(thread, false);
         assert_eq!(show(&store, cx), Some(ThreadStatus::Completed));
-        assert_eq!(*attention.borrow(), vec![(thread, ThreadStatus::Completed)]);
+        assert_eq!(
+            *attention.borrow(),
+            vec![
+                (thread, ThreadStatus::Waiting),
+                (thread, ThreadStatus::Completed)
+            ]
+        );
     }
 
     /// A subthread never asks for attention: its request shows on its parent, silently, and

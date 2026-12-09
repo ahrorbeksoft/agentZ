@@ -1,5 +1,7 @@
 //! The sounds an agent makes as it finishes its turn or starts waiting for the user: Zed's
-//! `agent_done.wav`, and t3code's `notification-input.mp3` for input. Played with AppKit's
+//! `agent_done.wav`, and t3code's `notification-input.mp3` for input. A turn that ends with the
+//! agent still waiting on its background work gets t3code's soft `snap-shot-click.mp3`, so
+//! the finish sound means it's done. Played with AppKit's
 //! `NSSound` on macOS and the desktop's own player on Linux, where Zed brings in rodio, at the
 //! settings' volume.
 
@@ -11,6 +13,8 @@ use crate::project_store::ThreadStatus;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sound {
     Finished,
+    /// The turn ended, but the agent goes on once its background work ends.
+    Waiting,
     NeedsInput,
 }
 
@@ -18,9 +22,8 @@ impl Sound {
     pub fn for_status(status: ThreadStatus) -> Self {
         match status {
             ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => Self::NeedsInput,
-            ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Completed => {
-                Self::Finished
-            }
+            ThreadStatus::Waiting => Self::Waiting,
+            ThreadStatus::Working | ThreadStatus::Completed => Self::Finished,
         }
     }
 
@@ -28,6 +31,7 @@ impl Sound {
     fn asset_path(self) -> &'static str {
         match self {
             Self::Finished => "sounds/agent_done.wav",
+            Self::Waiting => "sounds/agent_waiting.mp3",
             Self::NeedsInput => "sounds/agent_needs_input.mp3",
         }
     }
@@ -45,7 +49,7 @@ pub fn play_for_status(
     let sound = Sound::for_status(status);
     let settings = AppSettingsStore::global(cx).read(cx).settings();
     let when = match sound {
-        Sound::Finished => settings.play_sound_when_finished,
+        Sound::Finished | Sound::Waiting => settings.play_sound_when_finished,
         Sound::NeedsInput => settings.play_sound_when_input_needed,
     };
     if when.should_play(is_visible, is_window_active) {
@@ -213,7 +217,7 @@ mod tests {
 
     #[test]
     fn the_bundled_sounds_decode() {
-        for sound in [Sound::Finished, Sound::NeedsInput] {
+        for sound in [Sound::Finished, Sound::Waiting, Sound::NeedsInput] {
             let bytes = assets::Assets
                 .load(sound.asset_path())
                 .ok()
@@ -221,7 +225,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} is bundled", sound.asset_path()));
             let decoded =
                 macos::decode(&bytes).unwrap_or_else(|| panic!("{} decodes", sound.asset_path()));
-            assert!(decoded.duration() > 0.5, "{sound:?} is a whole sound");
+            // The waiting click is a quarter of a second.
+            assert!(decoded.duration() > 0.2, "{sound:?} is a whole sound");
         }
     }
 }

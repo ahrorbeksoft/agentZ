@@ -56,7 +56,9 @@ impl Shell {
             window.is_window_active(),
             cx,
         );
-        if !should_notify(window, cx) {
+        // Its turn is over but not its work: the soft sound says so, and the notification
+        // waits for its end.
+        if status == ThreadStatus::Waiting || !should_notify(window, cx) {
             return;
         }
         let machines = self.machines.read(cx);
