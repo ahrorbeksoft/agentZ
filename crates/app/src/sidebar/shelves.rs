@@ -21,7 +21,9 @@ use crate::project_store::ProjectStore;
 use crate::snooze;
 
 impl Sidebar {
-    /// t3code's shelf header: a label, a rule, and a chevron.
+    /// t3code's shelf header (`CollapsibleSectionHeader` with `SidebarSectionHeader`'s
+    /// count): the label, its count and a chevron, the same open or closed (t3code#25251).
+    /// The rule stays out of the way of the count, so it doesn't read as a leader.
     pub(super) fn render_shelf_header(
         id: &'static str,
         label: &'static str,
@@ -31,7 +33,7 @@ impl Sidebar {
         on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (color, rule_color) = tone.colors(cx);
+        let (color, _) = tone.colors(cx);
         h_flex()
             .id(id)
             .debug_selector(|| id.into())
@@ -41,22 +43,27 @@ impl Sidebar {
             .gap_2()
             .cursor_pointer()
             .child(
-                // Archived shows while a thread is dragged, even with nothing in it.
-                Label::new(if is_expanded || count == 0 {
-                    label.to_string()
-                } else {
-                    format!("{label} ({count})")
-                })
-                .size(LabelSize::Small)
-                .weight(FontWeight::MEDIUM)
-                .color(color),
+                Label::new(label)
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::MEDIUM)
+                    .color(color)
+                    .truncate(),
             )
-            .child(div().flex_1().min_w_2().h_px().bg(rule_color))
+            .child(div().flex_1().min_w_2())
+            .child(
+                div()
+                    .debug_selector(move || format!("{id}-count-{count}"))
+                    .child(
+                        Label::new(count.to_string())
+                            .size(LabelSize::Small)
+                            .color(color),
+                    ),
+            )
             .child(
                 Icon::new(if is_expanded {
-                    IconName::ChevronUp
-                } else {
                     IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
                 })
                 .size(IconSize::XSmall)
                 .color(color),
@@ -230,22 +237,26 @@ impl Sidebar {
             .when(!is_shell, |line| line.h_full())
             .when(is_shell, |line| line.h_6())
             .gap_2p5()
-            .child(
-                div()
-                    .flex_none()
-                    .when(!is_active, |this| {
-                        this.opacity(0.4)
-                            .group_hover(group_name.clone(), |this| this.opacity(1.))
-                    })
-                    .child(project_icon),
-            )
+            // The project's icon is its identity, so it keeps its colors at rest
+            // (t3code#25251).
+            .child(div().flex_none().child(project_icon))
             .child(if is_renaming {
                 self.render_rename_input(cx)
             } else {
+                // t3code's slim title: secondary until hovered, full text while open.
+                let title_color = if is_active {
+                    colors.text
+                } else {
+                    colors.text_muted
+                };
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Label::new(title.clone()).color(Color::Muted).truncate())
+                    .truncate()
+                    .text_ui(cx)
+                    .text_color(title_color)
+                    .group_hover(group_name.clone(), |this| this.text_color(colors.text))
+                    .child(title.clone())
                     .into_any_element()
             })
             .when(running.is_some() && !is_renaming, |row| {
@@ -271,7 +282,24 @@ impl Sidebar {
                             .when(has_hover_action && !is_dragging, |this| {
                                 this.group_hover(group_name.clone(), |this| this.invisible())
                             })
-                            .child(Label::new(time).size(LabelSize::Small).color(time_color)),
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    // t3code's alarm clock tells a wake time from an age.
+                                    .when(is_snoozed, |this| {
+                                        this.debug_selector(|| {
+                                            format!("wake-time-{}", thread_id.thread.0)
+                                        })
+                                        .child(
+                                            Icon::new(IconName::AlarmClock)
+                                                .size(IconSize::XSmall)
+                                                .color(time_color),
+                                        )
+                                    })
+                                    .child(
+                                        Label::new(time).size(LabelSize::Small).color(time_color),
+                                    ),
+                            ),
                     )
                 },
             )

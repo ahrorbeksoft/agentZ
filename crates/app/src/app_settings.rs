@@ -326,6 +326,15 @@ pub struct AppSettings {
     /// What machines share: Settings' Shared, which each machine follows unless it sets its
     /// own (`design/settings-2`, topic 2).
     pub shared: SharedMachineSettings,
+    /// The thread panel's blocks in the order the user dragged them to, by id
+    /// (`agent_view::thread_panel::blocks`; t3code's `threadDetailsOrder`). Empty is the
+    /// default order.
+    #[serde(default)]
+    pub thread_panel_order: Vec<String>,
+    /// The thread panel's blocks shown or hidden unlike their default, by id (t3code's
+    /// `threadDetailsItems`).
+    #[serde(default)]
+    pub thread_panel_items: std::collections::BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -375,6 +384,8 @@ impl Default for AppSettings {
             saved_layouts: Vec::new(),
             charges_without_asking: Vec::new(),
             shared: SharedMachineSettings::default(),
+            thread_panel_order: Vec::new(),
+            thread_panel_items: Default::default(),
         }
     }
 }

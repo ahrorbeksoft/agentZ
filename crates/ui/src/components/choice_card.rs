@@ -1,4 +1,6 @@
-use gpui::{BorderStyle, ClickEvent, Corners, Edges, Hsla, Role, Toggled, canvas, quad};
+use gpui::{
+    BorderStyle, BoxShadow, ClickEvent, Corners, Edges, Hsla, Role, Toggled, canvas, point, quad,
+};
 
 use crate::{Checkbox, ToggleState, prelude::*};
 
@@ -116,6 +118,18 @@ impl ChoiceCard {
                             ));
 
                             if is_selected {
+                                // agentZ: a picked radio button is filled with the accent and
+                                // its dot drawn on it, as t3code's (`data-checked:bg-primary`,
+                                // `before:bg-primary-foreground`).
+                                let accent = crate::control_accent(cx);
+                                window.paint_quad(quad(
+                                    bounds,
+                                    Corners::all(radius),
+                                    accent.fill,
+                                    Edges::all(px(1.)),
+                                    accent.fill,
+                                    BorderStyle::Solid,
+                                ));
                                 // Equal whole-device-pixel insets keep both circles concentric
                                 // when their independently rounded diameters would have different parity.
                                 let scale_factor = window.scale_factor();
@@ -128,7 +142,7 @@ impl ChoiceCard {
                                     Corners::all(
                                         dot_bounds.size.width.min(dot_bounds.size.height) / 2.,
                                     ),
-                                    Color::Accent.color(cx),
+                                    accent.mark,
                                     Edges::default(),
                                     Hsla::transparent_black(),
                                     BorderStyle::Solid,
@@ -211,7 +225,17 @@ impl RenderOnce for ChoiceCard {
             .px_2()
             .py_1()
             .hover(move |this| this.bg(hover_background))
-            .focus_visible(move |this| this.border_color(focused_border_color))
+            // agentZ: keyboard focus is a neutral 2 px ring inside the card, as t3code's
+            // (`focus-visible:ring-2 ring-inset`), so it never reads as a second pick.
+            .focus_visible(move |this| {
+                this.shadow(vec![BoxShadow {
+                    color: focused_border_color,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: true,
+                }])
+            })
             .when_some(self.on_click, |this, on_click| {
                 this.tab_index(0).cursor_pointer().on_click(on_click)
             })

@@ -16,6 +16,7 @@ use super::rows::{ContentRow, render_section_with_actions};
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_icon;
 use crate::machines::MachineId;
+use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
     /// Settings › Agents: the installed agents, the ACP Registry, or one agent's page.
@@ -675,6 +676,7 @@ impl SettingsPage {
             .child(Label::new(label))
             .into_any_element();
         DropdownMenu::new_with_element("agents-machine", trigger, menu)
+            .settings_select()
             .trigger_tooltip(Tooltip::text(
                 "Each machine installs and runs its own agents.",
             ))

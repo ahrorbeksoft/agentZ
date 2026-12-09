@@ -210,8 +210,17 @@ impl RenderOnce for Checkbox {
             ToggleState::Unselected => None,
         };
 
-        let bg_color = self.bg_color(cx);
-        let border_color = self.border_color(cx);
+        // agentZ: a checked box is filled with the accent and its check drawn on it, as
+        // t3code's (`data-checked:bg-primary text-primary-foreground`).
+        let accent =
+            (self.toggle_state == ToggleState::Selected && !self.disabled && !self.placeholder)
+                .then(|| crate::control_accent(cx));
+        let icon = match accent {
+            Some(accent) => icon.map(|icon| icon.color(Color::Custom(accent.mark))),
+            None => icon,
+        };
+        let bg_color = accent.map_or_else(|| self.bg_color(cx), |accent| accent.fill);
+        let border_color = accent.map_or_else(|| self.border_color(cx), |accent| accent.fill);
         let hover_border_color = border_color.alpha(0.7);
 
         let size = Self::container_size();
@@ -304,10 +313,10 @@ impl SwitchColor {
         }
 
         match self {
+            // agentZ: filled with the accent, as t3code's (`data-checked:bg-primary`).
             SwitchColor::Accent => {
-                let status = cx.theme().status();
-                let colors = cx.theme().colors();
-                (status.info.opacity(0.4), colors.text_accent.opacity(0.2))
+                let fill = crate::control_accent(cx).fill;
+                (fill, fill)
             }
             SwitchColor::Custom(color) => (*color, color.opacity(0.6)),
         }
@@ -455,7 +464,12 @@ impl RenderOnce for Switch {
         let adjust_ratio = if is_light(cx) { 1.5 } else { 1.0 };
 
         let base_color = cx.theme().colors().text;
-        let thumb_color = base_color;
+        // agentZ: on the accent the knob is the app's background, as t3code's (`bg-background`).
+        let thumb_color = if is_on && self.color == SwitchColor::Accent {
+            crate::control_accent(cx).thumb
+        } else {
+            base_color
+        };
         let (bg_color, border_color) = self.color.get_colors(is_on, cx);
 
         let bg_hover_color = if is_on {

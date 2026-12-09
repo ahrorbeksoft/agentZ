@@ -477,6 +477,42 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
         .debug_bounds("panel-usage-fill")
         .expect("the usage's fill");
     assert_eq!(context_fill.left(), usage_fill.left());
+
+    // The machine's load, under the usage once its server sent a sample, its bars starting
+    // with theirs.
+    assert!(cx.debug_bounds("panel-machine-load").is_none());
+    let feed = client
+        .read_with(cx, |client, _| client.machine_load_feed_for_test())
+        .expect("the panel follows its machine's load");
+    feed.update(cx, |feed, cx| {
+        feed.set_load_for_test(
+            agentz_protocol::machine_load::MachineLoad {
+                cpu_utilization: Some(0.05),
+                cpu_count: 8,
+                available_memory_bytes: 38 << 30,
+                total_memory_bytes: 62 << 30,
+                disk_free_bytes: Some(700 << 30),
+                disk_total_bytes: Some(1_536 << 30),
+                ..Default::default()
+            },
+            cx,
+        )
+    })
+    .expect("the feed");
+    cx.run_until_parked();
+    let cpu = cx
+        .debug_bounds("panel-machine-load-cpu-track")
+        .expect("the CPU's track");
+    let disk = cx
+        .debug_bounds("panel-machine-load-disk-track")
+        .expect("the disk's track");
+    // The foot sits at the panel's bottom, so the rows under the usage moved it up.
+    let usage = cx
+        .debug_bounds("panel-usage-track")
+        .expect("the usage's track");
+    assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
+    assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
+    assert!(cpu.top() < disk.top());
 }
 
 /// The details card beside the conversation (t3code's): the machine and folder, the branch,
@@ -766,12 +802,15 @@ fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
         .debug_bounds("inspector-server-0")
         .expect("the server's row");
     assert!(panel.contains(&row.center()));
-    // The servers sit right under the thread's place, above its agents and chats.
+    // The servers sit right under the thread's place, in a section of their own, above its
+    // agents and chats.
     let servers = cx.debug_bounds("inspector-servers").expect("the servers");
-    let top = cx
-        .debug_bounds("thread-panel-top")
-        .expect("the thread's place");
-    assert!((servers.top() - top.bottom()).abs() < px(1.));
+    let place = cx.debug_bounds("panel-open").expect("the thread's place");
+    assert!(servers.top() >= place.bottom());
+    assert!(
+        servers.top() - place.bottom() < px(12.),
+        "{servers:?} {place:?}"
+    );
     if let Some(lineage) = cx.debug_bounds("thread-panel-lineage") {
         assert!(servers.bottom() <= lineage.top() + px(1.));
     }

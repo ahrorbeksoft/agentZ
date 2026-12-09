@@ -3,7 +3,7 @@
 
 use std::time::SystemTime;
 
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, App, Context, Focusable as _, Window};
 use projects::Thread;
 use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
@@ -54,8 +54,49 @@ impl Sidebar {
         cx.emit(SidebarEvent::OpenThread(thread_id));
     }
 
-    pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_header(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let has_query = !self.search_query(cx).is_empty();
+        let is_focused = self.search.focus_handle(cx).is_focused(window);
+        let colors = cx.theme().colors();
+        let border = colors.border;
+        // t3code's search field: the row's hover fill, and while it has the keyboard its
+        // focus ring (`focus-within:ring-1 ring-inset ring-ring/70`, t3code#25251). The
+        // border is always there, so focus doesn't move the field.
+        let field_background = colors.ghost_element_hover;
+        let ring = if is_focused {
+            colors.border_focused.opacity(0.7)
+        } else {
+            gpui::transparent_black()
+        };
+        let field = h_flex()
+            .id("sidebar-search-field")
+            .debug_selector(move || {
+                if is_focused {
+                    "sidebar-search-ring".into()
+                } else {
+                    "sidebar-search-field".into()
+                }
+            })
+            .flex_1()
+            .min_w_0()
+            .h_7()
+            .px_1p5()
+            .gap_1()
+            .rounded_md()
+            .border_1()
+            .border_color(ring)
+            .when(is_focused, |this| this.bg(field_background))
+            .hover(|this| this.bg(field_background))
+            .child(
+                Icon::new(IconName::MagnifyingGlass)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(div().flex_1().min_w_0().child(self.search.clone()));
         h_flex()
             .debug_selector(|| "sidebar-search".into())
             .key_context(SEARCH_KEY_CONTEXT)
@@ -88,17 +129,13 @@ impl Sidebar {
             }))
             .h(TOOLBAR_HEIGHT)
             .flex_none()
-            .pl_3()
+            // The field's own padding and border keep the glass where it was.
+            .pl(px(5.))
             .pr_2()
             .gap_1()
             .border_b_1()
-            .border_color(cx.theme().colors().border)
-            .child(
-                Icon::new(IconName::MagnifyingGlass)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .border_color(border)
+            .child(field)
             .when(has_query, |this| {
                 this.child(
                     IconButton::new("clear-search", IconName::Close)

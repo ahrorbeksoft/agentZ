@@ -69,6 +69,15 @@ fn marks(status: &CopyStatus, first: &CopyStatus) -> Option<String> {
     (!marks.is_empty()).then(|| marks.join(" · "))
 }
 
+/// A count of lines in its color, or muted at zero, as t3code's `+0` and `−0` (#25251).
+fn count_color(count: impl Into<u64>, color: Color) -> Color {
+    if count.into() == 0 {
+        Color::Muted
+    } else {
+        color
+    }
+}
+
 /// The aside's lines about git: the branch and its upstream with ↑ and ↓, the changes, and the
 /// stashes, each part with its color.
 fn git_lines(status: &CopyStatus) -> Vec<(IconName, Vec<(String, Color)>)> {
@@ -91,8 +100,14 @@ fn git_lines(status: &CopyStatus) -> Vec<(IconName, Vec<(String, Color)>)> {
     } else {
         vec![
             (count(status.changed_files, "file", "files"), Color::Default),
-            (format!(" +{}", status.added_lines), Color::Created),
-            (format!(" −{}", status.removed_lines), Color::Deleted),
+            (
+                format!(" +{}", status.added_lines),
+                count_color(status.added_lines, Color::Created),
+            ),
+            (
+                format!(" −{}", status.removed_lines),
+                count_color(status.removed_lines, Color::Deleted),
+            ),
         ]
     };
     let mut lines = vec![(IconName::GitBranch, branch), (IconName::Diff, changes)];

@@ -6,6 +6,7 @@
 
 mod git;
 mod lineage;
+pub(crate) mod rows;
 mod servers;
 
 use std::collections::{HashMap, HashSet};
@@ -207,26 +208,13 @@ impl ThreadInspector {
         }
     }
 
-    /// A row of the panel. The thread's view draws its own rows with it too.
+    /// A row of the panel (t3code's `THREAD_DETAILS_PANEL_ROW_CLASS`). The thread's view
+    /// draws its own rows with it too.
     pub(crate) fn render_row(id: &'static str, cx: &App) -> Stateful<Div> {
-        h_flex()
-            .id(id)
+        let hover = rows::row_hover(cx);
+        rows::row_frame(id)
             .debug_selector(move || id.into())
-            .min_h(px(30.))
-            .px_2()
-            .gap_2()
-            .rounded_md()
-            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
-    }
-
-    /// A section of the panel, with a rule above it.
-    pub(crate) fn render_section(cx: &App) -> Div {
-        v_flex()
-            .p_1()
-            .border_t_1()
-            // Zed's dividers between a panel's parts are `border`; some themes (One Dark Pro
-            // Night Flat) make `border_variant` darker than the panel, a groove.
-            .border_color(cx.theme().colors().border)
+            .hover(move |style| style.bg(hover))
     }
 
     pub(crate) fn render_machine_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -236,14 +224,16 @@ impl ThreadInspector {
         let icon = machines.machine_icon(machine, cx);
         let folder = self.store.read(cx).thread_folder(self.thread_id);
         let is_local = machine == MachineId::Local;
-        h_flex()
+        rows::row_frame("inspector-machine")
             .debug_selector(|| "inspector-machine".into())
-            .min_h(px(30.))
-            .pl_2()
-            .pr_0p5()
-            .gap_2()
-            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-            .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
+            .pr_1()
+            .child(Icon::new(icon).size(IconSize::Medium).color(Color::Muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(rows::row_label(label, cx).truncate()),
+            )
             .children(folder.map(|folder| {
                 let path: SharedString = folder.display().to_string().into();
                 div()
@@ -353,7 +343,6 @@ impl ThreadInspector {
                 div()
                     .id("inspector-context")
                     .debug_selector(|| "inspector-context".into())
-                    .mx_1()
                     .h(px(28.))
                     // The usage bar under it is a button, padded as buttons are: the same
                     // inset lines the two bars up.
@@ -372,7 +361,6 @@ impl ThreadInspector {
         Some(
             div()
                 .debug_selector(|| "inspector-context".into())
-                .px_1()
                 .child(
                     PopoverMenu::new("inspector-context-menu")
                         .full_width(true)

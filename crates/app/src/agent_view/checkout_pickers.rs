@@ -86,6 +86,8 @@ impl AgentView {
             Icon::new(IconName::GitBranch),
             format!("From {base}").into(),
             style,
+            true,
+            cx,
         );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-base")
@@ -204,6 +206,8 @@ impl AgentView {
             Icon::new(icon),
             label.into(),
             style,
+            true,
+            cx,
         );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-checkout")
@@ -329,7 +333,14 @@ impl AgentView {
             self.draft_git.as_ref().map(|git| &git.pastures),
             Some(PastureSupport::Unsupported(_))
         );
-        let chip = picker_chip("new-thread-folder-trigger", Icon::new(icon), label, style);
+        let chip = picker_chip(
+            "new-thread-folder-trigger",
+            Icon::new(icon),
+            label,
+            style,
+            true,
+            cx,
+        );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-folder")
             .menu(move |window, cx| {
@@ -460,7 +471,7 @@ impl AgentView {
                 (key, row)
             })
             .collect();
-        let chip = picker_chip("new-thread-machine-trigger", icon, label, style);
+        let chip = picker_chip("new-thread-machine-trigger", icon, label, style, true, cx);
         let view = cx.weak_entity();
         Some(
             PopoverMenu::new("new-thread-machine")
@@ -551,6 +562,8 @@ impl AgentView {
             Icon::new(machines.machine_icon(machine, cx)),
             machines.label(machine, cx),
             style,
+            true,
+            cx,
         );
         let view = cx.weak_entity();
         let menu = PopoverMenu::new("new-thread-machine")

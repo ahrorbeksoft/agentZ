@@ -312,8 +312,9 @@ impl Element for TextElement {
             style.size.height = window.line_height().into();
             return (window.request_layout(style, [], cx), ());
         };
+        let min_lines = input.min_lines.min(max_lines);
         let shaping = TextElement::shaping(input, window, cx);
-        // As tall as its rows, up to `max_lines`, for the width it gets.
+        // As tall as its rows, from `min_lines` up to `max_lines`, for the width it gets.
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, _| {
                 let width = known.width.or(match available.width {
@@ -342,7 +343,7 @@ impl Element for TextElement {
                     .unwrap_or(1);
                 size(
                     width.unwrap_or_default(),
-                    rows.clamp(1, max_lines) as f32 * shaping.line_height,
+                    rows.clamp(min_lines, max_lines) as f32 * shaping.line_height,
                 )
             });
         (layout_id, ())

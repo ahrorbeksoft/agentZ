@@ -20,6 +20,7 @@ use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::project_switcher::compact_path;
+use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
     pub(super) fn project(&self, key: ProjectKey, cx: &App) -> Option<Project> {
@@ -460,7 +461,7 @@ impl SettingsPage {
                 .child(Label::new(copy_label(key, &copies, cx)))
                 .into_any_element();
             div().debug_selector(|| "project-copy-picker".into()).child(
-                DropdownMenu::new_with_element("project-copy", trigger, menu),
+                DropdownMenu::new_with_element("project-copy", trigger, menu).settings_select(),
             )
         });
         h_flex()
@@ -754,7 +755,9 @@ impl SettingsPage {
         Some(render_row(
             "Grouping",
             mode.description(),
-            DropdownMenu::new("project-grouping-override", dropdown_label, menu).into_any_element(),
+            DropdownMenu::new("project-grouping-override", dropdown_label, menu)
+                .settings_select()
+                .into_any_element(),
             cx,
         ))
     }

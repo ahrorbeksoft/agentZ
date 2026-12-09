@@ -11,11 +11,13 @@ use agentz_protocol::machine_load::{MachineLoad, PressureLevel};
 use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Pixels, Subscription, Window};
 use ui::{Tooltip, prelude::*};
 
+use super::AgentView;
+use super::blocks::BlockInputs;
 use crate::server_client::{MachineLoadFeed, ServerClient};
-use crate::thread_inspector::METER_LABEL_WIDTH;
+use crate::thread_inspector::{METER_LABEL_WIDTH, rows};
 use storage::{PrimarySource, StorageSummary, format_bytes, percent_of, summarize_storage};
 
-/// As high as the foot's Context and usage rows.
+/// As high as the foot's Context and usage meters, so the meters keep one rhythm.
 const ROW_HEIGHT: Pixels = px(28.);
 
 /// Holds the machine's feed while the rows are drawn (it's kept in their element state, which
@@ -60,9 +62,21 @@ impl MachineLoadHold {
     }
 }
 
-/// The rows for `client`'s machine, once its server sent a sample. This is the panel's whole
-/// hook: call it where the rows go.
-pub(crate) fn render_machine_load(
+impl AgentView {
+    /// The Machine load block, under Usage limits among the meters: the thread's machine's
+    /// rows, once its server sent a sample.
+    pub(super) fn render_machine_load_block(
+        &self,
+        _: &BlockInputs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        render_machine_load(&self.client, window, cx)
+    }
+}
+
+/// The rows for `client`'s machine, once its server sent a sample.
+pub(super) fn render_machine_load(
     client: &Entity<ServerClient>,
     window: &mut Window,
     cx: &mut App,
@@ -115,7 +129,7 @@ fn text_tooltip(text: String, color: Color) -> TooltipContent {
     })
 }
 
-fn rows(load: &MachineLoad) -> Vec<Row> {
+fn machine_rows(load: &MachineLoad) -> Vec<Row> {
     let pressure = load.pressure;
     // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
     let cpu_tone = tone_of(pressure.cpu.max(pressure.io));
@@ -301,7 +315,7 @@ fn disk_tooltip(storage: StorageSummary, level: PressureLevel) -> TooltipContent
 /// t3code's grid of rows: labels, bars and values in columns, so the values share the widest
 /// one's width and the bars end together; each row's hover and tooltip span all three.
 fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
-    let rows = rows(load);
+    let rows = machine_rows(load);
     let colors = cx.theme().colors();
     let status = cx.theme().status();
     let fill_color = |tone: Tone| -> Hsla {
@@ -356,7 +370,8 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
             cell().child(Label::new(row.value.clone()).size(LabelSize::Small).color(
                 match row.tone {
                     Tone::Calm if row.fill.is_none() => Color::Muted,
-                    Tone::Calm => Color::Default,
+                    // t3code's `text-foreground/80`, as the panel's rows.
+                    Tone::Calm => Color::Custom(rows::row_text(cx)),
                     Tone::Warning => Color::Warning,
                     Tone::Error => Color::Error,
                 },
@@ -364,6 +379,7 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
         }));
     // Under the columns, which take no mouse, so hovering anywhere in a row lights it and
     // shows its tooltip.
+    let hover = rows::row_hover(cx);
     let hover_rows = v_flex()
         .absolute()
         .inset_0()
@@ -375,14 +391,13 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
                 .debug_selector(move || id.into())
                 .h(ROW_HEIGHT)
                 .w_full()
-                .rounded_md()
-                .hover(|style| style.bg(colors.ghost_element_hover))
+                .rounded_lg()
+                .hover(|style| style.bg(hover))
                 .tooltip(Tooltip::element(move |window, cx| tooltip(window, cx)))
         }));
     div()
         .debug_selector(|| "panel-machine-load".into())
         .relative()
-        .mx_1()
         .child(hover_rows)
         .child(
             h_flex()

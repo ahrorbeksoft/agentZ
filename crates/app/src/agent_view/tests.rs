@@ -2,6 +2,7 @@
 //! and helpers they share.
 
 mod background_tasks;
+mod chat_markdown;
 mod composer;
 mod composer_images;
 mod conversation;
@@ -17,6 +18,7 @@ mod machines;
 mod models;
 mod new_thread;
 mod notices;
+mod panel_blocks;
 mod permissions;
 mod subagents;
 mod tool_calls;

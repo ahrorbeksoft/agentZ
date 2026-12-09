@@ -10,7 +10,7 @@ use projects::{TaskEnd, ThreadId};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent};
+use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_icons::agent_icon;
 use crate::agent_view::format_elapsed;
 use crate::project_store::ThreadStatus;
@@ -55,10 +55,10 @@ impl ThreadInspector {
 
     /// t3code's lineage (`ThreadRelationshipsControl`): "Lineage · 1 running" over the parent,
     /// then the subthreads still working, then the finished ones folded under "Previous
-    /// agents"; and the subchats in a section of their own, "Chats". Each group shows six
+    /// agents"; and the subchats in a block of their own, "Chats". Each group shows six
     /// rows, then twelve more a click. Nothing when the thread has none of them. Subchats
     /// start from `/btw` in the composer (`design/thread-panel-2`, topic 6 A).
-    pub(crate) fn render_lineage_sections(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let project_store = self.store.read(cx);
         let store = project_store;
         let thread = store.thread(self.thread_id);
@@ -163,61 +163,71 @@ impl ThreadInspector {
             .collect();
         chats.sort_by_key(|row| std::cmp::Reverse(row.id));
 
-        let heading = |label: &str, running: usize| {
-            let label: SharedString = match running {
-                0 => label.to_string().into(),
-                running => format!("{label} · {running} running").into(),
-            };
-            h_flex().min_h(px(28.)).px_2().child(
-                Label::new(label)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
-        };
-        let mut sections = Vec::new();
-        if !related.is_empty() || !active.is_empty() || !previous.is_empty() {
-            let running = active
-                .iter()
-                .filter(|row| row.state == LineageState::Running)
-                .count();
-            // A lone "Previous agents" names itself; the heading comes back with more.
-            let shows_heading = running > 0 || !related.is_empty() || !active.is_empty();
-            sections.push(
-                Self::render_section(cx)
-                    .debug_selector(|| "inspector-lineage".into())
-                    .when(shows_heading, |section| {
-                        section.child(heading("Lineage", running))
-                    })
-                    .children(self.render_lineage_group(LineageGroup::Related, related, cx))
-                    .children(self.render_lineage_group(LineageGroup::Active, active, cx))
-                    .children(self.render_previous_group(previous, cx))
-                    .into_any_element(),
-            );
+        LineageRows {
+            related,
+            active,
+            previous,
+            chats,
         }
+    }
+
+    /// The lineage's block: the parent, the subthreads at work and the previous ones.
+    pub(crate) fn render_lineage_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let LineageRows {
+            related,
+            active,
+            previous,
+            ..
+        } = self.lineage_rows(cx);
+        if related.is_empty() && active.is_empty() && previous.is_empty() {
+            return None;
+        }
+        let running = active
+            .iter()
+            .filter(|row| row.state == LineageState::Running)
+            .count();
+        // A lone "Previous agents" names itself; the heading comes back with more.
+        let shows_heading = running > 0 || !related.is_empty() || !active.is_empty();
+        Some(
+            v_flex()
+                .debug_selector(|| "inspector-lineage".into())
+                .when(shows_heading, |block| {
+                    block.child(lineage_heading("Lineage", running))
+                })
+                .children(self.render_lineage_group(LineageGroup::Related, related, cx))
+                .children(self.render_lineage_group(LineageGroup::Active, active, cx))
+                .children(self.render_previous_group(previous, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The subchats' block, "Chats", and why the last one couldn't start.
+    pub(crate) fn render_chats_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let chats = self.lineage_rows(cx).chats;
         let error = self.subchat_error.clone();
-        if !chats.is_empty() || error.is_some() {
-            let running = chats
-                .iter()
-                .filter(|row| row.state == LineageState::Running)
-                .count();
-            sections.push(
-                Self::render_section(cx)
-                    .debug_selector(|| "inspector-chats".into())
-                    .when(!chats.is_empty(), |section| {
-                        section.child(heading("Chats", running))
-                    })
-                    .children(self.render_lineage_group(LineageGroup::Chats, chats, cx))
-                    .children(error.map(|error| {
-                        div().px_2().pb_1().child(
-                            Label::new(error)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Error),
-                        )
-                    }))
-                    .into_any_element(),
-            );
+        if chats.is_empty() && error.is_none() {
+            return None;
         }
-        sections
+        let running = chats
+            .iter()
+            .filter(|row| row.state == LineageState::Running)
+            .count();
+        Some(
+            v_flex()
+                .debug_selector(|| "inspector-chats".into())
+                .when(!chats.is_empty(), |block| {
+                    block.child(lineage_heading("Chats", running))
+                })
+                .children(self.render_lineage_group(LineageGroup::Chats, chats, cx))
+                .children(error.map(|error| {
+                    div().px(rows::ROW_PADDING).pb_1().child(
+                        Label::new(error)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Error),
+                    )
+                }))
+                .into_any_element(),
+        )
     }
 
     /// t3code's "Previous agents": the finished subthreads under a row that folds them, with
@@ -245,16 +255,12 @@ impl ThreadInspector {
                             this.previous_expanded = !this.previous_expanded;
                             cx.notify();
                         }))
-                        .child(
-                            Icon::new(IconName::Bot)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
+                        .child(rows::row_icon(IconName::Bot))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(Label::new("Previous agents").truncate()),
+                                .child(rows::row_label("Previous agents", cx).truncate()),
                         )
                         .when(failed > 0, |row| {
                             row.child(
@@ -270,15 +276,11 @@ impl ThreadInspector {
                                     .color(Color::Muted),
                             )
                         })
-                        .child(
-                            Icon::new(if expanded {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                        ),
+                        .child(rows::row_chevron(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })),
                 )
                 .when(expanded, |group| {
                     group.children(self.render_lineage_group(LineageGroup::Previous, rows, cx))
@@ -324,14 +326,15 @@ impl ThreadInspector {
                                     LINEAGE_PAGE_ROWS;
                                 cx.notify();
                             }))
+                            // A chevron, as the plus means "add" in the panel (t3code PR
+                            // #25251).
+                            .child(rows::row_chevron(IconName::ChevronDown))
                             .child(
-                                Icon::new(IconName::Plus)
-                                    .size(IconSize::Small)
-                                    .color(Color::Muted),
-                            )
-                            .child(
-                                Label::new(format!("Show {} more", hidden.min(LINEAGE_PAGE_ROWS)))
-                                    .color(Color::Muted),
+                                rows::row_label(
+                                    format!("Show {} more", hidden.min(LINEAGE_PAGE_ROWS)),
+                                    cx,
+                                )
+                                .color(Color::Muted),
                             ),
                     )
                 })
@@ -388,6 +391,7 @@ impl ThreadInspector {
         } = row;
         let colors = cx.theme().colors();
         let status = cx.theme().status();
+        let hover = rows::row_hover(cx);
         let icon = match &kind {
             LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
             LineageKind::Subthread { icon: Some(markup) } => Icon::from_svg_markup(markup.clone()),
@@ -427,17 +431,12 @@ impl ThreadInspector {
         });
         let is_agent = matches!(kind, LineageKind::Subthread { .. });
         let group: SharedString = format!("lineage-row-{}", id.0).into();
-        h_flex()
-            .id(("inspector-lineage-row", id.0))
+        rows::row_frame(("inspector-lineage-row", id.0))
             .debug_selector(move || selector)
             .group(group.clone())
             .relative()
-            .min_h(px(32.))
-            .px_2()
-            .gap_2()
-            .rounded_md()
             .cursor_pointer()
-            .hover(|style| style.bg(colors.ghost_element_hover))
+            .hover(move |style| style.bg(hover))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover_lineage_row(id, *hovered, cx)
             }))
@@ -447,8 +446,8 @@ impl ThreadInspector {
                 div()
                     .relative()
                     .flex_none()
-                    .size(IconSize::Small.rems())
-                    .child(icon.size(IconSize::Small).color(Color::Muted))
+                    .size(IconSize::Medium.rems())
+                    .child(icon.size(IconSize::Medium).color(Color::Muted))
                     .child(
                         div()
                             .absolute()
@@ -461,7 +460,12 @@ impl ThreadInspector {
                             .bg(dot),
                     ),
             )
-            .child(div().flex_1().min_w_0().child(Label::new(title).truncate()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(rows::row_label(title, cx).truncate()),
+            )
             // Threads that aren't agents show where a click goes.
             .when(!is_agent, |row| {
                 row.child(
@@ -507,6 +511,27 @@ impl ThreadInspector {
             })
             .into_any_element()
     }
+}
+
+/// The lineage's rows by group, and the subchats'.
+struct LineageRows {
+    related: Vec<LineageRow>,
+    active: Vec<LineageRow>,
+    previous: Vec<LineageRow>,
+    chats: Vec<LineageRow>,
+}
+
+/// A group's heading, with how many of its threads are running.
+fn lineage_heading(label: &str, running: usize) -> Div {
+    let label: SharedString = match running {
+        0 => label.to_string().into(),
+        running => format!("{label} · {running} running").into(),
+    };
+    h_flex().h(px(28.)).px(rows::ROW_PADDING).child(
+        Label::new(label)
+            .size(LabelSize::XSmall)
+            .color(Color::Muted),
+    )
 }
 
 struct LineageRow {

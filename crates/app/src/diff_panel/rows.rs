@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, WeakEntity};
 use ui::{Checkbox, Disclosure, ToggleState, Tooltip, prelude::*};
 
 use super::DiffPanel;
-use crate::open_in_editor;
+use crate::{open_in_editor, theme_colors};
 
 const TAB: &str = "    ";
 
@@ -56,10 +56,12 @@ pub(super) fn render_row(
             let toggle_panel = panel.clone();
             let toggle_path = file.path.clone();
             let viewed_panel = panel.clone();
+            // t3code's change colors (#25251): a rename is a modification, in its muted blue.
+            let diff_colors = theme_colors::diff_colors(cx);
             let (change, change_color) = match file.change {
-                FileChange::Added => ("Added", Color::Created),
-                FileChange::Deleted => ("Deleted", Color::Deleted),
-                FileChange::Renamed => ("Renamed", Color::Modified),
+                FileChange::Added => ("Added", Color::Custom(diff_colors.added)),
+                FileChange::Deleted => ("Deleted", Color::Custom(diff_colors.deleted)),
+                FileChange::Renamed => ("Renamed", Color::Custom(diff_colors.modified)),
                 FileChange::Modified => ("", Color::Muted),
             };
             h_flex()
@@ -313,16 +315,5 @@ pub(super) fn content_hash(file: &DiffFile) -> u64 {
 }
 
 pub(super) fn line_stat(additions: u32, deletions: u32) -> impl IntoElement {
-    h_flex()
-        .gap_1()
-        .child(
-            Label::new(format!("+{additions}"))
-                .size(LabelSize::Small)
-                .color(Color::Created),
-        )
-        .child(
-            Label::new(format!("−{deletions}"))
-                .size(LabelSize::Small)
-                .color(Color::Deleted),
-        )
+    crate::agent_view::diff_stat(additions as usize, deletions as usize)
 }

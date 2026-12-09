@@ -1,5 +1,5 @@
-//! A slider from 0 to 1, as macOS's Alert volume draws one: a track filled up to the value,
-//! with a knob on it. `ui` has none. Pressing on it or dragging its knob moves it, and the
+//! A slider from 0 to 1, as t3code's settings slider (`index.css`, `.settings-slider`): a track
+//! filled with the accent up to the value, with a knob ringed in the accent on it. `ui` has none. Pressing on it or dragging its knob moves it, and the
 //! value is reported as the mouse lets go.
 
 use std::rc::Rc;
@@ -8,11 +8,11 @@ use gpui::{
     App, Bounds, BoxShadow, DispatchPhase, ElementId, HitboxBehavior, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, div, point, relative,
 };
-use ui::prelude::*;
+use ui::{control_accent, prelude::*};
 
 const WIDTH: Pixels = px(170.);
-const KNOB_SIZE: Pixels = px(14.);
-const TRACK_HEIGHT: Pixels = px(4.);
+const KNOB_SIZE: Pixels = px(16.);
+const TRACK_HEIGHT: Pixels = px(6.);
 
 type ReleaseHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
@@ -55,11 +55,12 @@ impl RenderOnce for Slider {
         let dragged = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<f32>);
         let value = dragged.read(cx).unwrap_or(self.value).clamp(0., 1.);
         let colors = cx.theme().colors();
-        // `ui`'s Switch's colors: the empty track in its border's, the fill in its on color
-        // and the knob in its thumb's. Its off fill barely shows on a settings row.
-        let track = colors.border;
-        let fill = track.blend(cx.theme().status().info.opacity(0.6));
-        let knob = colors.text;
+        // t3code's: the empty track the muted text at 22% with a faint edge, the fill the
+        // accent, as a switch that's on, and the knob the background ringed in the accent.
+        let track = colors.text_muted.opacity(0.22);
+        let track_edge = colors.border.opacity(0.55);
+        let fill = control_accent(cx).fill;
+        let knob = colors.background;
         let on_release = self.on_release;
         div()
             .id(self.id)
@@ -77,6 +78,8 @@ impl RenderOnce for Slider {
                     .h(TRACK_HEIGHT)
                     .rounded_full()
                     .bg(track)
+                    .border_1()
+                    .border_color(track_edge)
                     .child(div().h_full().w(relative(value)).rounded_full().bg(fill)),
             )
             .child(
@@ -87,10 +90,12 @@ impl RenderOnce for Slider {
                     .size(KNOB_SIZE)
                     .rounded_full()
                     .bg(knob)
+                    .border_2()
+                    .border_color(fill)
                     .shadow(vec![BoxShadow {
-                        color: gpui::black().opacity(0.4),
+                        color: colors.text.opacity(0.12),
                         offset: point(px(0.), px(1.)),
-                        blur_radius: px(3.),
+                        blur_radius: px(2.),
                         spread_radius: px(0.),
                         inset: false,
                     }]),

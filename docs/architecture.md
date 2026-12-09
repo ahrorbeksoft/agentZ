@@ -102,6 +102,8 @@ as it presents the last frame again, with no render (`controls::tests`), and `Sp
 `LoadingLabel` render only when their glyph or dots change.
 `markdown`'s `MarkdownElement::image_renderer` lets the thread draw markdown images its own way,
 and `MarkdownStyle::link_chip` draws chosen links as chips (see Images).
+`MarkdownStyle::strong` styles bold text (Zed's is always `FontWeight::BOLD`), for the
+thread's chat hierarchy (see the thread view).
 `ui`'s `ContextMenuSubmenu::handler` makes a submenu's row pick something itself when clicked or
 confirmed, opening the submenu only on hover or →, and `ContextMenu::custom_submenu` is such a
 submenu whose row the caller draws (Zed's `custom_trigger`) with the chevron after it (the agent
@@ -156,7 +158,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
-| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo are in `content.rs`, layout and painting in `element.rs`, keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
+| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo are in `content.rs`, layout and painting in `element.rs`, keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
 `tooling/bundle-mac.sh` makes `target/bundle/agentZ.app` with the icon
@@ -375,7 +377,26 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   while one runs; the details say "3 subthreads, 1 running") that folds their rows (see
   Subthreads), attention state, details popover
   (a custom anchored element, since GPUI tooltips follow the cursor), rename, delete, archive
-  with an Archived shelf, title search, context menu. Automatic titles (the first prompt, the
+  with an Archived shelf, title search, context menu. Emphasis (`sidebar/emphasis.rs`,
+  t3code's `shouldRecedeThreadListRow` and pingdotgg/t3code#24865, #25251): a card with
+  nothing for the user recedes, its title at 75% of the text in the normal weight, full
+  under the mouse (cards take no keyboard focus): while it works or waits on background
+  work, and once its finished turn is seen (`ProjectStore`'s viewed state) and it hasn't
+  woken from a snooze. The open thread, one waiting for an approval or an answer (the user's
+  reading; t3code's own code lets a read Approval recede), an unseen Completed, a Woke one
+  and one whose machine is offline keep a full title in the medium weight. Project, machine
+  and time stay muted, a step below. Statuses take t3code's colors
+  (`parts::status_color`, everywhere the pill or dot is drawn): Working the theme's info
+  blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
+  player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
+  agentZ has no Failed or Limited status on a card. Project icons (slim rows too) and the
+  agent's icon keep their colors at rest. Shelf headers read label, count, chevron (down
+  open, right closed) the same open or closed, with no rule, as t3code's
+  `CollapsibleSectionHeader` with a count; a snoozed row's wake time has an alarm clock, in
+  the accent. A slim row's title is muted, full under the mouse or while open. The search
+  field (`sidebar/search.rs`) takes the hovered row's fill and a 1px focus ring in the
+  theme's `border_focused` at 70% while it has the keyboard (t3code's `ring-ring/70`).
+  Automatic titles (the first prompt, the
   agent, a shell's folder, a terminal's agent CLI) keep updating under the user's own
   (`Thread::automatic_title`), which shows while set; clearing it shows the automatic one
   again, as with workspaces. While the thread's agent lists more than one account, the
@@ -468,7 +489,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
   those snoozed from the app in a row and goes 5 seconds after the last. A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
-  this window alone), its rows the soonest to wake first with the time left in the accent and
+  this window alone), its rows the soonest to wake first with the time left by an alarm
+  clock in the accent and
   Wake Now on hover (`Request::WakeThread`); the open thread's row stays while it's folded. It
   wakes at its time, or early once it asks for a permission or an answer or ends a turn after
   it was snoozed (`raised_hand_while_snoozed`), and its card is back where it was, marked Woke
@@ -513,7 +535,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Archived lists them with the chat icon, only them under Chats.
 - **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/rows.rs`, a module per
   page beside them, t3code's layout; `design/settings-2` topic 1 A): the
-  sidebar's pages sit under small muted headings (`render_nav_heading`). agentZ: General
+  sidebar's pages sit under small muted headings (`render_nav_heading`), in the sidebar's
+  muted text, the open one (and the hovered one) in full text, as t3code's
+  `SettingsSidebarNav`. Text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865):
+  a section's title 16 px semibold (`render_section_title`), a row's title 14 px medium
+  (`render_row_title`), descriptions 12 px muted (`render_row_description`); t3code's
+  `text-pretty` wrapping has no GPUI equivalent, so descriptions wrap greedily. Every select
+  and picker, the machine and Shared pickers among them, is framed in the theme's line color
+  with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
+  `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
   (combining repositories, start at login, Experimental), Appearance (Zed's theme modes, a
   picture behind the window, and Zed's Reduce motion), Notifications (sounds and system
   notifications, see Attention states). Threads: Threads (order, sending, thinking, the
@@ -538,7 +568,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   keeps what it has as its own to change; back on, Shared's replace it. On Shared, a row some
   machine sets differently says "Set on Devbox 1" (or how many machines) after its title, as
   Zed's "Modified in", and its popover lists each machine's value, a click opening a machine
-  that sets its own (`render_set_on`); Shared's Storage holds only the cleanup rules. A machine
+  that sets its own (`render_set_on`); Shared's Storage holds only the cleanup rules. As
+  t3code marks a setting only where something overrides it (`SettingsRow`), the section's
+  note ("Devbox 1 sets its own.") names only machines whose titles or rules differ from
+  Shared's (`own_note`): switching "Use shared settings" off copies Shared's, which overrides
+  nothing yet. A machine's own skills and MCP servers always count. A machine
   added since takes everything from Shared (`MachineSharing::following`). One saved before
   Shared is decided the first time its session arrives: the first machine's titles and rules
   start Shared, and another whose differ keeps them as its own. Titles and rules are sent with
@@ -812,7 +846,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   editor), the sidebar the docks (the panel), the chrome the title bar, the overlay surface the
   popovers, the sidebar's row colors the ghost elements, the message surface the element
   color; their syntax, terminal ANSI and player colors, which the palettes lack, are One's. It
-  also writes their action colors (`theme_colors/t3code_actions.json`). Every other theme gets
+  also writes their action colors and composer outlines and highlights
+  (`theme_colors/t3code_colors.json`). Every other theme gets
   t3code's quiet fills as it's applied (`theme_colors::quiet_fills`, before the picture's
   see-through copy): hovered rows, elements (your message, filled buttons, code blocks) and
   lines are the theme's text at 8%, selected and pressed ones at 11%, translucent over whatever
@@ -822,6 +857,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   white icon, or black where white falls under 3:1); with nothing to send it's the text at 12%
   with a muted icon, as t3code's. On a t3code palette the composer is the palette's surface
   (`theme_colors::composer_background`), as t3code's composer has no fill of its own.
+  Color where it means something (t3code #25251): structure stays neutral, while action and
+  state take the action color: a switch that's on, a checked checkbox, a picked radio button
+  and a slider's fill (`theme_colors::control_accent`, which the app gives `ui` with
+  `ui::set_control_accent`, as t3code fills them with its `--primary`; a switch's knob on it is
+  the background, a slider's knob the background ringed in it, `slider.rs` after t3code's
+  `.settings-slider`). Settings › Appearance marks the picked theme with the accent check of
+  Zed's menus, which on a t3code palette is its focus color, as t3code's picked tile ring.
+  Keyboard focus, where a row takes it (a form's checkbox row and choice cards), is a neutral
+  2 px ring inside it in the theme's focus color (`theme_colors::focus_ring`, t3code's
+  `focus-visible:ring-2 ring-inset`), never a fill, so it doesn't look like a second pick.
+  Changes are added in the theme's created color, deleted in its deleted color and modified in
+  a muted blue (`theme_colors::diff_colors`, t3code's `--diff-modified-icon` in `index.css`:
+  the info color halfway to the muted text on a light theme, at 65% on a dark one), in the
+  diff panel, the inspector's Changes, tool calls, tasks and the project's git aside; a count
+  of `+0` or `−0` is muted (`diff_count_color`, as t3code's `GitActionsControl`). Light
+  themes' darker diff pair is the theme's own: no colors are hard-coded.
 - **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
   iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
   picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a
@@ -982,17 +1033,44 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
-  `thread_inspector/lineage.rs` and `thread_inspector/servers.rs`, `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel`; t3code's
+  `thread_inspector/lineage.rs`, `thread_inspector/servers.rs` and `thread_inspector/rows.rs`,
+  `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`
+  and `thread_panel/arrange.rs`; t3code's
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
   (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
-  draws its sections; the view lays them out among its own rows, with rules between, over a
-  foot that stays at the panel's bottom (`thread-panel-foot`): the thread's place at its own
-  height, then its Servers, 68 to 190 px high, scrolling with their own, then its agents and
-  chats, which take the room left and scroll with a scrollbar (`thread-panel-lineage`) (the
-  user's layout of December 9, 2026). The place: the machine, with the folder's Reveal in Finder (this Mac
+  draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
+  `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
+  and folder, Open in editor, Branch, Commit, Changes, Servers, Lineage, Chats, Context window,
+  Usage limits and Machine load, each with its id (kept in the settings, never renamed), its name, its
+  group, whether it takes the room left, whether it sits at the foot, whether it shows by
+  default, and the `AgentView` method that draws it (a new block is one line there). Shown
+  blocks follow the user's order (`AppSettings::thread_panel_order`, t3code's
+  `threadDetailsOrder`; empty is the default, and a block the saved order doesn't name keeps
+  its default neighbor); neighbors of one group (Workspace, Version control, Meters) share a
+  section, with a faint line (the border at 65%) between sections; Lineage and Chats take the
+  room left and scroll with a scrollbar (`thread-panel-lineage`); Servers scroll past 190 px;
+  and the meters that end the order sit in a foot at the panel's bottom (`thread-panel-foot`),
+  so the default order is the user's layout of December 9, 2026. Each block has a grip in its
+  left gutter, clear until the block is hovered (t3code's `opacity-0`), that drags it
+  (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
+  (`theme_colors::action_colors`) marks where it lands, below a block when it moves down and
+  above when it moves up (dnd-kit's `arrayMove`), and the drop saves the order. A right-click in
+  the panel opens "Choose what to show" (t3code's `ThreadDetailsItemsMenuItems`): "Show in
+  thread details" with a check for each block, and Reset to default; only choices unlike a
+  block's default are kept (`AppSettings::thread_panel_items`). With every block hidden, the
+  panel's only row is "Choose what to show", which opens the menu. The rows are t3code's
+  (`threadDetailsPanelStyles.ts`, `thread_inspector/rows.rs`): 32 px, 13 px medium text at 80%
+  of the text's color, one muted 16 px icon, the text at 8% on hover on a dark theme (black at
+  3.5% on a light one), 8 px corners. Open in is t3code's split row, its divider shown only
+  while the row is hovered or its menu open, and Visual Studio Code's logo in its colors
+  (`assets/images/editor_vs_code.svg`, from t3code's `Icons.tsx`); other editors' marks are in
+  the text's color. A thread with no turns of its own (a fresh fork) and no changes against
+  its base has no Commit (with its Push) and no "+0 −0" Changes row (t3code's
+  `quietEmptyDraft`, PR #25251); "Show 12 more" has a chevron, as the plus means "add".
+  agentZ has no pull request rows, so t3code's Merge and Fix pills have no place here. The place: the machine, with the folder's Reveal in Finder (this Mac
   only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
   menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
   makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
@@ -1031,11 +1109,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
   as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,
   opening the account's windows as the composer's gauge did; both bars from
-  `ThreadInspector::render_meter`. Under them, t3code's Machine load rows
-  (`ThreadDetailsMachineLoad.tsx`; `agent_view/thread_panel/machine_load.rs`, hooked in by
-  one line in `render_thread_panel`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
-  "839 GB / 1.50 TB" for the thread's machine, muted labels at the foot's label width, thin
-  muted bars that turn amber or red only under pressure, and values in one column sized by
+  `ThreadInspector::render_meter`. Under them, the Machine load block, shown by default (the
+  user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
+  `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
+  "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
+  their label width, thin muted bars that turn amber or red only under pressure, values in
+  the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
   the widest (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
   t3code's: the CPU count, the memory available, and the disk's free space with its
   warning and, with several disks or one that isn't the gauge's, each disk
@@ -1069,8 +1148,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `text_input`'s several-line mode; picked in `design/composer/`
-  and `design/composer-2/`): Zed's message editor, in a card (rounded, outlined, with a
-  shadow) in a sent thread as on the new thread screen, 16 px in from the thread's sides
+  and `design/composer-2/`): Zed's message editor, in a card (rounded and outlined, see
+  below) in a sent thread as on the new thread screen, 16 px in from the thread's sides
   (`render_thread_composer`, composer-2 topic 1 B, from t3code's context strip). The card holds
   what's sent and who answers: the text, then + with the agent picker (an agent's accounts in
   its submenu) and, in a workspace pane, a sent thread's usage gauge (`render_who_answers`; the user moved them back into the card
@@ -1083,8 +1162,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   at the right. A sent thread's picker menus open upward. The activity bar sits on the card's top edge as a tab. Send and Queue are
   t3code's round button in the theme's action color (`design/t3-colors` topic 3,
   `theme_colors::action_colors`), the text at 12% with nothing to send; Stop is Zed's
-  `Tinted(Error)` (`design/theme-colors` topic 3), in the same 26 px box. The card is `elevated_surface_background` with the border and a
-  shadow, raised over the editor-colored thread (topic 2). The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
+  `Tinted(Error)` (`design/theme-colors` topic 3), in the same 36 px box (t3code's `h-9 w-9`
+  beside its 14 px text, as agentZ's; `ComposerPrimaryActions.tsx`, PR #24865). Send has a soft
+  shadow in the action color (`shadow-xs shadow-message-action/24`,
+  `theme_colors::action_shadow`) and grows 5% under the pointer (`hover:scale-105`, over the
+  box's edges, so nothing moves). The card is t3code's composer (`ComposerSurface.tsx`, PR
+  #24865): 16 px corners, a faint outline (`theme_colors::composer_outline`: white at 5% on a
+  dark theme, black at 8% on a light one, a t3code palette's own, its input at 30% over the
+  canvas in dark and its toolbar border in light), on a dark theme a 1 px highlight inside its
+  top edge (white at 3%, a palette's input at 12%) and no shadow, on a light one t3code's
+  `0 1px 2px` black at 5%; its fill is `elevated_surface_background`, raised over the
+  editor-colored thread (topic 2). The editor rests two lines tall (`TextInput::min_lines`,
+  t3code's `min-h-[2lh]`), and says "Message the agent…" in every state, as t3code's one
+  placeholder (a login it needs is asked for over the composer). Every control in the footer
+  (agent, model and effort, mode and the agent's other choices, usage) has t3code's one
+  neutral `ComposerControl` style (`ComposerControl.tsx`): no lines between them, muted icons,
+  and a muted label that brightens to the text under the pointer (`composer::control_label`);
+  where one warns (a low usage, a context ring over 85%), only its icon takes the color. The model and effort are one chip, "Opus 5.5 · High ⌄" (`model_picker.rs`, topic 2 A,
   from Codex's /model, with the user's search): its menu searches the models (fuzzy, under
   their groups' headers; Up, Down and Enter pick), eight at a time (16rem). It lists only the
   models the thread's account shows (`model_picker::{followed_preferences, picker_models}`,
@@ -1213,8 +1307,17 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Zed's docks (`design/theme-colors` topic 1), and its tool cards as Zed's: the border, the
   editor color inside, headers unfilled (topic 6). The
   user's message is a bubble on the right with its time ("09:07", "yesterday at
-  23:30") and Copy on hover. The bubble is `element_background` (`user_message_background`,
-  `design/theme-colors` topic 5), which shows on the editor-colored thread. Under each
+  23:30") and Copy on hover. On a dark theme the bubble is the sidebar's selected row
+  (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
+  sent messages since #25323: a t3code palette's `sidebarRowActive`, a Zed theme's text at 11%.
+  On a light theme, which #25323 left alone, it's `element_background` (`design/theme-colors`
+  topic 5), since a light palette's selected row is as light as the thread. The messages'
+  markdown has t3code's chat hierarchy (`chat_style` in `rendered_markdown.rs`, from
+  `.chat-markdown` in t3code's `apps/web/src/index.css` and #24865/#25251): a reply's body at
+  90% of the text color (`reply_style`), bold text (`MarkdownStyle::strong`, an agentZ hook in
+  the markdown crate) and headings semibold at the full text color so they lead, inline code at
+  0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
+  lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
   (`render_reply_footer`, `design/thread-timeline` topic 8 B): Copy, Fork from This Response
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
