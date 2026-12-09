@@ -269,6 +269,19 @@ impl AgentThread {
         cx.notify();
     }
 
+    /// Changes an entry as one streaming in would: the others keep their revisions.
+    #[cfg(test)]
+    pub(crate) fn replace_entry_for_test(
+        &mut self,
+        index: usize,
+        entry: agentz_protocol::thread::Entry,
+        cx: &mut Context<Self>,
+    ) {
+        self.view.entries[index] = entry;
+        self.note_changed(index..index + 1);
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn set_working_for_test(&mut self, working: bool, cx: &mut Context<Self>) {
         self.view.state.turn_started_at = working.then(std::time::SystemTime::now);
