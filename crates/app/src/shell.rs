@@ -24,7 +24,7 @@ use crate::machine_modal::MachineModal;
 use crate::new_thread_modal::NewThreadModal;
 use crate::project_switcher::ProjectSwitcher;
 use crate::settings_page::{AccountDialog, SettingsPage};
-use crate::sidebar::{SIDEBAR_WIDTH, Sidebar, SidebarEvent};
+use crate::sidebar::{SIDEBAR_WIDTH, Sidebar, SidebarEvent, UndoThreadAction};
 use crate::spaces_view::{PaneKey, SpacesView, SpacesViewEvent};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::welcome::{Section, SectionButton, render_welcome};
@@ -324,8 +324,8 @@ impl Shell {
                     MachinesEvent::Archiving(thread) => {
                         this.open_draft_after_archiving(*thread, window, cx)
                     }
-                    // A snoozed thread stays open, and the sidebar offers to undo it.
-                    MachinesEvent::Snoozing(_) => {}
+                    // The sidebar offers to undo it.
+                    MachinesEvent::Undoable(..) => {}
                     // A page asked for its thread, as clicking a notification does.
                     MachinesEvent::ShowThread(thread) => {
                         window.activate_window();
@@ -339,6 +339,15 @@ impl Shell {
             ),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.mark_active_thread_viewed(window, cx)
+            }),
+            // t3code's notice takes Cmd-Z even in a text field until another key is pressed.
+            cx.observe_keystrokes(|this, event, _, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key != "z" || keystroke.modifiers != gpui::Modifiers::secondary_key(cx)
+                {
+                    this.sidebar
+                        .update(cx, |sidebar, _| sidebar.release_undo_shortcut());
+                }
             }),
             cx.subscribe_in(&sidebar, window, |this, _, event, window, cx| match event {
                 SidebarEvent::OpenThread(thread_id) => this.open_thread(*thread_id, window, cx),
@@ -546,6 +555,27 @@ impl Render for Shell {
                     .on_action(cx.listener(Self::toggle_terminal_drawer))
                     .on_action(cx.listener(Self::open_in_editor))
             })
+            // While the sidebar's undo notice shows, where it can be seen.
+            .when(
+                self.view == MainView::Agents
+                    && self.settings_page.is_none()
+                    && !is_sidebar_hidden(cx)
+                    && self.sidebar.read(cx).has_undo_notice(),
+                |shell| {
+                    shell
+                        .on_action(cx.listener(|this, _: &UndoThreadAction, _, cx| {
+                            this.sidebar
+                                .update(cx, |sidebar, cx| sidebar.undo_thread_actions(cx))
+                        }))
+                        .capture_action(cx.listener(|this, _: &text_input::Undo, _, cx| {
+                            if this.sidebar.read(cx).undo_claims_shortcut() {
+                                cx.stop_propagation();
+                                this.sidebar
+                                    .update(cx, |sidebar, cx| sidebar.undo_thread_actions(cx));
+                            }
+                        }))
+                },
+            )
             .on_action(cx.listener(Self::toggle_shortcuts))
             .on_action(cx.listener(Self::toggle_command_palette))
             .on_action(cx.listener(Self::toggle_go_to))

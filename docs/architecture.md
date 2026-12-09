@@ -491,6 +491,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   default; `agentz_server::server::acp_v2`): sent to every server as the subthread limit is
   (`Request::SetAcpV2`, `Machines::sync_acp_v2`) and kept in `acp-v2.json`. Agents started
   after it changes use it. See ACP v2 under Threads for what it does.
+- **Undo** (`sidebar/undo.rs`, `ProjectStore::restore_placement`; t3code's
+  `SidebarThreadUndoNotice.tsx` and `showThreadUndoNotice.ts`): a thread snoozed, archived or
+  unpinned from this app (`ProjectStoreEvent::Undoable`, with the `ThreadPlacement` it had)
+  joins the notice over the sidebar's footer, "Archived 2 threads, Undo", which counts the
+  latest run of one kind and goes 5 seconds after the last action; a later action on the same
+  thread drops the earlier one. Undo takes back that run, and the notice then shows the run
+  before it while it lasts: a snooze wakes, and an archived or unpinned thread goes back where
+  it was, as t3code's undo plan puts it (its place among the unpinned, then its pin with its
+  key, then its snooze until it would have woken, which pinning ends; restoring it offers no
+  undo of its own). An archived thread that was open opens again. Cmd-Z (Ctrl-Z on Linux,
+  `sidebar::UndoThreadAction`, bound in `Shell && !Terminal`, so a terminal keeps it) does the
+  same while the notice shows in the Agents view, and is in the shortcut sheet ("Undo Archive,
+  Snooze or Unpin") and then the command palette. A text field keeps its own Cmd-Z, except
+  right after the action, until another key is pressed (t3code's
+  `threadUndoClaimsShortcut`): archiving the open thread puts the cursor in the new draft's
+  composer.
 - **Snooze** (`snooze.rs`, `sidebar/snoozing.rs`, `sidebar/shelves.rs`, `projects::ProjectStore::{snooze_thread,
   wake_thread, is_thread_snoozed, has_thread_woken}`; t3code's snooze, the user's picks in
   `design/snooze/`): a card's clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
@@ -502,7 +518,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
   then Custom…, a dialog for an amount of minutes, hours or days (`CustomSnoozeModal`, one of
   the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
-  those snoozed from the app in a row and goes 5 seconds after the last. A snoozed thread
+  those snoozed from the app in a row and goes 5 seconds after the last (see Undo). A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
   this window alone), its rows the soonest to wake first with the time left by an alarm
   clock in the accent and

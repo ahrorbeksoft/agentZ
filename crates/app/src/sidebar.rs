@@ -32,6 +32,7 @@ mod tests;
 mod thread_card;
 mod thread_list;
 mod thread_menu;
+mod undo;
 #[cfg(test)]
 mod view_tests;
 
@@ -44,8 +45,9 @@ pub(crate) use parts::{
     render_footer_item, render_status_dot, render_status_pill, repository_branch, subthread_rank,
     thread_agent_icon, with_regenerate_title,
 };
-use snoozing::{SnoozeMenu, UndoNotice};
+use snoozing::SnoozeMenu;
 pub(crate) use thread_menu::delete_thread_detail;
+use undo::UndoNotice;
 
 /// How often relative activity times ("5m") are re-rendered.
 const ACTIVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
@@ -62,8 +64,22 @@ pub(crate) const ARCHIVED_ROW_HEIGHT: Pixels = px(36.);
 /// behind "Show more".
 const ARCHIVED_INITIAL_COUNT: usize = 10;
 const ARCHIVED_PAGE_COUNT: usize = 25;
+gpui::actions!(
+    sidebar,
+    [
+        /// Undoes the threads just snoozed, archived or unpinned, while their notice shows.
+        UndoThreadAction,
+    ]
+);
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
+        // t3code's mod+z for `thread.undo`, which a terminal keeps.
+        KeyBinding::new(
+            text_input::secondary!("z"),
+            UndoThreadAction,
+            Some("Shell && !Terminal"),
+        ),
         KeyBinding::new("enter", menu::Confirm, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(RENAME_KEY_CONTEXT)),
         KeyBinding::new("up", menu::SelectPrevious, Some(SEARCH_KEY_CONTEXT)),
@@ -163,8 +179,8 @@ impl Sidebar {
             }),
             cx.observe(&machines, |_, _, cx| cx.notify()),
             cx.subscribe(&machines, |this, _, event: &MachinesEvent, cx| {
-                if let MachinesEvent::Snoozing(thread) = event {
-                    this.offer_undo(*thread, cx);
+                if let MachinesEvent::Undoable(thread, undo) = event {
+                    this.offer_undo(*thread, undo.clone(), cx);
                 }
             }),
             // Turning chats on or off in Settings › Threads.

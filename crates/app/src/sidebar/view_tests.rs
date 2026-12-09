@@ -718,16 +718,16 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("thread-card-1").is_none());
     assert!(cx.debug_bounds("snoozed-shelf-toggle").is_some());
     assert!(cx.debug_bounds("snoozed-row-1").is_none());
-    assert!(cx.debug_bounds("snooze-undo-notice").is_some());
+    assert!(cx.debug_bounds("undo-notice").is_some());
 
-    click_on("undo-snooze", cx);
+    click_on("undo-thread-actions", cx);
     assert_eq!(
         &organizing_requests(cx)[1..],
         [Request::WakeThread(ThreadId(1))]
     );
     assert!(cx.debug_bounds("thread-card-1").is_some());
     assert!(cx.debug_bounds("snoozed-shelf-toggle").is_none());
-    assert!(cx.debug_bounds("snooze-undo-notice").is_none());
+    assert!(cx.debug_bounds("undo-notice").is_none());
     // Woken by hand, it isn't marked Woke.
     assert!(cx.debug_bounds("woke-mark-1").is_none());
 
@@ -735,11 +735,84 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     click_on("snooze-thread-2", cx);
     click_on("snooze-tomorrow", cx);
     assert!(cx.debug_bounds("thread-card-2").is_none());
-    assert!(cx.debug_bounds("snooze-undo-notice").is_some());
-    cx.executor().advance_clock(super::snoozing::UNDO_DURATION);
+    assert!(cx.debug_bounds("undo-notice").is_some());
+    cx.executor().advance_clock(super::undo::UNDO_DURATION);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("snooze-undo-notice").is_none());
+    assert!(cx.debug_bounds("undo-notice").is_none());
     assert!(cx.debug_bounds("thread-card-2").is_none());
+}
+
+/// t3code's undo for archiving and unpinning: the notice counts the latest run of one kind,
+/// and Undo puts the threads back where they were, pinned again at their place and snoozed
+/// again until they'd have woken.
+#[gpui::test]
+fn undo_puts_archived_and_unpinned_threads_back(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let hour_from_now = SystemTime::now() + Duration::from_secs(60 * 60);
+    let mut arranged = thread(2, false, None);
+    arranged.active_order_key = Some("m".into());
+    show(
+        &store,
+        vec![
+            snoozed(pinned(thread(1, false, None), "g"), hour_from_now),
+            arranged,
+            pinned(thread(3, false, None), "t"),
+        ],
+        cx,
+    );
+    let undo_notice_text = |cx: &mut VisualTestContext| cx.debug_bounds("undo-notice").is_some();
+
+    hover_on("thread-card-2", cx);
+    click_on("archive-thread-2", cx);
+    assert!(undo_notice_text(cx));
+    hover_on("thread-card-3", cx);
+    click_on("unpin-thread-3", cx);
+    let sent = organizing_requests(cx).len();
+
+    // The latest run, the unpin, goes first; the archive's notice stays until it's undone.
+    click_on("undo-thread-actions", cx);
+    assert_eq!(
+        organizing_requests(cx)[sent..],
+        [Request::PinThread {
+            thread_id: ThreadId(3),
+            order_key: Some("t".into()),
+        }]
+    );
+    assert!(undo_notice_text(cx));
+    click_on("undo-thread-actions", cx);
+    assert_eq!(
+        organizing_requests(cx)[sent + 1..],
+        [
+            Request::UnarchiveThread(ThreadId(2)),
+            Request::ReorderThreads {
+                section: projects::ThreadSection::Active,
+                keys: vec![(ThreadId(2), "m".into())],
+            },
+        ]
+    );
+    assert!(!undo_notice_text(cx));
+    assert!(cx.debug_bounds("thread-card-2").is_some());
+
+    // A pinned, snoozed thread archived comes back pinned and snoozed.
+    store.update(cx, |store, cx| store.archive_thread(ThreadId(1), cx));
+    cx.run_until_parked();
+    let sent = organizing_requests(cx).len();
+    click_on("undo-thread-actions", cx);
+    assert_eq!(
+        organizing_requests(cx)[sent..],
+        [
+            Request::UnarchiveThread(ThreadId(1)),
+            Request::PinThread {
+                thread_id: ThreadId(1),
+                order_key: Some("g".into()),
+            },
+            Request::SnoozeThread {
+                thread_id: ThreadId(1),
+                until: hour_from_now,
+            },
+        ]
+    );
+    assert!(!undo_notice_text(cx));
 }
 
 /// t3code's Snoozed shelf: folded at first, keeping the open thread's row; open, the

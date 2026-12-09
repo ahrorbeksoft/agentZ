@@ -237,6 +237,10 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             general.push(entry("Toggle Changes", &ToggleDiff));
             general.push(entry("Toggle Terminal", &ToggleTerminalDrawer));
             general.push(entry("Open in Editor", &OpenInEditor));
+            general.push(entry(
+                "Undo Archive, Snooze or Unpin",
+                &sidebar::UndoThreadAction,
+            ));
         }
         general.extend([
             entry("Command Palette", &ToggleCommandPalette),

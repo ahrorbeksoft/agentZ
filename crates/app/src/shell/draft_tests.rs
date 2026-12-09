@@ -287,3 +287,56 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
     assert_eq!(*created.borrow(), [ProjectId(1)]);
     assert_eq!(active_thread(&shell, cx), Some(8));
 }
+
+/// t3code's thread undo on Cmd-Z: archiving the open thread opens a draft with the cursor in
+/// its composer, where Cmd-Z still undoes the archive and opens the thread again, until
+/// another key is pressed, after which it's the composer's own.
+#[gpui::test]
+fn cmd_z_undoes_archiving_the_open_thread(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+    let unarchived = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test())
+            .into_iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    agentz_protocol::Request::UnarchiveThread(ThreadId(5))
+                )
+            })
+            .count()
+    };
+    let in_text_field = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("TextInput"))
+        })
+    };
+
+    store.update(cx, |store, cx| store.archive_thread(ThreadId(5), cx));
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(8));
+    assert!(in_text_field(cx));
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(unarchived(cx), 1);
+    assert_eq!(active_thread(&shell, cx), Some(5));
+
+    store.update(cx, |store, cx| store.archive_thread(ThreadId(5), cx));
+    cx.run_until_parked();
+    assert!(in_text_field(cx));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(unarchived(cx), 1, "the composer's undo");
+}

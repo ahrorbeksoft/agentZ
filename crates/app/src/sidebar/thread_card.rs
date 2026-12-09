@@ -207,6 +207,7 @@ impl Sidebar {
             SharedString::from(format!("archive-button-{}-{}", machine.slug(), thread.id.0));
         let archive_button = h_flex()
             .id(thread_element_id("archive-thread", thread_id))
+            .debug_selector(|| format!("archive-thread-{}", thread_id.thread.0))
             .group(button_group.clone())
             .h_full()
             .px_1p5()
