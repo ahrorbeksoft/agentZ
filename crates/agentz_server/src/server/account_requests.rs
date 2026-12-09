@@ -326,6 +326,8 @@ impl Server {
                     if shares_defaults {
                         shared.default_mode = settings.default_mode.clone();
                         shared.default_config_options = settings.default_config_options.clone();
+                        shared.last_mode = settings.last_mode.clone();
+                        shared.last_config_options = settings.last_config_options.clone();
                     }
                 }
             });
@@ -338,6 +340,8 @@ impl Server {
                 if !shares_defaults {
                     own.default_mode = settings.default_mode;
                     own.default_config_options = settings.default_config_options;
+                    own.last_mode = settings.last_mode;
+                    own.last_config_options = settings.last_config_options;
                 }
             });
         }

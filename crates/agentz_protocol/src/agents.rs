@@ -171,14 +171,19 @@ impl RegistrySnapshot {
     }
 }
 
-/// What Zed keeps for each external agent: its environment and the defaults for new sessions,
-/// which follow the user's last choices in a thread.
+/// What Zed keeps for each external agent: its environment and the defaults for new sessions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
     pub env: BTreeMap<String, String>,
+    /// The defaults set in Settings, which come first.
     pub default_mode: Option<acp::SessionModeId>,
     pub default_config_options: BTreeMap<String, acp::SessionConfigOptionValue>,
+    /// The user's last picks in a thread, the defaults for what Settings leaves as "Last used"
+    /// (Zed's last choice becomes the default; the user's word of December 9, 2026: a default
+    /// set in Settings comes first).
+    pub last_mode: Option<acp::SessionModeId>,
+    pub last_config_options: BTreeMap<String, acp::SessionConfigOptionValue>,
     /// The settings and modes the agent last offered, so its settings page can list them
     /// without starting a session.
     pub known_config_options: Vec<acp::SessionConfigOption>,
@@ -315,17 +320,23 @@ impl AgentSettings {
     pub fn clear_defaults(&mut self) {
         self.default_mode = None;
         self.default_config_options.clear();
+        self.last_mode = None;
+        self.last_config_options.clear();
         self.copied_defaults = false;
     }
 
     fn drop_unoffered_defaults(&mut self) {
         let options = &self.known_config_options;
-        self.default_config_options.retain(|config_id, value| {
+        let offered = |config_id: &String, value: &acp::SessionConfigOptionValue| {
             options
                 .iter()
                 .find(|option| *option.id.0 == **config_id)
                 .is_some_and(|option| offers(option, value))
-        });
+        };
+        self.default_config_options
+            .retain(|config_id, value| offered(config_id, value));
+        self.last_config_options
+            .retain(|config_id, value| offered(config_id, value));
         let mode_offered = |mode: &acp::SessionModeId| {
             self.known_modes.as_ref().is_some_and(|modes| {
                 modes
@@ -343,13 +354,20 @@ impl AgentSettings {
         }
     }
 
+    /// What a thread's first session starts with: the defaults set in Settings, and the last
+    /// picks for the rest.
     pub fn session_defaults(&self) -> SessionDefaults {
-        SessionDefaults {
-            mode: self.default_mode.clone(),
-            config_options: self
-                .default_config_options
+        let mut config_options = self.last_config_options.clone();
+        config_options.extend(
+            self.default_config_options
                 .iter()
-                .map(|(id, value)| (acp::SessionConfigId::new(id.clone()), value.clone()))
+                .map(|(id, value)| (id.clone(), value.clone())),
+        );
+        SessionDefaults {
+            mode: self.default_mode.clone().or_else(|| self.last_mode.clone()),
+            config_options: config_options
+                .into_iter()
+                .map(|(id, value)| (acp::SessionConfigId::new(id), value))
                 .collect(),
         }
     }
@@ -456,6 +474,45 @@ mod tests {
             ["fast"]
         );
         assert!(!settings.copied_defaults);
+    }
+
+    /// A default set in Settings comes before the last pick in a thread, which fills in the
+    /// rest.
+    #[test]
+    fn settings_defaults_come_before_last_picks() {
+        let settings = AgentSettings {
+            default_config_options: BTreeMap::from([(
+                "model".into(),
+                acp::SessionConfigOptionValue::value_id("opus"),
+            )]),
+            last_mode: Some(acp::SessionModeId::new("plan")),
+            last_config_options: BTreeMap::from([
+                (
+                    "model".into(),
+                    acp::SessionConfigOptionValue::value_id("haiku"),
+                ),
+                (
+                    "effort".into(),
+                    acp::SessionConfigOptionValue::value_id("low"),
+                ),
+            ]),
+            ..AgentSettings::default()
+        };
+        let defaults = settings.session_defaults();
+        assert_eq!(defaults.mode, Some(acp::SessionModeId::new("plan")));
+        assert_eq!(
+            defaults.config_options,
+            [
+                (
+                    acp::SessionConfigId::new("effort"),
+                    acp::SessionConfigOptionValue::value_id("low"),
+                ),
+                (
+                    acp::SessionConfigId::new("model"),
+                    acp::SessionConfigOptionValue::value_id("opus"),
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -112,7 +112,8 @@ impl Server {
                     self.projects.set_draft(thread_id, false);
                     self.draft_due.remove(&thread_id);
                 }
-                // As in Zed, the user's last choice becomes the default, here the account's.
+                // As in Zed, the user's last choice becomes the default, here the account's,
+                // but only where Settings doesn't set one ([`AgentSettings::last_mode`]).
                 (
                     ConnectionId::Thread(_),
                     AgentThreadEvent::ConfigOptionChanged(config_id, value),
@@ -120,7 +121,7 @@ impl Server {
                     if let Some(agent_id) = &agent_id {
                         self.change_account_choices(agent_id, account, |settings| {
                             settings
-                                .default_config_options
+                                .last_config_options
                                 .insert(config_id.0.to_string(), value);
                         });
                     }
@@ -128,7 +129,7 @@ impl Server {
                 (ConnectionId::Thread(_), AgentThreadEvent::ModeChanged(mode)) => {
                     if let Some(agent_id) = &agent_id {
                         self.change_account_choices(agent_id, account, |settings| {
-                            settings.default_mode = Some(mode)
+                            settings.last_mode = Some(mode)
                         });
                     }
                 }

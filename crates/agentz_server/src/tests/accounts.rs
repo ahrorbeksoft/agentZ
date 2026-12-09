@@ -505,30 +505,62 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
             })
             .await;
     }
-    let defaults = |client: &TestClient| {
+    let last_picks = |client: &TestClient| {
         let accounts = client.accounts("mock");
         let own = accounts
             .account(work)
-            .map(|account| account.settings.default_config_options.clone())
+            .map(|account| account.settings.last_config_options.clone())
             .unwrap_or_default();
         let shared = accounts
             .shared
-            .map(|shared| shared.default_config_options)
+            .map(|shared| shared.last_config_options)
             .unwrap_or_default();
         (own, shared)
     };
     client
         .wait_until(|client| {
-            let (own, shared) = defaults(client);
+            let (own, shared) = last_picks(client);
             own.get("effort") == Some(&value("high")) && shared.get("effort") == Some(&value("low"))
         })
         .await;
-    let (own, shared) = defaults(&client);
-    assert_eq!(own.get("model"), Some(&value("opus")));
-    assert_eq!(shared.get("model"), Some(&value("opus")));
     let accounts = client.accounts("mock");
+    let own_model = accounts.account(work).and_then(|account| {
+        account
+            .settings
+            .default_config_options
+            .get("model")
+            .cloned()
+    });
+    assert_eq!(own_model, Some(value("opus")));
     assert!(accounts.sets_own(Some(work), SharedAccountSection::Defaults));
     assert!(!accounts.sets_own(Some(AccountId(1)), SharedAccountSection::Defaults));
+
+    // A pick in a thread doesn't change a default set in Settings: the next thread opens on
+    // Settings' model, with the last pick of what Settings leaves to it.
+    client
+        .ok(Request::SetConfigOption {
+            connection: ConnectionId::Thread(first),
+            config_id: acp::SessionConfigId::new("model"),
+            value: value("haiku"),
+        })
+        .await;
+    client
+        .wait_until(|client| last_picks(client).1.get("model") == Some(&value("haiku")))
+        .await;
+    let shared_model = client
+        .accounts("mock")
+        .shared
+        .and_then(|shared| shared.default_config_options.get("model").cloned());
+    assert_eq!(shared_model, Some(value("opus")));
+    let next = create(&mut client, AccountChoice::Account(AccountId(1))).await;
+    client.wait_until_ready(next).await;
+    client
+        .wait_until(|client| {
+            config_value(client.thread(ConnectionId::Thread(next)), "effort").as_deref()
+                == Some("low")
+        })
+        .await;
+    assert_eq!(model(&client, next).as_deref(), Some("opus"));
 
     // Back on, its copy goes.
     client
@@ -544,7 +576,7 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
             !client
                 .accounts("mock")
                 .sets_own(Some(work), SharedAccountSection::Defaults)
-                && defaults(client).0.is_empty()
+                && last_picks(client).0.is_empty()
         })
         .await;
 }

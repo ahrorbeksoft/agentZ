@@ -359,6 +359,10 @@ pub struct SharedAccountSettings {
     pub env: BTreeMap<String, String>,
     pub default_mode: Option<acp::SessionModeId>,
     pub default_config_options: BTreeMap<String, acp::SessionConfigOptionValue>,
+    /// [`AgentSettings::last_mode`].
+    pub last_mode: Option<acp::SessionModeId>,
+    /// [`AgentSettings::last_config_options`].
+    pub last_config_options: BTreeMap<String, acp::SessionConfigOptionValue>,
 }
 
 impl SharedAccountSettings {
@@ -368,6 +372,8 @@ impl SharedAccountSettings {
             env: settings.env.clone(),
             default_mode: settings.default_mode.clone(),
             default_config_options: settings.default_config_options.clone(),
+            last_mode: settings.last_mode.clone(),
+            last_config_options: settings.last_config_options.clone(),
         }
     }
 
@@ -377,6 +383,8 @@ impl SharedAccountSettings {
             env: self.env.clone(),
             default_mode: self.default_mode.clone(),
             default_config_options: self.default_config_options.clone(),
+            last_mode: self.last_mode.clone(),
+            last_config_options: self.last_config_options.clone(),
             ..AgentSettings::default()
         }
     }
@@ -506,6 +514,8 @@ impl AgentAccounts {
         if !self.sets_own(account, SharedAccountSection::Defaults) {
             own.default_mode = shared.default_mode.clone();
             own.default_config_options = shared.default_config_options.clone();
+            own.last_mode = shared.last_mode.clone();
+            own.last_config_options = shared.last_config_options.clone();
         }
         own
     }

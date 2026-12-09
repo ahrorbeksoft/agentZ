@@ -138,11 +138,11 @@ impl SettingsPage {
                         .find(|(_, value)| value == current)
                         .map(|(name, _)| name.clone())
                 })
-                .unwrap_or_else(|| "Agent's choice".into());
+                .unwrap_or_else(|| "Last used".into());
             let client = client.clone();
             let menu_agent_id = agent_id.clone();
             let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
-                let entries = std::iter::once((SharedString::from("Agent's choice"), None))
+                let entries = std::iter::once((SharedString::from("Last used"), None))
                     .chain(choices.into_iter().map(|(name, value)| (name, Some(value))));
                 for (name, value) in entries {
                     let is_current = value == current;
@@ -224,9 +224,9 @@ impl SettingsPage {
                         .find(|mode| mode.id == *current)
                         .map(|mode| SharedString::from(mode.name.clone()))
                 })
-                .unwrap_or_else(|| "Agent's choice".into());
+                .unwrap_or_else(|| "Last used".into());
             let modes: Vec<(SharedString, Option<acp::SessionModeId>)> =
-                std::iter::once((SharedString::from("Agent's choice"), None))
+                std::iter::once((SharedString::from("Last used"), None))
                     .chain(
                         modes
                             .available_modes
@@ -418,7 +418,7 @@ fn defaults_summary(agent_id: &AgentId, settings: &AgentSettings) -> String {
         names.push(mode.name.clone());
     }
     if names.is_empty() {
-        "Agent's choice".to_string()
+        "Last used".to_string()
     } else {
         names.join(" · ")
     }

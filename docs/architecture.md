@@ -1921,7 +1921,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `Server::followed_model_preferences`; Settings › Agents › an agent › Models), and
   `orchestrator_capabilities` lists only the models they show (`design/model-visibility`,
   topic 15 C). A thread starts with its account's
-  defaults, and a choice made in it becomes its account's default. Agent control lists each
+  defaults. Those set in Settings come first; a choice made in a thread becomes the default
+  only for what Settings leaves as "Last used" (`AgentSettings::{last_mode,
+  last_config_options}`, `AgentSettings::session_defaults`; the user's word of December 9,
+  2026, where Zed's last choice always becomes the default). Agent control lists each
   account with its models and modes when an agent has more than one
   (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
   runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
