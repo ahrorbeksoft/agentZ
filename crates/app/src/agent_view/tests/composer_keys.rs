@@ -1,5 +1,6 @@
 //! Tests of the composer's keys for the thread: Up and Down through the queue and the sent
-//! prompts, and the command palette listing them where the composer has focus.
+//! prompts, large pastes and pasting them as they are, and the command palette listing them
+//! where the composer has focus.
 
 use super::*;
 
@@ -18,7 +19,7 @@ fn the_composers_keys_are_in_the_command_palette(cx: &mut TestAppContext) {
             .map(|action| action.name())
             .collect()
     });
-    for name in ["agent::CycleModeSelector"] {
+    for name in ["agent::CycleModeSelector", "agent::PasteRaw"] {
         assert!(available.contains(&name), "{name} is available");
     }
 }
@@ -171,4 +172,66 @@ fn a_sent_message_gives_back_its_mentions() {
             PromptPart::Text(", not @Theirs".into()),
         ]
     );
+}
+
+/// t3code's large paste: 32 KiB of text or more goes to the thread's machine as a file the
+/// message mentions, and Cmd-Shift-V (Zed's PasteRaw) types it in instead.
+#[gpui::test]
+fn a_large_paste_becomes_a_file(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let uploaded = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    client.update(cx, |client, _| {
+        let uploaded = uploaded.clone();
+        client.answer_for_test(move |request| match request {
+            Request::UploadFile { name, .. } => {
+                uploaded.borrow_mut().push(name.clone());
+                Some(Response::UploadedFile(
+                    format!("/tmp/attachments/files/{name}").into(),
+                ))
+            }
+            _ => None,
+        })
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let long =
+        "a log line\n".repeat(super::super::attachments::PASTED_TEXT_ATTACHMENT_THRESHOLD / 10);
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(long.clone())));
+    let uploads = || uploaded.borrow().clone();
+
+    cx.simulate_keystrokes("secondary-v");
+    cx.run_until_parked();
+    assert_eq!(composer_text(&view, cx), "@pasted-text.txt ");
+    cx.simulate_keystrokes("secondary-v");
+    cx.run_until_parked();
+    assert_eq!(uploads(), ["pasted-text.txt", "pasted-text-2.txt"]);
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.composer_prompt(cx)),
+        vec![
+            PromptPart::Path("/tmp/attachments/files/pasted-text.txt".into()),
+            PromptPart::Text(" ".into()),
+            PromptPart::Path("/tmp/attachments/files/pasted-text-2.txt".into()),
+            PromptPart::Text(" ".into()),
+        ]
+    );
+
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("", cx))
+    });
+    cx.simulate_keystrokes("secondary-shift-v");
+    cx.run_until_parked();
+    assert_eq!(composer_text(&view, cx), long);
+    assert_eq!(uploads().len(), 2);
+
+    // Short text is typed in.
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("", cx))
+    });
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("short".into())));
+    cx.simulate_keystrokes("secondary-v");
+    cx.run_until_parked();
+    assert_eq!(composer_text(&view, cx), "short");
 }

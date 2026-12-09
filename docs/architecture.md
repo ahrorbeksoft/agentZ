@@ -1283,7 +1283,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   images (ACP's prompt capabilities): the image goes to the thread's server at once
   (`Request::AddAttachment`, up to 32 MB), and a message waits for its chips' uploads
   (`AgentView::send_after_uploads`); one that fails drops its chip and says why above the
-  composer. Other copied files become mentions. On another machine's thread a file is sent to
+  composer. Other copied files become mentions. Pasted text of 32 KiB or more (t3code's
+  `PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES`, `docs/user/composer.md`) goes to the thread's
+  machine as a file, `pasted-text.txt` (`-2`, `-3`… beside others in the composer;
+  `Request::UploadFile`, kept in the thread's `attachments/…/files/`), with the file chip, so
+  it doesn't swamp the message; Cmd-Shift-V (Ctrl-Shift-V on Linux; Zed's `agent::PasteRaw`,
+  in the shortcut sheet and the command palette) and Paste as Plain Text type it in. On another machine's thread a file is sent to
   that machine first (`Request::UploadFile`, kept in the thread's `attachments/…/files/`) and
   the mention names the copy there; a folder can't be, so it goes as its path. Copying or
   cutting chips gives their text (`@name`, `@Image`) and takes the mentions along in the

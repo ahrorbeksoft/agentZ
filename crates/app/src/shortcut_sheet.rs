@@ -14,7 +14,7 @@ use ui::{WithScrollbar as _, prelude::*};
 
 use crate::agent_view::{
     self, AcceptSlashCommand, CycleFavoriteModels, CycleModeSelector, DecreaseEffort,
-    DismissThreadSearch, FindInThread, IncreaseEffort, SelectNextThreadMatch,
+    DismissThreadSearch, FindInThread, IncreaseEffort, PasteRaw, SelectNextThreadMatch,
     SelectPreviousThreadMatch, ToggleCaseSensitive, ToggleModelSelector, ToggleRegex,
     ToggleWholeWord,
 };
@@ -169,6 +169,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Cycle Through Modes", &CycleModeSelector),
                 entry("Last Queued or Previous Prompt", &text_input::Up),
                 entry("Next Prompt", &text_input::Down),
+                entry("Paste as Plain Text", &PasteRaw),
                 entry("Find in Thread", &FindInThread),
             ],
         ));
@@ -510,6 +511,7 @@ mod tests {
         assert!(all.contains(&"Cycle Through Modes"));
         assert!(all.contains(&"Last Queued or Previous Prompt"));
         assert!(all.contains(&"Next Prompt"));
+        assert!(all.contains(&"Paste as Plain Text"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
         assert!(!all.contains(&"Split Right"));

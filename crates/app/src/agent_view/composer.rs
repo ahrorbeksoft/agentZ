@@ -223,6 +223,7 @@ impl AgentView {
             .on_action(cx.listener(Self::toggle_model_selector))
             .on_action(cx.listener(Self::cycle_favorite_models))
             .on_action(cx.listener(Self::cycle_mode))
+            .on_action(cx.listener(Self::paste_raw))
             // Before the composer moves its cursor: at its edges they recall prompts.
             .capture_action(cx.listener(Self::recall_previous_prompt))
             .capture_action(cx.listener(Self::recall_next_prompt))
