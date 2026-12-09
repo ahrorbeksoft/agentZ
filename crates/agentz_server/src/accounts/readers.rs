@@ -35,8 +35,8 @@ pub enum Reader {
     /// Grok's own ACP extensions `_x.ai/auth/check_subscription` and `_x.ai/billing`, asked
     /// right after `initialize`, with no session (plan.md, reader kind 3).
     GrokExtensions,
-    /// The Antigravity CLI's `agy usage --json`, run with the account's home, as OpenUsage
-    /// reads Antigravity's (plan.md, reader kind 1).
+    /// The Antigravity CLI's `agy usage --json`, run on a copy of the account's login, as
+    /// OpenUsage reads Antigravity's and t3code copies its login (plan.md, reader kind 1).
     AntigravityCli,
 }
 
@@ -82,6 +82,19 @@ impl Reader {
                 }
                 serde_json::from_slice(&output.stdout).context("its output isn't a read")
             }
+        }
+    }
+
+    /// Forgets what the reader keeps of the login of the account in `home`, as it logs out:
+    /// Antigravity's copy of it.
+    pub fn logged_out(&self, home: &Path) -> Result<()> {
+        match self {
+            Reader::AntigravityCli => super::antigravity::forget_usage_login(home),
+            Reader::ClaudeCode
+            | Reader::CodexAppServer
+            | Reader::DevinApi
+            | Reader::GrokExtensions
+            | Reader::Command(_) => Ok(()),
         }
     }
 

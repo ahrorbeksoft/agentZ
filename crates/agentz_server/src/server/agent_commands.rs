@@ -86,8 +86,7 @@ impl Server {
             None if when_loaded => self.registry.command_when_loaded(agent_id),
             None => self.registry.command(agent_id),
         };
-        let is_antigravity =
-            agent_id.0 == "antigravity-acp" && !self.custom_agents.contains_key(agent_id);
+        let is_antigravity = self.is_antigravity(agent_id);
         let env = self.account_settings(agent_id, account).env;
         let acp_v2 = self.acp_v2;
         async move {
@@ -103,11 +102,35 @@ impl Server {
             let key = accounts::stored_key(&home)?;
             description.apply(&mut command, env, &home, key, acp_v2);
             if is_antigravity {
-                accounts::use_antigravity_cli_acp(&mut command, &home);
+                accounts::prepare_antigravity(&mut command, &home);
             }
             Ok(command)
         }
         .boxed()
+    }
+
+    /// Whether the agent is the registry's Antigravity, which `agy acp` runs.
+    pub(super) fn is_antigravity(&self, agent_id: &AgentId) -> bool {
+        agent_id.0 == "antigravity-acp" && !self.custom_agents.contains_key(agent_id)
+    }
+
+    /// Tells a thread of the agent how it logs in where it differs from what the agent says:
+    /// with its key login's key, and Antigravity's Google login through its terminal login.
+    pub(super) fn set_login_methods(
+        &self,
+        thread: &mut AgentThread,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) {
+        if let Some(key_login) = self.key_login(agent_id, account) {
+            thread.set_key_method(acp::AuthMethodId::new(key_login.method));
+        }
+        if self.is_antigravity(agent_id) {
+            thread.set_terminal_login(
+                acp::AuthMethodId::new(accounts::ANTIGRAVITY_GOOGLE_LOGIN),
+                acp::AuthMethodId::new(accounts::ANTIGRAVITY_TERMINAL_LOGIN),
+            );
+        }
     }
 
     /// Why a thread of the agent on `account` is only kept to read, if it is: agentZ won't
@@ -172,9 +195,7 @@ impl Server {
             command,
             self.acp_v2,
         );
-        if let Some(key_login) = self.key_login(&agent_id, account) {
-            thread.set_key_method(acp::AuthMethodId::new(key_login.method));
-        }
+        self.set_login_methods(&mut thread, &agent_id, account);
         if matches!(
             self.login_check(&agent_id),
             crate::accounts::LoginCheck::Command(_)

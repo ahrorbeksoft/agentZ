@@ -478,3 +478,59 @@ async fn sessions_open_no_page_nobody_asked_for() {
 
     server.stop().await;
 }
+
+/// An agent whose login runs out while it works opens a login page on its own (Antigravity's,
+/// where it doesn't believe it runs over SSH). That page opens nothing: the thread is found
+/// logged out and shows its login, and the message whose turn it cut waits for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_page_while_working_opens_nothing_and_asks_for_the_login() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let (real, opened) = real_xdg_open();
+    let path = std::env::join_paths(std::iter::once(real.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("PATH");
+    command
+        .env
+        .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    let home = data_dir.path().join("accounts/mock/1");
+    std::fs::create_dir_all(&home).expect("create the home");
+    std::fs::write(home.join("login"), "").expect("log in");
+    let mut server = TestServer::start(data_dir.path(), command, false).await;
+
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let (thread, mut view) = server.start_thread(project_dir.path()).await;
+    server
+        .wait_until(thread, &mut view, |view| {
+            view.status() == &ConnectionStatus::Ready && view.logged_in() == Some(true)
+        })
+        .await;
+    let response = server
+        .client
+        .request(Request::Prompt {
+            connection: thread,
+            prompt: agentz_protocol::PromptPart::text("relogin"),
+        })
+        .await
+        .expect("prompt");
+    assert_eq!(response, Response::Ok);
+    server
+        .wait_until(thread, &mut view, |view| {
+            view.status() == &ConnectionStatus::AuthRequired
+                && view.logged_in() == Some(false)
+                && !view.is_working()
+        })
+        .await;
+    assert_eq!(
+        view.failed_message(),
+        Some(agentz_protocol::thread::FailedMessage::NeedsLogin)
+    );
+    assert_eq!(view.login_page(), None);
+    assert!(!opened.exists());
+    server.wait_for_login(false).await;
+
+    server.stop().await;
+}

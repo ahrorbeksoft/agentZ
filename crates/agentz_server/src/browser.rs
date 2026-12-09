@@ -28,9 +28,13 @@ const PROGRAMS: &[&str] = &[
 ];
 
 /// Whether agents' pages go to the clients: this server runs on a machine reached over SSH.
-/// Linux machines always are, since agentZ runs on Macs; a Mac is when SSH started the server.
+/// Linux machines always are, since agentZ runs on Macs; a Mac is when SSH started the server,
+/// not when it inherited the `SSH_CONNECTION` agentZ gives Antigravity (a server started from
+/// one of its threads).
 pub fn hands_pages_to_clients() -> bool {
-    cfg!(target_os = "linux") || std::env::var_os("SSH_CONNECTION").is_some()
+    cfg!(target_os = "linux")
+        || std::env::var_os("SSH_CONNECTION")
+            .is_some_and(|connection| connection != crate::accounts::STAND_IN_SSH_CONNECTION)
 }
 
 /// Writes the programs into `directory`, each running `executable`'s `open-url`. Written at

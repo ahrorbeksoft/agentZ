@@ -2,6 +2,51 @@
 
 use super::*;
 
+/// A login method that runs the agent's terminal login in its place, as Antigravity's Google
+/// login runs `agy acp --login`: under its own name, with the terminal login no longer offered
+/// apart from it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_method_runs_the_terminal_login_in_its_place() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut login = TestThread::new(AgentThread::start_for_login_session(
+        tokio::runtime::Handle::current(),
+        "Mock".into(),
+        ready(command),
+        true,
+    ));
+    login.update(|login| {
+        login.set_terminal_login(
+            acp::AuthMethodId::new("mock-login"),
+            acp::AuthMethodId::new("mock-terminal-login"),
+        )
+    });
+    login
+        .wait_until(|login| login.status() == &ConnectionStatus::Ready)
+        .await;
+    let methods = login.thread.auth_methods();
+    let ids: Vec<&str> = methods.iter().map(|method| &*method.id().0).collect();
+    assert_eq!(
+        ids,
+        [
+            "mock-login",
+            "mock-browser-login",
+            "mock-api-key",
+            "mock-gateway"
+        ]
+    );
+    let method = &methods[0];
+    assert!(agentz_protocol::thread::logs_in_through_terminal(method));
+    assert_eq!(method.name(), "Log In");
+    assert_eq!(method.description(), Some("Log in to the mock agent"));
+    let terminal = login
+        .thread
+        .terminal_auth_command(&acp::AuthMethodId::new("mock-login"))
+        .expect("a terminal login");
+    assert_eq!(terminal.args.last().map(String::as_str), Some("--login"));
+}
+
 /// Logging in and out from settings, against `test_support/mock_agent.py`.
 #[tokio::test(flavor = "multi_thread")]
 async fn logs_in_and_out_of_a_login_session() {

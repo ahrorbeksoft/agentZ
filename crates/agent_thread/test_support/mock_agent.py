@@ -104,7 +104,9 @@ Mode" once allowed, which moves it from plan mode to default) and replies "Plan:
 and "run-tests" asks to run `npm test` with
 Claude Agent's Yes, "Yes, and don't ask again for npm test commands" and No, replying "Ran:
 <option>". A No fails the tool call. "page" has an MCP tool ask the client to open a page
-(a URL elicitation tied to its tool call) and replies "Page: <action>".
+(a URL elicitation tied to its tool call) and replies "Page: <action>". "relogin" has its
+login run out mid-turn: it forgets the login, then opens a login page with `xdg-open` and waits
+on its callback (as "mock-browser-open-login" does), as `agy acp` does.
 
 It supports `session/close`, and with MOCK_CLOSED_FILE set, notes each closed session there.
 
@@ -1518,6 +1520,17 @@ for message in incoming():
                  "allow_always"),
                 ("reject", "No", "reject_once")])
             update(params["sessionId"], text_chunk("agent_message_chunk", f"Ran: {chosen}"))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text == "relogin":
+            # Its login ran out mid-turn: it forgets it, then opens a login page and waits on
+            # it, as `agy acp` does where it doesn't believe it runs over SSH.
+            if LOGIN_FILE and os.path.exists(LOGIN_FILE):
+                os.remove(LOGIN_FILE)
+            update(params["sessionId"], text_chunk("agent_message_chunk", "Working"))
+            error = browser_open_login()
+            if error is None:
+                log_in()
+            update(params["sessionId"], text_chunk("agent_message_chunk", f"Relogin: {error}"))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "page":
             session_id = params["sessionId"]

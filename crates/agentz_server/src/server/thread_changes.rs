@@ -147,6 +147,7 @@ impl Server {
                     logged_in_or_out = true;
                     if let Some(agent_id) = &agent_id {
                         self.update_account_settings(agent_id, account, AgentSettings::logged_out);
+                        self.reader_logged_out(agent_id, account);
                     }
                 }
                 (_, AgentThreadEvent::AccountReported(status)) => {

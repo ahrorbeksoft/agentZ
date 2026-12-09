@@ -67,6 +67,44 @@ impl AgentThread {
         }
     }
 
+    /// Has `method_id` log in through the agent's terminal login `terminal_method_id` in its
+    /// place, under its own name: Antigravity's Google login, which `agy acp` refuses through
+    /// `authenticate` where it believes it runs over SSH, and does with `agy acp --login`.
+    /// The terminal login isn't offered apart from it then.
+    pub fn set_terminal_login(
+        &mut self,
+        method_id: acp::AuthMethodId,
+        terminal_method_id: acp::AuthMethodId,
+    ) {
+        self.terminal_login = Some((method_id, terminal_method_id));
+        self.merge_terminal_login();
+    }
+
+    pub(crate) fn merge_terminal_login(&mut self) {
+        let Some((method_id, terminal_method_id)) = &self.terminal_login else {
+            return;
+        };
+        let methods = &mut self.view.state.auth_methods;
+        let terminal = methods.iter().find_map(|method| match method {
+            acp::AuthMethod::Terminal(terminal) if terminal.id == *terminal_method_id => {
+                Some(terminal.clone())
+            }
+            _ => None,
+        });
+        let Some(mut terminal) = terminal else {
+            return;
+        };
+        let Some(method) = methods.iter_mut().find(|method| method.id() == method_id) else {
+            return;
+        };
+        terminal.id = method_id.clone();
+        terminal.name = method.name().to_string();
+        terminal.description = method.description().map(str::to_string);
+        terminal.meta = None;
+        *method = acp::AuthMethod::Terminal(terminal);
+        methods.retain(|method| method.id() != terminal_method_id);
+    }
+
     /// Gives up on the login in flight. Agents' browser logins only return once the user
     /// finishes (or the login expires), and some keep a callback server on a fixed port, so the
     /// agent restarts, as t3code does. A message that failed for want of the login can still be
@@ -169,9 +207,11 @@ impl AgentThread {
     /// The agent tried to open a page in a browser, and agentZ's `xdg-open` (or `open`) asked
     /// here first. While it's logging in, through `authenticate` or the connection's login
     /// terminal, the page goes to the clients if `for_clients` (see
-    /// [`ThreadState::login_page`]). Otherwise, while its session opens, the page is a login
-    /// nobody asked for ([`Self::started_login_unasked`]), and a connection made only to log in
-    /// or out opens no page at all. An `Err` leaves the page to the real program.
+    /// [`ThreadState::login_page`]). Otherwise, while its session opens, or at any time when
+    /// it's a login's page ([`is_login_page`]), as when the agent's login runs out while it
+    /// works, the page is a login nobody asked for ([`Self::started_login_unasked`]), and a
+    /// connection made only to log in or out opens no page at all. An `Err` leaves the page to
+    /// the real program: a thread's other pages, which the user may have asked for.
     ///
     /// [`ThreadState::login_page`]: crate::ThreadState::login_page
     pub fn open_login_page(
@@ -184,7 +224,7 @@ impl AgentThread {
             || self.authenticate_once_connected.is_some()
             || in_terminal_login;
         if !logging_in {
-            if self.view.state.status == ConnectionStatus::Connecting {
+            if self.view.state.status == ConnectionStatus::Connecting || is_login_page(&url) {
                 self.started_login_unasked();
                 return Ok(());
             }
@@ -200,13 +240,17 @@ impl AgentThread {
         Ok(())
     }
 
-    /// The agent opened a page while its session opens, with nobody asking it to log in: a login
-    /// it started on its own, which the session waits on (Antigravity's, with a login method in
-    /// its settings and none stored, waits minutes on Google's). So it's logged out, and it
-    /// starts again without a session, for the user to log in. Messages sent meanwhile go once
-    /// the session opens.
+    /// The agent opened a login's page with nobody asking it to log in: a login it started on
+    /// its own, which its session or turn waits on (Antigravity's, with a login method in its
+    /// settings and none stored, waits minutes on Google's, and so does its turn once its login
+    /// runs out). So it's logged out, and it starts again without a session, for the user to
+    /// log in. The message whose turn it cut, and those sent meanwhile, go once the session
+    /// opens after the login.
     fn started_login_unasked(&mut self) {
         self.found_logged_out();
+        if self.view.state.failed_message.is_none() {
+            self.message_failed(FailedMessage::NeedsLogin);
+        }
         // Started again already, or not up yet: once it is, its session opens, and the page
         // comes again.
         if self.waits_for_login || self.view.state.command.is_none() {
@@ -277,6 +321,12 @@ pub(crate) fn auth_status(
         }),
         detail: account.and_then(|account| account.description.clone()),
     })
+}
+
+/// Whether the page is a login's: it names where to send the browser back to once the user
+/// logs in (`redirect_uri`), as OAuth's authorization requests do (Google's for Antigravity).
+pub(crate) fn is_login_page(page: &str) -> bool {
+    url::Url::parse(page).is_ok_and(|url| url.query_pairs().any(|(key, _)| key == "redirect_uri"))
 }
 
 /// Web links in a line the agent printed, except local callback addresses, which only the
