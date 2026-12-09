@@ -113,7 +113,7 @@ impl AgentView {
             .text_color(colors.text_muted)
             .child(div().min_w_0().truncate().child(label));
         let line = if head.is_running {
-            line.children(self.render_working_shells(cx))
+            line
         } else {
             line.cursor_pointer()
                 .hover(|style| style.text_color(colors.text))

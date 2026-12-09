@@ -160,7 +160,9 @@ From Zed's guidelines, which this code follows:
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open
   a page. `notice` sends ACP notices, and `/compact` compacts the context with a summary
-  (`compact-fail` fails to). `settings` names the model and effort the turn runs on, and
+  (`compact-fail` fails to), and `idle-compact` compacts by itself half a second after its
+  turn on v2, as Claude Agent does before its prompt cache expires (`idle-compact fail`
+  fails to). `settings` names the model and effort the turn runs on, and
   with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does. `background-task [seconds]` leaves a command running
   as Claude Agent does, then goes on with no prompt once it ends (reported as running, then
   `idle`, on v2, where its tool call runs until the command ends, every `idle` lists the

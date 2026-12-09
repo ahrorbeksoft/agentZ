@@ -122,7 +122,11 @@ impl Sidebar {
             let (is_working, rest): (Vec<_>, Vec<_>) =
                 cards.into_iter().partition(|(store, thread)| {
                     !thread.is_pinned()
-                        && store.read(cx).thread_status(thread.id) == Some(ThreadStatus::Working)
+                        && matches!(
+                            store.read(cx).thread_status(thread.id),
+                            // One waiting on its background work goes on by itself.
+                            Some(ThreadStatus::Working | ThreadStatus::Waiting)
+                        )
                 });
             working = is_working;
             cards = rest;

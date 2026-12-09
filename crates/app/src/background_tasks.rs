@@ -1,7 +1,6 @@
 //! What an agent left running, its background tasks (ACP v2's `background`): a row each with
-//! its time and Stop. They're in the panel above the composer, and while the turn runs, in a
-//! popover from the count on the Working row ("Working for 13m 58s · 1 shell",
-//! `design/subthreads-3/`, topic 5 C). Subagents aren't listed: they have their cards.
+//! its time and Stop, in the popover that Details opens on the line ending the conversation
+//! (`agent_view::background_tasks_section`). Subagents aren't listed: they have their cards.
 
 use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind};
 use gpui::{
@@ -20,20 +19,6 @@ pub(crate) fn listed_background_tasks(tasks: &[BackgroundTask]) -> Vec<Backgroun
         .filter(|task| task.kind != BackgroundTaskKind::Subagent)
         .cloned()
         .collect()
-}
-
-/// How many there are, on the Working row: "1 shell", "3 shells", or "2 background tasks"
-/// once any isn't a shell.
-pub(crate) fn background_tasks_count(tasks: &[BackgroundTask]) -> String {
-    let all_shells = tasks
-        .iter()
-        .all(|task| task.kind == BackgroundTaskKind::Shell);
-    match (tasks.len(), all_shells) {
-        (1, true) => "1 shell".to_string(),
-        (count, true) => format!("{count} shells"),
-        (1, false) => "1 background task".to_string(),
-        (count, false) => format!("{count} background tasks"),
-    }
 }
 
 /// A row each: a spinner, the name, "Shell · 13s" ("Shell · Waiting · 13s" for what the
@@ -138,7 +123,7 @@ fn background_task_kind(kind: BackgroundTaskKind) -> &'static str {
     }
 }
 
-/// What the count on the Working row opens: the tasks' rows, each with Stop.
+/// What Details on the background work line opens: the tasks' rows, each with Stop.
 pub(crate) struct BackgroundTasksPopover {
     thread: Entity<AgentThread>,
     focus_handle: FocusHandle,
@@ -195,51 +180,5 @@ impl Render for BackgroundTasksPopover {
                     .overflow_y_scroll()
                     .children(render_background_task_rows(&self.thread, &tasks, cx)),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::SystemTime;
-
-    use super::*;
-
-    fn task(kind: BackgroundTaskKind) -> BackgroundTask {
-        BackgroundTask {
-            id: "task".into(),
-            name: "Run the tests".into(),
-            kind,
-            tool_call_id: None,
-            awaited: false,
-            can_stop: true,
-            stopping: false,
-            started_at: SystemTime::now(),
-        }
-    }
-
-    #[test]
-    fn counts_shells_by_name() {
-        assert_eq!(
-            background_tasks_count(&[task(BackgroundTaskKind::Shell)]),
-            "1 shell"
-        );
-        assert_eq!(
-            background_tasks_count(&[
-                task(BackgroundTaskKind::Shell),
-                task(BackgroundTaskKind::Shell)
-            ]),
-            "2 shells"
-        );
-        assert_eq!(
-            background_tasks_count(&[task(BackgroundTaskKind::Task)]),
-            "1 background task"
-        );
-        assert_eq!(
-            background_tasks_count(&[
-                task(BackgroundTaskKind::Shell),
-                task(BackgroundTaskKind::Task)
-            ]),
-            "2 background tasks"
-        );
     }
 }

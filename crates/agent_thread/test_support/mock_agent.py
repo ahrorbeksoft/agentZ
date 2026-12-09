@@ -32,7 +32,9 @@ A prompt of "slow" streams
 word at a time, 500 ms apart, then replies. To a client that takes ACP's notices, "notice" sends
 a warning and a notice of a severity of its own, then replies; to one that takes compaction
 updates, "/compact" (its compact command) compacts the context, streaming a summary, and
-"compact-fail" fails to. "write <path> <text>"
+"compact-fail" fails to. "idle-compact" ends its turn, then on ACP v2 compacts by itself half
+a second later (`running`, the compaction, `idle`), as Claude Agent does before its prompt
+cache expires; "idle-compact fail" fails to. "write <path> <text>"
 writes the text and a newline to the file, relative to the session's folder, and
 "delete <path>" removes it. "terminal <command>" runs the command in a client
 terminal (ACP's terminal/create), shows it in a tool call, waits for it to exit,
@@ -613,6 +615,25 @@ def work_in_background(session_id):
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": session_id, "update": text_chunk("agent_message_chunk", ".")}})
     send_result_cost(session_id)
+    send_state(session_id, "idle", stopReason="end_turn")
+
+
+def compact_when_idle(session_id, fails):
+    global compaction_count
+    time.sleep(0.5)
+    send_state(session_id, "running")
+    compaction_count += 1
+    compaction = {"sessionUpdate": "compaction_update",
+                  "compactionId": f"compaction-{compaction_count}"}
+    update(session_id, {**compaction, "status": "in_progress"})
+    time.sleep(0.2)
+    if fails:
+        update(session_id, {**compaction, "status": "failed", "error": "Rate limited."})
+    else:
+        update(session_id, {"sessionUpdate": "compaction_summary_chunk",
+                            "compactionId": compaction["compactionId"],
+                            "content": {"type": "text", "text": "The user said hello."}})
+        update(session_id, {**compaction, "status": "completed"})
     send_state(session_id, "idle", stopReason="end_turn")
 
 
@@ -1576,6 +1597,13 @@ for message in incoming():
             update(session_id, {"sessionUpdate": "notice", "severity": "maintenance",
                                 "title": "Scheduled maintenance"})
             finish_prompt(message["id"], session_id, prompt_text)
+        elif prompt_text in ("idle-compact", "idle-compact fail") and takes_compaction:
+            session_id = params["sessionId"]
+            update(session_id, text_chunk("agent_message_chunk", "Will compact when idle."))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+            threading.Thread(target=compact_when_idle,
+                             args=(session_id, prompt_text.endswith("fail")),
+                             daemon=True).start()
         elif prompt_text in ("/compact", "compact-fail") and takes_compaction:
             session_id = params["sessionId"]
             compaction_count += 1

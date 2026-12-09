@@ -325,7 +325,14 @@ impl AgentView {
         let is_compacting = compaction.status == acp::CompactionStatus::InProgress;
         let has_details = !compaction.summary.is_empty() || compaction.error.is_some();
         let is_expanded = self.expanded_compactions.contains(&index);
+        // t3code's words for the compaction the agent starts by itself while idle.
         let label = match compaction.status {
+            acp::CompactionStatus::InProgress if compaction.idle => {
+                "Compacting before the cache expires…"
+            }
+            acp::CompactionStatus::Completed if compaction.idle => {
+                "Auto-compacted before cache expiry"
+            }
             acp::CompactionStatus::InProgress => "Compacting Context…",
             acp::CompactionStatus::Completed => "Context Compacted",
             acp::CompactionStatus::Failed => "Compaction Failed",

@@ -961,7 +961,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   opened, with nothing on its card. A compaction is an entry where its first update came,
   patched by later ones and its summary's pieces: a divider around a small button, "Compacting
   Context…" with a spinner (the "Working for…" row hides meanwhile), then "Context Compacted",
-  "Compaction Failed" or "Compaction Canceled" (a stopped turn cancels it). With a summary or an
+  "Compaction Failed" or "Compaction Canceled" (a stopped turn cancels it). One the agent
+  starts by itself while idle, as Claude Agent does an hour after its last request before its
+  prompt cache expires (`/compact`, "[idle-compaction] firing" in its log), is quiet, as t3code
+  keeps its own (`isSilentRunForShell`): until its work of its own shows more than a
+  compaction (`AgentThread::end_quiet_work_once_shown`), the thread doesn't work to the server
+  (no `WorkingChanged`), so its card stays as it was and nothing says it finished, and the
+  compaction joins the turn before it. It reads "Compacting before the cache expires…", then
+  "Auto-compacted before cache expiry" (`Compaction::idle`). One that fails is a turn. With a summary or an
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
@@ -1269,8 +1276,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and keeps the agent from being stopped as idle (Agent lifetimes). agentZ reads no agent's
   extensions for it (JetBrains AIR's async tasks are gone).
 - **Background tasks** (`agent_thread/src/background_work.rs`, `app/src/background_tasks.rs`,
-  `app/src/agent_view/background_tasks_section.rs`; t3code's pending background work, Zed's
-  `background_work`, our old rows from `design/subthreads-3/`, topic 5 C): on ACP v2 every
+  `app/src/agent_view/background_tasks_section.rs`; t3code's pending background work and its
+  line in `ThreadActivityBanners.tsx`, Zed's `background_work`): on ACP v2 every
   `state_update` lists what the agent left running (`background`: a terminal, a tool call, a
   subagent or work ACP doesn't name), kept in `ThreadState::background_tasks`. The
   translation names a terminal's tool call (`toolCallId`). ACP doesn't say whether the agent
@@ -1280,13 +1287,17 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back); a dev server
   doesn't. Subagents and other work hold. While anything holds, and for 15 seconds after the
   last of it ended by itself (the agent goes on with its result, `state_update: running`),
-  the thread is Waiting rather than done (`AgentThread::is_waiting`), which the app shows as
-  Working (its card, the Working shelf); one the user stopped brings no result. A turn's Stop leaves listed tool calls running, as Zed does. They're
-  rows in the bar above the composer ("1 Background Task"), with their time, "Waiting" for
-  those that hold, and Stop (`tool_call/cancel` or `terminal/cancel`), and "· 1 shell" on the
-  Working row opens them in a popover. Once the turn is over, a shell the agent waits on keeps
-  that row at the end of the conversation ("Working for 2m 5s · 1 shell",
-  `render_background_wait_row`) in place of the panel. Subagents show on their cards instead. Anything listed
+  the thread is Waiting rather than done (`AgentThread::is_waiting`): its card shows t3code's
+  grey Waiting pill (`ThreadStatus::Waiting`, below Working), it stays in the Working shelf,
+  and it asks for attention only once it's done; one the user stopped brings no result. A
+  turn's Stop leaves listed tool calls running, as Zed does. They're t3code's line at the end of
+  the conversation (`backgroundWorkNowItem`, `render_background_work_line`), during the turn
+  and after it: a terminal icon, "Waiting · ./watch.sh" while anything holds or "Running · npm
+  run dev" (several: "Waiting on 2 commands", their names after it, dimmed), then one task's
+  time, Details once there's more than one (a popover with a row each, its time, "Waiting" for
+  those that hold, and Stop), and Stop for all of them (`tool_call/cancel` or
+  `terminal/cancel`), off while the turn runs, whose Stop is the composer's. Subagents show on
+  their cards instead. Anything listed
   keeps the agent from being stopped as idle.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
   behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.

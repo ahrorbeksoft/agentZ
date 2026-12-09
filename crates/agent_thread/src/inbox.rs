@@ -30,6 +30,11 @@ use crate::{
 impl AgentThread {
     /// Applies the result of background work.
     pub fn handle(&mut self, message: ThreadMessage) {
+        self.handle_message(message);
+        self.end_quiet_work_once_shown();
+    }
+
+    fn handle_message(&mut self, message: ThreadMessage) {
         if message.generation != self.generation {
             match message.kind {
                 MessageKind::Incoming(Incoming::Permission(_, responder)) => {

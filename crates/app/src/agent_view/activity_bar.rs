@@ -433,16 +433,16 @@ impl AgentView {
         cx.notify();
     }
 
-    /// The bar above the message editor: background tasks, plan, edited files and queued
-    /// messages. Subthreads aren't listed there: they're rows under the parent in the sidebar
-    /// and cards in the conversation (`design/subthreads-machines/decisions.md`, topic 3).
+    /// The bar above the message editor: plan, edited files and queued messages. What the
+    /// agent left running ends the conversation instead. Subthreads aren't listed there:
+    /// they're rows under the parent in the sidebar and cards in the conversation
+    /// (`design/subthreads-machines/decisions.md`, topic 3).
     pub(super) fn render_activity_bar(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sections: Vec<AnyElement> = [
-            self.render_background_tasks_section(window, cx),
             self.render_plan_section(window, cx),
             self.render_queue_section(window, cx),
         ]

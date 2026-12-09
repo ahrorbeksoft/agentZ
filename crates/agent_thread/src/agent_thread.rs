@@ -468,6 +468,12 @@ pub struct AgentThread {
     working_on_its_own: bool,
     /// The agent's work of its own ended, and the owner's work after a turn is being done.
     own_work_ending: bool,
+    /// Where the agent's work of its own started, while all it did there is compact its
+    /// context ([`AgentThread::end_quiet_work_once_shown`]): the thread doesn't show it working.
+    quiet_since: Option<usize>,
+    /// The turn the agent's work of its own went on with, kept as it was while that work is
+    /// quiet, to put back if it ends quiet.
+    reopened_turn: Option<TurnTime>,
     /// The agent's next message starts an entry of its own rather than going on with the last.
     new_message_due: bool,
     /// The sessions of the agent's own subagents ([`Subagent`]), and whether each still runs.
@@ -713,6 +719,8 @@ impl AgentThread {
             conversation_revision: 0,
             working_on_its_own: false,
             own_work_ending: false,
+            quiet_since: None,
+            reopened_turn: None,
             new_message_due: false,
             subagent_sessions: HashMap::new(),
             stoppable_subagents: HashSet::new(),

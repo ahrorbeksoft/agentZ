@@ -5,10 +5,10 @@
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, TurnOutcome};
+use agentz_protocol::thread::{ConnectionStatus, Entry, TurnOutcome};
 use serde_json::Value;
 
-use crate::{AgentState, AgentThread, MessageKind, TurnPoint};
+use crate::{AgentState, AgentThread, AgentThreadEvent, MessageKind, TurnPoint};
 
 impl AgentThread {
     pub(crate) fn start_own_work(&mut self) {
@@ -16,8 +16,46 @@ impl AgentThread {
         self.working_on_its_own = true;
         // Its reply is a message of its own, not more of the last one.
         self.new_message_due = true;
+        // Quiet until it shows it does more than compact its context.
+        self.quiet_since = Some(self.view.entries.len());
         self.set_working(true);
         self.reopen_last_turn();
+    }
+
+    /// Ends the quiet of the agent's work of its own once it shows more than a compaction of
+    /// its context: a message, a tool call, a request, or a compaction that failed. Till
+    /// then, the thread isn't working to its owner, and the work's end isn't a turn's: t3code
+    /// keeps such a run out of the thread list and its notifications unless it fails
+    /// (`isSilentRunForShell`), as Claude Agent's compaction before its prompt cache expires,
+    /// which it starts by itself an hour after the last request.
+    pub(crate) fn end_quiet_work_once_shown(&mut self) {
+        let Some(start) = self.quiet_since else {
+            return;
+        };
+        let only_compacts = self
+            .view
+            .entries
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
+            .all(|entry| {
+                matches!(entry, Entry::Compaction(compaction)
+                    if compaction.status != acp::CompactionStatus::Failed)
+            });
+        if only_compacts
+            && self.view.state.permission_requests.is_empty()
+            && self.view.state.elicitations.is_empty()
+        {
+            return;
+        }
+        self.quiet_since = None;
+        self.reopened_turn = None;
+        self.emit(AgentThreadEvent::WorkingChanged(true));
+    }
+
+    /// Whether the agent's work of its own has been nothing but a compaction so far.
+    pub(crate) fn is_quiet_work(&self) -> bool {
+        self.quiet_since.is_some()
     }
 
     /// Makes the agent's work of its own part of the turn before it, when nothing came between
@@ -32,6 +70,7 @@ impl AgentThread {
         let Some(last) = self.view.state.finished_turns.pop() else {
             return;
         };
+        self.reopened_turn = Some(last.clone());
         self.turn_started_entries = last.entries_start;
         // The turn's time is the time it worked, not the pause.
         self.view.state.turn_started_at = SystemTime::now().checked_sub(last.duration);

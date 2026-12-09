@@ -64,6 +64,10 @@ pub struct Compaction {
     /// Why it failed.
     #[serde(default)]
     pub error: Option<String>,
+    /// The agent started it by itself while the thread was idle, as Claude Agent does before
+    /// its prompt cache expires.
+    #[serde(default)]
+    pub idle: bool,
 }
 
 impl Compaction {
@@ -73,6 +77,7 @@ impl Compaction {
             status: acp::CompactionStatus::InProgress,
             summary: String::new(),
             error: None,
+            idle: false,
         }
     }
 }

@@ -350,6 +350,20 @@ impl AgentThread {
             return;
         }
         let outcome = std::mem::take(&mut self.turn_outcome);
+        // Quiet work of the agent's own ends as if it never was: the turn it went on with is
+        // put back, now with the compaction, and its owner hears of no turn.
+        if !working && self.quiet_since.take().is_some() {
+            if let Some(turn) = self.reopened_turn.take() {
+                self.view.state.finished_turns.push(TurnTime {
+                    entries_end: self.view.entries.len(),
+                    ..turn
+                });
+                self.conversation_revision += 1;
+            }
+            self.view.state.turn_started_at = None;
+            return;
+        }
+        self.reopened_turn = None;
         if !working
             && let Some(duration) = self
                 .view
@@ -372,6 +386,8 @@ impl AgentThread {
             self.turn_started_entries = self.view.entries.len();
         }
         self.view.state.turn_started_at = working.then(SystemTime::now);
-        self.emit(AgentThreadEvent::WorkingChanged(working));
+        if !self.is_quiet_work() {
+            self.emit(AgentThreadEvent::WorkingChanged(working));
+        }
     }
 }

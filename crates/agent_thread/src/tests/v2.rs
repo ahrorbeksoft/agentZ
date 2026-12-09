@@ -269,3 +269,66 @@ async fn loads_a_v2_session_with_its_replay() {
         .await;
     assert_eq!(user_messages(&thread.thread), ["hello", "next"]);
 }
+
+fn working_changes(events: &[AgentThreadEvent]) -> Vec<bool> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentThreadEvent::WorkingChanged(working) => Some(*working),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A compaction the agent starts by itself while idle, as Claude Agent does before its prompt
+/// cache expires, is quiet, as t3code keeps it: the thread doesn't work to its owner, no turn
+/// ends, and the compaction joins the turn before it. One that fails is a turn of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn compacts_quietly_when_the_agent_does_by_itself() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("idle-compact".into()));
+    thread
+        .wait_up_to(Duration::from_secs(10), |thread| {
+            !thread.is_working()
+                && thread.entries().iter().any(|entry| {
+                    matches!(entry, Entry::Compaction(compaction)
+                        if compaction.status == acp::CompactionStatus::Completed)
+                })
+        })
+        .await;
+    assert_eq!(working_changes(&thread.events), [true, false]);
+    let compaction = thread
+        .thread
+        .entries()
+        .iter()
+        .find_map(|entry| match entry {
+            Entry::Compaction(compaction) => Some(compaction.clone()),
+            _ => None,
+        })
+        .expect("a compaction");
+    assert!(compaction.idle);
+    let turns = &thread.thread.state.finished_turns;
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].entries_end, thread.thread.entries().len());
+
+    thread.update(|thread| thread.send("idle-compact fail".into()));
+    thread
+        .wait_up_to(Duration::from_secs(10), |thread| {
+            !thread.is_working()
+                && thread.entries().iter().any(|entry| {
+                    matches!(entry, Entry::Compaction(compaction)
+                        if compaction.status == acp::CompactionStatus::Failed)
+                })
+        })
+        .await;
+    assert_eq!(
+        working_changes(&thread.events),
+        [true, false, true, false, true, false]
+    );
+}

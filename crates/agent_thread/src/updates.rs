@@ -216,7 +216,10 @@ impl AgentThread {
                 Entry::Compaction(compaction) => compaction.clone(),
                 _ => return,
             },
-            None => Compaction::new(update.compaction_id),
+            None => Compaction {
+                idle: self.is_quiet_work(),
+                ..Compaction::new(update.compaction_id)
+            },
         };
         compaction.status = update.status;
         if let Some(summary) = summary {
@@ -243,7 +246,10 @@ impl AgentThread {
             return;
         };
         let Some(index) = self.compaction_index(&chunk.compaction_id) else {
-            let mut compaction = Compaction::new(chunk.compaction_id);
+            let mut compaction = Compaction {
+                idle: self.is_quiet_work(),
+                ..Compaction::new(chunk.compaction_id)
+            };
             compaction.summary = text;
             self.push_entry(Entry::Compaction(compaction));
             return;

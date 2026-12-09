@@ -396,7 +396,6 @@ pub struct AgentView {
     /// The messages from other agents opened from their folded line.
     expanded_messages: HashSet<usize>,
     plan_expanded: bool,
-    background_tasks_expanded: bool,
     /// The find bar, while it's open.
     find: Option<ThreadFind>,
     /// What each of the composer's chips mentions.
@@ -678,7 +677,6 @@ impl AgentView {
             expanded_compactions: HashSet::default(),
             expanded_messages: HashSet::default(),
             plan_expanded: false,
-            background_tasks_expanded: true,
             find: None,
             mentions: HashMap::default(),
             uploads: HashMap::default(),

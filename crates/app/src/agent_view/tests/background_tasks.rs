@@ -1,5 +1,5 @@
-//! Tests of what the agent left running: a shell it waits on keeps the thread working at the
-//! end of the conversation, and the rest stays in the panel above the composer.
+//! Tests of what the agent left running: t3code's line at the end of the conversation, with
+//! Details once there's more than one task, and Stop once the turn is over.
 
 use std::time::{Duration, SystemTime};
 
@@ -20,10 +20,8 @@ fn shell(id: &str, awaited: bool) -> BackgroundTask {
     }
 }
 
-/// `design/subthreads-3/`, topic 5 C: the count on the Working row opens the shells. Once the
-/// turn is over, a shell the agent waits on keeps that row at the end of the conversation.
 #[gpui::test]
-fn a_shell_the_agent_waits_on_keeps_the_working_row(cx: &mut TestAppContext) {
+fn background_work_ends_the_conversation(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -40,30 +38,37 @@ fn a_shell_the_agent_waits_on_keeps_the_working_row(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("background-wait-row").is_some());
-    assert!(cx.debug_bounds("working-shells").is_some());
-    assert!(cx.debug_bounds("background-tasks-summary").is_none());
+    assert!(cx.debug_bounds("background-work-line").is_some());
+    assert!(cx.debug_bounds("background-work-stop").is_some());
+    // One task's line says it all.
+    assert!(cx.debug_bounds("background-work-details").is_none());
 
-    // A dev server it doesn't wait on stays in the panel, and the thread doesn't work.
+    // Two have Details, which lists each with its own Stop.
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
-            |state| state.background_tasks = vec![shell("dev-server", false)],
+            |state| state.background_tasks = vec![shell("watch", true), shell("dev", false)],
             cx,
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("background-wait-row").is_none());
-    assert!(cx.debug_bounds("background-tasks-summary").is_some());
+    let details = cx
+        .debug_bounds("background-work-details")
+        .expect("Details shows for two tasks");
+    cx.simulate_click(details.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("background-tasks-popover").is_some());
+    assert!(cx.debug_bounds("stop-background-task-1").is_some());
 
-    // While a turn runs, its own Working row has the count.
+    // While a turn runs the line stays, and the composer's Stop is the one for the turn.
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("background-work-line").is_some());
+
+    // Nothing left running, no line.
     thread.update(cx, |thread, cx| {
-        thread.update_state_for_test(
-            |state| state.background_tasks = vec![shell("watch", true)],
-            cx,
-        );
-        thread.set_working_for_test(true, cx);
+        thread.set_working_for_test(false, cx);
+        thread.update_state_for_test(|state| state.background_tasks.clear(), cx);
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("background-wait-row").is_none());
-    assert!(cx.debug_bounds("working-shells").is_some());
+    assert!(cx.debug_bounds("background-work-line").is_none());
 }
