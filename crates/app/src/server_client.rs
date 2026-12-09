@@ -200,6 +200,7 @@ pub struct ServerClient {
     model_preferences_sent: Option<BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>>,
     /// Whether the server was last told to ask agents for ACP v2, this connection.
     acp_v2_sent: Option<bool>,
+    continue_after_restarts_sent: Option<bool>,
     /// Shared's thread titles and cleanup rules as last given, this connection, while the
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
@@ -265,6 +266,7 @@ impl ServerClient {
                 subthread_limit_sent: None,
                 model_preferences_sent: None,
                 acp_v2_sent: None,
+                continue_after_restarts_sent: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
                 #[cfg(test)]
@@ -609,6 +611,15 @@ impl ServerClient {
         }
         self.send(Request::SetAcpV2(acp_v2), cx);
         self.acp_v2_sent = Some(acp_v2);
+    }
+
+    /// Tells the server whether to continue threads after it restarts, when that's changed.
+    pub(crate) fn set_continue_after_restarts(&mut self, enabled: bool, cx: &App) {
+        if !self.is_online() || self.continue_after_restarts_sent == Some(enabled) {
+            return;
+        }
+        self.send(Request::SetContinueAfterRestarts(enabled), cx);
+        self.continue_after_restarts_sent = Some(enabled);
     }
 
     /// The server was told of this checkout, so its agents may work there. Without one, the

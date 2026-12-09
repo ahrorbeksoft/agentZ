@@ -672,6 +672,10 @@ pub enum Request {
     /// app's setting, given to each server as it connects and as it changes. Agents started
     /// after it changes use it.
     SetAcpV2(bool),
+    /// Whether threads a restart of the server cut short are continued once it's back
+    /// (Settings › General › Continue threads after restarts). The app's setting, given to each
+    /// server as it connects and as it changes.
+    SetContinueAfterRestarts(bool),
     /// The answer to an [`Event::RelayToolCall`].
     RelayToolResult {
         relay_id: u64,

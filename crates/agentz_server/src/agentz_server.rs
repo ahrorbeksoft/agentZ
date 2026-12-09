@@ -262,6 +262,14 @@ impl ServerHandle {
         self.inputs.unbounded_send(Input::Shutdown).ok();
     }
 
+    /// The server before let go of the agents it handed over: what the handoff cut short is
+    /// continued now (`Server::continue_after_restart`).
+    pub fn taken_over(&self) {
+        self.inputs
+            .unbounded_send(Input::Run(Box::new(Server::continue_after_restart)))
+            .ok();
+    }
+
     /// Whether the server stopped because it handed its terminals and socket to a newer one,
     /// which listens on the socket now.
     pub fn handed_off(&self) -> bool {

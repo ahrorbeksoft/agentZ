@@ -56,6 +56,7 @@ mod machine_load;
 mod machines;
 mod project_details;
 mod queued_messages;
+mod restarts;
 mod server;
 mod sessions;
 mod spaces;

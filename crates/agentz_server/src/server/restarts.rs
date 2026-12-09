@@ -1,0 +1,605 @@
+//! Continuing what a restart of the server cut short, as t3code does after an update, a crash
+//! or a reboot (`RestartContinuation.ts`, `RestartBackgroundNote.ts`). Nothing tells an agent
+//! its turn ended when the server stopped, so the server notes each thread's unfinished work
+//! as it goes (`unfinished-work.json`, written as a turn starts: a crash saves nothing at that
+//! moment), with the messages agents queued for threads. The next server loads each such
+//! thread's session again and sends it t3code's message to go on, telling it what background
+//! work the restart stopped, unless the user wouldn't want it to go on by itself. Turns the
+//! live handoff carried over go on as they were.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use agent_thread::AgentThread;
+use agentz_protocol::ConnectionId;
+use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus};
+use anyhow::{Context as _, Result};
+use projects::{Saver, ThreadCreator, ThreadId, read_state};
+use serde::{Deserialize, Serialize};
+use util::ResultExt as _;
+
+use super::{FollowUp, Server};
+use crate::agent_settings::{read_json, write_json};
+
+/// t3code's, word for word.
+pub(crate) const CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn was cut \
+    short, so a command or other action it started may have finished or may still be running. \
+    Before you repeat one that changes state, confirm it did not take effect and is not still \
+    running; if you cannot tell, say so instead of repeating it.";
+/// A turn that keeps crashing the server would otherwise be continued forever: after this many
+/// continuations within [`CONTINUATION_WINDOW`], the thread waits for the user.
+pub(crate) const MAX_CONTINUATIONS: usize = 3;
+pub(crate) const CONTINUATION_WINDOW: Duration = Duration::from_secs(5 * 60);
+/// The note names at most this many pieces of stopped work, to spare the agent's context.
+const MAX_NOTE_ENTRIES: usize = 10;
+const MAX_LABEL_CHARS: usize = 160;
+
+fn setting_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("continue-after-restarts.json")
+}
+
+fn work_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("unfinished-work.json")
+}
+
+/// Settings › General › Continue threads after restarts, on unless the app turned it off. The
+/// setting is the app's; the server keeps its own copy for the restarts the app isn't there for.
+pub(crate) fn load_setting(data_dir: &Path) -> Result<bool> {
+    Ok(read_json::<bool>(&setting_path(data_dir))?.unwrap_or(true))
+}
+
+/// What the server before this one left unfinished.
+pub(crate) fn load(data_dir: &Path) -> Result<SavedWork> {
+    Ok(read_state::<SavedWork>(&work_path(data_dir))?.unwrap_or_default())
+}
+
+/// A thread's work that a restart of the server would cut short, as the server last saw it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct UnfinishedWork {
+    pub thread_id: ThreadId,
+    /// A turn runs, rather than only work its agent left in the background.
+    #[serde(default)]
+    pub turn_running: bool,
+    #[serde(default)]
+    pub background: Vec<BackgroundWork>,
+    /// The work earlier restarts stopped, which the continuation told the agent of: told
+    /// again if the continuation is cut short too.
+    #[serde(default)]
+    pub lost: Vec<BackgroundWork>,
+    /// Waiting on the user: a permission, a question or a login.
+    #[serde(default)]
+    pub waits_on_user: bool,
+    /// The user, or the parent of the delegated task, asked the turn to stop.
+    #[serde(default)]
+    pub stop_requested: bool,
+    /// The server's continuation is sent once the agent is ready, and its turn hasn't started.
+    #[serde(default)]
+    pub continuing: bool,
+    /// When restarts continued this work, since the user last started a turn.
+    #[serde(default)]
+    pub continued_at: Vec<SystemTime>,
+}
+
+impl UnfinishedWork {
+    pub(crate) fn new(thread_id: ThreadId) -> Self {
+        Self {
+            thread_id,
+            turn_running: false,
+            background: Vec::new(),
+            lost: Vec::new(),
+            waits_on_user: false,
+            stop_requested: false,
+            continuing: false,
+            continued_at: Vec::new(),
+        }
+    }
+}
+
+/// Something the agent left running past its turn, or in it: a command, a subagent, a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct BackgroundWork {
+    pub kind: BackgroundTaskKind,
+    pub label: String,
+    /// The agent waits for it (t3code's `isAwaitedWork`): a command it marked awaited or a
+    /// timer, a subagent, other work. Its loss alone is worth waking the agent for.
+    pub awaited: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SavedWork {
+    pub threads: Vec<UnfinishedWork>,
+    /// Agents' messages waiting for threads' turns to end.
+    pub follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
+}
+
+/// What a restart left to continue, sent once this server runs the machine: after a handoff,
+/// once the server before has let go of its agents.
+struct Pending {
+    continuations: Vec<(ThreadId, String, UnfinishedWork)>,
+    follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
+}
+
+pub(crate) struct Restarts {
+    pub(super) enabled: bool,
+    work: BTreeMap<ThreadId, UnfinishedWork>,
+    pending: Option<Pending>,
+    saver: Option<Saver<SavedWork>>,
+    /// What was last saved, `None` until this server saves: the file holds the last one's.
+    saved: Option<SavedWork>,
+    /// This server owns the file: one taking over saves nothing until the one before let go.
+    active: bool,
+}
+
+impl Restarts {
+    pub(crate) fn new(data_dir: &Path, enabled: bool) -> Self {
+        Self {
+            enabled,
+            work: BTreeMap::new(),
+            pending: None,
+            saver: Some(Saver::new(work_path(data_dir), "restarts-saver")),
+            saved: None,
+            active: false,
+        }
+    }
+
+    /// The restart left the thread's work to continue, which it hasn't been yet.
+    pub(super) fn will_continue(&self, thread_id: ThreadId) -> bool {
+        self.pending.as_ref().is_some_and(|pending| {
+            pending
+                .continuations
+                .iter()
+                .any(|(pending, _, _)| *pending == thread_id)
+        })
+    }
+
+    pub(super) fn flush(&self) {
+        if let Some(saver) = &self.saver {
+            saver.flush();
+        }
+    }
+
+    /// The server took over now owns the file.
+    pub(super) fn stop_saving(&mut self) {
+        if let Some(saver) = self.saver.take() {
+            saver.discard();
+        }
+    }
+
+    fn save(&mut self, saved: SavedWork, now: bool) {
+        if !self.active || self.saved.as_ref() == Some(&saved) {
+            return;
+        }
+        if let Some(saver) = &self.saver {
+            saver.save(saved.clone());
+            if now {
+                saver.flush();
+            }
+        }
+        self.saved = Some(saved);
+    }
+}
+
+impl Server {
+    /// Takes in what the server before left unfinished: the work of agents handed over goes on
+    /// as it was, and the rest is continued once this server runs ([`Self::continue_after_restart`]).
+    /// `handed_follow_ups` are those the server before handed over, in place of its file's.
+    pub(super) fn plan_continuations(
+        &mut self,
+        saved: SavedWork,
+        handed_follow_ups: Option<Vec<(ThreadId, Vec<FollowUp>)>>,
+    ) {
+        let now = SystemTime::now();
+        let mut continuations = Vec::new();
+        for work in saved.threads {
+            let thread_id = work.thread_id;
+            if self.threads.contains_key(&thread_id) {
+                self.restarts.work.insert(thread_id, work);
+                continue;
+            }
+            if !self.restarts.enabled {
+                continue;
+            }
+            if let Some(text) = self.continuation(&work, now) {
+                let mut lost = work.lost;
+                for piece in work.background {
+                    if !lost.contains(&piece) {
+                        lost.push(piece);
+                    }
+                }
+                let mut continued_at = recent_continuations(&work.continued_at, now);
+                continued_at.push(now);
+                continuations.push((
+                    thread_id,
+                    text,
+                    UnfinishedWork {
+                        lost,
+                        continuing: true,
+                        continued_at,
+                        ..UnfinishedWork::new(thread_id)
+                    },
+                ));
+            }
+        }
+        let mut follow_ups = Vec::new();
+        for (thread_id, queue) in handed_follow_ups.unwrap_or(saved.follow_ups) {
+            // A continuation that wasn't sent is made again, with the count of restarts.
+            let queue: Vec<FollowUp> = queue
+                .into_iter()
+                .filter(|follow_up| follow_up.from != ThreadCreator::Server)
+                .collect();
+            if self.threads.contains_key(&thread_id) {
+                self.follow_ups.entry(thread_id).or_default().extend(queue);
+                continue;
+            }
+            // Word of tasks' ends and questions is made again from the tasks.
+            let queue: Vec<FollowUp> = queue
+                .into_iter()
+                .filter(|follow_up| follow_up.task.is_none() && follow_up.question.is_none())
+                .collect();
+            let takes_them = self.projects.thread(thread_id).is_some_and(|thread| {
+                thread.archived_at.is_none()
+                    && thread
+                        .task
+                        .as_ref()
+                        .is_none_or(|task| task.outcome.is_none() && !task.is_agents_own())
+            });
+            if self.restarts.enabled && takes_them && !queue.is_empty() {
+                follow_ups.push((thread_id, queue));
+            }
+        }
+        self.restarts.pending = Some(Pending {
+            continuations,
+            follow_ups,
+        });
+    }
+
+    /// The message that continues the work, unless it shouldn't go on by itself: the thread
+    /// is archived or snoozed, the user (or the task's parent) stopped it, it waits on the
+    /// user, or restarts keep cutting it short.
+    fn continuation(&self, work: &UnfinishedWork, now: SystemTime) -> Option<String> {
+        let thread_id = work.thread_id;
+        let thread = self.projects.thread(thread_id)?;
+        let skip = |reason: &str| {
+            log::info!(
+                "not continuing thread {} after the restart: {reason}",
+                thread_id.0
+            );
+            None
+        };
+        if thread.archived_at.is_some() {
+            return skip("it's archived");
+        }
+        if self.projects.is_thread_snoozed(thread_id, now) {
+            return skip("it's snoozed");
+        }
+        if work.stop_requested {
+            return skip("it was asked to stop");
+        }
+        if work.waits_on_user {
+            return skip("it waits on the user");
+        }
+        if thread.task.as_ref().is_some_and(|task| {
+            task.outcome.is_some() || task.is_agents_own() || task.runs_on.is_some()
+        }) {
+            return skip("its task has ended");
+        }
+        let message = continuation_message(work)?;
+        if recent_continuations(&work.continued_at, now).len() >= MAX_CONTINUATIONS {
+            log::warn!(
+                "not continuing thread {}: the server restarted {MAX_CONTINUATIONS} times in a \
+                 row while it worked",
+                thread_id.0
+            );
+            return None;
+        }
+        Some(message)
+    }
+
+    /// Sends what the restart left to continue, starting each thread's agent, which loads its
+    /// session. From now on this server keeps the file.
+    pub(crate) fn continue_after_restart(&mut self) {
+        self.restarts.active = true;
+        let Some(pending) = self.restarts.pending.take() else {
+            return;
+        };
+        for (thread_id, text, work) in pending.continuations {
+            log::info!("continuing thread {} after the restart", thread_id.0);
+            self.restarts.work.insert(thread_id, work);
+            self.follow_ups
+                .entry(thread_id)
+                .or_default()
+                .push_front(FollowUp {
+                    text,
+                    from: ThreadCreator::Server,
+                    task: None,
+                    question: None,
+                });
+            self.update_thread(ConnectionId::Thread(thread_id), |_| {})
+                .context("continuing after the restart")
+                .log_err();
+        }
+        for (thread_id, queue) in pending.follow_ups {
+            self.follow_ups.entry(thread_id).or_default().extend(queue);
+            self.update_thread(ConnectionId::Thread(thread_id), |_| {})
+                .context("sending agents' messages after the restart")
+                .log_err();
+        }
+        self.note_unfinished_work();
+    }
+
+    /// The server's continuation waits for the thread's agent to be ready: the user's queued
+    /// messages go after it.
+    pub(super) fn has_pending_continuation(&self, thread_id: ThreadId) -> bool {
+        self.follow_ups.get(&thread_id).is_some_and(|queue| {
+            queue
+                .iter()
+                .any(|follow_up| follow_up.from == ThreadCreator::Server)
+        })
+    }
+
+    /// The user or the task's parent stopped the thread's turn: a restart before it has
+    /// stopped doesn't continue it, and a continuation not sent yet doesn't go.
+    pub(super) fn stop_requested(&mut self, thread_id: ThreadId) {
+        if let Some(work) = self.restarts.work.get_mut(&thread_id) {
+            work.stop_requested = true;
+        }
+        if let Some(queue) = self.follow_ups.get_mut(&thread_id) {
+            queue.retain(|follow_up| follow_up.from != ThreadCreator::Server);
+        }
+    }
+
+    /// Notes each thread's unfinished work after every batch, saved at once when a turn
+    /// starts.
+    pub(super) fn note_unfinished_work(&mut self) {
+        let mut work = BTreeMap::new();
+        let mut started = false;
+        for (thread_id, thread) in &self.threads {
+            let thread_id = *thread_id;
+            // The agent's own subagents end with it, and tasks elsewhere go on there.
+            let Some(record) = self.projects.thread(thread_id) else {
+                continue;
+            };
+            if record
+                .task
+                .as_ref()
+                .is_some_and(|task| task.is_agents_own() || task.runs_on.is_some())
+                || matches!(thread.status(), ConnectionStatus::Failed(_))
+            {
+                continue;
+            }
+            let working = self.projects.is_thread_working(thread_id);
+            let previous = self.restarts.work.get(&thread_id);
+            let continuing = !working
+                && previous.is_some_and(|work| work.continuing)
+                && self.has_pending_continuation(thread_id);
+            let background = if working || thread.has_background_work() {
+                self.background_work(thread_id, thread)
+            } else {
+                Vec::new()
+            };
+            if !working && background.is_empty() && !continuing {
+                continue;
+            }
+            let mut next = previous
+                .cloned()
+                .unwrap_or_else(|| UnfinishedWork::new(thread_id));
+            if working && !next.turn_running {
+                // The continuation's turn counts the restarts before it; the user's starts over.
+                if !next.continuing {
+                    next.continued_at.clear();
+                    next.lost.clear();
+                }
+                next.stop_requested = false;
+                started = true;
+            }
+            next.continuing = continuing;
+            next.turn_running = working;
+            next.background = background;
+            next.waits_on_user = !thread.state.permission_requests.is_empty()
+                || thread.is_awaiting_input()
+                || thread.state.authenticating.is_some()
+                || *thread.status() == ConnectionStatus::AuthRequired;
+            work.insert(thread_id, next);
+        }
+        self.restarts.work = work;
+        let saved = SavedWork {
+            threads: self.restarts.work.values().cloned().collect(),
+            follow_ups: self
+                .follow_ups
+                .iter()
+                .filter(|(_, queue)| !queue.is_empty())
+                .map(|(thread_id, queue)| (*thread_id, queue.iter().cloned().collect()))
+                .collect(),
+        };
+        self.restarts.save(saved, started);
+    }
+
+    /// What the thread's agent left running, as ACP v2 lists it, and its own subagents in
+    /// sessions of their own.
+    fn background_work(&self, thread_id: ThreadId, thread: &AgentThread) -> Vec<BackgroundWork> {
+        let tasks = &thread.state.background_tasks;
+        let mut work: Vec<BackgroundWork> = tasks
+            .iter()
+            .map(|task| BackgroundWork {
+                kind: task.kind,
+                label: compact_label(&task.name),
+                awaited: task.holds_turn(),
+            })
+            .collect();
+        for subthread in self.projects.subthreads(thread_id) {
+            let Some(session) = subthread.task.as_ref().and_then(|task| {
+                task.outcome
+                    .is_none()
+                    .then_some(task.agent_session.as_deref())
+                    .flatten()
+            }) else {
+                continue;
+            };
+            if tasks.iter().any(|task| task.id.as_ref() == session) {
+                continue;
+            }
+            work.push(BackgroundWork {
+                kind: BackgroundTaskKind::Subagent,
+                label: compact_label(&subthread.title),
+                awaited: true,
+            });
+        }
+        work
+    }
+
+    /// `Request::SetContinueAfterRestarts`.
+    pub(super) fn set_continue_after_restarts(&mut self, enabled: bool) -> Result<()> {
+        if enabled == self.restarts.enabled {
+            return Ok(());
+        }
+        write_json(&setting_path(&self.data_dir), &enabled)?;
+        self.restarts.enabled = enabled;
+        Ok(())
+    }
+}
+
+/// t3code's message, after the note of the background work the restart stopped. Work that
+/// only ran in the background after the turn (most often a dev server) is told once the agent
+/// waited for some of it.
+fn continuation_message(work: &UnfinishedWork) -> Option<String> {
+    let mut lost: Vec<&BackgroundWork> = Vec::new();
+    for piece in work.lost.iter().chain(&work.background) {
+        if !lost.contains(&piece) {
+            lost.push(piece);
+        }
+    }
+    let turn = work.turn_running || work.continuing;
+    if !turn && !lost.iter().any(|piece| piece.awaited) {
+        return None;
+    }
+    Some(match (lost.is_empty(), turn) {
+        (true, _) => CONTINUE_PROMPT.to_string(),
+        (false, true) => format!("{}\n\n{CONTINUE_PROMPT}", background_note(&lost)),
+        (false, false) => background_note(&lost),
+    })
+}
+
+/// t3code's `restartCancelledBackgroundWorkNote`.
+fn background_note(work: &[&BackgroundWork]) -> String {
+    let mut lines = vec![
+        "Note: the agentZ server restarted, and this background work was cancelled before it \
+         finished. It will not report back on its own, so resume or restart what you still \
+         need and wait for its result:"
+            .to_string(),
+    ];
+    lines.extend(work.iter().take(MAX_NOTE_ENTRIES).map(|piece| {
+        let kind = match piece.kind {
+            BackgroundTaskKind::Shell => "shell",
+            BackgroundTaskKind::Subagent => "subagent",
+            BackgroundTaskKind::Task => "task",
+        };
+        format!("- {kind}: {}", piece.label)
+    }));
+    if work.len() > MAX_NOTE_ENTRIES {
+        lines.push(format!("- and {} more", work.len() - MAX_NOTE_ENTRIES));
+    }
+    lines.join("\n")
+}
+
+/// The continuations within [`CONTINUATION_WINDOW`] of `now`.
+fn recent_continuations(continued_at: &[SystemTime], now: SystemTime) -> Vec<SystemTime> {
+    continued_at
+        .iter()
+        .copied()
+        .filter(|at| {
+            now.duration_since(*at)
+                .map_or(true, |age| age < CONTINUATION_WINDOW)
+        })
+        .collect()
+}
+
+/// One line of at most [`MAX_LABEL_CHARS`].
+fn compact_label(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = if text.is_empty() {
+        "background work".to_string()
+    } else {
+        text
+    };
+    if text.chars().count() <= MAX_LABEL_CHARS {
+        return text;
+    }
+    let shortened: String = text.chars().take(MAX_LABEL_CHARS - 1).collect();
+    format!("{}…", shortened.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell(label: &str, awaited: bool) -> BackgroundWork {
+        BackgroundWork {
+            kind: BackgroundTaskKind::Shell,
+            label: label.into(),
+            awaited,
+        }
+    }
+
+    #[test]
+    fn continues_a_turn_and_names_what_stopped() {
+        let running = UnfinishedWork {
+            turn_running: true,
+            ..UnfinishedWork::new(ThreadId(1))
+        };
+        assert_eq!(
+            continuation_message(&running).as_deref(),
+            Some(CONTINUE_PROMPT)
+        );
+        let with_server = UnfinishedWork {
+            background: vec![shell("npm run dev", false)],
+            ..running
+        };
+        let message = continuation_message(&with_server).expect("continues");
+        assert!(message.starts_with("Note: the agentZ server restarted"));
+        assert!(message.contains("\n- shell: npm run dev\n\n"));
+        assert!(message.ends_with(CONTINUE_PROMPT));
+    }
+
+    /// After its turn, only work the agent waits for wakes it, with the note alone.
+    #[test]
+    fn wakes_a_settled_thread_only_for_awaited_work() {
+        let dev_server = UnfinishedWork {
+            background: vec![shell("npm run dev", false)],
+            ..UnfinishedWork::new(ThreadId(1))
+        };
+        assert_eq!(continuation_message(&dev_server), None);
+        let timer = UnfinishedWork {
+            background: vec![shell("sleep 30", true), shell("npm run dev", false)],
+            ..UnfinishedWork::new(ThreadId(1))
+        };
+        let message = continuation_message(&timer).expect("wakes it");
+        assert!(message.ends_with("- shell: sleep 30\n- shell: npm run dev"));
+        assert!(!message.contains(CONTINUE_PROMPT));
+    }
+
+    #[test]
+    fn names_at_most_ten() {
+        let work: Vec<BackgroundWork> = (0..12).map(|n| shell(&format!("job {n}"), true)).collect();
+        let note = background_note(&work.iter().collect::<Vec<_>>());
+        assert!(note.contains("- shell: job 9\n- and 2 more"));
+        assert!(!note.contains("job 10"));
+    }
+
+    #[test]
+    fn counts_continuations_in_the_window() {
+        let now = SystemTime::now();
+        let old = now - CONTINUATION_WINDOW - Duration::from_secs(1);
+        let recent = now - Duration::from_secs(60);
+        assert_eq!(recent_continuations(&[old, recent], now), vec![recent]);
+    }
+
+    #[test]
+    fn labels_fit_on_a_line() {
+        assert_eq!(compact_label("  cargo\n test  "), "cargo test");
+        let long = compact_label(&"a".repeat(400));
+        assert_eq!(long.chars().count(), MAX_LABEL_CHARS);
+        assert!(long.ends_with('…'));
+    }
+}

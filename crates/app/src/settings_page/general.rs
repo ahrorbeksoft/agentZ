@@ -25,21 +25,24 @@ impl SettingsPage {
             render_section("Projects", self.render_grouping_rows(window, cx), cx),
             render_section(
                 "Server",
-                vec![render_row(
-                    "Start at login",
-                    "Starts the server when you log in, before agentZ opens, so scripts \
+                vec![
+                    render_row(
+                        "Start at login",
+                        "Starts the server when you log in, before agentZ opens, so scripts \
                          using agentz-server call can reach it.",
-                    Switch::new("start-at-login", self.starts_at_login.into())
-                        .on_click(cx.listener(|this, state, _, cx| {
-                            let enabled = *state == ToggleState::Selected;
-                            if crate::login_item::set_enabled(enabled).log_err().is_some() {
-                                this.starts_at_login = enabled;
-                                cx.notify();
-                            }
-                        }))
-                        .into_any_element(),
-                    cx,
-                )],
+                        Switch::new("start-at-login", self.starts_at_login.into())
+                            .on_click(cx.listener(|this, state, _, cx| {
+                                let enabled = *state == ToggleState::Selected;
+                                if crate::login_item::set_enabled(enabled).log_err().is_some() {
+                                    this.starts_at_login = enabled;
+                                    cx.notify();
+                                }
+                            }))
+                            .into_any_element(),
+                        cx,
+                    ),
+                    self.render_continue_after_restarts_row(cx),
+                ],
                 cx,
             ),
             render_section("Experimental", vec![self.render_acp_v2_row(cx)], cx),
@@ -105,6 +108,39 @@ impl SettingsPage {
             vec![self.render_subthread_limit_row(cx)],
             cx,
         )]
+    }
+
+    /// t3code's Continue threads after restarts, which every machine's server keeps.
+    fn render_continue_after_restarts_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self
+            .app_settings
+            .read(cx)
+            .settings()
+            .continue_after_restarts;
+        let app_settings = self.app_settings.clone();
+        render_row(
+            "Continue threads after restarts",
+            "When a server restarts (an update, a crash, a reboot), the turns it cut short go \
+             on by themselves, on every machine. Threads waiting for you, stopped, archived or \
+             snoozed don't.",
+            div()
+                .debug_selector(|| "continue-after-restarts".to_string())
+                .child(
+                    Switch::new("continue-after-restarts", enabled.into()).on_click(
+                        move |state, _, cx| {
+                            let enabled = *state == ToggleState::Selected;
+                            app_settings.update(cx, |store, cx| {
+                                store.update(
+                                    |settings| settings.continue_after_restarts = enabled,
+                                    cx,
+                                )
+                            })
+                        },
+                    ),
+                )
+                .into_any_element(),
+            cx,
+        )
     }
 
     /// Asks agents for ACP v2 on every machine, which most agents don't speak reliably yet.

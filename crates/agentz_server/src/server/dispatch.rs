@@ -36,6 +36,7 @@ impl Server {
         // A newer server took the threads, and keeps their transcripts now.
         if !self.handed_off.load(std::sync::atomic::Ordering::Acquire) {
             self.save_transcripts();
+            self.restarts.flush();
         }
         log::info!("shutting down");
     }
@@ -491,7 +492,10 @@ impl Server {
             Request::Prompt { connection, prompt } => self.prompt(connection, prompt, None),
             Request::Cancel(connection) => {
                 let is_subagent = match connection {
-                    ConnectionId::Thread(thread_id) => self.stop_subagent(thread_id),
+                    ConnectionId::Thread(thread_id) => {
+                        self.stop_requested(thread_id);
+                        self.stop_subagent(thread_id)
+                    }
                     ConnectionId::LoginSession(_) => false,
                 };
                 if !is_subagent {
@@ -837,6 +841,10 @@ impl Server {
             }
             Request::SetAcpV2(acp_v2) => {
                 self.set_acp_v2(acp_v2)?;
+                Ok(Response::Ok)
+            }
+            Request::SetContinueAfterRestarts(enabled) => {
+                self.set_continue_after_restarts(enabled)?;
                 Ok(Response::Ok)
             }
             Request::SetDesignDefaults(settings) => {

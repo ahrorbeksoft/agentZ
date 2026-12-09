@@ -239,7 +239,9 @@ From Zed's guidelines, which this code follows:
   mock agent as a custom agent, with an account (`AccountId(1)`, in `accounts/mock/1/` of the
   test's data directory, where `MOCK_HOME` points) unless the test wrote its own
   `agents/accounts.json` (`give_the_mock_an_account`); `tests/binary.rs` runs the real
-  binary against a temporary data directory. `agentz_client` tests reattach to a turn in
+  binary against a temporary data directory. The mock loads sessions only with a history
+  path (its argument): a test that restarts the server and expects a thread's session to
+  load gives it one, or the thread's next message fails as Lost History (`tests::restarts`). `agentz_client` tests reattach to a turn in
   progress.
 - **Agent control:** `agentz_server` tests call the tools as a thread (`Request::CallTool`) for
   their behavior and policy; `tests/agent_control.rs` has the mock agent call them through the

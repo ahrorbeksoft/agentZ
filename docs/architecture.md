@@ -50,6 +50,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 - **Lifetimes.** The app starts this Mac's server on demand, detached; quitting the app leaves it
   running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
   it over (below), as `agentz-server update` does; `agentz-server stop` stops it for good.
+  The turns a restart cuts short are continued once a server is back (Continuing after
+  restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
   (Zed's design).
 - **Agent lifetimes** (`Server::update_thread`, `Server::stop_idle_agents`): a thread's agent
@@ -230,6 +232,8 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models, favorites, their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
+| `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
+| `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it), and agents' messages queued for threads |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
@@ -474,6 +478,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   default; `agentz_server::server::acp_v2`): sent to every server as the subthread limit is
   (`Request::SetAcpV2`, `Machines::sync_acp_v2`) and kept in `acp-v2.json`. Agents started
   after it changes use it. See ACP v2 under Threads for what it does.
+- **Continue threads after restarts** (`AppSettings::continue_after_restarts`, Settings ›
+  General › Server, a switch, on by default, t3code's Settings › Maintenance one): sent to
+  every server as ACP v2 is (`Request::SetContinueAfterRestarts`,
+  `Machines::sync_continue_after_restarts`) and kept in `continue-after-restarts.json`, for
+  the restarts the app isn't there for. See Continuing after restarts under Machines.
 - **Snooze** (`snooze.rs`, `sidebar/snoozing.rs`, `sidebar/shelves.rs`, `projects::ProjectStore::{snooze_thread,
   wake_thread, is_thread_snoozed, has_thread_woken}`; t3code's snooze, the user's picks in
   `design/snooze/`): a card's clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
@@ -2552,7 +2561,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   message for every task that ended meanwhile (`task_notice`, after t3code's), each task's
   id, title, end, how long it took, the files it changed and its own branch, with its result
   while they fit in 16,000 bytes; the rest point to `task_status`, which also returns
-  `canDelegate` and `changes`. Tasks unfinished at shutdown end as Interrupted.
+  `canDelegate` and `changes`. Tasks unfinished at shutdown stay open when their child is
+  continued after the restart (Continuing after restarts, under Machines) or was handed
+  over live, and report to their parent as usual; the rest end as Interrupted
+  (`interrupt_unfinished_tasks`).
 - **Work past the turn** (`tools/task_holds.rs`, `agent_thread/src/unprompted_work.rs`): a
   task doesn't end while its agent still goes on by itself. On ACP v2 its thread waiting on
   background work it goes on with (`AgentThread::is_waiting`: an awaited command, a timer,
@@ -2657,7 +2669,8 @@ Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`
   parent gets a card (a tool call with `subthread`, `add_subagent_card`), which ends with the
   subagent, with its report and how long it ran (`end_subagent_card`). The agent hears of the
   end itself, so the parent isn't told (`delivered`); subagents still running when the agent
-  stops, or at shutdown, end as Interrupted (`end_orphaned_subagents`). A subagent's
+  stops, or at shutdown, end as Interrupted (`end_orphaned_subagents`, also run as the server
+  starts, before a continued agent, a new process, takes their thread). A subagent's
   permission request is asked in the parent, at the end of the thread as the agent's own would
   be, its card naming the subagent ("<description> · Edit .env")
   (`PermissionRequest::subagent_card`), while its tool call goes to the subthread. On ACP v2,
@@ -2902,6 +2915,33 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   their sessions in the new one; `TurnsRunning` lists only their running turns. MCP bridges
   reconnect when their connection closes; follow-ups go in the manifest. While handing off,
   changes to a paused thread are refused.
+- **Continuing after restarts** (`server/restarts.rs`, t3code's `RestartContinuation.ts`,
+  `RestartBackgroundNote.ts` and `07_server-updates.md`): nothing tells an agent its turn
+  ended when the server stopped (a crash, Restart Server, `agentz-server stop`, a reboot, or
+  a turn the live handoff couldn't carry), so after every batch the server notes each
+  thread's unfinished work (`note_unfinished_work`, `UnfinishedWork`): its turn, the
+  background work its agent left (v2's `background` list, and its own subagents' sessions,
+  each with whether the agent waits for it, `BackgroundTask::holds_turn`), whether it waits
+  on a permission, a question or a login, and whether the user or the task's parent asked it
+  to stop (`stop_requested`: Stop, `agentz_thread_interrupt`, `task_cancel`). With agents'
+  queued messages (`follow_ups`) it goes in `unfinished-work.json`, flushed as a turn starts
+  (a crash saves nothing at that moment) and debounced otherwise. The next server
+  (`plan_continuations`) leaves the threads whose agents it took over live as they are, and
+  continues the rest once it runs the machine (`continue_after_restart`: at once, or after a
+  handoff once the server before let go, `ServerHandle::taken_over`): it starts the agent,
+  which loads its session, and sends t3code's message word for word ("Continue where you left
+  off. …", `CONTINUE_PROMPT`) as a message from the server (`ThreadCreator::Server`, which
+  the conversation folds to a bubble from "Server restarted"), before the user's queued
+  messages. Background work the restart stopped goes first, in t3code's note (at most 10,
+  "It will not report back on its own…"); a thread whose turn had ended is woken with the
+  note alone, and only for work its agent waited on (a dev server alone waits for the user).
+  It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
+  the user, or an ended task, nor one whose turns three continuations within five minutes
+  didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
+  continuation's turn and starts over with the user's. A continued task stays open and reports
+  to its parent; agents' queued messages are sent again (word of tasks' ends and questions is
+  made again from the tasks). Off in Settings, cut-short turns stay ended and unfinished tasks
+  end as Interrupted.
 - **Offline machines** stay visible, dimmed, with input disabled.
 - **Remote projects**: a path field completed from that machine (`directories.rs`, t3code's
   `filesystem.browse`).

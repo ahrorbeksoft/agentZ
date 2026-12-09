@@ -218,6 +218,8 @@ pub enum ThreadCreator {
     Thread(ThreadId),
     /// The CLI run outside any thread, e.g. by an agent in a terminal or a script.
     Command,
+    /// The server itself: continuing a turn its restart cut short.
+    Server,
 }
 
 /// How threads (and, in "All projects", the projects themselves) are ordered.

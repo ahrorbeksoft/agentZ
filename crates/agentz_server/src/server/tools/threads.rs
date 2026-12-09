@@ -525,6 +525,7 @@ impl Server {
                 "A thread can't interrupt itself.",
             ));
         }
+        self.stop_requested(thread_id);
         let dropped = self
             .follow_ups
             .remove(&thread_id)

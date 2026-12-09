@@ -29,6 +29,7 @@ mod model_preferences;
 mod prompt_requests;
 mod queue_requests;
 mod repository_reads;
+pub(crate) mod restarts;
 mod session_requests;
 mod skill_requests;
 mod space_requests;
@@ -134,7 +135,7 @@ pub(crate) enum Input {
 
 /// A message for a thread that was busy, sent once its turn ends: from an agent, or word that
 /// a task it delegated has ended.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FollowUp {
     text: String,
     from: ThreadCreator,
@@ -338,6 +339,8 @@ pub(crate) struct Server {
     saved_transcripts: HashMap<ThreadId, u64>,
     /// Transcripts that changed are saved soon.
     transcript_save_scheduled: bool,
+    /// What a restart would cut short, and what the last one did ([`restarts`]).
+    restarts: restarts::Restarts,
     /// Holds the machine awake while agents work ([`Self::keep_awake`]).
     keep_awake: KeepAwake,
     stopping: bool,

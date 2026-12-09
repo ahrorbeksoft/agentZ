@@ -410,6 +410,10 @@ async fn hands_agents_to_a_new_server() {
     })
     .await;
     assert!(agent_text(&view).starts_with("One two three four five"));
+    // A turn the handoff carried over isn't continued as if a restart had cut it short.
+    assert!(!view.entries().iter().any(|entry| {
+        matches!(entry, Entry::UserMessage(text) if text.starts_with("Continue where you left off"))
+    }));
 
     drop(connection.request(Request::Shutdown));
     let deadline = Instant::now() + TIMEOUT;

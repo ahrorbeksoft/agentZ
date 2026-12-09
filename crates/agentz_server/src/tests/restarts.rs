@@ -1,0 +1,437 @@
+//! What a restart of the server cut short goes on once it's back: turns, delegated tasks,
+//! agents' queued messages and the background work the agent waited on, unless the user
+//! wouldn't want it to go on by itself.
+
+use crate::server::restarts::{CONTINUE_PROMPT, SavedWork, UnfinishedWork};
+
+use super::*;
+
+/// Stops the server as Restart Server does, and starts another on the same data directory.
+async fn restart(server: TestServer, client: TestClient, command: AgentCommand) -> TestServer {
+    client_shuts_down(&server, client).await;
+    TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+        .expect("the server starts again")
+}
+
+async fn client_shuts_down(server: &TestServer, mut client: TestClient) {
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+}
+
+/// The mock agent, keeping its conversations in `history` so its sessions load after a
+/// restart.
+fn remembering_mock(history: &tempfile::TempDir) -> Option<AgentCommand> {
+    let mut command = mock_agent()?;
+    command.args.push(
+        history
+            .path()
+            .join("history.json")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    Some(command)
+}
+
+fn start(command: &AgentCommand) -> TestServer {
+    TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+    )
+    .expect("the server starts")
+}
+
+async fn connect_with_session(server: &TestServer) -> TestClient {
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    client
+}
+
+/// The thread's continuations, each sent by the server, not as the user.
+fn continuations(client: &TestClient, thread_id: ThreadId) -> Vec<String> {
+    let view = client.thread(ConnectionId::Thread(thread_id));
+    view.entries()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| match entry {
+            Entry::UserMessage(text)
+                if view.prompt_sender(index) == Some(ThreadCreator::Server) =>
+            {
+                Some(text.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A turn running when the server stopped goes on with t3code's message once it's back, in
+/// its session loaded again, and the message another thread's agent queued behind it is sent
+/// after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_turn_is_continued_after_a_restart() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let sender = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries.iter().any(
+                |entry| matches!(entry, Entry::ToolCall(call) if call.id.0.as_ref() == "running-1"),
+            )
+        })
+        .await;
+    let queued = client
+        .tool(
+            sender,
+            "agentz_thread_send",
+            json!({"threadId": thread_id.0, "message": "after the turn", "mode": "queue"}),
+        )
+        .await;
+    assert_eq!(queued["delivery"], json!("queued"), "{queued}");
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(thread_id).last().map(String::as_str) == Some("after the turn")
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    assert_eq!(continuations(&client, thread_id), [CONTINUE_PROMPT]);
+    let messages = client.user_messages(thread_id);
+    assert_eq!(messages[messages.len() - 2], CONTINUE_PROMPT);
+    let text = agent_text(client.thread(connection));
+    assert!(text.contains(&format!("Echo: {CONTINUE_PROMPT}")), "{text}");
+}
+
+/// A delegated task running when the server stopped stays open: its child goes on and
+/// reports to its parent as usual, instead of ending as Interrupted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delegated_task_is_continued_and_reports_to_its_parent() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = connect_with_session(&server).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    let child = task_id(
+        &client
+            .tool(parent, "delegate_task", json!({"task": "running"}))
+            .await,
+    );
+    client
+        .wait_until(|client| {
+            client
+                .projects
+                .as_ref()
+                .is_some_and(|projects| projects.working_threads.contains(&child))
+        })
+        .await;
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    assert_eq!(
+        client.task(child).and_then(|task| task.outcome.clone()),
+        None
+    );
+    client.subscribe_thread(ConnectionId::Thread(child)).await;
+    client.subscribe_thread(ConnectionId::Thread(parent)).await;
+    let notice = task_notice(&mut client, parent, child).await;
+    assert!(notice.contains("[completed"), "{notice}");
+    assert!(
+        notice.contains(&format!("Echo: {CONTINUE_PROMPT}")),
+        "{notice}"
+    );
+    assert_eq!(continuations(&client, child), [CONTINUE_PROMPT]);
+    assert_eq!(
+        client
+            .task(child)
+            .and_then(|task| task.outcome.as_ref())
+            .map(|outcome| outcome.end),
+        Some(TaskEnd::Completed)
+    );
+}
+
+/// A turn waiting on the user's answer when the server stopped waits for the user after the
+/// restart, as do those of the setting switched off.
+#[tokio::test(flavor = "multi_thread")]
+async fn turns_waiting_on_the_user_or_with_the_setting_off_are_not_continued() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let asking = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(asking);
+    client.wait_until_ready(asking).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("permission"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            !client
+                .thread(connection)
+                .state
+                .permission_requests
+                .is_empty()
+        })
+        .await;
+
+    let server = restart(server, client, command.clone()).await;
+    let mut client = connect_with_session(&server).await;
+    client.wait_until_ready(asking).await;
+    assert!(continuations(&client, asking).is_empty());
+
+    // Switched off, a running turn stays cut short.
+    client.ok(Request::SetContinueAfterRestarts(false)).await;
+    let running = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(running);
+    client.wait_until_ready(running).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.wait_until_ready(running).await;
+    assert!(continuations(&client, running).is_empty());
+    assert!(!client.thread(connection).is_working());
+}
+
+/// The threads the server before saw at work, as it saved them, for threads made here.
+fn write_unfinished_work(data_dir: &Path, threads: Vec<UnfinishedWork>) {
+    let saved = SavedWork {
+        threads,
+        follow_ups: Vec::new(),
+    };
+    std::fs::write(
+        data_dir.join("unfinished-work.json"),
+        serde_json::to_vec(&saved).expect("encodes"),
+    )
+    .expect("writes the unfinished work");
+}
+
+fn running(thread_id: ThreadId) -> UnfinishedWork {
+    UnfinishedWork {
+        turn_running: true,
+        ..UnfinishedWork::new(thread_id)
+    }
+}
+
+/// None of these go on by themselves: an archived or snoozed thread, one the user asked to
+/// stop, and one whose turn three restarts in five minutes cut short. One cut short twice
+/// does, and counts as a third.
+#[tokio::test(flavor = "multi_thread")]
+async fn guards_keep_threads_from_going_on_by_themselves() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let mut threads = Vec::new();
+    for _ in 0..5 {
+        let thread_id = client.create_thread_in(project_id).await;
+        client.wait_until_ready(thread_id).await;
+        client
+            .ok(Request::Prompt {
+                connection: ConnectionId::Thread(thread_id),
+                prompt: PromptPart::text("hello"),
+            })
+            .await;
+        threads.push(thread_id);
+    }
+    let [archived, snoozed, stopped, looping, twice] = threads[..] else {
+        unreachable!()
+    };
+    client
+        .wait_until(|client| {
+            threads
+                .iter()
+                .all(|thread_id| !client.thread(ConnectionId::Thread(*thread_id)).is_working())
+        })
+        .await;
+    client.ok(Request::ArchiveThread(archived)).await;
+    client
+        .ok(Request::SnoozeThread {
+            thread_id: snoozed,
+            until: SystemTime::now() + Duration::from_secs(3600),
+        })
+        .await;
+    client_shuts_down(&server, client).await;
+
+    let now = SystemTime::now();
+    let ago = |seconds| now - Duration::from_secs(seconds);
+    write_unfinished_work(
+        server.data_dir.path(),
+        vec![
+            running(archived),
+            running(snoozed),
+            UnfinishedWork {
+                stop_requested: true,
+                ..running(stopped)
+            },
+            UnfinishedWork {
+                continued_at: vec![ago(200), ago(100), ago(10)],
+                ..running(looping)
+            },
+            UnfinishedWork {
+                // The oldest is out of the window.
+                continued_at: vec![ago(400), ago(100), ago(10)],
+                ..running(twice)
+            },
+        ],
+    );
+    let server = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+        .expect("the server starts again");
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(ConnectionId::Thread(twice)).await;
+    client
+        .wait_until(|client| {
+            continuations(client, twice).len() == 1
+                && !client.thread(ConnectionId::Thread(twice)).is_working()
+        })
+        .await;
+    // Nothing is left to continue once it ended.
+    let deadline = Instant::now() + TIMEOUT;
+    while !crate::server::restarts::load(server.data_dir.path())
+        .expect("reads the file")
+        .threads
+        .is_empty()
+    {
+        assert!(Instant::now() < deadline, "the file still lists work");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for thread_id in [archived, snoozed, stopped, looping] {
+        client.wait_until_ready(thread_id).await;
+        assert!(
+            continuations(&client, thread_id).is_empty(),
+            "thread {} went on",
+            thread_id.0
+        );
+    }
+}
+
+/// While the continuation runs, the file counts it with the continuations before it, so a
+/// turn that keeps crashing the server stops after the third.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continued_turn_counts_the_continuations_before_it() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    client.wait_until_ready(thread_id).await;
+    client_shuts_down(&server, client).await;
+    let before = SystemTime::now() - Duration::from_secs(30);
+    write_unfinished_work(
+        server.data_dir.path(),
+        vec![UnfinishedWork {
+            continued_at: vec![before],
+            ..running(thread_id)
+        }],
+    );
+    let mut command = command;
+    // The continuation's turn runs until it's stopped, like one that crashes the server.
+    command.env.insert(
+        "MOCK_SCRIPTS".into(),
+        json!({ CONTINUE_PROMPT: "running" }).to_string(),
+    );
+    let server = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+        .expect("the server starts again");
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let saved = crate::server::restarts::load(server.data_dir.path()).expect("reads it");
+        if let [work] = &saved.threads[..]
+            && work.turn_running
+            && work.continued_at.len() == 2
+        {
+            assert_eq!(work.continued_at[0], before);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the turn never ran: {saved:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// On ACP v2, a timer the agent waited on that the restart stopped wakes it with t3code's
+/// note alone, naming the command, which won't report back on its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn background_work_the_restart_stopped_is_named() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = remembering_mock(&history) else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let server = start(&command);
+    let mut client = connect_with_session(&server).await;
+    client.ok(Request::SetAcpV2(true)).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("background-task 30"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && !thread.state.background_tasks.is_empty()
+        })
+        .await;
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| continuations(client, thread_id).len() == 1)
+        .await;
+    let note = &continuations(&client, thread_id)[0];
+    assert!(
+        note.starts_with(
+            "Note: the agentZ server restarted, and this background work was cancelled"
+        ),
+        "{note}"
+    );
+    assert!(note.contains("will not report back on its own"), "{note}");
+    assert!(note.ends_with("\n- shell: sleep 30"), "{note}");
+    assert!(!note.contains(CONTINUE_PROMPT), "{note}");
+}

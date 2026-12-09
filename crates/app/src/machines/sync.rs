@@ -88,6 +88,7 @@ impl Machines {
         self.sync_subthread_limit(cx);
         self.sync_model_preferences(cx);
         self.sync_acp_v2(cx);
+        self.sync_continue_after_restarts(cx);
         self.sync_shared_settings(cx);
     }
 
@@ -253,6 +254,19 @@ impl Machines {
         let acp_v2 = AppSettingsStore::global(cx).read(cx).settings().acp_v2;
         for client in self.clients.clone() {
             client.update(cx, |client, cx| client.set_acp_v2(acp_v2, cx));
+        }
+    }
+
+    /// Gives each server the Continue threads after restarts setting, which it keeps.
+    fn sync_continue_after_restarts(&mut self, cx: &mut Context<Self>) {
+        let enabled = AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .continue_after_restarts;
+        for client in self.clients.clone() {
+            client.update(cx, |client, cx| {
+                client.set_continue_after_restarts(enabled, cx)
+            });
         }
     }
 

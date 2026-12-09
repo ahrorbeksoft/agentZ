@@ -36,7 +36,8 @@ use crate::transcripts;
 
 use super::{
     Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, local_server_scans,
-    model_preferences, queue_requests, storage_reads, subthread_limit, tools, workspace_cleanup,
+    model_preferences, queue_requests, restarts, storage_reads, subthread_limit, tools,
+    workspace_cleanup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -61,7 +62,11 @@ impl Server {
         let mut projects = ProjectStore::load(Some(data_dir.join("state.json")))
             .context("the threads can't be read, so the server won't start")?;
         projects.set_chats_folder(data_dir.join("chats"));
-        tools::interrupt_unfinished_tasks(&mut projects);
+        let unfinished_work = restarts::load(&data_dir).log_err().unwrap_or_default();
+        let restarts = restarts::Restarts::new(
+            &data_dir,
+            restarts::load_setting(&data_dir).log_err().unwrap_or(true),
+        );
         let agent_settings = AgentSettingsStore::load(
             Some(data_dir.join("agents").join("settings.json")),
             Some(&data_dir.join("settings.json")),
@@ -226,6 +231,7 @@ impl Server {
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),
             transcript_save_scheduled: false,
+            restarts,
             keep_awake: KeepAwake::new(config.keep_awake),
             stopping: false,
             forwarders: JoinSet::new(),
@@ -246,7 +252,7 @@ impl Server {
         server.skills_sent = server.skills.clone();
         server.refresh_repositories();
         #[cfg(unix)]
-        if let Some(handed_over) = config.handed_over {
+        let handed_follow_ups = config.handed_over.map(|handed_over| {
             let crate::handoff::HandedOver {
                 manifest,
                 ptys,
@@ -255,11 +261,31 @@ impl Server {
             } = handed_over;
             server.adopt_terminals(manifest.terminals, manifest.palette, ptys);
             server.adopt_agents(manifest.agents, agent_pipes);
-            server.follow_ups = manifest
-                .follow_ups
-                .into_iter()
-                .map(|(thread_id, follow_ups)| (thread_id, follow_ups.into()))
-                .collect();
+            manifest.follow_ups
+        });
+        #[cfg(not(unix))]
+        let handed_follow_ups = None;
+        // After a handoff, once the server before has let go of its agents (`main`'s
+        // takeover); at once otherwise.
+        let after_takeover = handed_follow_ups.is_some();
+        // A continued agent is a new process, which doesn't run the subagents of the one before.
+        server.end_orphaned_subagents();
+        server.plan_continuations(unfinished_work, handed_follow_ups);
+        // Tasks whose agents were handed over or are continued go on, and report as usual.
+        let Server {
+            projects,
+            threads,
+            restarts,
+            ..
+        } = &mut server;
+        tools::interrupt_unfinished_tasks(projects, |thread_id| {
+            threads.contains_key(&thread_id) || restarts.will_continue(thread_id)
+        });
+        if !after_takeover {
+            server
+                .inputs
+                .unbounded_send(Input::Run(Box::new(Server::continue_after_restart)))
+                .log_err();
         }
         server.restore_spaces();
         let opened_by = Instant::now() + OPEN_GRACE;
