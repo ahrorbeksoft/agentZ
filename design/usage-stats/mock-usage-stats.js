@@ -275,3 +275,7 @@ const usAgentList = ({ metric = 'cost' } = {}) => US_STATS.agents.map((agent) =>
 }).join('');
 const usBigTotal = ({ metric = 'cost', note = true } = {}) => `<div style="font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1">${metric === 'cost' ? US_STATS.cost : US_STATS.tokens}</div><div class="row g1 xs" style="color:var(--mu);margin:4px 0 18px">${US_STATS.sessions} sessions${metric === 'cost' && note ? ` · API estimate ${ic('info', 'xs')}` : ''}</div>`;
 const usTotalsRow = ({ hit = false } = {}) => `<div class="row" style="gap:28px">${[['Processed tokens', US_STATS.tokens], ['Cached input', US_STATS.cached], ['Uncached input', US_STATS.uncached], ['Output', US_STATS.output], ...(hit ? [['Cache hit rate', US_STATS.hit]] : []), ['Cache savings', US_STATS.savings]].map(([label, value]) => usFigure(label, value, { size: 16 })).join('')}</div>`;
+
+// A header with what opens under it.
+const usHeadFrame = (inner, { h = 200 } = {}) => frame(`<div class="col" style="height:100%">${inner}</div>`, { w: 980, h });
+const usMenu = (items, style) => `<div class="menu" style="${style}">${items.map((item) => item === '—' ? '<div class="hr"></div>' : `<div class="it ${item.hl ? 'hl' : ''}">${item.check ? ic('check', 'xs') : '<span style="width:12px"></span>'}${item.icon ? ic(item.icon, 'xs') : ''}${item.label}${item.kb ? `<span class="kb">${item.kb}</span>` : ''}</div>`).join('')}</div>`;

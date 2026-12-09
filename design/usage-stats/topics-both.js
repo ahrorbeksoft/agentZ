@@ -1,7 +1,5 @@
 // Usage and Stats, part 4: what both views need: filters, the prices note, states, extras.
 
-const usHeadFrame = (inner, { h = 200 } = {}) => frame(`<div class="col" style="height:100%">${inner}</div>`, { w: 980, h });
-const usMenu = (items, style) => `<div class="menu" style="${style}">${items.map((item) => item === '—' ? '<div class="hr"></div>' : `<div class="it ${item.hl ? 'hl' : ''}">${item.check ? ic('check', 'xs') : '<span style="width:12px"></span>'}${item.icon ? ic(item.icon, 'xs') : ''}${item.label}${item.kb ? `<span class="kb">${item.kb}</span>` : ''}</div>`).join('')}</div>`;
 
 // 11. Machine and agent filters.
 TOPICS.push({

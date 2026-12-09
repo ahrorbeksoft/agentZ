@@ -33,13 +33,13 @@ and its pricing to Rust, as agentZ ports Zed's code: read t3code's code, then re
 An agentZ account's home is `accounts/<agent id>/<account id>/` in the data directory
 (`~/Library/Application Support/agentZ/` on macOS, `~/.agentz/` on Linux). The account's
 description moves the agent there with its home variables (`accounts/<agent>.rs`,
-`AgentDescription::home_variables`). Threads from before agentZ kept every login ran in the
-agent's own home (`AgentDescription::external_home`: the server's environment variable, else
-`normal_home` in the user's home). Those are kept to read, so their history counts too, as
-**Outside agentZ**. That home also holds the user's own CLI runs outside agentZ (a `claude` in a
-terminal, t3code's threads), which ccusage would count as well.
+`AgentDescription::home_variables`). An agent's own home, the one its CLI shares
+(`AgentDescription::external_home`: the server's environment variable, else `normal_home` in
+the user's home), holds its use on its own login: CLIs run in a terminal, other apps, and
+agentZ's threads from before it kept every login. That's **External** usage. It's read only when
+the user turns it on, and is always kept apart from the accounts' usage (External usage, below).
 
-| Agent | In an agentZ account's home | In the user's own home | Format | Read by t3code |
+| Agent | In an agentZ account's home | In the agent's own home (External) | Format | Read by t3code |
 |---|---|---|---|---|
 | Claude Agent (`claude-acp`) | `CLAUDE_CONFIG_DIR` = the home: `projects/<cwd, / as ->/<session>.jsonl`, and `projects/…/<session>/subagents/agent-*.jsonl` | `$CLAUDE_CONFIG_DIR`, else `~/.claude/projects/` | JSONL, a line per event | Yes: `apps/server/src/provider/Drivers/claudeUsage.ts` |
 | Codex (`codex-acp`) | `CODEX_HOME` = the home: `sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl`, or `.jsonl.zst` from newer Codex | `$CODEX_HOME`, else `~/.codex/sessions/` | JSONL (zstd-compressed once finished), cumulative counters | Yes: `apps/server/src/provider/Drivers/codexUsage.ts`, `apps/server/src/usage/CodexUsageHistory.ts` |
@@ -118,7 +118,8 @@ A new module, `crates/agentz_server/src/usage_history.rs`, with a file per forma
 do, and comes back as an input.
 
 - **What it reads.** For each agent with a `history`: every account's home, a source per
-  account, and the agent's own home, a source called Outside. Removed accounts' folders are gone,
+  account, and, only for the agents the request names in `external`, the agent's own home, a
+  source called External. Removed accounts' folders are gone,
   but their records stay in the cache until retention drops them (shown as "Removed account").
   Reading is read-only, of usage fields only. It never copies a file, never writes to an agent's
   folder, and opens SQLite with `mode=ro` and a short busy timeout. No message text leaves the
@@ -166,13 +167,14 @@ Request::UsageStats {
     until_day: String,          // "2026-12-10"
     time_zone: String,          // IANA, e.g. "Asia/Tashkent"; the server buckets in it
     hourly: bool,               // Past 24h
+    external: Vec<AgentId>,     // the agents whose own home to read too; empty by default
 }
 
 Response::UsageStats(UsageStats {
     machine_id: String,         // the server's `machine-id`
     read_at: SystemTime,
     scanning: Option<ScanProgress>, // files done of files, while a scan runs
-    sources: Vec<UsageSource>,  // agent, account (Account(id) | Outside | Removed(id)),
+    sources: Vec<UsageSource>,  // agent, account (Account(id) | External | Removed(id)),
                                 // folder, device:inode, status (Ok, Missing,
                                 // Partial(why), Failed(why)), sessions
     buckets: Vec<UsageBucket>,
@@ -213,13 +215,89 @@ request: they're the accounts' reads each machine already sends.
   merged. Its name is the first machine's Rename, its limits are the newest read's, and its
   Refresh and Use Reset go to the machine that read it last. A reset clears the account
   everywhere, so one machine is enough. "All N accounts" counts each merged account once.
-  Outside isn't merged, since agentZ doesn't know which login an agent's own home has: it's
-  "Outside agentZ · devbox1".
+  External isn't merged with anything: agentZ doesn't know which login an agent's own home
+  has. It's one row per agent ("Claude Agent · External"), its machines added together, after
+  the accounts (round topic 16).
 - **Projects across machines.** Combined projects (`Machines::project_groups`) are one row,
   their copies' buckets added together.
 - **Totals.** The app adds the buckets up for the figures, chart and breakdowns. The cache hit
   rate is cache reads over all input, with cache writes counted as misses (t3code's
   `cacheHitRate`). Cache savings is what the cache reads would have cost as plain input.
+
+## External usage
+
+External usage is the history of agents run on their own logins: a `claude` or `codex` in a
+terminal (agentZ's terminal threads included), other apps such as t3code, and agentZ's own
+threads from before it kept every login. agentZ never runs an agent on those logins
+(`Server::runs_on`, "Every login is agentZ's" in `AGENTS.md`). This only reads their history,
+for numbers.
+
+- **Off by default, per agent.** The user turns it on for an agent where round topic 15 puts the
+  switch. The choice is the app's, for every machine (`AppSettings`). Each `Request::UsageStats`
+  names those agents in `external`. A server reads an agent's own home only when it's named, and
+  turning the switch off drops that source's records from the cache at the next scan.
+- **History only.** The scan reads the history files listed below. It never reads a login file
+  (`.credentials.json`, `auth.json`, Devin's `credentials.toml`, a keychain), never runs the
+  agent's CLI there, and never writes there. So External has no limits: the readers run the CLI
+  or send its stored key, which would be agentZ using that login (round topic 18).
+- **Kept apart.** External is a source of its own, `AccountRef::External`, and is never merged
+  into an account. Its row per agent adds up every machine's External without taking them for
+  one login, and it's labelled External per agent in every total, chart and breakdown (round
+  topic 16).
+
+### Where each agent's own history is
+
+`external_home` already resolves each agent's own home: the agent's variable in the server's
+environment, else `normal_home` in the user's home.
+
+| Agent | Own home | History there |
+|---|---|---|
+| Claude Agent | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `projects/*/*.jsonl` and `projects/*/*/subagents/*.jsonl` |
+| Codex | `$CODEX_HOME`, else `~/.codex` | `sessions/YYYY/MM/DD/rollout-*.jsonl[.zst]`; check whether `archived_sessions/` should count too |
+| Devin | `$XDG_DATA_HOME`, else `~/.local/share` (Devin uses it on macOS too) | `devin/cli/sessions.db`; it may not exist where Devin ran only on agentZ accounts |
+| Grok | `$GROK_HOME`, else `~/.grok` | `sessions/<url-encoded cwd>/<session>/updates.jsonl` |
+| Google Antigravity | `$HOME/.gemini` (`$ANTIGRAVITY_DATA_DIR` overrides, comma-separated) | `antigravity-cli/conversations/*.db` (the CLI), `antigravity/conversations/*.db` (the IDE), and t3code's other roots: `antigravity-ide`, `antigravity-backup`, `~/.config/antigravity` |
+| Qoder | `$QODER_CONFIG_DIR`, else `~/.qoder` | `projects/*/*.jsonl` and `projects/*/*/subagents/*.jsonl` |
+| Custom agents | Their description's `normal_home` | Their `history` folder |
+
+On Linux the paths are the same, under `~`. Antigravity's External waits for its reader, as its
+accounts do.
+
+### Not counting a session twice
+
+A session can show up both in an account's home and in an agent's own home, or twice in one.
+Each case below is handled once, in the order given, and **the account always wins over
+External**.
+
+1. **The same folder.** Every source's folder is resolved (`realpath`) and identified by
+   device:inode. If an own home's history folder is an account's, is inside one, or contains
+   one, the shared part is read once, as the account's. A user's own `CLAUDE_CONFIG_DIR`
+   pointing into `accounts/` would do this. The server already drops the account variables it
+   inherits (`agentz_server::inherited_account_variables`), so it isn't moved there by agentZ.
+   The walk skips any folder that is another source's root.
+2. **Links between homes.** An account's home links some entries of the user's folders: Devin's
+   `shared_folders` link the user's other `.config` and `.local/share` entries but keep `devin`
+   the account's own, and Grok's `external_links` link only `bin`. The walk doesn't follow
+   symlinked folders. A check at scan time makes sure no account's history folder resolves into
+   an own home, and logs any that does.
+3. **The same records in two files.** Resumed and forked sessions, or a session copied by hand
+   into another home, repeat the same model calls. Every record has a key: Claude's and Qoder's
+   `message.id:requestId`, Codex's session id with its turn and cumulative-usage signature
+   (t3code's `lastUsageSignature`), Grok's `sessionId:prompt_id:timestamp:model`, Devin's session
+   id and `request_id`. Dedupe runs across all of an agent's sources on a machine, accounts' first
+   and External's after, so a call found in both counts once, as the account's.
+4. **agentZ's threads from before accounts** (round topic 17). Their session ids are in
+   `state.json`: threads with no account (`Thread::account` empty, `Thread::session_id`). With
+   pick A, they're External, under their project. With pick B, they're agentZ's, as "Own login,
+   before accounts". Only those sessions are read from the own home, even with External off:
+   Claude's and Qoder's file named by the session id, Codex's rollout ending in it, Grok's
+   folder, Devin's rows. External then leaves them out.
+5. **agentZ's title runs.** They're known by their folder (`agentz-title-*`) and always count
+   as agentZ's Thread titles, never External, whichever home they're found in. Still to check:
+   which home the Claude title run uses.
+6. **Across machines.** Each machine reads its own disk, so one session is on one machine. An
+   own home shared between machines (a network or synced home) is counted on each. Telling those
+   apart needs more than a folder's identity, and is cut (below).
 
 ## Pricing
 
@@ -275,6 +353,9 @@ All per million tokens.
   retention, and the session-to-project mapping.
 - `crates/app` tests merge answers from two test clients: one account on both machines is one
   row, the same source twice counts once, and an unreachable machine shows as partial.
+- External: with the mock's own home (`normal_home`) holding a session, nothing of it is read
+  until the request names the agent. A record both there and in an account's home counts once,
+  as the account's. An own home pointed at an account's folder is read once.
 
 ## What's cut from a first version
 
@@ -295,8 +376,10 @@ All per million tokens.
 - **Setting prices or mapping models** (round topic 14 C), unless it's picked.
 - **A breakdown by thread**, a choice of retention (fixed at 92 days), hourly buckets beyond the
   past 24 hours, and exports.
-- **Reading over a shared or synced home** (two machines on one NFS home) beyond counting the same
-  device:inode once.
+- **Reading over a shared or synced home** (two machines on one NFS home, or a synced
+  `~/.claude`) beyond counting the same device:inode once.
+- **External limits.** An agent's own login isn't read for its limits, since every reader runs
+  the agent's CLI or uses its stored key (round topic 18).
 
 Once it's built, `docs/architecture.md` gets a Stats section (and a new Usage section, moved
 out of Settings), and the data table gains `usage-history.json` and `usage-prices.json`.

@@ -62,25 +62,49 @@ Picked on the design board (`design/usage-stats/`, see `design/README.md`). Each
 
 **Today:** Nothing yet. t3code’s model rows open `UsageModelDialog`: the model, its provider and share of cost, figures (Cost, Tokens, Per 1M tokens, Cache hit), Cost by type and Tokens by type, and Set price for one it can’t price.
 
-## 11. Machine and agent filters: Not decided yet
+## 11. Where External usage is turned on: Not decided yet
+
+*External usage*
+
+**Today:** Nothing yet. agentZ runs every agent on an account it keeps (`Server::runs_on`); the agents’ own homes (`~/.claude`, `~/.codex`, …) hold the threads from before that, kept to read, and whatever the user ran outside agentZ. t3code reads an agent’s history only once allowed: a dialog the first time Usage opens, “Show agent usage? T3 Code reads these from each agent, system-wide. Pick which agents to allow.”, with a switch per agent per environment and what it reads, and the same switch as Settings › Providers › Usage access (`UsageAccessDialog.tsx`, `ProviderInstanceCard.tsx`).
+
+## 12. How External shows in Stats: Not decided yet
+
+*External usage*
+
+**Today:** Nothing yet. t3code counts every allowed history together, with no line between its own threads and the agent’s other use.
+
+## 13. agentZ’s threads from before accounts: Not decided yet
+
+*External usage*
+
+**Today:** A thread with no account ran on the agent’s own login before December 8; it’s kept to read and its agent never starts (`Server::kept_to_read`). Its history is in the agent’s own home, beside the user’s use outside agentZ.
+
+## 14. External in the Usage view: Not decided yet
+
+*External usage*
+
+**Today:** Usage shows the accounts agentZ keeps, each read by its agent’s reader (`accounts/readers.rs`). Every reader runs the agent’s CLI (`auth status`, `get_usage`, the app-server, `agy usage`) or sends its stored key; doing that with the own login would be agentZ using it, which “Every login is agentZ’s” rules out. The usage round’s External account row, tagged “Outside”, went with the External account.
+
+## 15. Machine and agent filters: Not decided yet
 
 *Both views*
 
 **Today:** Settings › Usage has the Agents page’s machine picker in its header: one machine at a time. t3code’s Usage header is a breadcrumb: Usage › its environment menu (All environments, or a pick of them, each with its status: Scanning…, Unavailable, Update required; and Model prices) › its provider menu (All providers, ticking providers off).
 
-## 12. Saying the cost isn’t a bill: Not decided yet
+## 16. Saying the cost isn’t a bill: Not decided yet
 
 *Both views*
 
 **Today:** Nothing yet. t3code writes “API estimate” after the total’s sessions, with ⓘ for the share it couldn’t price, and its docs say estimates reflect API-equivalent rates, not your subscription bill.
 
-## 13. Loading, partial and empty: Not decided yet
+## 17. Loading, partial and empty: Not decided yet
 
 *Both views*
 
 **Today:** Nothing yet. t3code dims the figures that are still coming, says “Totals are partial while selected environments scan.”, marks each environment in its menu (Scanning…, Refreshing…, Unavailable, Update required), counts a transcript folder two environments share once (“Counted once across environments sharing a transcript directory”), and says “No activity in this window.” in an empty table.
 
-## 14. What else t3code’s page has: Not decided yet
+## 18. What else t3code’s page has: Not decided yet
 
 *Both views · pick any*
 
