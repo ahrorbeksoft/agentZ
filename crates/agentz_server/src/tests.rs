@@ -554,6 +554,17 @@ impl TestClient {
     }
 }
 
+/// Waits until `done`, checking every 20 milliseconds.
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(TIMEOUT, async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting until {what}"));
+}
+
 fn task_id(result: &Value) -> ThreadId {
     ThreadId(result["taskId"].as_u64().expect("a task id"))
 }

@@ -198,6 +198,9 @@ From Zed's guidelines, which this code follows:
   With `MOCK_FORK` it forks sessions (`session/fork`; `fail` fails them), and `recall` names
   the messages the fork's source had ("Remembered: hello"), from the history path. With
   `MOCK_RESUME` it resumes sessions (`session/resume`, no replay; `fail` fails them). With
+  `MOCK_DELETED_FILE` it deletes sessions (`session/delete`), noting each there and dropping
+  it from `MOCK_SESSIONS_FILE`'s ("Resource not found" for one deleted already), and names its
+  new sessions `session-<pid>`. With
   `MOCK_ACP_V2` it speaks ACP v2 to a client that asks for it, as Claude Agent's v2 surface
   does, reporting its state before it answers `session/new` or `session/resume` (`reject`
   refuses v2 with `-32022`, as an agent of v1 only does, and `mislabeled` answers v2 with v1's

@@ -34,7 +34,9 @@ mod wire;
 pub use attachments::Attachments;
 pub use background_work::BackgroundWait;
 pub use message_parts::MessagePart;
-pub use session_listing::{SessionListing, agent_info, list_sessions};
+pub use session_listing::{
+    SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
+};
 pub use subagents::Subagent;
 pub use transcripts::{Transcript, TranscriptRef};
 

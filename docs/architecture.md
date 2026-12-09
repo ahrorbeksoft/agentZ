@@ -2135,6 +2135,16 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and session id) shows "In agentZ" with Open. Sessions outside every project are only
   counted, since a thread belongs to a project. Opening an imported thread loads its session,
   which replays the conversation.
+- **Deleting sessions** (`agent_thread::delete_sessions`, `Server::delete_agent_sessions` in
+  `server/session_requests.rs`; Zed's archive view's `delete_thread`): deleting a thread asks
+  its agent to delete the sessions the thread and its subthreads made or loaded (their
+  `session_id` and `other_sessions`), each on the account it ran on, so they don't show again
+  on the Threads tab. As with listing, the agent starts in a scratch folder only for it, and
+  only an agent that advertises `sessionCapabilities.delete` is sent `session/delete`; a
+  session it no longer has (`-32002`) counts as deleted, as Zed takes it. An agent's own
+  subagents' sessions are left to it, as Zed won't delete a subagent session, and so is a
+  session another thread still has. Threads on an agent's own
+  login, kept only to read, aren't deleted on the agent's side. Failures are only logged.
 - **Requests for input** (`elicitation_card.rs` with `elicitation_card/form.rs` and
   `elicitation_card/fields.rs`, Zed's checks for ACP's `elicitation/create`,
   picked in `design/agent-input/`): a card in the thread for a form (text, numbers, a choice,
@@ -3062,7 +3072,6 @@ Wanted, not scheduled. Each should follow Zed's agent panel or t3code.
 - **@-mentions of symbols** (Zed's), which needs language servers.
 - **Opening files** from tool calls.
 - **Searching message text**, not only titles.
-- **Deleting sessions on the agent's side** when a thread is deleted.
 - **Accounts**: several logins per agent with their quota, plus skills and MCP servers managed in
   agentZ. Planned in [`design/accounts/plan.md`](../design/accounts/plan.md).
 

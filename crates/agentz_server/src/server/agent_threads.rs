@@ -289,8 +289,9 @@ impl Server {
     }
 
     /// Removes the thread, its subthreads, and what they kept: their transcripts, checkpoints,
-    /// attachments, queued messages, and any conversation waiting to go with a first message.
-    /// A chat's folder goes too. Their agents stop with the next changes.
+    /// attachments, queued messages, any conversation waiting to go with a first message, and
+    /// their sessions in their agents' history. A chat's folder goes too. Their agents stop
+    /// with the next changes.
     pub(super) fn delete_thread(&mut self, thread_id: ThreadId) {
         let chat_folder = self
             .projects
@@ -307,6 +308,7 @@ impl Server {
             self.saved_transcripts.remove(thread_id);
             self.queues.remove(*thread_id);
         }
+        self.delete_agent_sessions(&threads);
         self.delete_attachments(threads.clone());
         self.delete_checkpoints(threads);
         let workspaces = self.note_deleted_workspaces(thread_id);

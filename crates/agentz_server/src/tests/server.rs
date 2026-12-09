@@ -173,17 +173,6 @@ async fn keeps_the_machine_awake_while_agents_work() {
     );
 }
 
-/// Waits until `done`, checking every 20 milliseconds.
-async fn eventually(what: &str, done: impl Fn() -> bool) {
-    tokio::time::timeout(TIMEOUT, async {
-        while !done() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out waiting until {what}"));
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn shuts_down_on_request() {
     let Some(server) = TestServer::start() else {
