@@ -1033,17 +1033,44 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
-  `thread_inspector/lineage.rs` and `thread_inspector/servers.rs`, `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel`; t3code's
+  `thread_inspector/lineage.rs`, `thread_inspector/servers.rs` and `thread_inspector/rows.rs`,
+  `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`
+  and `thread_panel/arrange.rs`; t3code's
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
   (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
-  draws its sections; the view lays them out among its own rows, with rules between, over a
-  foot that stays at the panel's bottom (`thread-panel-foot`): the thread's place at its own
-  height, then its Servers, 68 to 190 px high, scrolling with their own, then its agents and
-  chats, which take the room left and scroll with a scrollbar (`thread-panel-lineage`) (the
-  user's layout of December 9, 2026). The place: the machine, with the folder's Reveal in Finder (this Mac
+  draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
+  `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
+  and folder, Open in editor, Branch, Commit, Changes, Servers, Lineage, Chats, Context window
+  and Usage limits, each with its id (kept in the settings, never renamed), its name, its
+  group, whether it takes the room left, whether it sits at the foot, whether it shows by
+  default, and the `AgentView` method that draws it (a new block is one line there). Shown
+  blocks follow the user's order (`AppSettings::thread_panel_order`, t3code's
+  `threadDetailsOrder`; empty is the default, and a block the saved order doesn't name keeps
+  its default neighbor); neighbors of one group (Workspace, Version control, Meters) share a
+  section, with a faint line (the border at 65%) between sections; Lineage and Chats take the
+  room left and scroll with a scrollbar (`thread-panel-lineage`); Servers scroll past 190 px;
+  and the meters that end the order sit in a foot at the panel's bottom (`thread-panel-foot`),
+  so the default order is the user's layout of December 9, 2026. Each block has a grip in its
+  left gutter, clear until the block is hovered (t3code's `opacity-0`), that drags it
+  (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
+  (`theme_colors::action_colors`) marks where it lands, below a block when it moves down and
+  above when it moves up (dnd-kit's `arrayMove`), and the drop saves the order. A right-click in
+  the panel opens "Choose what to show" (t3code's `ThreadDetailsItemsMenuItems`): "Show in
+  thread details" with a check for each block, and Reset to default; only choices unlike a
+  block's default are kept (`AppSettings::thread_panel_items`). With every block hidden, the
+  panel's only row is "Choose what to show", which opens the menu. The rows are t3code's
+  (`threadDetailsPanelStyles.ts`, `thread_inspector/rows.rs`): 32 px, 13 px medium text at 80%
+  of the text's color, one muted 16 px icon, the text at 8% on hover on a dark theme (black at
+  3.5% on a light one), 8 px corners. Open in is t3code's split row, its divider shown only
+  while the row is hovered or its menu open, and Visual Studio Code's logo in its colors
+  (`assets/images/editor_vs_code.svg`, from t3code's `Icons.tsx`); other editors' marks are in
+  the text's color. A thread with no turns of its own (a fresh fork) and no changes against
+  its base has no Commit (with its Push) and no "+0 −0" Changes row (t3code's
+  `quietEmptyDraft`, PR #25251); "Show 12 more" has a chevron, as the plus means "add".
+  agentZ has no pull request rows, so t3code's Merge and Fix pills have no place here. The place: the machine, with the folder's Reveal in Finder (this Mac
   only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
   menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
   makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or

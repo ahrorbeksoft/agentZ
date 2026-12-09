@@ -392,6 +392,8 @@ pub struct AgentView {
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
     /// over it, opened from the header's button.
     is_inspector_floating: bool,
+    /// A block of the panel being dragged, and its "Choose what to show" menu.
+    panel_blocks: thread_panel::PanelBlocksState,
     /// Settings › Threads' "Show thinking", as the rows were laid out with it.
     shows_thoughts: bool,
     toggled_thoughts: HashSet<usize>,
@@ -548,8 +550,9 @@ impl AgentView {
                         this.shows_thoughts = shows_thoughts;
                         this.lay_out_rows(&[], cx);
                         this.list_state.remeasure();
-                        cx.notify();
                     }
+                    // The panel's blocks follow their order and what's shown.
+                    cx.notify();
                 },
             ),
             cx.subscribe(&rename_input, |this, _, _: &TextInputEvent, cx| {
@@ -668,6 +671,7 @@ impl AgentView {
             _inspector_events: Vec::new(),
             is_inspector_open: true,
             is_inspector_floating: false,
+            panel_blocks: Default::default(),
             shows_thoughts: crate::app_settings::AppSettingsStore::global(cx)
                 .read(cx)
                 .settings()

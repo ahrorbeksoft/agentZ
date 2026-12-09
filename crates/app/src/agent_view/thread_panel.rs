@@ -1,5 +1,9 @@
-//! The thread's panel (`design/thread-panel`): its toolbar buttons, the rows for where the
-//! thread works, its account's usage and its changes, and the agent's options.
+//! The thread's panel (`design/thread-panel`): its toolbar buttons, the blocks it shows (where
+//! the thread works, its git, servers, lineage, context and account's usage), and the agent's
+//! options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides them.
+
+mod arrange;
+pub(crate) mod blocks;
 
 use std::time::Duration;
 
@@ -15,7 +19,7 @@ use ui::{
 
 use crate::controls::AgentIcon;
 use crate::server_client::ServerClient;
-use crate::thread_inspector::{INSPECTOR_GAP, INSPECTOR_WIDTH, ThreadInspector};
+use crate::thread_inspector::{INSPECTOR_GAP, INSPECTOR_WIDTH, ThreadInspector, rows};
 use crate::usage_limits::{LOW_PERCENT, UsagePopover};
 use crate::{ToggleDiff, ToggleTerminalDrawer, open_in_editor};
 
@@ -24,9 +28,11 @@ use super::composer::ChipStyle;
 use super::format::{diff_stat, indicator_dot};
 use super::panes::open_with;
 use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
+use arrange::ArrangedBlocks;
+pub(crate) use arrange::PanelBlocksState;
+use blocks::BlockInputs;
 
-/// The servers' part of the panel: a row at least, and five before it scrolls.
-const SERVERS_MIN_HEIGHT: Pixels = px(68.);
+/// The servers' block: its heading and five rows before it scrolls.
 const SERVERS_MAX_HEIGHT: Pixels = px(190.);
 
 impl AgentView {
@@ -103,9 +109,10 @@ impl AgentView {
     }
 
     /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A; `design/thread-panel-2`),
-    /// docked at its right or floating over it, the same rows for a new thread and a sent one:
-    /// where it works with Open in, its git, its servers and its lineage, which scrolls, over a
-    /// foot that stays with its context and its account's usage.
+    /// docked at its right or floating over it, the same blocks for a new thread and a sent
+    /// one, in the order the user dragged them to (`blocks::PANEL_BLOCKS`): where it works with
+    /// Open in, its git, its servers and its lineage, which scrolls, over a foot that stays
+    /// with its context and its account's usage.
     pub(super) fn render_thread_panel(
         &self,
         is_new_thread: bool,
@@ -114,124 +121,45 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let inspector = self.inspector.clone()?;
-        // Where the thread works, at its own height; then its servers, between a least and a
-        // most height; then its agents and chats, which take what's left and scroll; then the
-        // foot.
-        let mut top: Vec<AnyElement> = Vec::new();
-        let mut lineage: Vec<AnyElement> = Vec::new();
-        let mut servers: Option<AnyElement> = None;
-        let mut foot: Vec<AnyElement> = Vec::new();
-        if is_new_thread {
-            top.extend(self.render_panel_pickers(cx));
-        } else {
-            let (machine, git, thread_servers, thread_lineage, context) =
-                inspector.update(cx, |inspector, cx| {
-                    (
-                        inspector.render_machine_row(cx),
-                        inspector.render_git_section(self.is_diff_open, cx),
-                        inspector.render_servers(cx),
-                        inspector.render_lineage_sections(cx),
-                        inspector.render_context_bar(cx),
-                    )
-                });
-            top.push(
-                v_flex()
-                    .p_1()
-                    .child(machine)
-                    .children(self.render_panel_open_in(cx))
-                    .into_any_element(),
-            );
-            top.extend(git);
-            lineage = thread_lineage;
-            servers = thread_servers;
-            foot.extend(context);
-        }
-        foot.extend(self.render_panel_usage(cx));
-        let border = cx.theme().colors().border;
-        let lineage = (!lineage.is_empty()).then(|| {
-            with_scrollbar(
-                v_flex()
-                    .id("thread-panel-lineage")
-                    .debug_selector(|| "thread-panel-lineage".into())
-                    .flex_auto()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(lineage),
-                // As its content high while it fits; floating, the card's height is its
-                // content's, so a basis of nothing would leave none.
-                v_flex().flex_auto().min_h_0(),
-                format!("thread-panel-lineage-{}", self.thread_id.0),
-                ScrollAxes::Vertical,
-                window,
-                cx,
-            )
-        });
-        let fills_below_top = lineage.is_none() && !is_floating;
-        let servers = servers.map(|servers| {
-            v_flex()
-                .debug_selector(|| "inspector-servers".into())
-                .flex_none()
-                .min_h(SERVERS_MIN_HEIGHT)
-                .max_h(SERVERS_MAX_HEIGHT)
-                .border_t_1()
-                .border_color(border)
-                .child(
-                    h_flex().flex_none().min_h(px(28.)).px_3().child(
-                        Label::new("Servers")
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    ),
-                )
-                .child(with_scrollbar(
-                    v_flex()
-                        .id("thread-panel-servers")
-                        .flex_auto()
-                        .min_h_0()
-                        .px_1()
-                        .pb_1()
-                        .overflow_y_scroll()
-                        .child(servers),
-                    v_flex().flex_auto().min_h_0(),
-                    format!("thread-panel-servers-{}", self.thread_id.0),
-                    ScrollAxes::Vertical,
-                    window,
-                    cx,
-                ))
-        });
+        let inputs = BlockInputs {
+            is_new_thread,
+            inspector,
+        };
+        let ArrangedBlocks { body, foot, fills } = self.arrange_panel_blocks(&inputs, window, cx);
         let colors = cx.theme().colors();
+        let has_body = !body.is_empty();
         let panel = v_flex()
             .debug_selector(|| "thread-inspector".into())
             .w(INSPECTOR_WIDTH)
             .flex_none()
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(Self::on_panel_right_click),
+            )
             .child(
                 v_flex()
                     .id("thread-panel")
+                    .debug_selector(|| "thread-panel-top".into())
                     // Fills the docked panel, so the foot sits at its bottom; floating, it
                     // gives way under the card's height.
                     .flex_auto()
                     .min_h_0()
-                    .child(
-                        v_flex()
-                            .debug_selector(|| "thread-panel-top".into())
-                            .flex_none()
-                            .children(top),
-                    )
-                    .children(servers)
-                    .children(lineage)
+                    .children(body)
                     // Docked, the space left goes under them, so the foot sits at the bottom.
-                    .when(fills_below_top, |this| this.child(div().flex_auto())),
+                    .when(!fills && !is_floating, |this| this.child(div().flex_auto())),
             )
             .when(!foot.is_empty(), |panel| {
                 panel.child(
                     v_flex()
                         .debug_selector(|| "thread-panel-foot".into())
                         .flex_none()
-                        .py_1()
-                        .border_t_1()
-                        .border_color(colors.border)
+                        .when(has_body, |foot| {
+                            foot.border_t_1().border_color(rows::hairline(cx))
+                        })
                         .children(foot),
                 )
-            });
+            })
+            .children(self.render_panel_menu());
         Some(if is_floating {
             // Opaque, as the window's background is see-through over a blur and the
             // conversation would show through.
@@ -264,13 +192,208 @@ impl AgentView {
         })
     }
 
+    /// Where the thread works: its machine with the folder's Reveal, or a new thread's
+    /// machine and checkout pickers.
+    fn render_machine_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return Some(self.render_place_pickers(cx));
+        }
+        Some(
+            inputs
+                .inspector
+                .update(cx, |inspector, cx| inspector.render_machine_row(cx)),
+        )
+    }
+
+    fn render_open_in_block(
+        &self,
+        _: &BlockInputs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.render_panel_open_in(window, cx)
+    }
+
+    /// The branch, or a new thread's branch picker (a planned worktree's "From").
+    fn render_branch_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !inputs.is_new_thread {
+            return inputs
+                .inspector
+                .update(cx, |inspector, cx| inspector.render_branch_block(cx));
+        }
+        if self.is_chat(cx) {
+            return None;
+        }
+        let style = ChipStyle::PanelRow;
+        let branch = match self.planned_workspace(cx) {
+            Some(plan) if self.replacing.is_none() => {
+                Some(self.render_base_picker(plan, style, cx))
+            }
+            _ => self.render_strip_branch("new-thread-branch", style, cx),
+        }?;
+        Some(
+            div()
+                // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's
+                // context.
+                .key_context(KEY_CONTEXT)
+                .child(branch)
+                .into_any_element(),
+        )
+    }
+
+    fn render_commit_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return None;
+        }
+        let has_turns = self.has_turns(cx);
+        inputs.inspector.update(cx, |inspector, cx| {
+            inspector.render_commit_block(has_turns, cx)
+        })
+    }
+
+    fn render_changes_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return None;
+        }
+        let is_diff_open = self.is_diff_open;
+        let has_turns = self.has_turns(cx);
+        inputs.inspector.update(cx, |inspector, cx| {
+            inspector.render_changes_block(is_diff_open, has_turns, cx)
+        })
+    }
+
+    /// Whether the thread has had a turn of its own. A thread with none opens on the new
+    /// thread screen, whose panel has no Commit or Changes, except a fresh fork, which has only
+    /// its source's. (Its entries alone can't say: they load after the panel shows.)
+    fn has_turns(&self, cx: &App) -> bool {
+        !self.is_fresh_fork(cx)
+    }
+
+    /// The local servers the thread started (t3code's `ThreadServersPanel`), under their
+    /// heading, scrolling past five.
+    fn render_servers_block(
+        &self,
+        inputs: &BlockInputs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return None;
+        }
+        let servers = inputs
+            .inspector
+            .update(cx, |inspector, cx| inspector.render_servers(cx))?;
+        Some(
+            v_flex()
+                .debug_selector(|| "inspector-servers".into())
+                .max_h(SERVERS_MAX_HEIGHT)
+                .child(
+                    h_flex().flex_none().h(px(28.)).px(rows::ROW_PADDING).child(
+                        Label::new("Servers")
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    ),
+                )
+                .child(with_scrollbar(
+                    v_flex()
+                        .id("thread-panel-servers")
+                        .flex_auto()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(servers),
+                    v_flex().flex_auto().min_h_0(),
+                    format!("thread-panel-servers-{}", self.thread_id.0),
+                    ScrollAxes::Vertical,
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
+
+    fn render_lineage_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return None;
+        }
+        inputs
+            .inspector
+            .update(cx, |inspector, cx| inspector.render_lineage_block(cx))
+    }
+
+    fn render_chats_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return None;
+        }
+        inputs
+            .inspector
+            .update(cx, |inspector, cx| inspector.render_chats_block(cx))
+    }
+
+    fn render_context_block(
+        &self,
+        inputs: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if inputs.is_new_thread {
+            return None;
+        }
+        inputs
+            .inspector
+            .update(cx, |inspector, cx| inspector.render_context_bar(cx))
+    }
+
+    fn render_usage_block(
+        &self,
+        _: &BlockInputs,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.render_panel_usage(cx)
+    }
+
     /// Open in the editor, under where the thread works. A chat has none.
-    fn render_panel_open_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_panel_open_in(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (machine, folder) = self.editor_target(cx)?;
         Some(open_in_editor::render_panel_row(
             machine,
             folder,
             open_with(cx.weak_entity()),
+            window,
             cx,
         ))
     }
@@ -311,7 +434,6 @@ impl AgentView {
         Some(
             div()
                 .debug_selector(|| "panel-usage".into())
-                .px_1()
                 .child(
                     PopoverMenu::new("panel-usage-menu")
                         .full_width(true)
@@ -345,17 +467,17 @@ impl AgentView {
 
     /// A new thread's pickers for where it will work (`design/thread-panel`, topic 4 A), drawn
     /// as the sent thread's rows (`design/thread-panel-2`, topic 2 A): the machine and the
-    /// checkout (a Workspaces thread's folder; a chat's machine alone) with Open in, then the
-    /// branch (a planned worktree's "From").
-    fn render_panel_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// checkout (a Workspaces thread's folder; a chat's machine alone). Open in and the branch
+    /// are blocks of their own.
+    fn render_place_pickers(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_chat = self.is_chat(cx);
         let style = ChipStyle::PanelRow;
         let mut place = Vec::new();
         match &self.replacing {
             Some(status) => place.push(
                 h_flex()
-                    .min_h(px(30.))
-                    .px_2()
+                    .h(rows::ROW_HEIGHT)
+                    .px(rows::ROW_PADDING)
                     .child(
                         Label::new(status.clone())
                             .size(LabelSize::Small)
@@ -390,32 +512,12 @@ impl AgentView {
                 }
             }
         }
-        place.extend(self.render_panel_open_in(cx));
-        let mut sections = vec![
-            v_flex()
-                .debug_selector(|| "panel-pickers".into())
-                // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's
-                // context.
-                .key_context(KEY_CONTEXT)
-                .p_1()
-                .children(place)
-                .into_any_element(),
-        ];
-        if !is_chat {
-            let branch = match self.planned_workspace(cx) {
-                Some(plan) if self.replacing.is_none() => {
-                    Some(self.render_base_picker(plan, style, cx))
-                }
-                _ => self.render_strip_branch("new-thread-branch", style, cx),
-            };
-            sections.extend(branch.map(|branch| {
-                ThreadInspector::render_section(cx)
-                    .key_context(KEY_CONTEXT)
-                    .child(branch)
-                    .into_any_element()
-            }));
-        }
-        sections
+        v_flex()
+            .debug_selector(|| "panel-pickers".into())
+            // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's context.
+            .key_context(KEY_CONTEXT)
+            .children(place)
+            .into_any_element()
     }
 
     /// The header's button for the panel, before the terminal's.
@@ -480,10 +582,11 @@ pub(super) fn panel_row_content(icon: impl Into<AgentIcon>, label: SharedString)
     h_flex()
         .w_full()
         .min_w_0()
+        // With the button's own padding, as far in as the rows' content.
         .px_1()
-        .gap_2()
-        .child(icon.into().size(IconSize::Small).color(Color::Muted))
-        .child(div().flex_1().min_w_0().child(Label::new(label).truncate()))
+        .gap(rows::ROW_PADDING)
+        .child(icon.into().size(IconSize::Medium).color(Color::Muted))
+        .child(div().flex_1().min_w_0().child(rows::RowLabel(label)))
 }
 
 /// What a thread changed: files, and lines added and removed.
