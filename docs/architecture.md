@@ -1589,7 +1589,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   running read opens is a placeholder until it's done. Each is at most 160 px high, and a
   click opens the viewer with arrows through the row's images. Markdown images in messages, thoughts and tool output
   load as t3code's `classifyMarkdownImageSource` sorts them (`classify_markdown_image`):
-  `http(s)` from the web, `agentz://attachment/` links from the store, and any other path
+  `http(s)` from the web (GPUI's image loader, with Zed's limits of 8cfe0494: at most 32 MiB,
+  refused before downloading when `Content-Length` says more, within 60 seconds; a local file
+  at most 128 MiB, and a regular file), `agentz://attachment/` links from the store, and any other path
   (absolute, `~`, `file://`, or relative to the folder the thread works in) from the thread's
   machine (`Request::ImageFile`, image types only, up to 32 MiB). The markdown crate's
   `image_renderer` (added for this) draws them as t3code does: at their own size up to
@@ -2059,7 +2061,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   read only after a login or a turn and on demand: not as an app opens, every 5 minutes or at
   a reset (`Server::polls_usage`). A read that fails, or finds the
   account logged out, keeps the last numbers; one that fails also says why on an agentZ
-  account (`Account::read_error`), cleared as the next read starts.
+  account (`Account::read_error`), cleared as the next read starts. After a failed read the
+  timed reads (as an app opens, every 5 minutes, at a reset) back off as OpenUsage's do
+  (`usage_reads/backoff.rs`, its `RefreshBackoff`): 5 minutes, doubling with each failure in a
+  row up to an hour; an hour after a read that finds the account logged out (a refused login);
+  and after an HTTP 429 as long as `Retry-After` asks, up to an hour (`accounts::RateLimited`,
+  from `readers::send`), or doubling when it doesn't say. Once the wait ends the account is
+  read again, while an app is open (`read_after_backoff`). Reads after a login or a turn and
+  Refresh Usage read at once, and a read that works ends the wait. `no_usage_polling` agents
+  have no timed reads, so no wait.
   Claude Agent's description (`accounts/claude.rs`) moves its home with `CLAUDE_CONFIG_DIR`
   (its keychain entry is named after that folder), and runs Claude Code through the
   adapter's `--cli`, after the adapter's own script (`StatusCommand::after_agent_args`): its
@@ -2253,6 +2263,16 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and session id) shows "In agentZ" with Open. Sessions outside every project are only
   counted, since a thread belongs to a project. Opening an imported thread loads its session,
   which replays the conversation.
+- **Deleting sessions** (`agent_thread::delete_sessions`, `Server::delete_agent_sessions` in
+  `server/session_requests.rs`; Zed's archive view's `delete_thread`): deleting a thread asks
+  its agent to delete the sessions the thread and its subthreads made or loaded (their
+  `session_id` and `other_sessions`), each on the account it ran on, so they don't show again
+  on the Threads tab. As with listing, the agent starts in a scratch folder only for it, and
+  only an agent that advertises `sessionCapabilities.delete` is sent `session/delete`; a
+  session it no longer has (`-32002`) counts as deleted, as Zed takes it. An agent's own
+  subagents' sessions are left to it, as Zed won't delete a subagent session, and so is a
+  session another thread still has. Threads on an agent's own
+  login, kept only to read, aren't deleted on the agent's side. Failures are only logged.
 - **Requests for input** (`elicitation_card.rs` with `elicitation_card/form.rs` and
   `elicitation_card/fields.rs`, Zed's checks for ACP's `elicitation/create`,
   picked in `design/agent-input/`): a card in the thread for a form (text, numbers, a choice,
@@ -3266,7 +3286,6 @@ Wanted, not scheduled. Each should follow Zed's agent panel or t3code.
 - **@-mentions of symbols** (Zed's), which needs language servers.
 - **Opening files** from tool calls.
 - **Searching message text**, not only titles.
-- **Deleting sessions on the agent's side** when a thread is deleted.
 - **Accounts**: several logins per agent with their quota, plus skills and MCP servers managed in
   agentZ. Planned in [`design/accounts/plan.md`](../design/accounts/plan.md).
 

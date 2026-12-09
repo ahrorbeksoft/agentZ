@@ -1,5 +1,6 @@
 //! Tests of the agent's process and its sessions: opening, loading, resuming, forking and
-//! listing them, the transcript kept over a replay, and stopping what the agent started.
+//! listing and deleting them, the transcript kept over a replay, and stopping what the agent
+//! started.
 
 use super::*;
 
@@ -669,4 +670,62 @@ async fn lists_an_agents_sessions() {
     );
     let logged_out = list_sessions(ready(command), true).await.expect("listing");
     assert!(matches!(logged_out, SessionListing::LoggedOut));
+}
+
+/// An agent that deletes sessions is asked to, on ACP v1 and v2, and a session it no longer
+/// has counts as deleted, as Zed takes it. Agents that can't delete sessions say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn deletes_an_agents_sessions() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    let session = |id: &str| acp::SessionId::new(id.to_string());
+    let unsupported = delete_sessions(ready(command.clone()), true, vec![session("listed-1")])
+        .await
+        .expect("deleting");
+    assert_eq!(unsupported, SessionDeletion::Unsupported);
+
+    let sessions_dir = tempfile::tempdir().expect("temp dir");
+    let sessions_file = sessions_dir.path().join("sessions.json");
+    let deleted_file = sessions_dir.path().join("deleted");
+    let sessions: Vec<Value> = (1..=3)
+        .map(|number| serde_json::json!({"sessionId": format!("listed-{number}"), "cwd": "/"}))
+        .collect();
+    std::fs::write(&sessions_file, serde_json::to_vec(&sessions).expect("json"))
+        .expect("writing sessions");
+    command.env.insert(
+        "MOCK_SESSIONS_FILE".into(),
+        sessions_file.to_string_lossy().into_owned(),
+    );
+    command.env.insert(
+        "MOCK_DELETED_FILE".into(),
+        deleted_file.to_string_lossy().into_owned(),
+    );
+    let deleted = delete_sessions(
+        ready(command.clone()),
+        false,
+        vec![session("listed-1"), session("listed-1")],
+    )
+    .await
+    .expect("deleting");
+    assert_eq!(deleted, SessionDeletion::Deleted);
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let deleted = delete_sessions(ready(command.clone()), true, vec![session("listed-3")])
+        .await
+        .expect("deleting on v2");
+    assert_eq!(deleted, SessionDeletion::Deleted);
+    assert_eq!(
+        std::fs::read_to_string(&deleted_file).expect("the deleted sessions"),
+        "listed-1\nlisted-3\n"
+    );
+    let SessionListing::Listed(listed) =
+        list_sessions(ready(command), true).await.expect("listing")
+    else {
+        panic!("the mock agent lists its sessions");
+    };
+    let ids: Vec<&str> = listed
+        .iter()
+        .map(|session| &*session.session_id.0)
+        .collect();
+    assert_eq!(ids, ["listed-2"]);
 }

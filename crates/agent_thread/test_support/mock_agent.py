@@ -111,6 +111,10 @@ login run out mid-turn: it forgets the login, then opens a login page with `xdg-
 on its callback (as "mock-browser-open-login" does), as `agy acp` does.
 
 It supports `session/close`, and with MOCK_CLOSED_FILE set, notes each closed session there.
+With MOCK_DELETED_FILE set, it deletes sessions (`session/delete`), as Claude Agent does: it
+notes each deleted session there and drops it from MOCK_SESSIONS_FILE's, and answers "Resource
+not found" for one it deleted already. Its new sessions are then named "session-<pid>", so each
+process's differ, as real agents' do.
 
 With MOCK_MCP_HTTP set, it announces that it takes HTTP MCP
 servers. A prompt of "mcp-servers" replies "MCP servers: <names>", with "(http)" after the
@@ -183,6 +187,8 @@ if LOGIN_FILE and os.environ.get("MOCK_HOME"):
     LOGIN_FILE = os.path.join(os.environ["MOCK_HOME"], "login")
 # Where `session/close` notes the sessions it closed, a line each.
 CLOSED_FILE = os.environ.get("MOCK_CLOSED_FILE")
+# Where `session/delete` notes the sessions it deleted, a line each.
+DELETED_FILE = os.environ.get("MOCK_DELETED_FILE")
 # The sessions `session/list` reports.
 SESSIONS_FILE = os.environ.get("MOCK_SESSIONS_FILE")
 SESSIONS_PER_PAGE = 2
@@ -496,7 +502,7 @@ def v2_initialize(result):
     mcp = capabilities.get("mcpCapabilities") or {}
     session = {"prompt": {key: {} for key in ("image", "embeddedContext") if prompt.get(key)},
                "mcp": {"stdio": {}, **{key: {} for key in ("http", "acp") if mcp.get(key)}}}
-    for key in ("fork", "title"):
+    for key in ("fork", "title", "delete"):
         if key in (capabilities.get("sessionCapabilities") or {}):
             session[key] = {}
     methods = [{"type": method.get("type", "agent"), "methodId": method["id"],
@@ -721,6 +727,21 @@ def list_sessions(params):
     if start + SESSIONS_PER_PAGE < len(sessions):
         result["nextCursor"] = str(start + SESSIONS_PER_PAGE)
     return result
+
+
+def delete_session(request_id, session_id):
+    deleted = (read_text(DELETED_FILE) or "").splitlines()
+    if session_id in deleted:
+        send({"jsonrpc": "2.0", "id": request_id,
+              "error": {"code": -32002, "message": "Resource not found"}})
+        return
+    with open(DELETED_FILE, "a") as file:
+        file.write(session_id + "\n")
+    if SESSIONS_FILE:
+        kept = [session for session in listed_sessions() if session["sessionId"] != session_id]
+        with open(SESSIONS_FILE, "w") as file:
+            json.dump(kept, file)
+    send({"jsonrpc": "2.0", "id": request_id, "result": {}})
 
 
 def record(payload):
@@ -1221,6 +1242,8 @@ for message in incoming():
             session_capabilities["fork"] = {}
         if os.environ.get("MOCK_RESUME"):
             session_capabilities["resume"] = {}
+        if DELETED_FILE:
+            session_capabilities["delete"] = {}
         agent_info = {"name": "mock-agent", "title": "Mock Agent",
                       "version": os.environ.get("MOCK_AGENT_VERSION", "1.2.3")}
         if ANTIGRAVITY:
@@ -1248,7 +1271,7 @@ for message in incoming():
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
         send_auth_status()
     elif (method in ("session/new", "session/load", "session/resume", "session/fork",
-                     "session/list")
+                     "session/list", "session/delete")
           and not logged_in() and not os.environ.get("MOCK_OPENS_LOGGED_OUT")):
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32000, "message": "\n\nYour code: MOCK-1234\n\nClick Log In."}})
@@ -1256,12 +1279,13 @@ for message in incoming():
         mcp_servers = message["params"].get("mcpServers", [])
         session_cwd = message["params"].get("cwd", session_cwd)
         session_is_new = True
-        send_state("session-1", "idle")
-        result = {"sessionId": "session-1", "configOptions": config_options()}
+        new_session_id = f"session-{os.getpid()}" if DELETED_FILE else "session-1"
+        send_state(new_session_id, "idle")
+        result = {"sessionId": new_session_id, "configOptions": config_options()}
         if ANTIGRAVITY:
             result["modes"] = session_modes()
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
-        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1", "update": {
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": new_session_id, "update": {
             "sessionUpdate": "available_commands_update", "availableCommands": [
                 {"name": "review", "description": "Review the current changes"},
                 {"name": "init", "description": "Create an AGENTS.md for this project"},
@@ -1307,6 +1331,8 @@ for message in incoming():
               "result": {"sessionId": source + "-fork", "configOptions": config_options()}})
     elif method == "session/list":
         send({"jsonrpc": "2.0", "id": message["id"], "result": list_sessions(message["params"])})
+    elif method == "session/delete":
+        delete_session(message["id"], message["params"]["sessionId"])
     elif method == "session/close":
         if CLOSED_FILE:
             with open(CLOSED_FILE, "a") as file:

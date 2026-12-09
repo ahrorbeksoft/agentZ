@@ -1,6 +1,6 @@
 //! Asking an agent about itself and its sessions outside any thread ([`agent_info`],
-//! [`list_sessions`]), for importing threads. Apart because it starts an agent of its own just
-//! for the question.
+//! [`list_sessions`], [`delete_sessions`]), for importing threads and deleting them. Apart
+//! because it starts an agent of its own just for the question.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -22,6 +22,9 @@ const MAX_SESSION_LIST_PAGES: usize = 100;
 /// How long listing an agent's sessions may take, starting the agent included.
 const LIST_SESSIONS_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long deleting a thread's sessions may take, starting the agent included.
+const DELETE_SESSIONS_TIMEOUT: Duration = Duration::from_secs(60);
+
 const AGENT_INFO_TIMEOUT: Duration = Duration::from_secs(30);
 
 const STDERR_DRAIN: Duration = Duration::from_millis(200);
@@ -34,6 +37,14 @@ pub enum SessionListing {
     Unsupported,
     /// The agent wants a login first.
     LoggedOut,
+}
+
+/// Whether the agent deleted the sessions it was asked to ([`delete_sessions`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum SessionDeletion {
+    Deleted,
+    /// The agent doesn't advertise `sessionCapabilities.delete`.
+    Unsupported,
 }
 
 /// Starts the agent only to initialize it, for what it says it is (ACP's `agentInfo`), and
@@ -147,4 +158,61 @@ pub async fn list_sessions(command: CommandFuture, acp_v2: bool) -> Result<Sessi
     })
     .await
     .map_err(|_| anyhow!("the agent didn't list its sessions in time"))?
+}
+
+/// Deletes sessions from the agent's own history (ACP's `session/delete`), as Zed does when
+/// its thread is deleted, so they no longer show among the sessions to import. Only an agent
+/// that advertises `sessionCapabilities.delete` is asked, and a session it no longer has counts
+/// as deleted, as Zed takes it. The agent starts only for this, in a scratch directory, and
+/// stops afterwards.
+pub async fn delete_sessions(
+    command: CommandFuture,
+    acp_v2: bool,
+    sessions: Vec<acp::SessionId>,
+) -> Result<SessionDeletion> {
+    tokio::time::timeout(DELETE_SESSIONS_TIMEOUT, async {
+        let command = command.await?;
+        let (messages, _) = mpsc::unbounded();
+        let sender = MessageSender {
+            sender: messages,
+            generation: 0,
+        };
+        // Stops the agent when dropped.
+        let mut agent_tasks = JoinSet::new();
+        let connected = connect(
+            command,
+            std::env::temp_dir(),
+            sender,
+            None,
+            None,
+            &mut agent_tasks,
+            acp_v2,
+        )
+        .await?;
+        if connected.capabilities.session_capabilities.delete.is_none() {
+            return Ok(SessionDeletion::Unsupported);
+        }
+        let mut failures = Vec::new();
+        for session in sessions {
+            let response = connected
+                .connection
+                .send_request(acp::DeleteSessionRequest::new(session.clone()))
+                .block_task()
+                .await;
+            match response {
+                Ok(_) => {}
+                Err(error)
+                    if error.code == agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND => {}
+                Err(error) => failures.push(format!("{session}: {}", error_message(&error))),
+            }
+        }
+        anyhow::ensure!(
+            failures.is_empty(),
+            "the agent didn't delete its sessions: {}",
+            failures.join("; ")
+        );
+        Ok(SessionDeletion::Deleted)
+    })
+    .await
+    .map_err(|_| anyhow!("the agent didn't delete its sessions in time"))?
 }

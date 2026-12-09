@@ -1,15 +1,19 @@
 //! Importing the conversations agents keep (ACP's `session/list`) as threads, as Zed's thread
-//! import does.
+//! import does, and deleting them from the agent's history with their threads
+//! (`session/delete`), as Zed's archive view does.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use agent_thread::SessionListing;
+use agent_client_protocol::v1::schema as acp;
+use agent_thread::{SessionDeletion, SessionListing};
 use agentz_protocol::Response;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSession, AgentSessions};
 use anyhow::{Context as _, Result};
-use projects::ImportedSession;
+use projects::{ImportedSession, Thread, ThreadId};
+use util::ResultExt as _;
 
 use super::{ClientId, Server, thread_title_from_prompt};
 
@@ -137,6 +141,84 @@ impl Server {
         }
         Ok(Response::ThreadsImported(imported))
     }
+}
+
+impl Server {
+    /// Asks the agents of threads about to be deleted to delete their sessions too, so they
+    /// don't come back among the sessions to import: each session the thread made or loaded
+    /// ([`Thread::session_id`], [`Thread::other_sessions`]), on the account it ran on. An
+    /// agent's own subagent's session is the agent's, as Zed leaves it, and a session a thread
+    /// that stays still has (a fork's source's) stays. Threads on an agent's own login are only
+    /// kept to read, and agentZ doesn't run an agent on it.
+    pub(super) fn delete_agent_sessions(&mut self, deleted: &[ThreadId]) {
+        let deleted: BTreeSet<ThreadId> = deleted.iter().copied().collect();
+        let kept: BTreeSet<(&str, AccountId, &str)> = self
+            .projects
+            .threads()
+            .iter()
+            .filter(|thread| !deleted.contains(&thread.id))
+            .flat_map(thread_sessions)
+            .collect();
+        let mut sessions: BTreeMap<(String, AccountId), BTreeSet<String>> = BTreeMap::new();
+        for thread in self.projects.threads() {
+            if !deleted.contains(&thread.id)
+                || thread
+                    .task
+                    .as_ref()
+                    .is_some_and(|task| task.is_agents_own())
+            {
+                continue;
+            }
+            for session in thread_sessions(thread) {
+                if !kept.contains(&session) {
+                    let (agent_id, account, session_id) = session;
+                    sessions
+                        .entry((agent_id.to_string(), account))
+                        .or_default()
+                        .insert(session_id.to_string());
+                }
+            }
+        }
+        for ((agent_id, account), session_ids) in sessions {
+            let agent_id = AgentId::new(agent_id);
+            if self.runs_on(&agent_id, Some(account)).is_err() {
+                continue;
+            }
+            let command = self.agent_command(&agent_id, Some(account), true);
+            let session_ids = session_ids.into_iter().map(acp::SessionId::new).collect();
+            let acp_v2 = self.acp_v2;
+            self.runtime.spawn(async move {
+                let deletion = agent_thread::delete_sessions(command, acp_v2, session_ids)
+                    .await
+                    .with_context(|| {
+                        format!("deleting {}'s sessions of deleted threads", agent_id.0)
+                    })
+                    .log_err();
+                if deletion == Some(SessionDeletion::Unsupported) {
+                    log::debug!("{} doesn't delete sessions", agent_id.0);
+                }
+            });
+        }
+    }
+}
+
+/// The agents' sessions a thread made or loaded, on agentZ's accounts.
+fn thread_sessions(thread: &Thread) -> impl Iterator<Item = (&str, AccountId, &str)> {
+    let current = match (&thread.agent_id, thread.account, &thread.session_id) {
+        (Some(agent_id), Some(account), Some(session_id)) => {
+            Some((agent_id.as_str(), account, session_id.as_str()))
+        }
+        _ => None,
+    };
+    current
+        .into_iter()
+        .chain(thread.other_sessions.iter().filter_map(|session| {
+            Some((
+                session.agent_id.as_str(),
+                session.account?,
+                session.session_id.as_str(),
+            ))
+        }))
 }
 
 /// An agent's listing, with each session's folder made canonical.

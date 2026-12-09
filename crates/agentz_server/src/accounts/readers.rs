@@ -3,13 +3,14 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::AccountStatus;
 use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::AsyncReadExt as _;
-use http_client::{AsyncBody, HttpClient, Request, StatusCode};
+use http_client::http::header::RETRY_AFTER;
+use http_client::{AsyncBody, HttpClient, Request, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::login_checks::run_with_account_env;
@@ -190,7 +191,42 @@ pub(super) fn account_variable(agent: &AgentCommand, name: &str) -> Option<Strin
     std::env::var(name).ok()
 }
 
-/// Sends `request` and reads the whole answer.
+/// A vendor's HTTP 429: it asks not to be read again for `retry_after`, when it says
+/// (`Retry-After`), as OpenUsage honors it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimited {
+    pub retry_after: Option<Duration>,
+}
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.retry_after {
+            Some(wait) => write!(
+                formatter,
+                "too many requests: asked to wait {}s",
+                wait.as_secs()
+            ),
+            None => write!(formatter, "too many requests"),
+        }
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
+/// `Retry-After` as seconds or an HTTP date, if it asks for a wait still to come.
+fn retry_after(response: &Response<AsyncBody>, now: SystemTime) -> Option<Duration> {
+    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?.trim();
+    let wait = match value.parse::<u64>() {
+        Ok(seconds) => Duration::from_secs(seconds),
+        Err(_) => SystemTime::from(chrono::DateTime::parse_from_rfc2822(value).ok()?)
+            .duration_since(now)
+            .ok()?,
+    };
+    (!wait.is_zero()).then_some(wait)
+}
+
+/// Sends `request` and reads the whole answer. A 429 is a [`RateLimited`] error, whose body
+/// isn't read.
 pub(super) async fn send(
     http: Arc<dyn HttpClient>,
     request: Request<AsyncBody>,
@@ -201,6 +237,12 @@ pub(super) async fn send(
             .send(request)
             .await
             .with_context(|| format!("requesting {url}"))?;
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            let rate_limited = RateLimited {
+                retry_after: retry_after(&response, SystemTime::now()),
+            };
+            return Err(anyhow::Error::new(rate_limited).context(format!("requesting {url}")));
+        }
         let mut body = Vec::new();
         response
             .body_mut()
@@ -241,9 +283,7 @@ pub(super) fn format_number(amount: f64, decimals: usize, fixed: bool) -> String
 
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
-
-    use http_client::BlockedHttpClient;
+    use http_client::{BlockedHttpClient, FakeHttpClient};
 
     use super::*;
 
@@ -321,6 +361,55 @@ mod tests {
                 .read(agent, no_http(), unused_folder())
                 .await
                 .is_err()
+        );
+    }
+
+    /// A 429 says how long the vendor asks to wait, in seconds or until a date, and its
+    /// body isn't read.
+    #[tokio::test]
+    async fn too_many_requests_say_how_long_to_wait() {
+        let answer = |retry_after: Option<&'static str>| {
+            FakeHttpClient::create(move |_| async move {
+                let mut response = Response::builder().status(429);
+                if let Some(retry_after) = retry_after {
+                    response = response.header(RETRY_AFTER, retry_after);
+                }
+                Ok(response.body(AsyncBody::from("slow down"))?)
+            })
+        };
+        let rate_limited = async |retry_after| {
+            let request = Request::get("https://example.com/usage")
+                .body(AsyncBody::default())
+                .expect("a request");
+            let error = send(answer(retry_after), request)
+                .await
+                .expect_err("a 429 fails");
+            *error.downcast_ref::<RateLimited>().expect("a rate limit")
+        };
+        assert_eq!(
+            rate_limited(Some("120")).await.retry_after,
+            Some(Duration::from_secs(120))
+        );
+        assert_eq!(rate_limited(None).await.retry_after, None);
+        assert_eq!(rate_limited(Some("soon")).await.retry_after, None);
+        assert_eq!(
+            rate_limited(Some("Wed, 21 Oct 2015 07:28:00 GMT"))
+                .await
+                .retry_after,
+            None,
+            "a date gone by asks for no wait"
+        );
+
+        let in_an_hour = chrono::Utc::now() + chrono::Duration::hours(1);
+        let response = Response::builder()
+            .status(429)
+            .header(RETRY_AFTER, in_an_hour.to_rfc2822().replace("+0000", "GMT"))
+            .body(AsyncBody::default())
+            .expect("a response");
+        let wait = retry_after(&response, SystemTime::now()).expect("a wait");
+        assert!(
+            wait > Duration::from_secs(3590) && wait <= Duration::from_secs(3600),
+            "{wait:?}"
         );
     }
 }

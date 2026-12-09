@@ -1,5 +1,5 @@
 //! Agents' sessions as threads: forking them from a reply, merging a fork back, subchats,
-//! and importing an agent's own sessions.
+//! importing an agent's own sessions, and deleting them with their threads.
 
 use super::*;
 
@@ -531,4 +531,130 @@ async fn subchat_opens_beside_a_thread_with_its_conversation() {
         .await;
     assert!(client.thread(connection).pending_handoffs().is_empty());
     assert_eq!(client.thread(source).entries(), entries.as_slice());
+}
+
+/// Deleting a thread deletes the sessions it made or loaded from its agent's history, its
+/// subthreads' too, so they don't come back to import; not its agent's own subagents'
+/// sessions, which are the agent's.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_thread_deletes_its_agents_sessions() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let sessions_file = data_dir.path().join("sessions.json");
+    let deleted_file = data_dir.path().join("deleted");
+    let project_path = project_dir.path().to_path_buf();
+    let sessions = json!([
+        {"sessionId": "fix-login", "cwd": project_path, "title": "Fix the login"},
+        {"sessionId": "untitled", "cwd": project_path},
+    ]);
+    std::fs::write(&sessions_file, sessions.to_string()).expect("writing sessions");
+    for (variable, path) in [
+        ("MOCK_SESSIONS_FILE", &sessions_file),
+        ("MOCK_DELETED_FILE", &deleted_file),
+    ] {
+        command
+            .env
+            .insert(variable.into(), path.to_string_lossy().into_owned());
+    }
+    let Some(server) = TestServer::start_with_agent(data_dir, project_dir, command) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(&project_path).await;
+    let list = async |client: &mut TestClient| match client
+        .ok(Request::ListAgentSessions {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+        })
+        .await
+    {
+        Response::AgentSessions(AgentSessions::Listed(sessions)) => sessions,
+        response => panic!("unexpected response: {response:?}"),
+    };
+    let deleted = || {
+        let mut deleted: Vec<String> = std::fs::read_to_string(&deleted_file)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        deleted.sort();
+        deleted
+    };
+
+    let sessions = list(&mut client).await;
+    let Response::ThreadsImported(imported) = client
+        .ok(Request::ImportAgentSessions {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+            sessions,
+            archived: false,
+        })
+        .await
+    else {
+        panic!("expected imported threads");
+    };
+    let fix_login = imported
+        .iter()
+        .copied()
+        .find(|thread_id| {
+            client
+                .project_thread(*thread_id)
+                .is_some_and(|thread| thread.session_id.as_deref() == Some("fix-login"))
+        })
+        .expect("the imported thread");
+    client.ok(Request::DeleteThread(fix_login)).await;
+    eventually("its session is deleted", || deleted() == ["fix-login"]).await;
+    let listed: Vec<String> = list(&mut client)
+        .await
+        .into_iter()
+        .map(|session| session.session_id)
+        .collect();
+    assert_eq!(listed, ["untitled"]);
+
+    // A thread with a subthread of agentZ's and its agent's own subagents.
+    let parent = client.create_thread_in(project_id).await;
+    client.wait_until_ready(parent).await;
+    let helper = task_id(
+        &client
+            .tool(parent, "delegate_task", json!({"task": "hello"}))
+            .await,
+    );
+    client.wait_until_ready(helper).await;
+    prompt_and_wait(&mut client, parent, "subagents").await;
+    let session_of = |client: &TestClient, thread_id| {
+        client
+            .project_thread(thread_id)
+            .and_then(|thread| thread.session_id.clone())
+            .expect("a session")
+    };
+    let mut expected = vec![session_of(&client, parent), session_of(&client, helper)];
+    assert_ne!(expected[0], expected[1]);
+    let subagent_sessions: Vec<String> = client
+        .projects
+        .as_ref()
+        .expect("projects")
+        .threads
+        .iter()
+        .filter_map(|thread| thread.task.as_ref()?.agent_session.clone())
+        .collect();
+    assert_eq!(subagent_sessions.len(), 2);
+    client.ok(Request::DeleteThread(parent)).await;
+    expected.push("fix-login".into());
+    expected.sort();
+    eventually("their sessions are deleted", || deleted() == expected).await;
+    // Nothing else is on its way.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(deleted(), expected);
+    assert!(
+        subagent_sessions
+            .iter()
+            .all(|session| !deleted().contains(session))
+    );
 }

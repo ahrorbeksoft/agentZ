@@ -259,6 +259,12 @@ pub(crate) struct Server {
     /// The earliest reset each account's last read names, when it's read again, and the wait
     /// for it ([`usage_reads`]).
     reset_reads: HashMap<(AgentId, Option<AccountId>), (SystemTime, tokio::task::AbortHandle)>,
+    /// The accounts whose last read failed, how long their timed reads wait, and the wait for
+    /// the retry ([`usage_reads`]).
+    usage_backoffs: HashMap<
+        (AgentId, Option<AccountId>),
+        (usage_reads::UsageBackoff, tokio::task::AbortHandle),
+    >,
     /// Accounts made by Add Account that no read has found logged in yet: the first that does
     /// says whether the login is one already listed ([`usage_reads`]). Only these, so an
     /// account the user has had for a while is never taken for a duplicate and removed.
