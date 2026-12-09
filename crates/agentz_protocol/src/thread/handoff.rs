@@ -456,6 +456,8 @@ impl HandoffItem {
             TurnOutcome::Completed => "",
             TurnOutcome::Stopped => " status=\"stopped\"",
             TurnOutcome::Failed => " status=\"failed\"",
+            TurnOutcome::Refused => " status=\"refused\"",
+            TurnOutcome::OutputLimit => " status=\"truncated\"",
         };
         format!(
             "<message from=\"{agent}\" turn=\"{turn}\" position=\"{position}\"{status}>\n{}\n\

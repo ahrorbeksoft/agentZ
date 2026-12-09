@@ -34,6 +34,8 @@ impl Server {
         // The user's messages before agents'.
         self.send_queued_messages();
         self.send_follow_ups();
+        // Once the messages that were due have gone, which keeps their threads busy.
+        self.restart_updated_agents();
         // After the waiting tool calls, which may have started an agent to read its thread.
         self.stop_idle_agents();
         self.schedule_transcript_saves();

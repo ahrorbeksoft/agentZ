@@ -308,11 +308,7 @@ impl AgentThread {
                 self.turn_cancelled = None;
                 match result {
                     Ok(response) => {
-                        if response.stop_reason == acp::StopReason::Cancelled {
-                            self.stop_running_tool_calls();
-                            self.turn_outcome = TurnOutcome::Stopped;
-                        }
-                        self.view.state.last_stop_reason = Some(response.stop_reason);
+                        self.note_stop_reason(response.stop_reason);
                         self.last_message = None;
                         // A stopped turn took the message too.
                         if !std::mem::take(&mut self.handoff_in_flight).is_empty() {

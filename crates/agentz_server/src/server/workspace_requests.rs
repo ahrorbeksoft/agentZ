@@ -549,6 +549,12 @@ impl Server {
                     .filter(|mark| mark.entry < end)
                     .cloned()
                     .collect(),
+                agent_updates: state
+                    .agent_updates
+                    .iter()
+                    .filter(|update| update.entry < end)
+                    .cloned()
+                    .collect(),
                 ..ThreadState::default()
             },
         };
@@ -599,6 +605,7 @@ impl Server {
             announced_tasks: &fork_view.state.announced_tasks,
             sent_times: &fork_view.state.sent_times,
             handoffs: &fork_view.state.handoffs,
+            agent_updates: &fork_view.state.agent_updates,
             // A fork starts on the account's defaults.
             choices: None,
             usage: None,
@@ -617,6 +624,7 @@ impl Server {
                 announced_tasks: state.announced_tasks,
                 sent_times: state.sent_times,
                 handoffs: state.handoffs,
+                agent_updates: state.agent_updates,
                 choices: None,
                 usage: None,
             });

@@ -49,6 +49,7 @@ use crate::{CustomAgent, ServerConfig, ServerHandle};
 mod account_homes;
 mod accounts;
 mod agent_resume;
+mod agent_updates;
 mod agents;
 mod artifacts;
 mod diffs;

@@ -27,6 +27,8 @@ every 0.2 seconds (or the seconds given); to others, each is one completed call 
 report. "subagents permission" has the first ask for permission in its session first, and
 "subagents resume" then sends the first another message, which sets it working again.
 "subagent-stop" runs one in ACP's sessions that searches until `session/cancel` stops it.
+A prompt of "refuse" ends its turn as refused (stop reason `refusal`), with nothing said, and
+"max-tokens" starts a reply, then ends the turn at its output limit (`max_tokens`).
 A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
 word at a time, 500 ms apart, then replies. To a client that takes ACP's notices, "notice" sends
@@ -129,6 +131,8 @@ that `session/load` replays for it. Listing needs a login, as sessions do.
 With MOCK_FORK set, it forks sessions (`session/fork`), as Claude Agent does: the fork, named
 "<session>-fork", knows the messages of the session it forks from its recorded history, which
 "recall" names ("Remembered: hello, build the page"). With MOCK_FORK=fail, forking fails.
+
+Its `agentInfo` says it's version 1.2.3, or the version in MOCK_AGENT_VERSION.
 
 Its settings are the process's: a new process's sessions, loaded ones too, start on its own,
 as Claude Agent's do. A prompt of "settings" replies "Settings: <model> <effort>", the ones
@@ -1217,7 +1221,8 @@ for message in incoming():
             session_capabilities["fork"] = {}
         if os.environ.get("MOCK_RESUME"):
             session_capabilities["resume"] = {}
-        agent_info = {"name": "mock-agent", "title": "Mock Agent", "version": "1.2.3"}
+        agent_info = {"name": "mock-agent", "title": "Mock Agent",
+                      "version": os.environ.get("MOCK_AGENT_VERSION", "1.2.3")}
         if ANTIGRAVITY:
             agent_info = {"name": "antigravity-acp", "title": "Google Antigravity",
                           "version": ANTIGRAVITY}
@@ -1640,6 +1645,12 @@ for message in incoming():
                 update(params["sessionId"], text_chunk("agent_message_chunk", word))
                 time.sleep(0.2)
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text == "refuse":
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "refusal"}})
+        elif prompt_text == "max-tokens":
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk", "Here's the migration: ALTER TABLE order_items ADD COLUMN"))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "max_tokens"}})
         elif prompt_text == "think":
             for word in ["The", " receipt", " rounds", " once,", " so", " sum", " the", " items",
                          " first", " and", " round", " at", " the", " end."]:

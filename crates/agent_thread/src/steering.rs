@@ -221,13 +221,7 @@ impl AgentThread {
             return;
         }
         match result {
-            Ok(response) => {
-                if response.stop_reason == acp::StopReason::Cancelled {
-                    self.stop_running_tool_calls();
-                    self.turn_outcome = TurnOutcome::Stopped;
-                }
-                self.view.state.last_stop_reason = Some(response.stop_reason);
-            }
+            Ok(response) => self.note_stop_reason(response.stop_reason),
             Err(error) => {
                 log::error!(
                     "the agent's turn with a message sent into it failed: {}",

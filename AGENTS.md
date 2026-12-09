@@ -177,7 +177,8 @@ From Zed's guidelines, which this code follows:
   `mcp <tool> <json>`), `slow`, `demo`, `form`, `write <path> <text>`, `delete <path>` and
   `tool-call <json>` (tool calls as given, as any agent would send them) script different
   turns (see its docstring), and `network-error` fails its first turn as a lost connection
-  does, and `running` leaves a command running until the turn is stopped. `relogin` has its login
+  does, `refuse` and `max-tokens` end a turn refused or at the output limit, and `running` leaves a
+  command running until the turn is stopped. `relogin` has its login
   run out mid-turn and opens a login page with `xdg-open`, as `agy acp` does. `question` and
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open
@@ -185,7 +186,8 @@ From Zed's guidelines, which this code follows:
   (`compact-fail` fails to), and `idle-compact` compacts by itself half a second after its
   turn on v2, as Claude Agent does before its prompt cache expires (`idle-compact fail`
   fails to). `settings` names the model and effort the turn runs on, and
-  with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does. `background-task [seconds]` leaves a command running
+  with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does. With
+  `MOCK_AGENT_VERSION` its `agentInfo` names that version. `background-task [seconds]` leaves a command running
   as Claude Agent does, then goes on with no prompt once it ends (reported as running, then
   `idle`, on v2, where its tool call runs until the command ends, every `idle` lists the
   command in `background`, and `tool_call/cancel` stops it; the command is `sleep`, a timer,

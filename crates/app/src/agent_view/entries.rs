@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use agentz_protocol::terminal::TerminalKey;
-use agentz_protocol::thread::{Entry, without_handoff};
+use agentz_protocol::thread::{Entry, TurnOutcome, without_handoff};
 use gpui::{App, Context};
 use markdown::{Markdown, MarkdownOptions};
 use ui::prelude::*;
@@ -61,6 +61,25 @@ impl AgentView {
     pub(super) fn lay_out_rows(&mut self, changed: &[usize], cx: &mut Context<Self>) {
         let app: &App = cx;
         let thread = self.thread.read(app);
+        let turn_ends: Vec<(usize, usize)> = thread
+            .state
+            .finished_turns
+            .iter()
+            .enumerate()
+            .filter(|(_, turn)| {
+                matches!(
+                    turn.outcome,
+                    TurnOutcome::Refused | TurnOutcome::OutputLimit
+                )
+            })
+            .map(|(record, turn)| (record, turn.entries_end))
+            .collect();
+        let agent_updates: Vec<usize> = thread
+            .state
+            .agent_updates
+            .iter()
+            .map(|update| update.entry)
+            .collect();
         let timeline = timeline::lay_out(&timeline::Inputs {
             entries: thread.entries(),
             is_working: thread.is_working(),
@@ -69,6 +88,8 @@ impl AgentView {
             keeps: &|index| self.awaits_confirmation(index, app),
             opened_turns: &self.opened_turns,
             opened_groups: &self.opened_groups,
+            turn_ends: &turn_ends,
+            agent_updates: &agent_updates,
         });
         self.laid_out_thinking = self.thinks(cx);
         let old = std::mem::replace(&mut self.rows, timeline.rows);

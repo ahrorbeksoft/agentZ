@@ -21,6 +21,11 @@ pub(super) enum Row {
     TurnHead(TurnHead),
     /// A run of work between two messages: t3code's work group.
     Group(Group),
+    /// How a turn ended when the agent refused or stopped at its output limit, by its record
+    /// in `finished_turns`: a row at the end of the turn.
+    TurnEnd(usize),
+    /// Where the agent was updated, by its mark in `agent_updates`: a divider.
+    AgentUpdate(usize),
     /// "Thinking" at the end of a running turn that has nothing else to show for now.
     Thinking,
     /// What follows the entries: requests waiting on the user and where the thread went on.
@@ -66,6 +71,11 @@ pub(super) struct Inputs<'a> {
     pub keeps: &'a dyn Fn(usize) -> bool,
     pub opened_turns: &'a HashSet<usize>,
     pub opened_groups: &'a HashSet<usize>,
+    /// The turns that end with a row of their own (refused, or at the output limit): each
+    /// one's record, and the entries it ended at.
+    pub turn_ends: &'a [(usize, usize)],
+    /// The entries before which the agent was updated, in order.
+    pub agent_updates: &'a [usize],
 }
 
 pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
@@ -82,6 +92,7 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
             .position(|entry| matches!(entry, Entry::UserMessage(_)))
             .map_or(entries.len(), |offset| turn_start + offset);
         layout.turn(turn_start, turn_end);
+        layout.marks(turn_start, turn_end);
         if turn_end == entries.len() {
             break;
         }
@@ -209,6 +220,30 @@ impl Layout<'_> {
         }
     }
 
+    /// After a turn, before the next message: how the turn ended, then where the agent was
+    /// updated. Each turn's span, from its first entry to the next message, takes those that
+    /// fall in it.
+    fn marks(&mut self, start: usize, end: usize) {
+        let span = start..=end;
+        for &(record, _) in self
+            .inputs
+            .turn_ends
+            .iter()
+            .filter(|(_, entries_end)| span.contains(entries_end))
+        {
+            self.rows.push(Row::TurnEnd(record));
+        }
+        for (mark, _) in self
+            .inputs
+            .agent_updates
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| span.contains(entry))
+        {
+            self.rows.push(Row::AgentUpdate(mark));
+        }
+    }
+
     fn own_row(&mut self, index: usize) {
         self.entry_rows[index] = self.rows.len();
         self.rows.push(Row::Entry(index));
@@ -295,6 +330,8 @@ mod tests {
             keeps: &|_| false,
             opened_turns: &opened_turns,
             opened_groups: &opened_groups,
+            turn_ends: &[],
+            agent_updates: &[],
         })
     }
 
@@ -443,6 +480,8 @@ mod tests {
             keeps: &|_| false,
             opened_turns: &opened,
             opened_groups: &opened,
+            turn_ends: &[],
+            agent_updates: &[],
         });
         // The hidden thought doesn't widen the group's steps, and the run stays live while
         // working instead of flashing a separate `Row::Thinking` underneath.
@@ -486,6 +525,8 @@ mod tests {
             keeps: &|index| index == 3,
             opened_turns: &opened,
             opened_groups: &opened,
+            turn_ends: &[],
+            agent_updates: &[],
         });
         assert_eq!(
             timeline.rows,
@@ -495,6 +536,40 @@ mod tests {
                 head(1, 1..7, false, false),
                 Row::Entry(3),
                 Row::Entry(7),
+                Row::Tail
+            ]
+        );
+    }
+
+    #[test]
+    fn turn_ends_and_updates_follow_their_turns() {
+        let mut entries = turn();
+        entries.push(Entry::UserMessage("again".into()));
+        let opened = HashSet::default();
+        let timeline = lay_out(&Inputs {
+            entries: &entries,
+            is_working: false,
+            thinks: false,
+            shows_thoughts: true,
+            keeps: &|_| false,
+            opened_turns: &opened,
+            opened_groups: &opened,
+            // The first turn was refused, and the second, with nothing to show, cut short.
+            turn_ends: &[(0, 8), (1, 9)],
+            agent_updates: &[8, 9],
+        });
+        assert_eq!(
+            timeline.rows,
+            [
+                Row::Head,
+                Row::Entry(0),
+                head(1, 1..7, false, false),
+                Row::Entry(7),
+                Row::TurnEnd(0),
+                Row::AgentUpdate(0),
+                Row::Entry(8),
+                Row::TurnEnd(1),
+                Row::AgentUpdate(1),
                 Row::Tail
             ]
         );

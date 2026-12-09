@@ -1356,7 +1356,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
   the turn's messages and runs in order. Delegations, subagents, compactions and a tool call
-  waiting for permission never fold or group. A turn of messages alone has no fold. Thoughts
+  waiting for permission never fold or group. A turn of messages alone has no fold. A turn the
+  agent refused (ACP's stop reason `refusal`) or stopped at its output limit (`max_tokens`)
+  ends with a row of its own after its reply (`Row::TurnEnd`, `agent_view/turn_marks.rs`;
+  `design/planned-ui` topic 11 B): a red cross and "Claude Agent refused to respond", Zed's
+  description on hover ("… refused to respond to this prompt. This can happen when …"), or a
+  warning and "Stopped at the output limit". It's the turn's record (`TurnOutcome::Refused`,
+  `OutputLimit`, from `AgentThread::note_stop_reason`), so it stays with the turn after
+  reopening; a handoff marks such a reply `status="refused"` or `"truncated"`. Thoughts
   show only with Settings › Threads' "Show thinking" (off by default; off, the timeline treats
   them as the plan's marker, drawing no row). A thought is then a row as a tool call's: the
   brain and "Thought" ("Thinking" while it thinks), opening to the whole thought. Tool calls get t3code's
@@ -1899,6 +1906,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   policy: npm resolves a range to the `latest` tag when that fits, and Grok's registry version
   is tagged `alpha`. An agent's stderr loses its terminal colors before it's logged or shown in
   an error.
+- **Updated agents restart when idle** (`server/agent_updates.rs`, `AgentThread::{set_agent_version,
+  mark_agent_updated}`, `ThreadState::agent_updates`, `agent_view/turn_marks.rs`'s
+  `render_agent_update`; `design/planned-ui` topic 12 D): each thread's agent records the
+  version it started on (the registry's installed version, or a custom agent's `agentInfo`
+  version from its last save; handed over with the thread). Once another is installed, each
+  running thread on the old one restarts its agent by itself as soon as it's idle (Ready or
+  waiting for a login, no turn, nothing waiting on the user or queued, no background work,
+  not during a server handoff): it stops it and starts it again as a switch does, loading its
+  session, and marks where in the conversation (`AgentUpdate`, saved in the transcript), for
+  a divider there, "Claude Agent updated to 0.34.0" with the agent's icon. No button; a
+  thread whose agent wasn't running starts on the new version when it next opens, with no
+  divider.
 - **Custom agents** (`server/custom_agents.rs`, `Request::SaveCustomAgent`, the custom agent
   form in `settings_page/custom_agent.rs`; Zed's Add Custom Agent form): agents run from a command, such as
   one installed outside the registry, kept per machine in `agents/custom.json` and live at
@@ -3011,11 +3030,16 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   installed SHA-256, on this Mac by the binary's modification time); the title bar shows it and
   Settings › Machines offers Update Server (Restart Server… for servers without the
   `hand_off` capability). When handing off fails, the old server keeps running its terminals
-  and agents (herdr's failed live handoff), and the app says so with the reason; its prompt's
-  Restart Server… (after Restart Server's own confirmation) applies the update anyway,
-  stopping what runs there. `agentz-server update` sends the same handoff from the command
-  line, prints the outcome (the new server's pid), and fails with the reason, the old server
-  still running, when it can't; with no server running it says so.
+  and agents (herdr's failed live handoff), and the app asks at once in its confirm dialog
+  (`ConfirmRequest::restart_after_failed_handoff`, `handoff_failed_message`; herdr's "stop the
+  old server now? [y/N]", `design/planned-ui` topic 15 A): "Couldn't hand over to the new
+  server", "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts
+  v0.4.3 and stops 2 running turns and 5 terminals." (the running server's version, the app's
+  own, and `ServerClient::running_turns` and `running_terminals` counted), the error under it,
+  and Keep Running or Restart Server…, which (after Restart Server's own confirmation) applies
+  the update anyway, stopping what runs there. `agentz-server update` sends the same handoff
+  from the command line, prints the outcome (the new server's pid), and fails with the reason,
+  the old server still running, when it can't; with no server running it says so.
 - **Machines settings** (`settings_page/machines_page.rs`, `machine_modal.rs`, `machine_icon_picker.rs`,
   t3code's `ConnectionsSettings.tsx` and `EnvironmentRow`): one row per machine with its icon,
   name, and one line of transport, status and (when an update is installed) the server's

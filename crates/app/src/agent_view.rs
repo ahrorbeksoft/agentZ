@@ -58,6 +58,7 @@ mod timeline;
 mod tool_call;
 mod tool_call_details;
 mod tool_call_label;
+mod turn_marks;
 mod turn_rail;
 mod usage;
 mod work_groups;

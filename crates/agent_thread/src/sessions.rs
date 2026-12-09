@@ -13,6 +13,7 @@ use agentz_protocol::thread::{
     AuthStatus, ConnectionStatus, Entry, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
     PendingHandoff, SessionDefaults, SessionRestore, ThreadAgent,
 };
+use gpui_shared_string::SharedString;
 
 use crate::logins::{auth_description, is_auth_required};
 use crate::modes::{is_antigravity, offers_yolo};
@@ -187,6 +188,15 @@ impl AgentThread {
     /// Who answers the thread's turns, for their records. Set it right after starting.
     pub fn set_agent(&mut self, agent: ThreadAgent) {
         self.agent = Some(agent);
+    }
+
+    /// The version of its agent the server starts it on. Set it right after starting.
+    pub fn set_agent_version(&mut self, version: Option<SharedString>) {
+        self.agent_version = version;
+    }
+
+    pub fn agent_version(&self) -> Option<&SharedString> {
+        self.agent_version.as_ref()
     }
 
     /// Goes on without a conversation the next message would have brought: the one made at

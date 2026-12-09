@@ -51,12 +51,12 @@ use agent_client_protocol::Agent;
 use agent_client_protocol::v1::schema as acp;
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 pub use agentz_protocol::thread::{
-    AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus, ContextUsage,
-    DiffLineKind, Elicitation, Entry, FailedMessage, FileDiff, HandoffMark, HandoffSource,
-    ImageSize, KeyedPlan, LoginIdentity, LostHistory, ModeSwitch, PendingHandoff, PermissionOption,
-    PermissionRequest, PlanContent, PlanItem, QueuedMessage, SessionDefaults, SessionNotice,
-    SessionRestore, ThreadAgent, ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome,
-    TurnTime,
+    AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
+    ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FileDiff, HandoffMark,
+    HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, ModeSwitch, PendingHandoff,
+    PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage, SessionDefaults,
+    SessionNotice, SessionRestore, ThreadAgent, ThreadState, ThreadView, ToolAnswer, ToolCall,
+    TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
@@ -391,6 +391,8 @@ pub struct AgentThread {
     handoff_in_flight: Vec<PendingHandoff>,
     /// Who answers the thread's turns, for their records ([`TurnTime::agent`]).
     agent: Option<ThreadAgent>,
+    /// The version of its agent the server started it on, to tell once another is installed.
+    agent_version: Option<SharedString>,
     /// How many entries there were when the turn in progress started.
     turn_started_entries: usize,
     /// How the turn ending ended, for its record.
@@ -613,6 +615,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::agent`].
     #[serde(default)]
     agent: Option<ThreadAgent>,
+    /// [`AgentThread::agent_version`].
+    #[serde(default)]
+    agent_version: Option<SharedString>,
     /// Requests the agent waits on an answer to, as it sent them.
     unanswered: Vec<String>,
     stdout_rest: Vec<u8>,
@@ -691,6 +696,7 @@ impl AgentThread {
             entries_changed_from: Some(0),
             handoff_in_flight: Vec::new(),
             agent: None,
+            agent_version: None,
             turn_started_entries: 0,
             turn_outcome: TurnOutcome::Completed,
             last_message: None,
