@@ -38,7 +38,7 @@ const KEY_CONTEXT: &str = "ThreadInspector";
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
 /// The foot's labels' width, so its bars line up.
-const METER_LABEL_WIDTH: Pixels = px(56.);
+pub(crate) const METER_LABEL_WIDTH: Pixels = px(56.);
 /// The foot's values' width ("229k / 1M", "63% left"), so its bars end together too.
 const METER_VALUE_WIDTH: Pixels = px(72.);
 /// t3code's lineage lists: six rows at first, twelve more a click.

@@ -23,6 +23,7 @@ mod key_logins;
 mod limit_waits;
 mod local_server_scans;
 mod login_checks;
+mod machine_load_requests;
 mod mcp_over_acp;
 mod mcp_server_requests;
 mod model_preferences;
@@ -153,6 +154,8 @@ struct Client {
     threads: HashMap<ConnectionId, ThreadView>,
     /// And of each terminal it watches.
     terminals: HashMap<TerminalKey, TerminalFrame>,
+    /// It's sent the machine's load ([`Request::SubscribeMachineLoad`]).
+    machine_load: bool,
 }
 
 /// An agent started only to log in or out, from its settings.
@@ -231,6 +234,8 @@ pub(crate) struct Server {
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,
+    /// The machine's load, sampled while a client subscribes to it.
+    machine_load: machine_load_requests::MachineLoadReads,
     cloud: cloud_requests::CloudStore,
     /// What Settings › Storage's cleanup rules noted and are doing, besides the rules and the
     /// last run's report in `storage`.

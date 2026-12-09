@@ -1031,7 +1031,32 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
   as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,
   opening the account's windows as the composer's gauge did; both bars from
-  `ThreadInspector::render_meter`. A chat has no Open in or git rows. On the new thread screen
+  `ThreadInspector::render_meter`. Under them, t3code's Machine load rows
+  (`ThreadDetailsMachineLoad.tsx`; `agent_view/thread_panel/machine_load.rs`, hooked in by
+  one line in `render_thread_panel`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
+  "839 GB / 1.50 TB" for the thread's machine, muted labels at the foot's label width, thin
+  muted bars that turn amber or red only under pressure, and values in one column sized by
+  the widest (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
+  t3code's: the CPU count, the memory available, and the disk's free space with its
+  warning and, with several disks or one that isn't the gauge's, each disk
+  (`summarizeHostStorage`). The machine's server samples it (`agentz_server/src/machine_load.rs`,
+  t3code's `HostResources.ts`) every 5 s only while a client subscribes
+  (`Request::SubscribeMachineLoad`, `Event::MachineLoad`; `server/machine_load_requests.rs`),
+  so it works over SSH too: CPU and memory through `sysinfo`, the gauge's disk with `statvfs`
+  (`statfs` on macOS) on the data folder (where worktrees and pastures are), the other local
+  disks from `/proc/self/mountinfo` or `getfsstat` filtered and deduplicated as t3code's
+  `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's `nextPressureLevels`
+  (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or macOS's
+  `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), CPU from Linux PSI while
+  the CPUs are nearly all busy (the CPU row carries storage stalls too), the disk elevated
+  under min(20 GiB, 15%) free and severe under min(5 GiB, 5%), left with 1.25 times that; a
+  kind unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg`
+  fallback wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one
+  per machine, subscribes while held; the rows hold it in their element state while drawn
+  and the window can be seen (t3code stops while the document is hidden), and its last sample
+  is dropped when the connection drops, so the rows hide until a new one. macOS's available
+  memory is `sysinfo`'s (free, inactive and purgeable less compressed pages), not t3code's
+  `vm_stat` sum. A chat has no Open in or git rows. On the new thread screen
   the panel has the pickers the strip under the composer had (`render_panel_pickers`), drawn as
   the sent thread's rows (`ChipStyle::PanelRow`; the strip's chips are `ChipStyle::Strip`):
   the machine, the checkout (Local, New Worktree, New Pasture; a Workspaces thread's folder)

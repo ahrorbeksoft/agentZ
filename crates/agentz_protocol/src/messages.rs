@@ -227,6 +227,8 @@ pub enum Event {
     },
     /// The terminal is gone (closed, or its thread deleted).
     TerminalClosed(TerminalKey),
+    /// A sample of the machine's load, for a client subscribed to it.
+    MachineLoad(crate::machine_load::MachineLoad),
     /// A tool call for one of the client's other machines, from [`Request::SetPeers`].
     RelayToolCall(RelayToolCall),
     /// What a page this server serves needs from one of the client's other machines, by its

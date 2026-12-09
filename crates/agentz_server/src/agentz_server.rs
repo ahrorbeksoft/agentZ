@@ -23,6 +23,7 @@ pub mod handoff;
 mod keep_awake;
 mod local_servers;
 mod machine_kind;
+mod machine_load;
 mod mcp_servers;
 pub mod mcp_tools;
 mod pages;

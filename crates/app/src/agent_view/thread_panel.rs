@@ -25,6 +25,8 @@ use super::format::{diff_stat, indicator_dot};
 use super::panes::open_with;
 use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
 
+mod machine_load;
+
 /// The servers' part of the panel: a row at least, and five before it scrolls.
 const SERVERS_MIN_HEIGHT: Pixels = px(68.);
 const SERVERS_MAX_HEIGHT: Pixels = px(190.);
@@ -147,6 +149,7 @@ impl AgentView {
             foot.extend(context);
         }
         foot.extend(self.render_panel_usage(cx));
+        foot.extend(machine_load::render_machine_load(&self.client, window, cx));
         let border = cx.theme().colors().border;
         let lineage = (!lineage.is_empty()).then(|| {
             with_scrollbar(

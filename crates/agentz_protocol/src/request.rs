@@ -103,6 +103,10 @@ pub enum Request {
     /// while it changes. A thread's terminal or drawer starts if it isn't running.
     SubscribeTerminal(TerminalKey),
     UnsubscribeTerminal(TerminalKey),
+    /// The machine's load ([`Event::MachineLoad`]), every few seconds until unsubscribed, the
+    /// last one at once if there's one. Read only while some client subscribes.
+    SubscribeMachineLoad,
+    UnsubscribeMachineLoad,
     TerminalInput {
         terminal: TerminalKey,
         input: TerminalInput,

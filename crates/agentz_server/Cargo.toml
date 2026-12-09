@@ -46,6 +46,7 @@ reqwest_client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
+sysinfo.workspace = true
 toml.workspace = true
 ignore.workspace = true
 tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
@@ -55,7 +56,7 @@ uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-nix = { workspace = true, features = ["hostname", "signal", "socket", "uio"] }
+nix = { workspace = true, features = ["fs", "hostname", "signal", "socket", "uio"] }
 
 [dev-dependencies]
 http_client = { workspace = true, features = ["test-support"] }

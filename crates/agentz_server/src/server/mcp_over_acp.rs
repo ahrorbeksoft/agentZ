@@ -109,6 +109,7 @@ impl Server {
                 subscribed_to_session: false,
                 threads: Default::default(),
                 terminals: Default::default(),
+                machine_load: false,
             },
         );
         let cancellation = responder.cancellation();

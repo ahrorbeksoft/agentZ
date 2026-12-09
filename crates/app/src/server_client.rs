@@ -41,10 +41,12 @@ use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
 mod connection;
+mod machine_load;
 mod server_binary;
 mod session_state;
 
 use connection::maintain_connection;
+pub use machine_load::MachineLoadFeed;
 pub(crate) use server_binary::server_binary;
 use session_state::panes;
 
@@ -190,6 +192,8 @@ pub struct ServerClient {
     threads: HashMap<ConnectionId, WeakEntity<AgentThread>>,
     /// Terminals a view shows, which get the server's frames.
     terminals: HashMap<TerminalKey, WeakEntity<Terminal>>,
+    /// The machine's load, while a view shows it.
+    machine_load: Option<WeakEntity<MachineLoadFeed>>,
     /// Session events that arrived while the session snapshot was on its way.
     queued_session_events: Option<Vec<Event>>,
     /// The session snapshot arrived this connection, so what's kept reads as the server has it.
@@ -269,6 +273,7 @@ impl ServerClient {
                 editors: Vec::new(),
                 threads: HashMap::default(),
                 terminals: HashMap::default(),
+                machine_load: None,
                 queued_session_events: None,
                 session_loaded: false,
                 upload_progress: None,

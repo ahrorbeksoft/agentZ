@@ -22,6 +22,7 @@ pub mod editors;
 mod framing;
 pub mod layout;
 mod machine;
+pub mod machine_load;
 pub mod mcp_servers;
 mod messages;
 pub mod models;

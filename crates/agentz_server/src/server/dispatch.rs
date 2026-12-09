@@ -70,6 +70,7 @@ impl Server {
                         subscribed_to_session: false,
                         threads: HashMap::default(),
                         terminals: HashMap::default(),
+                        machine_load: false,
                     },
                 );
             }
@@ -275,6 +276,7 @@ impl Server {
                 self.clients.remove(&client);
                 self.relays.client_gone(client);
                 self.cloud_client_gone(client);
+                self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
                     .retain(|_, login_session| login_session.owner != client);
@@ -908,6 +910,8 @@ impl Server {
                 self.artifact_relayed(relay_id, result);
                 Ok(Response::Ok)
             }
+            Request::SubscribeMachineLoad => self.subscribe_machine_load(client),
+            Request::UnsubscribeMachineLoad => self.unsubscribe_machine_load(client),
             Request::Unknown(request) => Err(anyhow!("unsupported request: {request}")),
         }
     }

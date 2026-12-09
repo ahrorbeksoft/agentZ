@@ -63,6 +63,7 @@ impl ServerClient {
             .values()
             .filter_map(|terminal| terminal.upgrade())
             .collect();
+        let machine_load = self.machine_load.as_ref().and_then(|feed| feed.upgrade());
         // Deferred: the threads read this client, which is being updated.
         cx.defer(move |cx| {
             for thread in threads {
@@ -70,6 +71,9 @@ impl ServerClient {
             }
             for terminal in terminals {
                 terminal.update(cx, |terminal, cx| terminal.reconnected(cx));
+            }
+            if let Some(feed) = machine_load {
+                feed.update(cx, |feed, cx| feed.reconnected(cx));
             }
         });
         cx.notify();
@@ -85,6 +89,9 @@ impl ServerClient {
         self.upload_progress = None;
         self.queued_session_events = None;
         self.session_loaded = false;
+        if let Some(feed) = self.machine_load.as_ref().and_then(|feed| feed.upgrade()) {
+            feed.update(cx, |feed, cx| feed.disconnected(cx));
+        }
         if changed {
             cx.notify();
         }
@@ -221,6 +228,11 @@ impl ServerClient {
             Event::TerminalClosed(key) => {
                 if let Some(terminal) = self.terminal(&key) {
                     terminal.update(cx, |terminal, cx| terminal.closed(cx));
+                }
+            }
+            Event::MachineLoad(load) => {
+                if let Some(feed) = self.machine_load.as_ref().and_then(|feed| feed.upgrade()) {
+                    feed.update(cx, |feed, cx| feed.apply(load, cx));
                 }
             }
             Event::RelayToolCall(call) => cx.emit(ServerClientEvent::RelayToolCall(call)),

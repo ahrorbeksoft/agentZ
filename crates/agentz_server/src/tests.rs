@@ -53,6 +53,7 @@ mod artifacts;
 mod cloud_machines;
 mod diffs;
 mod logins;
+mod machine_load;
 mod machines;
 mod project_details;
 mod queued_messages;
