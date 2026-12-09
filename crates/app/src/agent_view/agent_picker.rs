@@ -245,16 +245,17 @@ impl AgentView {
             })
             .trigger_with_tooltip(
                 if is_compact {
-                    icon_picker_chip(trigger_id, self.thread_agent_icon(cx))
+                    icon_picker_chip(trigger_id, self.thread_agent_icon(cx)).disabled(disabled)
                 } else {
                     picker_chip(
                         trigger_id,
                         self.thread_agent_icon(cx),
                         agent_name,
                         ChipStyle::Strip,
+                        !disabled,
+                        cx,
                     )
-                }
-                .disabled(disabled),
+                },
                 Tooltip::text(tooltip),
             )
             .anchor(picker.menu_anchor())

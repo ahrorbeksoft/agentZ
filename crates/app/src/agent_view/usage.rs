@@ -13,6 +13,7 @@ use util::ResultExt as _;
 use crate::usage_limits::{LOW_PERCENT, LimitResetAction, UsagePopover, left_label, shown_window};
 
 use super::AgentView;
+use super::composer::control_label;
 use super::format::humanize_token_count;
 
 impl AgentView {
@@ -224,11 +225,9 @@ impl AgentView {
                                                 .size(IconSize::XSmall)
                                                 .color(color),
                                         )
-                                        .child(
-                                            Label::new(format!("{left}%"))
-                                                .size(LabelSize::Small)
-                                                .color(color),
-                                        ),
+                                        // The color is on the icon; the label is
+                                        // neutral, as the composer's other controls'.
+                                        .child(control_label(format!("{left}%"), true, cx)),
                                 ),
                             Tooltip::text(tooltip),
                         )

@@ -343,7 +343,10 @@ fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
     let placeholder = view.read_with(cx, |view, cx| {
         view.composer.read(cx).placeholder().to_string()
     });
-    assert_eq!(placeholder, "Your message is sent once you're logged in");
+    assert_eq!(
+        placeholder, "Message the agent…",
+        "one placeholder in every state"
+    );
 
     click("login-notice-method-key", cx);
     assert!(cx.debug_bounds("login-dialog").is_some());

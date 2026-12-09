@@ -306,9 +306,13 @@ pub enum AgentViewEvent {
     },
 }
 
+/// One placeholder in every state, as t3code's composer has (PR #24865); a login the agent needs
+/// is asked for over the composer.
 const COMPOSER_PLACEHOLDER: &str = "Message the agent…";
-/// As picked in `design/composer/`: one line, growing with the text to eight, then scrolling.
+/// As picked in `design/composer/`: growing with the text to eight lines, then scrolling.
 const COMPOSER_MAX_LINES: usize = 8;
+/// t3code's editor rests two lines tall (`min-h-[…2lh…]`, `ComposerPromptEditorTiptap.tsx`).
+const COMPOSER_MIN_LINES: usize = 2;
 
 pub struct AgentView {
     thread_id: ThreadId,
@@ -469,8 +473,6 @@ pub struct AgentView {
     login_dialog: Option<(Entity<LoginDialog>, Subscription)>,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
-    /// What the composer says while empty: to log in first, while the agent needs a login.
-    composer_placeholder: SharedString,
     /// The header title's menu: Pin, Rename, Regenerate Title, Archive, Delete.
     title_menu: PopoverMenuHandle<ContextMenu>,
     /// The model chip's picker, which ⌥⌘/ opens.
@@ -530,6 +532,7 @@ impl AgentView {
         let composer = cx.new(|cx| {
             TextInput::new(COMPOSER_PLACEHOLDER, cx)
                 .multi_line(COMPOSER_MAX_LINES)
+                .min_lines(COMPOSER_MIN_LINES)
                 .handles_paste()
         });
         let rename_input = cx.new(|cx| TextInput::new("Thread title", cx));
@@ -558,15 +561,11 @@ impl AgentView {
                 }
                 this.sync_entries(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
-                this.sync_composer_placeholder(cx);
                 this.schedule_find_rescan(cx);
                 cx.notify();
             }),
             // The agent's display name and icon come from the registry, which may load later.
-            cx.observe(&registry, |this, _, cx| {
-                this.sync_composer_placeholder(cx);
-                cx.notify()
-            }),
+            cx.observe(&registry, |_, _, cx| cx.notify()),
             cx.observe(&store, |this, _, cx| {
                 this.sync_agent(cx);
                 this.sync_fork_dividers(cx);
@@ -715,7 +714,6 @@ impl AgentView {
             login,
             login_dialog: None,
             elicitation_cards: Vec::new(),
-            composer_placeholder: COMPOSER_PLACEHOLDER.into(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
             rename_input,
@@ -759,7 +757,6 @@ impl AgentView {
         this.sync_entries(cx);
         let thread = this.thread.clone();
         sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
-        this.sync_composer_placeholder(cx);
         this.sync_blocked_subthreads(cx);
         this.load_subthread_changes(cx);
         this

@@ -31,6 +31,7 @@ impl TextInput {
             focus_subscription: None,
             masked: false,
             max_lines: None,
+            min_lines: 1,
             line_breaks: false,
             chips: Vec::new(),
             next_chip_id: 0,
@@ -60,6 +61,12 @@ impl TextInput {
     pub fn multi_line(mut self, max_lines: usize) -> Self {
         self.max_lines = Some(max_lines.max(1));
         self.line_breaks = true;
+        self
+    }
+
+    /// A several-line input rests `min_lines` tall when its text takes fewer rows.
+    pub fn min_lines(mut self, min_lines: usize) -> Self {
+        self.min_lines = min_lines.max(1);
         self
     }
 

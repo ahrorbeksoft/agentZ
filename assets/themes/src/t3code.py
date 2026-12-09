@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Converts t3code's built-in palettes (t3code-palettes.json, dumped from t3code's
-packages/shared/src/themePalettes.ts) into Zed theme files in ../t3code/, and their action
-colors into crates/app/src/theme_colors/t3code_actions.json.
+packages/shared/src/themePalettes.ts) into Zed theme files in ../t3code/, and the colors
+agentZ draws over a theme's own (Send's action color, the composer's outline and highlight)
+into crates/app/src/theme_colors/t3code_colors.json.
 
 t3code's palettes name roles of its window; each maps onto the Zed key agentZ reads for the same
 part (`design/t3-colors`): the canvas is the thread (the editor), the sidebar the docks (the
@@ -68,6 +69,33 @@ def hex_color(value):
 
 def with_alpha(value, alpha):
     return hex_color(value)[:7] + f"{round(alpha * 255):02x}"
+
+
+def mix(color, base, share):
+    """`color-mix(in srgb, color share, base)`, solid."""
+    color, base = hex_color(color), hex_color(base)
+    channels = [
+        round(int(color[i : i + 2], 16) * share + int(base[i : i + 2], 16) * (1 - share))
+        for i in (1, 3, 5)
+    ]
+    return "#" + "".join(f"{channel:02x}" for channel in channels) + "ff"
+
+
+def composer_frame(palette_id, colors, appearance):
+    """The composer's outline and top highlight, as t3code's ComposerSurface.tsx gives a
+    palette: its toolbar border in light, its input at 30% over the canvas in dark, with the
+    input at 12% along the top inside edge (T3 Chat has its own two)."""
+    if appearance == "light":
+        return {"composer_outline": hex_color(colors["toolbarBorder"])}
+    if palette_id == "t3-chat":
+        return {
+            "composer_outline": hex_color("#241e28"),
+            "composer_highlight": with_alpha("#432d48", 0.12),
+        }
+    return {
+        "composer_outline": mix(colors["input"], colors["canvas"], 0.3),
+        "composer_highlight": with_alpha(colors["input"], 0.12),
+    }
 
 
 def read_one():
@@ -195,9 +223,12 @@ def main():
                 }
             )
             actions[theme_name] = {
-                "background": hex_color(colors["messageAction"]),
-                "hover": hex_color(colors["messageActionHover"]),
-                "foreground": hex_color(colors["messageActionForeground"]),
+                "action": {
+                    "background": hex_color(colors["messageAction"]),
+                    "hover": hex_color(colors["messageActionHover"]),
+                    "foreground": hex_color(colors["messageActionForeground"]),
+                },
+                **composer_frame(palette["id"], colors, appearance),
             }
         family = {
             "$schema": "https://zed.dev/schema/themes/v0.2.0.json",
@@ -208,7 +239,7 @@ def main():
         with open(os.path.join(out_dir, f"{palette['id']}.json"), "w") as file:
             json.dump(family, file, indent=2)
             file.write("\n")
-    actions_path = os.path.join(ROOT, "crates", "app", "src", "theme_colors", "t3code_actions.json")
+    actions_path = os.path.join(ROOT, "crates", "app", "src", "theme_colors", "t3code_colors.json")
     os.makedirs(os.path.dirname(actions_path), exist_ok=True)
     with open(actions_path, "w") as file:
         json.dump(dict(sorted(actions.items())), file, indent=2)

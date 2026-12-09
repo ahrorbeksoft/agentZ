@@ -82,6 +82,66 @@ fn the_composer_takes_several_lines_and_has_a_menu(cx: &mut TestAppContext) {
     assert!(menu.is_some());
 }
 
+/// t3code's editor rests two lines tall, so a second line doesn't grow it, and a third does.
+#[gpui::test]
+fn the_composer_rests_two_lines_tall(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.run_until_parked();
+    let height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("composer")
+            .expect("the composer")
+            .size
+            .height
+    };
+    let empty = height(cx);
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("two");
+    cx.run_until_parked();
+    assert_eq!(height(cx), empty, "two lines fit in its resting height");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("three");
+    cx.run_until_parked();
+    assert!(height(cx) > empty, "a third line grows it");
+}
+
+/// Send is t3code's 36 px button, which grows 5% under the pointer over its box's edges, so
+/// the footer doesn't move.
+#[gpui::test]
+fn send_is_36_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_status_for_test(ConnectionStatus::Ready, cx)
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    let send_box = cx.debug_bounds("send-box").expect("Send's box");
+    assert_eq!(send_box.size, gpui::size(px(36.), px(36.)));
+    let send = cx.debug_bounds("send-message").expect("Send");
+    assert_eq!(send.size, send_box.size);
+    let footer = cx.debug_bounds("composer-footer").expect("the footer");
+
+    cx.simulate_mouse_move(send.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let hovered = cx.debug_bounds("send-message").expect("Send");
+    // 37.8 px, which layout rounds to whole pixels.
+    for side in [hovered.size.width, hovered.size.height] {
+        assert!((side - px(37.8)).abs() <= px(0.5), "{side:?}");
+    }
+    let moved = hovered.center() - send.center();
+    assert!(
+        moved.x.abs() <= px(0.5) && moved.y.abs() <= px(0.5),
+        "it grows around its center"
+    );
+    assert_eq!(cx.debug_bounds("send-box"), Some(send_box));
+    assert_eq!(cx.debug_bounds("composer-footer"), Some(footer));
+}
+
 #[gpui::test]
 fn enter_makes_a_new_line_when_a_modifier_sends(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
