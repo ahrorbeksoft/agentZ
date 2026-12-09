@@ -375,7 +375,26 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   while one runs; the details say "3 subthreads, 1 running") that folds their rows (see
   Subthreads), attention state, details popover
   (a custom anchored element, since GPUI tooltips follow the cursor), rename, delete, archive
-  with an Archived shelf, title search, context menu. Automatic titles (the first prompt, the
+  with an Archived shelf, title search, context menu. Emphasis (`sidebar/emphasis.rs`,
+  t3code's `shouldRecedeThreadListRow` and pingdotgg/t3code#24865, #25251): a card with
+  nothing for the user recedes, its title at 75% of the text in the normal weight, full
+  under the mouse (cards take no keyboard focus): while it works or waits on background
+  work, and once its finished turn is seen (`ProjectStore`'s viewed state) and it hasn't
+  woken from a snooze. The open thread, one waiting for an approval or an answer (the user's
+  reading; t3code's own code lets a read Approval recede), an unseen Completed, a Woke one
+  and one whose machine is offline keep a full title in the medium weight. Project, machine
+  and time stay muted, a step below. Statuses take t3code's colors
+  (`parts::status_color`, everywhere the pill or dot is drawn): Working the theme's info
+  blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
+  player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
+  agentZ has no Failed or Limited status on a card. Project icons (slim rows too) and the
+  agent's icon keep their colors at rest. Shelf headers read label, count, chevron (down
+  open, right closed) the same open or closed, with no rule, as t3code's
+  `CollapsibleSectionHeader` with a count; a snoozed row's wake time has an alarm clock, in
+  the accent. A slim row's title is muted, full under the mouse or while open. The search
+  field (`sidebar/search.rs`) takes the hovered row's fill and a 1px focus ring in the
+  theme's `border_focused` at 70% while it has the keyboard (t3code's `ring-ring/70`).
+  Automatic titles (the first prompt, the
   agent, a shell's folder, a terminal's agent CLI) keep updating under the user's own
   (`Thread::automatic_title`), which shows while set; clearing it shows the automatic one
   again, as with workspaces. While the thread's agent lists more than one account, the
@@ -468,7 +487,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
   those snoozed from the app in a row and goes 5 seconds after the last. A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
-  this window alone), its rows the soonest to wake first with the time left in the accent and
+  this window alone), its rows the soonest to wake first with the time left by an alarm
+  clock in the accent and
   Wake Now on hover (`Request::WakeThread`); the open thread's row stays while it's folded. It
   wakes at its time, or early once it asks for a permission or an answer or ends a turn after
   it was snoozed (`raised_hand_while_snoozed`), and its card is back where it was, marked Woke

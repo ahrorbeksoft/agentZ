@@ -213,36 +213,42 @@ pub(super) fn is_listed_in_sidebar(thread: &Thread) -> bool {
     thread.parent().is_none() && thread.remote_parent().is_none()
 }
 
+/// t3code's status colors (`SidebarThreadRow`'s `runStatus`): Working in the info color,
+/// Waiting muted, Approval warning, Input indigo (the theme's purple here), and Done in the
+/// success color, which shows only while the turn hasn't been seen.
+pub(crate) fn status_color(status: ThreadStatus) -> Color {
+    match status {
+        ThreadStatus::PendingApproval => Color::Warning,
+        ThreadStatus::AwaitingInput => AWAITING_INPUT_COLOR,
+        ThreadStatus::Working => Color::Info,
+        ThreadStatus::Waiting => Color::Muted,
+        ThreadStatus::Completed => Color::Success,
+    }
+}
+
 /// t3code's status pill: a dot and a label in the status color.
 pub(crate) fn render_status_pill(status: ThreadStatus, cx: &App) -> impl IntoElement {
-    let (label, color) = match status {
-        ThreadStatus::PendingApproval => ("Pending Approval", Color::Warning),
-        ThreadStatus::AwaitingInput => ("Awaiting Input", AWAITING_INPUT_COLOR),
-        ThreadStatus::Working => ("Working", Color::Accent),
-        ThreadStatus::Waiting => ("Waiting", Color::Muted),
-        ThreadStatus::Completed => ("Completed", Color::Success),
+    let label = match status {
+        ThreadStatus::PendingApproval => "Pending Approval",
+        ThreadStatus::AwaitingInput => "Awaiting Input",
+        ThreadStatus::Working => "Working",
+        ThreadStatus::Waiting => "Waiting",
+        ThreadStatus::Completed => "Completed",
     };
     h_flex().gap_1().child(render_status_dot(status, cx)).child(
         Label::new(label)
             .size(LabelSize::Small)
             .weight(FontWeight::MEDIUM)
-            .color(color),
+            .color(status_color(status)),
     )
 }
 
 pub(crate) fn render_status_dot(status: ThreadStatus, cx: &App) -> impl IntoElement {
-    let color = match status {
-        ThreadStatus::PendingApproval => Color::Warning,
-        ThreadStatus::AwaitingInput => AWAITING_INPUT_COLOR,
-        ThreadStatus::Working => Color::Accent,
-        ThreadStatus::Waiting => Color::Muted,
-        ThreadStatus::Completed => Color::Success,
-    };
     div()
         .flex_none()
         .size_1p5()
         .rounded_full()
-        .bg(color.color(cx))
+        .bg(status_color(status).color(cx))
 }
 
 /// The branch a terminal's folder is on, or outside git, where the folder is. Under a title

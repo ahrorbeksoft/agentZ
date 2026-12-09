@@ -20,6 +20,9 @@ mod details;
 mod drag;
 #[cfg(test)]
 mod drag_tests;
+mod emphasis;
+#[cfg(test)]
+mod emphasis_tests;
 mod parts;
 mod search;
 mod shelves;
@@ -256,7 +259,7 @@ impl Render for Sidebar {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.drop_thread(cx)),
             )
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             // Chats need no project.
             .child(if has_projects || Machines::chats_enabled(cx) {
                 self.render_threads(has_projects, window, cx)

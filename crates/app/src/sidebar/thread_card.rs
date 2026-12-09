@@ -10,6 +10,7 @@ use ui::{CommonAnimationExt as _, Tooltip, prelude::*, right_click_menu};
 
 use super::details::{describe_folder, render_details_popover};
 use super::drag::{DraggedThread, DropVerb, render_drop_badge};
+use super::emphasis::{render_card_title, should_recede};
 use super::parts::{
     folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
     running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
@@ -122,8 +123,8 @@ impl Sidebar {
                 .snooze_menu
                 .as_ref()
                 .is_some_and(|menu| menu.thread == thread_id);
-        let faint_icon = Color::Custom(colors.text_muted.opacity(0.6));
-        let icon = thread_agent_icon(machine, &thread, faint_icon, cx);
+        // The agent's icon is its identity, so it keeps its color at rest (t3code#25251).
+        let icon = thread_agent_icon(machine, &thread, Color::Default, cx);
         // A terminal thread is described by where it is now, which may not be where it
         // started: that folder's project, or the folder itself outside every project.
         let folder = store.read(cx).terminal_folder(thread.id).cloned();
@@ -176,14 +177,14 @@ impl Sidebar {
                 .child(
                     Icon::new(IconName::LoadCircle)
                         .size(IconSize::Small)
-                        .color(Color::Accent)
+                        .color(Color::Info)
                         .with_rotate_animation(2),
                 )
                 .child(
                     Label::new("Working")
                         .size(LabelSize::Small)
                         .weight(FontWeight::MEDIUM)
-                        .color(Color::Accent),
+                        .color(Color::Info),
                 )
                 .into_any_element(),
             // Below what needs the user, above a finished turn, as in t3code.
@@ -411,15 +412,8 @@ impl Sidebar {
         let title_element = if is_renaming {
             self.render_rename_input(cx)
         } else {
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    Label::new(display_title)
-                        .weight(FontWeight::MEDIUM)
-                        .truncate(),
-                )
-                .into_any_element()
+            let recedes = should_recede(thread_status, has_woken, is_active, is_offline);
+            render_card_title(display_title, recedes, group_name.clone(), thread_id)
         };
         let (project_line, title_line) = if shows_all_projects {
             let project_line = h_flex()
