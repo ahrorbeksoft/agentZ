@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Composer, Subthreads and Sheets Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="composer-subthreads" data-title="Composer, subthreads and sheets">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Composer, subthreads and sheets <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>What we agreed on December 11, in one round: the <b>composer</b> in t3code’s style, with Steer as the default while the agent works (⌘-click queues), the queue, and changing the agent, model or effort mid-turn; <b>subthreads</b>: where they open, subthreads of subthreads, how the parent shows them, messaging them, and an agent’s own subagents; t3code’s <b>agent icons</b>; <b>Settings, Usage and Stats</b> larger, and Usage and Stats redesigned; <b>Screen Recording and Accessibility</b>; the <b>own-subagents setting</b>; and <b>⌘+ / ⌘−</b> for the font size.</p>
+<p>Each topic’s Today image is the real app, on your real data, captured from a scratch build. The mocks use One Dark at the app’s sizes. Already decided and not on this board: agents get t3code’s subthread instructions, and a finished turn keeps the reply to a steer visible, as t3code does.</p>`;
+</script>
+<script src="../planned-ui/mock-planned-ui.js"></script>
+<script src="../usage-stats/mock-usage-stats.js"></script>
+<script src="mock-composer-subthreads.js"></script>
+<script src="topics-composer.js"></script>
+<script src="topics-subthreads.js"></script>
+<script src="topics-rest.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
