@@ -160,11 +160,15 @@ impl AgentView {
                                         .size(IconSize::XSmall)
                                         .color(Color::Accent),
                                 )
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    // The row behind it opens and closes on a click.
-                                    cx.stop_propagation();
-                                    cx.emit(AgentViewEvent::OpenThread(thread_id));
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, event: &gpui::ClickEvent, _, cx| {
+                                        // The row behind it opens and closes on a click.
+                                        cx.stop_propagation();
+                                        let other_place =
+                                            crate::subthread_rows::wants_other_place(event, cx);
+                                        this.open_subthread(thread_id, other_place, cx);
+                                    },
+                                )),
                         ),
                 )
             })

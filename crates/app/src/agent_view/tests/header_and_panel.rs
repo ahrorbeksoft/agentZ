@@ -592,7 +592,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         "inspector-lineage",
         "inspector-subthread-10",
         "inspector-subthread-stop-10",
-        "inspector-previous",
+        "inspector-subthread-11",
         "inspector-chats",
         "inspector-subchat-12",
         "inspector-context",
@@ -632,16 +632,15 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
             <= foot.top()
     );
     assert!(cx.debug_bounds("inspector-new-subchat").is_none());
-    // t3code's grouping: the finished subthread is folded under "Previous agents" until
-    // it's opened, and the subchat is in Chats, a section of its own.
-    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
-    click_on("inspector-previous", cx);
+    // The subthreads are one tree, the one at work first; the subchat is in Chats, a section
+    // of its own.
     assert!(
-        card.contains(
-            &cx.debug_bounds("inspector-subthread-11")
-                .expect("the finished subthread")
-                .center()
-        )
+        cx.debug_bounds("inspector-subthread-10")
+            .expect("the running one")
+            .top()
+            < cx.debug_bounds("inspector-subthread-11")
+                .expect("the finished one")
+                .top()
     );
     assert!(
         cx.debug_bounds("inspector-lineage")
@@ -688,11 +687,11 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         Request::GitCommit { message, push: false, .. } if message == "Fix the login"
     )));
 
-    // The lineage opens its threads full screen, and `/btw` opens a subchat with the
+    // ⌘-click opens the lineage's threads full screen, and `/btw` opens a subchat with the
     // question, leaving the composer empty.
     let opened = opened_threads(&view, cx);
-    click_on("inspector-subchat-12", cx);
-    click_on("inspector-subthread-10", cx);
+    click_for_other_place("inspector-subchat-12", cx);
+    click_for_other_place("inspector-subthread-10", cx);
     client.update(cx, |client, cx| client.set_online_for_test(cx));
     view.update(cx, |view, cx| {
         view.composer.update(cx, |composer, cx| {
@@ -728,83 +727,6 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     assert!(wider.size.width > conversation.size.width);
 }
 
-/// The lineage's subthreads at work in two groups (`design/planned-ui/decisions.md`, topic 3
-/// A): Running in the order they started, oldest first, with how long each has run, then
-/// Queued in the order they'll start, with their place; the finished ones folded under
-/// Previous agents.
-#[gpui::test]
-fn the_lineage_lists_running_then_queued_subthreads(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
-    let minutes_ago = |minutes: u64| now - Duration::from_secs(minutes * 60);
-    let mut snapshot = subthreads_snapshot(&[10]);
-    let running = snapshot
-        .threads
-        .iter()
-        .find(|thread| thread.id == ThreadId(10))
-        .cloned()
-        .expect("subthread 10");
-    for thread in &mut snapshot.threads {
-        if thread.id == ThreadId(10) {
-            thread.created_at = Some(minutes_ago(10));
-        }
-    }
-    // 14 was delegated first; 15 before 10 too, but it waited its turn and started 2
-    // minutes ago; 16 and 17 wait theirs.
-    for (id, created, started, queued) in [
-        (14, 20, None, false),
-        (15, 30, Some(2), false),
-        (16, 1, None, true),
-        (17, 1, None, true),
-    ] {
-        let mut copy = running.clone();
-        copy.id = ThreadId(id);
-        copy.created_at = Some(minutes_ago(created));
-        if let Some(task) = copy.task.as_mut() {
-            task.started_at = started.map(minutes_ago);
-            task.queued = queued.then(projects::QueuedStart::default);
-        }
-        snapshot.threads.push(copy);
-    }
-    let (_view, cx) = open_parent(snapshot, cx);
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    cx.run_until_parked();
-
-    let top = |selector: String, cx: &mut VisualTestContext| {
-        cx.debug_bounds(selector.clone().leak())
-            .unwrap_or_else(|| panic!("{selector} is shown"))
-            .top()
-    };
-    assert!(
-        cx.debug_bounds("inspector-heading-Lineage · 3 running · 2 queued")
-            .is_some()
-    );
-    let order: Vec<_> = [
-        "inspector-heading-Running".to_string(),
-        "inspector-subthread-14".into(),
-        "inspector-subthread-10".into(),
-        "inspector-subthread-15".into(),
-        "inspector-heading-Queued".into(),
-        "inspector-subthread-16".into(),
-        "inspector-subthread-17".into(),
-        "inspector-previous".into(),
-    ]
-    .into_iter()
-    .map(|selector| top(selector, cx))
-    .collect();
-    assert!(order.is_sorted(), "{order:?}");
-    for trailing in [
-        "inspector-trailing-14-20m",
-        "inspector-trailing-10-10m",
-        // From when it started, not when it was delegated.
-        "inspector-trailing-15-2m",
-        "inspector-trailing-16-Next",
-        "inspector-trailing-17-#2",
-    ] {
-        assert!(cx.debug_bounds(trailing).is_some(), "{trailing} is shown");
-    }
-    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
-}
-
 /// A subchat opens full screen with t3code's breadcrumb: its parent, which a click goes back
 /// to, then its own title marked Subchat; it keeps its composer.
 #[gpui::test]
@@ -831,7 +753,7 @@ fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
         "thread-lineage-crumbs",
         "thread-header-parent",
         "thread-header-child-title",
-        "thread-header-child-kind",
+        "thread-header-child-kind-Subchat",
         "composer",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");

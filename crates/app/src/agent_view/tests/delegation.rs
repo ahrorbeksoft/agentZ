@@ -5,8 +5,9 @@ use super::*;
 
 /// The subthreads a thread started together share a card where it started them
 /// (`design/subthreads-machines/decisions.md`, topic 4): "Started 2 subthreads · 1
-/// running", then a row each with Stop while it runs, or else how long it ran, and Open. A
-/// row opens to its preview, with its summary once it ended.
+/// running", then a row each with the agent's logo, its latest line or its result under the
+/// title, how long it ran, Stop while it runs, and Open (`design/composer-subthreads`, topic
+/// 8 A). A click opens it in the side panel, ⌘-click in the main view (topic 6 C).
 #[gpui::test]
 fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -69,7 +70,9 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
             )))
     );
     assert!(opened.borrow().is_empty());
-    assert!(cx.debug_bounds("subagent-report-11").is_none());
+    // The ended one shows its result's first line, as plain text.
+    assert!(cx.debug_bounds("subthread-batch-line-11").is_some());
+    assert!(cx.debug_bounds("subthread-batch-ran-10").is_some());
 
     view.update(cx, |view, cx| {
         view.subthread_changes.insert(
@@ -85,8 +88,9 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("subthread-batch-changes-11").is_some());
     click("subthread-batch-row-11", cx);
-    assert!(cx.debug_bounds("subagent-report-11").is_some());
-    click("subthread-batch-open-11", cx);
+    assert!(cx.debug_bounds("side-thread").is_some());
+    assert!(opened.borrow().is_empty());
+    click_for_other_place("subthread-batch-open-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 }
 
@@ -304,7 +308,10 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("task-result-1-11-summary").is_none());
     click("task-result-1-11", cx);
     assert!(cx.debug_bounds("task-result-1-11-summary").is_some());
+    // Its Open opens it where a click opens subthreads: beside the parent.
     click("task-result-1-11-open", cx);
+    assert!(cx.debug_bounds("side-thread").is_some());
+    click_for_other_place("task-result-1-11-open", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 
     assert!(cx.debug_bounds("task-result-3-10").is_none());
@@ -386,11 +393,12 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         "parent-divider",
         "folded-message-0",
         "composer",
+        "thread-header-child-kind-Subthread",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
     for selector in [
-        "thread-header-child-kind",
+        "read-only-bar",
         "subthread-status",
         "subthread-stop",
         "subthread-done",
@@ -428,7 +436,9 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     // Ended, it still takes messages.
     assert!(cx.debug_bounds("composer").is_some());
 
-    // The agent's own subagent has no composer.
+    // The agent's own subagent has no composer: t3code's read-only bar says why, in the
+    // agent's name, with Open Parent, and the crumb marks it Subagent
+    // (`design/composer-subthreads`, topic 10 A).
     let mut own = subthreads_snapshot(&[10]);
     if let Some(task) = own
         .threads
@@ -441,11 +451,19 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     store.update(cx, |store, cx| store.set_snapshot(own, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("composer").is_none());
+    assert!(
+        cx.debug_bounds("thread-header-child-kind-Subagent")
+            .is_some()
+    );
+    let bar = cx.debug_bounds("read-only-bar").expect("the read-only bar");
     let conversation = cx
         .debug_bounds("agent-conversation")
         .expect("the conversation");
-    let window_height = cx.update(|window, _| window.viewport_size().height);
-    assert_eq!(conversation.bottom(), window_height);
+    assert!(conversation.bottom() <= bar.top());
+    let opened_before = opened.borrow().len();
+    click("read-only-open-parent", cx);
+    assert_eq!(opened.borrow().len(), opened_before + 1);
+    assert_eq!(opened.borrow().last(), Some(&ThreadId(2)));
 }
 
 /// A subthread's task folds to one line, its parent's title and the task's first line, as

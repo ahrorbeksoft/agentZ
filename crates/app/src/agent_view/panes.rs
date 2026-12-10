@@ -40,6 +40,13 @@ impl AgentView {
                 this.is_inspector_floating = false;
                 this.open_thread(key, cx);
             }
+            ThreadInspectorEvent::OpenSubthread {
+                thread,
+                other_place,
+            } => {
+                this.is_inspector_floating = false;
+                this.open_subthread(*thread, *other_place, cx);
+            }
             ThreadInspectorEvent::StopSubthread(thread) => this.stop_subthread(*thread, cx),
             ThreadInspectorEvent::OpenChangesAgainstBase => {
                 cx.emit(AgentViewEvent::OpenChangesAgainstBase)
@@ -53,6 +60,13 @@ impl AgentView {
     /// The header's details button: shows or hides the panel, or where the view is too narrow
     /// for it beside the conversation, floats it over the conversation.
     pub(super) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        // The side panel's subthread gives its place back to the panel.
+        if self.side_thread.is_some() {
+            self.close_side_thread(cx);
+            self.is_inspector_open = true;
+            self.is_inspector_floating = false;
+            return;
+        }
         if self.is_inspector_inline() || !self.is_inspector_open {
             self.is_inspector_open = !self.is_inspector_open;
             self.is_inspector_floating = false;

@@ -6,6 +6,7 @@
 
 mod git;
 mod lineage;
+mod lineage_tree;
 pub(crate) mod rows;
 mod servers;
 
@@ -27,6 +28,7 @@ use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
 use lineage::LineageGroup;
+pub(crate) use lineage::compact_elapsed;
 
 /// The panel docked at the thread's right (`design/thread-panel`, topic 1 A).
 pub(crate) const INSPECTOR_WIDTH: Pixels = px(280.);
@@ -59,8 +61,12 @@ pub fn init(cx: &mut App) {
 }
 
 pub enum ThreadInspectorEvent {
-    /// Show a thread of the lineage full screen: the parent, a subthread or a subchat.
+    /// Show a thread of the lineage full screen: the parent, or a subthread of another branch
+    /// of the tree.
     OpenThread(ThreadId),
+    /// Open one of this thread's subthreads or subchats where a click opens them (Settings ›
+    /// Subthreads › Where they open), or with `other_place` (⌘-click) in the other place.
+    OpenSubthread { thread: ThreadId, other_place: bool },
     /// The subthread's Stop.
     StopSubthread(ThreadId),
     /// The changes row: show the diff panel against the base branch.
@@ -119,11 +125,12 @@ pub struct ThreadInspector {
     stopping_servers: HashSet<u32>,
     /// Why the last Stop of a server failed.
     server_error: Option<SharedString>,
-    /// Whether the lineage's finished subthreads are shown (t3code's "Previous agents",
-    /// folded at first).
-    previous_expanded: bool,
     /// How many rows each lineage group shows: t3code's six, then twelve more a click.
     shown_rows: HashMap<LineageGroup, usize>,
+    /// How many of the subthreads' tree's rows show, the same way.
+    shown_tree_rows: Option<usize>,
+    /// The family's subthreads at work, followed for their latest line.
+    followed: lineage_tree::FollowedSubthreads,
     /// The lineage row whose card shows beside it, after hovering it for a moment.
     card_row: Option<ThreadId>,
     /// A card waiting out the hover delay, and the row it's for.
@@ -148,6 +155,7 @@ impl ThreadInspector {
         let subscriptions = vec![
             cx.observe(&store, |this, _, cx| {
                 this.load_base_changes(cx);
+                this.sync_followed_subthreads(cx);
                 cx.notify();
             }),
             cx.observe(&thread, |_, _, cx| cx.notify()),
@@ -169,8 +177,9 @@ impl ThreadInspector {
             subchat_error: None,
             stopping_servers: HashSet::default(),
             server_error: None,
-            previous_expanded: false,
             shown_rows: HashMap::default(),
+            shown_tree_rows: None,
+            followed: HashMap::default(),
             card_row: None,
             card_delay: None,
             _base_changes_load: Task::ready(()),
@@ -178,6 +187,7 @@ impl ThreadInspector {
             _subscriptions: subscriptions,
         };
         this.load_base_changes(cx);
+        this.sync_followed_subthreads(cx);
         this
     }
 

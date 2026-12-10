@@ -33,6 +33,7 @@ mod search;
 mod sharing;
 mod skills;
 mod storage;
+mod subthread_open;
 mod thread_titles;
 
 use std::cell::RefCell;
@@ -511,7 +512,10 @@ impl SettingsPage {
             ),
             Section::Permissions => (headline("Permissions".into()), self.render_permissions(cx)),
             Section::Threads => (headline("Threads".into()), self.render_threads(window, cx)),
-            Section::Subthreads => (headline("Subthreads".into()), self.render_subthreads(cx)),
+            Section::Subthreads => (
+                headline("Subthreads".into()),
+                self.render_subthreads(window, cx),
+            ),
             Section::ThreadTitles => (
                 self.render_thread_titles_header(window, cx),
                 self.render_thread_titles(window, cx),

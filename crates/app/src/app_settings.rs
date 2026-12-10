@@ -118,6 +118,37 @@ impl UsageWindow {
     }
 }
 
+/// Where a click opens a subthread or a subchat (t3code's `sideThreadOpenTarget`, #52117):
+/// ⌘-click or a middle click opens it in the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubthreadOpenTarget {
+    /// Beside its parent, in place of the thread's panel.
+    #[default]
+    SidePanel,
+    /// Full screen, in place of its parent.
+    MainView,
+}
+
+impl SubthreadOpenTarget {
+    pub const ALL: [Self; 2] = [Self::SidePanel, Self::MainView];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SidePanel => "Side panel",
+            Self::MainView => "Main view",
+        }
+    }
+
+    /// Where ⌘-click opens it: the other place.
+    pub fn other(self) -> Self {
+        match self {
+            Self::SidePanel => Self::MainView,
+            Self::MainView => Self::SidePanel,
+        }
+    }
+}
+
 /// How long a thread may go without activity before it's archived, which each machine's server
 /// does while the app is closed too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +295,9 @@ pub struct AppSettings {
     /// How many subthreads a thread runs at once; more wait their turn. `None` is no limit:
     /// every one starts at once. Given to every machine's server.
     pub subthread_limit: Option<u32>,
+    /// Where a click opens a subthread or a subchat: the side panel by default, ⌘-click the
+    /// other place (Settings › Subthreads › Where they open).
+    pub subthread_open_target: SubthreadOpenTarget,
     /// Shared's model preferences for each agent: the models its pickers leave out, its
     /// favorites and their order (Settings › Agents › an agent › Models). Every machine's
     /// agent follows them, unless an account sets its own; given to every machine's server.
@@ -356,6 +390,7 @@ impl Default for AppSettings {
             working_group: false,
             auto_archive: AutoArchive::default(),
             subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
+            subthread_open_target: SubthreadOpenTarget::default(),
             model_preferences: Default::default(),
             acp_v2: false,
             continue_after_restarts: true,

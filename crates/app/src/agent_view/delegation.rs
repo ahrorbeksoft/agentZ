@@ -4,21 +4,24 @@
 use std::ops::Range;
 use std::time::SystemTime;
 
-use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ToolCall;
 use gpui::{AnyElement, App, Context, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
 use projects::{TaskEnd, ThreadId};
 use ui::{SpinnerLabel, Tooltip, prelude::*};
 
-use crate::agent_icons::agent_logo;
 use crate::project_info::workspace_icon;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
+
+use crate::subthread_rows::{
+    is_running, latest_line, render_agent_avatar, result_line, subthread_ran, thread_agent_icon,
+    wants_other_place,
+};
 
 use super::format::{diff_stat, format_duration};
 use super::thread_panel::ChangeStat;
 use super::work_groups::work_row_color;
-use super::{AgentView, AgentViewEvent, summary_part};
+use super::{AgentView, summary_part};
 
 impl AgentView {
     /// The subthreads started together, in one card (`design/subthreads-machines/decisions.md`,
@@ -29,7 +32,6 @@ impl AgentView {
     pub(super) fn render_delegation_batch(
         &self,
         batch: Range<usize>,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let start = batch.start;
@@ -86,13 +88,10 @@ impl AgentView {
             .copied()
             .unwrap_or(SUBTHREADS_INITIAL_COUNT);
         let hidden_count = subthreads.len().saturating_sub(shown);
-        let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
         let rows: Vec<AnyElement> = subthreads
             .into_iter()
             .take(shown)
-            .filter_map(|(index, position, thread_id)| {
-                self.render_started_subthread(start, (index, position), thread_id, &style, cx)
-            })
+            .filter_map(|(_, _, thread_id)| self.render_started_subthread(thread_id, cx))
             .collect();
         let border = Self::tool_card_border_color(cx);
         let hover_background = cx.theme().colors().ghost_element_hover;
@@ -152,17 +151,15 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A subthread's row in the card of those started together: its state, the agent's icon,
-    /// the title, "· model", the worktree or pasture it works in, the lines it changed, and
-    /// Stop while it runs or else how long it ran, and Open. A click opens its preview under
-    /// it, Zed's subagent card's: its last steps and, once it ended, its summary. `call` is the
-    /// call's entry and the subthread's place among those it started, where its summary is.
+    /// A subthread's row in the card of those started together (`design/composer-subthreads`,
+    /// topic 8 A, t3code's subagent cards): its state, the agent's logo with a dot while it
+    /// runs, the title, "· model", the worktree or pasture it works in, and under them its
+    /// latest line, or its result once it ended; at the right the lines it changed, how long it
+    /// has run or ran, Stop while it runs, and Open. A click opens it where Settings ›
+    /// Subthreads › Where they open says, ⌘-click or a middle click in the other place.
     fn render_started_subthread(
         &self,
-        batch_start: usize,
-        call: (usize, usize),
         thread_id: ThreadId,
-        style: &MarkdownStyle,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
@@ -174,10 +171,19 @@ impl AgentView {
         let is_waiting = self.blocked_subthreads.contains_key(&thread_id);
         let title = thread.title.clone();
         let model = thread.model.clone();
-        let icon = thread
-            .agent_id
-            .as_ref()
-            .and_then(|agent_id| agent_logo(&AgentId::new(agent_id.clone()), cx));
+        let avatar = render_agent_avatar(
+            thread_agent_icon(thread, cx),
+            is_running(task),
+            IconSize::Small,
+            cx,
+        );
+        let line = if is_running(task) {
+            self.subagent_threads
+                .get(&thread_id)
+                .and_then(|(thread, _)| latest_line(thread.read(cx).entries()))
+        } else {
+            result_line(task)
+        };
         let workspace = store
             .thread_workspace(thread_id)
             .map(|workspace| (workspace.kind, workspace.branch.clone()));
@@ -187,14 +193,8 @@ impl AgentView {
             .copied()
             .or_else(|| task.changes.map(ChangeStat::of_task))
             .filter(|changes| changes.files > 0);
-        let ran = task.outcome.as_ref().and_then(|outcome| {
-            outcome
-                .ended_at
-                .duration_since(task.started_at(thread.created_at)?)
-                .ok()
-        });
+        let ran = subthread_ran(thread, SystemTime::now());
         let id = thread_id.0 as usize;
-        let is_open = self.opened_subthread_previews.contains(&thread_id);
         let colors = cx.theme().colors();
         let (element_hover, icon_disabled, text_placeholder) = (
             colors.element_hover,
@@ -247,12 +247,23 @@ impl AgentView {
                     .into_any_element(),
             }
         };
-        let trailing = if is_queued {
-            Label::new("Queued")
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .into_any_element()
-        } else if can_stop {
+        // "6m 12s" while it runs, "Done · 4m 20s", "Failed · 1m 35s"; a stopped one, how long
+        // it ran; a queued one, that it waits.
+        let ran = ran.map(format_duration);
+        let (time, time_color) = match end {
+            _ if is_queued => (Some("Queued".to_string()), Color::Muted),
+            Some(TaskEnd::Completed) => (
+                Some(ran.map_or("Done".into(), |ran| format!("Done · {ran}"))),
+                Color::Muted,
+            ),
+            Some(TaskEnd::Failed) => (
+                Some(ran.map_or("Failed".into(), |ran| format!("Failed · {ran}"))),
+                Color::Error,
+            ),
+            _ => (ran, Color::Muted),
+        };
+        // A queued one waits; it has nothing to stop yet.
+        let stop = (can_stop && !is_queued).then(|| {
             div()
                 .debug_selector(move || format!("subthread-batch-stop-{id}"))
                 .child(
@@ -261,47 +272,15 @@ impl AgentView {
                         .icon_color(Color::Error)
                         .tooltip(Tooltip::text("Stop Subthread"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            // The row behind it opens and closes on a click.
+                            // The row behind it opens it on a click.
                             cx.stop_propagation();
                             this.stop_subthread(thread_id, cx);
                         })),
                 )
-                .into_any_element()
-        } else {
-            // "Done · 4m 20s", "Failed · 1m 35s"; a stopped one, how long it ran.
-            let ran = ran.map(format_duration);
-            let (text, color) = match end {
-                Some(TaskEnd::Completed) => (
-                    ran.map_or("Done".into(), |ran| format!("Done · {ran}")),
-                    Color::Muted,
-                ),
-                Some(TaskEnd::Failed) => (
-                    ran.map_or("Failed".into(), |ran| format!("Failed · {ran}")),
-                    Color::Error,
-                ),
-                _ => (ran.unwrap_or_default(), Color::Muted),
-            };
-            div()
-                .debug_selector(move || format!("subthread-batch-ran-{id}"))
-                .child(Label::new(text).size(LabelSize::Small).color(color))
-                .into_any_element()
-        };
-        let row = h_flex()
-            .id(("subthread-batch-row", id))
-            .debug_selector(move || format!("subthread-batch-row-{id}"))
-            .h(px(30.))
-            .pl_3()
-            .pr_1()
+        });
+        let first_line = h_flex()
+            .min_w_0()
             .gap_1p5()
-            .border_t_1()
-            .border_color(border)
-            .cursor_pointer()
-            .hover(|style| style.bg(element_hover))
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                this.toggle_subthread_preview(batch_start, thread_id, cx);
-            }))
-            .child(h_flex().w_4().flex_none().justify_center().child(status))
-            .children(icon.map(|logo| logo.icon(Color::Muted).size(IconSize::Small)))
             .child(
                 div()
                     .min_w_0()
@@ -330,8 +309,52 @@ impl AgentView {
                             .color(Color::Placeholder)
                             .truncate()
                     }))
+            }));
+        let failed = end == Some(TaskEnd::Failed);
+        let row = h_flex()
+            .id(("subthread-batch-row", id))
+            .debug_selector(move || format!("subthread-batch-row-{id}"))
+            .min_h(px(30.))
+            .py_1()
+            .pl_3()
+            .pr_1()
+            .gap_1p5()
+            .border_t_1()
+            .border_color(border)
+            .cursor_pointer()
+            .hover(|style| style.bg(element_hover))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                let other_place = wants_other_place(event, cx);
+                this.open_subthread(thread_id, other_place, cx);
             }))
-            .child(div().flex_1())
+            .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.is_middle_click() {
+                    this.open_subthread(thread_id, true, cx);
+                }
+            }))
+            .child(h_flex().w_4().flex_none().justify_center().child(status))
+            .child(avatar)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(first_line)
+                    .children(line.map(|line| {
+                        div()
+                            .debug_selector(move || format!("subthread-batch-line-{id}"))
+                            .min_w_0()
+                            .child(
+                                Label::new(line)
+                                    .size(LabelSize::XSmall)
+                                    .color(if failed {
+                                        Color::Error
+                                    } else {
+                                        Color::Placeholder
+                                    })
+                                    .truncate(),
+                            )
+                    })),
+            )
             .children(changes.map(|changes| {
                 let files = if changes.files == 1 {
                     "1 file".to_string()
@@ -345,7 +368,13 @@ impl AgentView {
                     .child(Label::new(files).size(LabelSize::Small).color(Color::Muted))
                     .child(diff_stat(changes.additions, changes.deletions))
             }))
-            .child(div().flex_none().child(trailing))
+            .children(time.map(|time| {
+                div()
+                    .debug_selector(move || format!("subthread-batch-ran-{id}"))
+                    .flex_none()
+                    .child(Label::new(time).size(LabelSize::Small).color(time_color))
+            }))
+            .children(stop)
             .child(
                 div()
                     .flex_none()
@@ -359,43 +388,14 @@ impl AgentView {
                                     .size(IconSize::XSmall)
                                     .color(Color::Accent),
                             )
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                cx.emit(AgentViewEvent::OpenThread(thread_id));
+                                let other_place = wants_other_place(event, cx);
+                                this.open_subthread(thread_id, other_place, cx);
                             })),
                     ),
             );
-        if !is_open {
-            return Some(row.into_any_element());
-        }
-        let steps = self.subagent_steps(thread_id, cx);
-        let report: Vec<AnyElement> = self
-            .markdown((call.0, summary_part(call.1)), style.clone(), cx)
-            .filter(|_| end.is_some())
-            .map(IntoElement::into_any_element)
-            .into_iter()
-            .collect();
-        Some(
-            v_flex()
-                .child(row)
-                .children(self.render_subagent_work(id, thread_id, &steps, report, true, cx))
-                .into_any_element(),
-        )
-    }
-
-    fn toggle_subthread_preview(
-        &mut self,
-        batch_start: usize,
-        thread_id: ThreadId,
-        cx: &mut Context<Self>,
-    ) {
-        self.hold_scroll_for_toggle();
-        if !self.opened_subthread_previews.remove(&thread_id) {
-            self.opened_subthread_previews.insert(thread_id);
-        }
-        self.sync_subagent_threads(cx);
-        self.remeasure_entry(batch_start);
-        cx.notify();
+        Some(row.into_any_element())
     }
 
     /// Where this thread heard its subthreads ended (`design/subthreads-machines/decisions.md`,
@@ -663,11 +663,15 @@ impl AgentView {
                                 .size(IconSize::XSmall)
                                 .color(Color::Accent),
                         )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            // The row behind it opens and closes on a click.
-                            cx.stop_propagation();
-                            cx.emit(AgentViewEvent::OpenThread(thread_id));
-                        })),
+                        .on_click(cx.listener(
+                            move |this, event: &gpui::ClickEvent, _, cx| {
+                                // The row behind it opens and closes on a click.
+                                cx.stop_propagation();
+                                let other_place =
+                                    crate::subthread_rows::wants_other_place(event, cx);
+                                this.open_subthread(thread_id, other_place, cx);
+                            },
+                        )),
                     ),
             )
             .child(

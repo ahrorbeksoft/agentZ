@@ -53,6 +53,7 @@ mod prompt_history;
 mod rendered_markdown;
 mod reply_footer;
 mod sending;
+mod side_thread;
 mod subagents;
 mod subthreads;
 mod thread_panel;
@@ -340,6 +341,11 @@ pub enum AgentViewEvent {
     /// A tool call's file header's Open: show this thread's changes to the file in the diff
     /// panel.
     OpenDiffFile(PathBuf),
+    /// The same from a subthread in the side panel: its changes to the file.
+    OpenDiffFileOf {
+        thread: ThreadKey,
+        path: PathBuf,
+    },
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// The header's project was clicked: a new thread in it, as in t3code.
@@ -505,20 +511,24 @@ pub struct AgentView {
     _subthread_change_loads: HashMap<ThreadId, Task<()>>,
     /// Subthreads at any depth waiting for a permission answer, which is given here (t3code).
     blocked_subthreads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
-    /// The subthreads whose cards show their steps, the agent's own subagents' and those
-    /// `delegate_task` started: those still running, and those opened.
+    /// The subthreads whose cards show their steps or latest line, the agent's own subagents'
+    /// and those `delegate_task` started: those still running, and those opened.
     subagent_threads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
     /// The subthreads each `delegate_task` or `delegate_tasks` call started, by the call's
     /// entry, in order.
     delegated_subthreads: BTreeMap<usize, Vec<ThreadId>>,
-    /// The rows of the cards of started subthreads that are open to their preview.
-    opened_subthread_previews: HashSet<ThreadId>,
     /// The rows of subthreads' results that are open: a row of several results by its notice's
     /// entry, and a result's own row, to its summary, by that entry and its subthread.
     opened_results: HashSet<(usize, Option<ThreadId>)>,
     /// How many rows the card of started subthreads, or the row of several results, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
+    /// The subthread or subchat open beside this thread, in the thread panel's place.
+    side_thread: Option<side_thread::SideThread>,
+    /// Focus goes into the side panel at the next render, once it opened.
+    focus_side_thread: bool,
+    /// Focus comes back here at the next render, once the side panel closed.
+    refocus_after_side_thread: bool,
     /// The thread's terminals (t3code's drawer). Kept while hidden, so its layout stays.
     drawer: Option<(Entity<TerminalDrawer>, Subscription)>,
     is_drawer_open: bool,
@@ -639,6 +649,7 @@ impl AgentView {
                 this.sync_blocked_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
+                this.sync_side_thread(cx);
                 this.follow_discarded_unsent_text(cx);
                 cx.notify();
             }),
@@ -772,9 +783,11 @@ impl AgentView {
             blocked_subthreads: HashMap::default(),
             subagent_threads: HashMap::default(),
             delegated_subthreads: BTreeMap::new(),
-            opened_subthread_previews: HashSet::default(),
             opened_results: HashSet::default(),
             shown_subthreads: HashMap::default(),
+            side_thread: None,
+            focus_side_thread: false,
+            refocus_after_side_thread: false,
             drawer: None,
             is_drawer_open: false,
             drawer_height: DRAWER_HEIGHT,

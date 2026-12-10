@@ -520,6 +520,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   whose last activity (or creation) is older than that, unless pinned, working, blocked,
   awaiting input or waiting, open in some client, or with something for their agent to do.
   Workspaces threads, drafts, subthreads and terminal threads are never archived.
+- **Where they open** (`AppSettings::subthread_open_target`, `settings_page/subthread_open.rs`,
+  Settings › Subthreads; picked in `design/composer-subthreads`, topic 6 C; t3code's
+  `sideThreadOpenTarget`, #52117): Side panel (default) or Main view. A click on a subthread or
+  subchat opens it there; ⌘-click (Ctrl-click off macOS) or middle-click opens it in the other
+  place (`subthread_rows::open_target`).
 - **Subthreads at once** (`AppSettings::subthread_limit`, Settings › Subthreads, a
   stepper from 1 to 16, then "No limit" (`None`), from which − goes back to 16; 4 by
   default, `DEFAULT_SUBTHREAD_LIMIT`; picked in `design/planned-ui/`, topic 5 A;
@@ -750,8 +755,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
-  window, and Chats), Subthreads (Agents use their own subagents and Subthreads at once, see
-  Subthreads),
+  window, and Chats), Subthreads (Agents use their own subagents, Where they open and
+  Subthreads at once, see Subthreads),
   Thread titles (its machine picker in the header, with Shared, below) and Artifacts.
   Agents: Agents, Usage, Skills, MCP Servers. Machines: Machines,
   Storage. Then Projects, a page per project (below). As in Zed's settings, a page is a `list` of its header and sections
@@ -1278,7 +1283,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
-  `thread_inspector/lineage.rs`, `thread_inspector/servers.rs` and `thread_inspector/rows.rs`,
+  `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
+  `thread_inspector/servers.rs` and `thread_inspector/rows.rs`, `subthread_rows.rs`,
   `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`
   and `thread_panel/arrange.rs`; t3code's
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
@@ -1326,15 +1332,20 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   origin/main" with the lines added and removed (`DiffScope::AgainstBase`, asked again as each
   turn ends), which opens the diff panel at that scope
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
-  open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl`), only when
-  there is one: "Lineage · 4 running · 2 queued" over the parent (t3code's corner-up arrow),
-  then the subthreads at work in two groups (picked in `design/planned-ui/`, topic 3 A):
-  Running, in the order they started (oldest first, so rows don't jump; a queued one starts
-  when its wait ends, `Task::started_at`), with how long each has run, then Queued, in the
-  order they'll start (the server's, oldest first), each with a clock and its place ("Next",
-  "#2", …); then the finished ones folded under "Previous agents" (with "1 failed", and
-  their count while folded); and the subchats in a section of their own, "Chats". Each
-  group shows six rows, then "Show 12 more". Servers (t3code's
+  open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
+  `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
+  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running · 2
+  queued" over the parent (t3code's corner-up arrow, a one-line row), then one pre-order tree of
+  the whole family from its top-level thread, ordered as t3code's `compareOverviewNodes`
+  (families at work first, oldest start first so rows don't jump; then finished families, newest
+  first), and the subchats in a section of their own, "Chats" (one-line rows). Each tree row is
+  t3code's `SubagentRowLayout` (44 px, two lines), indented 18 px per level up to three levels
+  with a corner line from its parent's logo: the agent's logo with a running dot (a clock when
+  queued), the title, a muted "Subagent" mark on an agent's own subagent (topic 10 A), an accent
+  dot on the open thread, and at its right the time or state ("6m", "Done · 2m", "Queued",
+  "Failed") with Stop taking its place on hover; under the title, its latest line while running
+  (following running subthreads in `ThreadInspector::followed`) or its result's first line once
+  ended. The tree and Chats each show six rows, then "Show 12 more". Servers (t3code's
   `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
   listening, "localhost:3000" and the program, which opens the page in the browser (this Mac
   only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
@@ -1348,15 +1359,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   port of its own (`ProjectsSnapshot::local_servers`). Stop signals the server's process group,
   its job, unless that holds the server, an ancestor or a child of it, then the process alone,
   and kills it after 3 seconds.
-  A row has its kind's icon (a subthread's agent's, a subchat's speech bubbles) with t3code's
-  dot (blue running or waiting, green done, red failed, grey otherwise), its title, and at its
-  end a subthread's time in t3code's compact form ("12m") or "Failed", or another thread's
-  state ("Done", "Idle"); a running subthread's Stop takes the time's place on hover. Half a
-  second's hover shows a card at the row's left, top-aligned (t3code's `side="left"`; an
-  anchored element, as GPUI's tooltips follow the pointer), in the sidebar's details card:
-  a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and model,
-  "✓ Completed 7m 38s" and its result's first line; the others' the title and what a
-  click does ("Open parent agent in this chat"). Each opens full screen. The foot
+  Half a second's hover on a lineage row shows a card at the row's left, top-aligned (t3code's
+  `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
+  details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
+  model, "✓ Completed 7m 38s" and its result's first line; the parent's and subchats' the title
+  and what a click does ("Open parent agent in this chat"). Clicking a tree row or subchat opens
+  it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
+  other); clicking the parent opens it full screen. The foot
   has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
   and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
   as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,
@@ -3128,27 +3137,34 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   and is marked while one of its subthreads is open, and the details popover says what its
   lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
   `sidebar/parts.rs`).
-- **An open subthread** opens full screen, with t3code's breadcrumb in the header
-  (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, built from the user's screenshots
-  without a design round): the project, the parent's title, which a click opens, "/", its own
-  title marked Subthread, a check or cross once it ended, then muted, t3code's words from
-  `ProviderSubagentBar`: the agent's icon and "Opus 5.5 · Working 1m 20s" or "· Done in 2m
-  14s" (`subthread_status`, from the subthread's `created_at`, when it was delegated, to now
-  or its task's `ended_at`), then Stop while it runs. A subchat has the same breadcrumb,
-  marked Subchat. As t3code's subagent (the user's screenshot of December 8, 2026), the
-  conversation opens with t3code's divider (`TimelineSystemDivider`, `render_parent_divider`):
-  "Subagent of · parent" (a subchat's "Context from · parent"), a pill that opens the parent.
-  Messages from other threads' agents, the task among them, fold to t3code's one-line bubble
-  (`FoldedMessageHeader`, `render_folded_bubble`): speech bubbles, the sender's title, the
-  first line as plain text (see Previews without Markdown) and ⌄, which opens the whole message under it (replacing
+- **An open subthread** opens where Settings › Subthreads › Where they open says
+  (`agent_view/side_thread.rs`, `subthread_rows.rs`; `design/composer-subthreads`, topic 6 C,
+  t3code's `SideThreadPane`): by default in a 400 px side panel beside its parent, taking the
+  thread panel's place with its agent's logo (dot while running), title, time or state, Open
+  Full Screen and × over an embedded `AgentView` (`show_in_pane`) with its own composer; the
+  header's details toggle closes it to bring the panel back, and it falls back to the main view
+  in a Workspaces pane or when the view is narrower than 800 px. Opening in the main view (or
+  clicking Open Full Screen, or ⌘/Ctrl-click / middle-click) shows t3code's breadcrumb in the
+  header (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, `agent_view/subthreads.rs`):
+  the project, the parent's title, which a click opens, "/", its own title with a pill for its
+  kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
+  "Subchat" — and Stop while an agent's own stoppable subagent runs. As t3code's subagent (the
+  user's screenshot of December 8, 2026), the conversation opens with t3code's divider
+  (`TimelineSystemDivider`, `render_parent_divider`): "Subagent of · parent" (a subchat's
+  "Context from · parent"), a pill that opens the parent. Messages from other threads' agents,
+  the task among them, fold to t3code's one-line bubble (`FoldedMessageHeader`,
+  `render_folded_bubble`): speech bubbles, the sender's title, the first line as plain text (see
+  Previews without Markdown) and ⌄, which opens the whole message under it (replacing
   `design/subthreads-machines` topic 6's four-line fold). A subthread has a composer, as
-  t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`): the server
-  takes the user's messages to it (`Server::ensure_takes_messages`), without telling its
-  parent, and an ended task keeps its result while the lineage shows it running again. The
-  agent's own subagents, a queued task and one running on another machine are read-only:
-  no composer, and the conversation runs to the bottom. Ctrl-−
-  (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
-  subchat, which the command palette lists there, and the parent's crumb shows it in its
+  t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`): the server takes
+  the user's messages to it (`Server::ensure_takes_messages`), without telling its parent, and
+  an ended task keeps its result while the lineage shows it running again. An agent's own
+  subagent is read-only and shows t3code's `ReadOnlyComposerBar` in the composer's place
+  (`render_read_only_bar` in `agent_view/subthreads.rs`; topic 10 A): a lock icon, "<agent>
+  runs this subagent itself, so it takes no messages. Message its parent instead." and Open
+  Parent. A queued task and one running on another machine stay bar-less without a composer.
+  Ctrl-− (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread
+  or subchat, which the command palette lists there, and the parent's crumb shows it in its
   tooltip.
 - **On another machine** (`Machines::working_thread`, `Machines::root_thread`): a task
   delegated to another machine is a row like any other, with the machine after its model.
@@ -3157,21 +3173,23 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   (`AgentView::working_thread`). That thread opens under its parent's header from the other
   machine (`header_parent`), and its parent's crumb goes back to the parent there
   (`AgentViewEvent::OpenThreadOn`).
-- **Where it started** (`render_delegation_batch`, picked in `design/subthreads-machines/`):
-  the subthreads a `delegate_tasks` call started, or `delegate_task` calls one after
-  another (`delegation_batch`), share one card in place of the calls' rows
-  (`ToolCallKind::delegated_subthreads`, kept by entry in `delegated_subthreads`):
-  "Started 8 subthreads · 4 running · 2 queued", then a row each (`render_started_subthread`)
-  in the order the agent started them, for good, each changing in place (picked in
-  `design/planned-ui/`, topic 4 A): its state (a spinner, a clock, a check, a cross or a
-  faint circle), the agent's icon, the title, the model, its worktree or pasture, the lines
-  it changed, Stop while it runs (`Request::Cancel`), Queued, "Done · 4m 20s", "Failed ·
-  1m 35s" (red) or a stopped one's time, and Open. A click on a row opens Zed's preview of
-  its work under it (`render_subagent_work`, with `sync_subagent_threads` following it):
-  its last 8 steps, its summary once it ended (`TaskOutcome::summary` as markdown,
-  `SUMMARY_PART`) and the strip that opens it full screen. Delegations aren't work, so a
-  finished run doesn't fold them. The first 6 rows show, then "Show 12 more"
-  (`shown_subthreads`).
+- **Where it started** (`render_delegation_batch` and `render_started_subthread` in
+  `agent_view/delegation.rs`, `subthread_rows.rs`; picked in `design/subthreads-machines/` and
+  updated in `design/composer-subthreads`, topic 8 A, t3code's subagent cards): the subthreads a
+  `delegate_tasks` call started, or `delegate_task` calls one after another
+  (`delegation_batch`), share one card in place of the calls' rows
+  (`ToolCallKind::delegated_subthreads`, kept by entry in `delegated_subthreads`): "Started 8
+  subthreads · 4 running · 2 queued", then a row each in the order the agent started them, for
+  good, each changing in place (picked in `design/planned-ui/`, topic 4 A): its state (a
+  spinner, a clock, a check, a cross or a faint circle), the agent's logo with a dot while it
+  runs, the title, "· model", its worktree or pasture, and under them its latest line while
+  running (`sync_subagent_threads` follows running delegated subthreads too) or its result's
+  first line once done; at the right, the lines it changed, how long it has run or ran
+  ("Queued", "Done · 4m 20s", "Failed · 1m 35s" in red, or a running/stopped one's time), Stop
+  while it runs (`Request::Cancel`, not for queued) and Open. A click on a row or Open opens it
+  where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
+  other). Delegations aren't work, so a finished run doesn't fold them. The first 6 rows show,
+  then "Show 12 more" (`shown_subthreads`).
 - **Stop with subthreads at work** (`AgentView::stop_turn`, `ConfirmRequest::stop_thread`;
   picked in `design/planned-ui/`, topic 6 A): Stop in the composer, Escape there and the
   command palette's Stop Generation, while the turn runs and subthreads it delegated run or
@@ -3242,9 +3260,10 @@ Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`
 - **Opened**: a subthread's shows Zed's preview (`render_subagent_preview`, following the
   subthread with `sync_subagent_threads`): its last 8 steps, fading at the top when there are
   more, its report, and a strip that opens the subthread ("Make Subagent Full Screen").
-- **Its subthread** opens as agentZ's own do, with no Stop in its title bar or bar unless its
-  agent lets agentZ stop it. The sidebar's rows and count show it only while it runs
-  (`Task::is_listed`), with no model of its own.
+- **Its subthread** opens as agentZ's own do, marked Subagent in the breadcrumb and Lineage,
+  with t3code's read-only bar in place of a composer (`render_read_only_bar`), and with no Stop
+  in its title bar unless its agent lets agentZ stop it. The sidebar's rows and count show it
+  only while it runs (`Task::is_listed`), with no model of its own.
 
 ### Diffs
 

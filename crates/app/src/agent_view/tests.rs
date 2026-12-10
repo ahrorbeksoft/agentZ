@@ -23,6 +23,7 @@ mod notices;
 mod panel_blocks;
 mod permissions;
 mod subagents;
+mod subthreads_panel;
 mod tool_calls;
 mod turn_marks;
 mod work_groups;
@@ -333,6 +334,17 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is shown"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// ⌘-clicks (Ctrl-clicks off macOS) the element: a subthread opens in the other place than
+/// Settings › Subthreads › Where they open says.
+fn click_for_other_place(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    let modifiers = cx.update(|_, cx| gpui::Modifiers::secondary_key(cx));
+    cx.simulate_click(bounds.center(), modifiers);
     cx.run_until_parked();
 }
 

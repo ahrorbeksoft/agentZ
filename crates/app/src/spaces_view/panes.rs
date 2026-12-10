@@ -134,6 +134,12 @@ impl SpacesView {
                                 path: path.clone(),
                             })
                         }
+                        AgentViewEvent::OpenDiffFileOf { thread, path } => {
+                            cx.emit(SpacesViewEvent::OpenDiffFile {
+                                thread: *thread,
+                                path: path.clone(),
+                            })
+                        }
                         AgentViewEvent::Confirm(request) => {
                             cx.emit(SpacesViewEvent::Confirm(request.clone()))
                         }
