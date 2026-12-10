@@ -156,7 +156,8 @@ impl AgentThread {
                 self.remember_choices();
             }
             acp::SessionUpdate::UsageUpdate(update) => {
-                let usage = Some(ContextUsage {
+                // A window of size 0 is one the agent doesn't know (or, on v2, cleared).
+                let usage = (update.size > 0).then_some(ContextUsage {
                     used: update.used,
                     size: update.size,
                 });

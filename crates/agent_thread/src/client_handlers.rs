@@ -253,7 +253,7 @@ pub(crate) fn client_connection(
                 match &mcp_host {
                     Some(host) => host(request, responder),
                     None => responder.respond_with_error(agent_client_protocol::Error::new(
-                        agent_client_protocol::mcp_server::MCP_SERVER_UNAVAILABLE,
+                        agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND,
                         "agentZ declared no MCP servers on this connection",
                     ))?,
                 }

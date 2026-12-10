@@ -11,6 +11,7 @@ mod patches;
 mod requests;
 mod tool_calls;
 mod turns;
+mod usage;
 
 use std::collections::{HashMap, VecDeque};
 
@@ -96,6 +97,8 @@ pub struct Translator {
     cancelable_tool_calls: VecDeque<(String, String)>,
     /// The terminals the agent lets the client cancel (`terminal/cancel`), oldest first.
     cancelable_terminals: VecDeque<String>,
+    /// Each session's context counts, which v2's `usage_update` patches.
+    usage: HashMap<String, usage::ContextCounts>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
