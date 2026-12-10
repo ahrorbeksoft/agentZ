@@ -16,6 +16,7 @@ fn ended_turn(range: Range<usize>, outcome: TurnOutcome) -> TurnTime {
         model: None,
         effort: None,
         outcome,
+        ended_at: None,
     }
 }
 

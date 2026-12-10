@@ -400,8 +400,6 @@ pub struct AgentThread {
     agent: Option<ThreadAgent>,
     /// The version of its agent the server started it on, to tell once another is installed.
     agent_version: Option<SharedString>,
-    /// How many entries there were when the turn in progress started.
-    turn_started_entries: usize,
     /// How the turn ending ended, for its record.
     turn_outcome: TurnOutcome,
     /// The user's last message, as it went to the agent, to send again if it doesn't get
@@ -717,7 +715,6 @@ impl AgentThread {
             handoff_in_flight: Vec::new(),
             agent: None,
             agent_version: None,
-            turn_started_entries: 0,
             turn_outcome: TurnOutcome::Completed,
             last_message: None,
             mcp_servers: Vec::new(),

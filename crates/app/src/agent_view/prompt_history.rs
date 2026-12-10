@@ -4,7 +4,7 @@
 
 use agentz_protocol::PromptPart;
 use agentz_protocol::attachments::AttachmentId;
-use agentz_protocol::thread::{Entry, without_handoff};
+use agentz_protocol::thread::{Entry, trim_message_text, without_handoff};
 use gpui::{App, Context, SharedString, Window};
 use projects::ThreadId;
 
@@ -153,7 +153,8 @@ impl AgentView {
 pub(super) fn sent_prompt(message: &str) -> Vec<PromptPart> {
     let mut parts = Vec::new();
     let mut text = String::new();
-    let mut rest = message.trim();
+    // Its first line keeps its indentation (t3code's `trimMessageText`).
+    let mut rest = trim_message_text(message);
     while let Some(start) = rest.find("[@") {
         let after = &rest[start + 2..];
         let Some((name, uri)) = after.split_once("](").and_then(|(name, after_name)| {

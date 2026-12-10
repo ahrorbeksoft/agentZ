@@ -1,14 +1,18 @@
 //! The conversation's rows, derived from a thread's entries as t3code's `MessagesTimeline`
 //! derives its rows (`design/thread-timeline/decisions.md`): each turn with work is headed by
-//! its working row and, once it ends, folds under "Worked for …" over its reply; each run of
-//! work between two messages is one row that opens to its steps. A folded turn or a run is a
-//! single row of the list, so the list never lays out the entries it hides.
+//! its working row and, once it ends, folds under "Worked for …" over its reply, and what it
+//! did after each message sent into it folds under "Continued for …" below that message; each
+//! run of work between two messages is one row that opens to its steps. A folded turn or a run
+//! is a single row of the list, so the list never lays out the entries it hides.
+
+mod fold_replies;
 
 use std::ops::Range;
 
 use agentz_protocol::thread::Entry;
 use collections::HashSet;
 
+use self::fold_replies::Reply;
 use super::is_work;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +44,17 @@ pub(super) struct TurnHead {
     pub folds: Range<usize>,
     pub is_running: bool,
     pub is_open: bool,
+    pub kind: HeadKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeadKind {
+    /// The turn's own head: "Working for …", then "Worked for …" for the whole turn.
+    Turn,
+    /// What the turn did after a message sent into it, which `start` follows (t3code's steer
+    /// segment, "Continued for …"): until the next such message, by its entry, or the turn's
+    /// end.
+    Continued { next_steer: Option<usize> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +91,8 @@ pub(super) struct Inputs<'a> {
     pub turn_ends: &'a [(usize, usize)],
     /// The entries before which the agent was updated, in order.
     pub agent_updates: &'a [usize],
+    /// The user messages sent into a turn while it ran, in order: they don't start a turn.
+    pub steers: &'a [usize],
 }
 
 pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
@@ -89,7 +106,10 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
     loop {
         let turn_end = entries[turn_start..]
             .iter()
-            .position(|entry| matches!(entry, Entry::UserMessage(_)))
+            .enumerate()
+            .position(|(offset, entry)| {
+                matches!(entry, Entry::UserMessage(_)) && !layout.is_steer(turn_start + offset)
+            })
             .map_or(entries.len(), |offset| turn_start + offset);
         layout.turn(turn_start, turn_end);
         layout.marks(turn_start, turn_end);
@@ -128,6 +148,7 @@ impl Layout<'_> {
                 folds: start..start,
                 is_running: true,
                 is_open: true,
+                kind: HeadKind::Turn,
             }));
             self.itemize(start, end, true);
             return;
@@ -141,26 +162,91 @@ impl Layout<'_> {
             self.itemize(start, end, false);
             return;
         }
+        // A message sent into the turn before it did anything doesn't split it, and messages
+        // sent one after another split it once, after the last of them (t3code's
+        // `steerSegments`).
+        let first_output = (start..end)
+            .find(|index| !self.is_steer(*index))
+            .unwrap_or(end);
+        let steers: Vec<usize> = (first_output..end)
+            .filter(|index| self.is_steer(*index))
+            .collect();
+        let retained = fold_replies::retained_replies(&self.replies(start, end, &steers));
+        let mut segment_start = start;
+        for (segment, next_steer) in steers.iter().copied().map(Some).chain([None]).enumerate() {
+            let segment_end = next_steer.unwrap_or(end);
+            let hidden_end = segment_end.min(folds_end).max(segment_start);
+            // The turn's head stays for the whole turn; each part after a message sent into it
+            // folds on its own when it has work to fold.
+            if segment == 0 || (segment_start..hidden_end).any(|index| self.is_step(index)) {
+                let kind = if segment == 0 {
+                    HeadKind::Turn
+                } else {
+                    HeadKind::Continued { next_steer }
+                };
+                self.fold(segment_start, hidden_end, kind, &retained);
+                self.itemize(hidden_end, segment_end, false);
+            } else {
+                self.itemize(segment_start, segment_end, false);
+            }
+            if let Some(steer) = next_steer {
+                self.own_row(steer);
+                segment_start = steer + 1;
+            }
+        }
+    }
+
+    /// A fold's head over `start..end`, which hides the work and messages there but the
+    /// replies it keeps in view, or shows them all once opened.
+    fn fold(&mut self, start: usize, end: usize, kind: HeadKind, retained: &HashSet<usize>) {
         let is_open = self.inputs.opened_turns.contains(&start);
         let head = self.rows.len();
         self.rows.push(Row::TurnHead(TurnHead {
             start,
-            folds: start..folds_end,
+            folds: start..end,
             is_running: false,
             is_open,
+            kind,
         }));
         if is_open {
-            self.itemize(start, folds_end, false);
-        } else {
-            for index in start..folds_end {
-                if self.folds(index) {
-                    self.entry_rows[index] = head;
-                } else {
-                    self.own_row(index);
-                }
+            self.itemize(start, end, false);
+            return;
+        }
+        for index in start..end {
+            if self.folds(index) && !retained.contains(&index) {
+                self.entry_rows[index] = head;
+            } else {
+                self.own_row(index);
             }
         }
-        self.itemize(folds_end, end, false);
+    }
+
+    /// The finished turn `start..end` as the fold's rules for replies read it, with the
+    /// messages sent into it that split it (`steers`).
+    fn replies(&self, start: usize, end: usize, steers: &[usize]) -> Vec<Reply<'_>> {
+        let mut replies = Vec::new();
+        for (index, entry) in self.inputs.entries[start..end].iter().enumerate() {
+            let index = start + index;
+            let reply = match entry {
+                Entry::UserMessage(_) if steers.contains(&index) => Reply::Steer,
+                Entry::UserMessage(_) => continue,
+                // An empty reply says nothing.
+                Entry::AgentMessage(text) if text.trim().is_empty() => continue,
+                Entry::AgentMessage(text) => Reply::Agent { index, text },
+                Entry::AgentThought(_) => Reply::Reasoning,
+                Entry::ToolCall(tool_call) => Reply::of_tool_call(tool_call),
+                Entry::Plan | Entry::Compaction(_) => Reply::OtherWork,
+            };
+            if matches!(reply, Reply::Steer) && matches!(replies.last(), Some(Reply::Steer)) {
+                continue;
+            }
+            replies.push(reply);
+        }
+        replies
+    }
+
+    fn is_steer(&self, index: usize) -> bool {
+        self.inputs.steers.binary_search(&index).is_ok()
     }
 
     /// Lays out `start..end` as t3code lists a turn: messages and cards as rows of their own,
@@ -276,302 +362,4 @@ impl Layout<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use agent_client_protocol::v1::schema as acp;
-    use agentz_protocol::thread::ToolCall;
-
-    use super::*;
-
-    fn running(id: &str) -> Entry {
-        let Entry::ToolCall(mut tool_call) = call(id) else {
-            unreachable!()
-        };
-        tool_call.status = acp::ToolCallStatus::InProgress;
-        Entry::ToolCall(tool_call)
-    }
-
-    fn call(id: &str) -> Entry {
-        Entry::ToolCall(ToolCall {
-            id: acp::ToolCallId::new(id),
-            title: format!("Read {id}"),
-            kind: acp::ToolKind::Read,
-            status: acp::ToolCallStatus::Completed,
-            text: Vec::new(),
-            diffs: Vec::new(),
-            locations: Vec::new(),
-            location_lines: Vec::new(),
-            raw_input: None,
-            terminals: Vec::new(),
-            images: Vec::new(),
-            image_sizes: Vec::new(),
-            started_at: None,
-            duration: None,
-            subthread: None,
-            answer: None,
-            stopped: false,
-            can_cancel: false,
-            mode_switch: None,
-        })
-    }
-
-    fn lay_out_entries(
-        entries: &[Entry],
-        is_working: bool,
-        opened_turns: &[usize],
-        opened_groups: &[usize],
-    ) -> Timeline {
-        let opened_turns = opened_turns.iter().copied().collect();
-        let opened_groups = opened_groups.iter().copied().collect();
-        lay_out(&Inputs {
-            entries,
-            is_working,
-            thinks: is_working,
-            shows_thoughts: true,
-            keeps: &|_| false,
-            opened_turns: &opened_turns,
-            opened_groups: &opened_groups,
-            turn_ends: &[],
-            agent_updates: &[],
-        })
-    }
-
-    fn turn() -> Vec<Entry> {
-        vec![
-            Entry::UserMessage("fix it".into()),
-            Entry::AgentMessage("I'll look.".into()),
-            call("a"),
-            Entry::AgentThought("hm".into()),
-            call("b"),
-            Entry::AgentMessage("Found it.".into()),
-            call("c"),
-            Entry::AgentMessage("Fixed.".into()),
-        ]
-    }
-
-    fn head(start: usize, folds: Range<usize>, is_running: bool, is_open: bool) -> Row {
-        Row::TurnHead(TurnHead {
-            start,
-            folds,
-            is_running,
-            is_open,
-        })
-    }
-
-    #[test]
-    fn a_finished_turn_folds_to_one_row_over_its_reply() {
-        let timeline = lay_out_entries(&turn(), false, &[], &[]);
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Head,
-                Row::Entry(0),
-                head(1, 1..7, false, false),
-                Row::Entry(7),
-                Row::Tail
-            ]
-        );
-        // What it hides is under its line, so find opens it there.
-        assert_eq!(timeline.entry_rows, [1, 2, 2, 2, 2, 2, 2, 3]);
-    }
-
-    #[test]
-    fn an_opened_turn_groups_each_run_between_its_messages() {
-        let timeline = lay_out_entries(&turn(), false, &[1], &[2]);
-        let group = Row::Group(Group {
-            entries: 2..5,
-            is_open: true,
-            is_live: false,
-        });
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Head,
-                Row::Entry(0),
-                head(1, 1..7, false, true),
-                Row::Entry(1),
-                group,
-                Row::Entry(5),
-                // A lone call is its own row.
-                Row::Entry(6),
-                Row::Entry(7),
-                Row::Tail
-            ]
-        );
-    }
-
-    #[test]
-    fn a_running_turn_shows_everything_and_its_last_run_live() {
-        let mut entries = turn();
-        entries.truncate(4);
-        entries.push(running("b"));
-        let timeline = lay_out_entries(&entries, true, &[], &[]);
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Head,
-                Row::Entry(0),
-                head(1, 1..1, true, true),
-                Row::Entry(1),
-                Row::Group(Group {
-                    entries: 2..5,
-                    is_open: false,
-                    is_live: true,
-                }),
-                Row::Tail
-            ]
-        );
-        // Between calls, the run stays live so `Row::Thinking` doesn't flash in and out.
-        entries[4] = call("b");
-        let timeline = lay_out_entries(&entries, true, &[], &[]);
-        assert_eq!(
-            &timeline.rows[4..],
-            [
-                Row::Group(Group {
-                    entries: 2..5,
-                    is_open: false,
-                    is_live: true,
-                }),
-                Row::Tail
-            ]
-        );
-        // A thought at its end stays live too.
-        entries.push(Entry::AgentThought("so".into()));
-        let timeline = lay_out_entries(&entries, true, &[], &[]);
-        assert!(timeline.rows.contains(&Row::Group(Group {
-            entries: 2..6,
-            is_open: false,
-            is_live: true,
-        })));
-        assert!(!timeline.rows.contains(&Row::Thinking));
-        // Once it writes, the run is done, and nothing thinks while it writes.
-        entries.push(Entry::AgentMessage("Found".into()));
-        let timeline = lay_out_entries(&entries, true, &[], &[]);
-        assert!(timeline.rows.contains(&Row::Group(Group {
-            entries: 2..6,
-            is_open: false,
-            is_live: false,
-        })));
-        assert!(!timeline.rows.contains(&Row::Thinking));
-        entries.truncate(1);
-        let timeline = lay_out_entries(&entries, true, &[], &[]);
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Head,
-                Row::Entry(0),
-                head(1, 1..1, true, true),
-                Row::Thinking,
-                Row::Tail
-            ]
-        );
-    }
-
-    #[test]
-    fn hidden_thoughts_draw_no_row() {
-        let mut entries = turn();
-        entries.truncate(5);
-        entries.push(Entry::AgentThought("so".into()));
-        let opened = HashSet::default();
-        let timeline = lay_out(&Inputs {
-            entries: &entries,
-            is_working: true,
-            thinks: true,
-            shows_thoughts: false,
-            keeps: &|_| false,
-            opened_turns: &opened,
-            opened_groups: &opened,
-            turn_ends: &[],
-            agent_updates: &[],
-        });
-        // The hidden thought doesn't widen the group's steps, and the run stays live while
-        // working instead of flashing a separate `Row::Thinking` underneath.
-        assert_eq!(
-            &timeline.rows[3..],
-            [
-                Row::Entry(1),
-                Row::Group(Group {
-                    entries: 2..5,
-                    is_open: false,
-                    is_live: true,
-                }),
-                Row::Tail
-            ]
-        );
-        assert_eq!(timeline.entry_rows[5], 4);
-    }
-
-    #[test]
-    fn a_turn_without_work_has_no_fold() {
-        let entries = [
-            Entry::UserMessage("hi".into()),
-            Entry::AgentMessage("Hello.".into()),
-        ];
-        let timeline = lay_out_entries(&entries, false, &[], &[]);
-        assert_eq!(
-            timeline.rows,
-            [Row::Head, Row::Entry(0), Row::Entry(1), Row::Tail]
-        );
-    }
-
-    #[test]
-    fn steps_waiting_on_the_user_stay_in_view() {
-        let entries = turn();
-        let opened = HashSet::default();
-        let timeline = lay_out(&Inputs {
-            entries: &entries,
-            is_working: false,
-            thinks: false,
-            shows_thoughts: true,
-            keeps: &|index| index == 3,
-            opened_turns: &opened,
-            opened_groups: &opened,
-            turn_ends: &[],
-            agent_updates: &[],
-        });
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Head,
-                Row::Entry(0),
-                head(1, 1..7, false, false),
-                Row::Entry(3),
-                Row::Entry(7),
-                Row::Tail
-            ]
-        );
-    }
-
-    #[test]
-    fn turn_ends_and_updates_follow_their_turns() {
-        let mut entries = turn();
-        entries.push(Entry::UserMessage("again".into()));
-        let opened = HashSet::default();
-        let timeline = lay_out(&Inputs {
-            entries: &entries,
-            is_working: false,
-            thinks: false,
-            shows_thoughts: true,
-            keeps: &|_| false,
-            opened_turns: &opened,
-            opened_groups: &opened,
-            // The first turn was refused, and the second, with nothing to show, cut short.
-            turn_ends: &[(0, 8), (1, 9)],
-            agent_updates: &[8, 9],
-        });
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Head,
-                Row::Entry(0),
-                head(1, 1..7, false, false),
-                Row::Entry(7),
-                Row::TurnEnd(0),
-                Row::AgentUpdate(0),
-                Row::Entry(8),
-                Row::TurnEnd(1),
-                Row::AgentUpdate(1),
-                Row::Tail
-            ]
-        );
-    }
-}
+mod tests;

@@ -95,6 +95,15 @@ impl ToolCallKind {
     }
 }
 
+/// The one of agentZ's own tools the call is, by its title, or by its input when its title
+/// names a proxy, without reading what it gave back.
+pub fn own_tool_named_in(tool_call: &ToolCall) -> Option<OwnTool> {
+    match ProxiedMcpCall::of(tool_call) {
+        Some(proxied) => proxied.own_tool(),
+        None => own_tool_in_title(&tool_call.title),
+    }
+}
+
 /// Whether the call is `delegate_task` or `delegate_tasks`, whose subthreads show in a card
 /// apart from the work around it, as a subagent's does.
 pub fn is_delegation(tool_call: &ToolCall) -> bool {
@@ -259,6 +268,15 @@ impl OwnTool {
             .iter()
             .position(|(tool_name, _)| *tool_name == name)?;
         Some(Self::ALL[position])
+    }
+
+    /// Its name in the `agentz` server.
+    pub fn name(self) -> &'static str {
+        let position = Self::ALL
+            .iter()
+            .position(|tool| *tool == self)
+            .unwrap_or_default();
+        AGENTZ_TOOLS[position].0
     }
 
     /// The tool whose count a folded run of work gives for this one: a thread made by

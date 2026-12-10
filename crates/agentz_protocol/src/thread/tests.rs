@@ -162,6 +162,7 @@ fn turn(entries: std::ops::Range<usize>, agent: &ThreadAgent, outcome: TurnOutco
         model: None,
         effort: None,
         outcome,
+        ended_at: None,
     }
 }
 
@@ -616,4 +617,28 @@ fn terminal_logins_run_the_agent_or_the_command_in_its_meta() {
     let browser = acp::AuthMethod::Agent(acp::AuthMethodAgent::new("chatgpt", "ChatGPT"));
     assert!(!logs_in_through_terminal(&browser));
     assert_eq!(terminal_login_command(&agent, &browser), None);
+}
+
+/// t3code's `trimMessageText`: a message of more than one line keeps its first line's
+/// indentation, so pasted code keeps its shape; one line, or a command, doesn't.
+#[test]
+fn a_message_keeps_its_first_lines_indentation() {
+    let code = "    if ready:\n        print(\"go\")";
+    assert_eq!(super::trim_message_text(&format!("\n  \n{code}\n\n")), code);
+    assert_eq!(super::trim_message_text("   hello  "), "hello");
+    assert_eq!(
+        super::trim_message_text("  /review\n  the diff"),
+        "/review\n  the diff"
+    );
+    assert_eq!(
+        super::trim_message_text("  /not/a/command\n  x"),
+        "  /not/a/command\n  x"
+    );
+    assert_eq!(super::trim_message_start("\n  a", false), "a");
+    // A replayed handoff goes, and the message after it keeps its indentation.
+    let handoff = format!(
+        "{} thread=\"1\">\nctx\n</agentz-handoff>\n\n{code}",
+        super::HANDOFF_OPENING
+    );
+    assert_eq!(super::without_handoff(&handoff), code);
 }

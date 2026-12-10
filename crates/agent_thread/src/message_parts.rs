@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
+use agentz_protocol::thread::trim_message_start;
 
 /// A part of a message to the agent: its text, or what the server made of something the user
 /// mentioned in it.
@@ -80,11 +81,19 @@ pub(crate) fn trim_message(parts: Vec<MessagePart>) -> Vec<MessagePart> {
         .into_iter()
         .filter(|part| !matches!(part, MessagePart::Text(text) if text.is_empty()))
         .collect();
-    if let Some(MessagePart::Text(text)) = parts.first_mut() {
-        *text = text.trim_start().to_string();
-    }
     if let Some(MessagePart::Text(text)) = parts.last_mut() {
         *text = text.trim_end().to_string();
+    }
+    // A message of more than one line keeps its first line's indentation (t3code's
+    // `trimMessageText`), so pasted code keeps its shape.
+    // The blank lines it starts with don't count.
+    let is_multi_line = parts.iter().enumerate().any(|(position, part)| match part {
+        MessagePart::Text(text) if position == 0 => trim_message_start(text, true).contains('\n'),
+        MessagePart::Text(text) => text.contains('\n'),
+        _ => false,
+    });
+    if let Some(MessagePart::Text(text)) = parts.first_mut() {
+        *text = trim_message_start(text, is_multi_line).to_string();
     }
     parts.retain(|part| !matches!(part, MessagePart::Text(text) if text.is_empty()));
     parts

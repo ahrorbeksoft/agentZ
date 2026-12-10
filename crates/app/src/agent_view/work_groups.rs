@@ -15,7 +15,7 @@ use crate::tool_calls::{self, OwnTool, ToolCallKind};
 
 use super::AgentView;
 use super::format::{day_aware_time, one_line};
-use super::timeline::{Group, TurnHead};
+use super::timeline::{Group, HeadKind, TurnHead};
 use super::tool_call::{did_fail, tool_call_icon};
 
 impl AgentView {
@@ -74,7 +74,8 @@ impl AgentView {
 
     /// The line heading a turn, with a hairline under it: t3code's working row while it runs
     /// ("Working for 1m 56s"), then its turn fold ("Worked for 7m 0s ›", or "You stopped
-    /// after 1m 12s ›"), which opens to everything the turn did before its reply.
+    /// after 1m 12s ›"), which opens to everything the turn did before its reply. Below a
+    /// message sent into the turn, the fold of what it did after ("Continued for 2m 0s ›").
     pub(super) fn render_turn_head(&self, head: &TurnHead, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let thread = self.thread.read(cx);
@@ -83,7 +84,21 @@ impl AgentView {
         let sent_at = start
             .checked_sub(1)
             .and_then(|message| thread.sent_time(message));
-        let label: SharedString = if head.is_running {
+        let label: SharedString = if let HeadKind::Continued { next_steer } = head.kind {
+            // From the message sent into the turn to the next one, or to the turn's end.
+            let ended_at = match next_steer {
+                Some(steer) => thread.sent_time(steer),
+                None => thread.turn_record(start).and_then(|turn| turn.ended_at),
+            };
+            match sent_at.zip(ended_at) {
+                Some((sent_at, ended_at)) => format!(
+                    "Continued for {}",
+                    format_work_duration(ended_at.duration_since(sent_at).unwrap_or_default())
+                )
+                .into(),
+                None => "Continued".into(),
+            }
+        } else if head.is_running {
             let started_at = thread
                 .turn_started_at()
                 .or(sent_at)

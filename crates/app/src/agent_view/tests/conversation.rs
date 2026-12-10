@@ -257,6 +257,7 @@ fn a_model_switch_shows_a_divider_over_its_turn(cx: &mut TestAppContext) {
         model: Some(model.into()),
         effort: None,
         outcome: TurnOutcome::Completed,
+        ended_at: None,
     };
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(

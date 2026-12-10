@@ -193,6 +193,16 @@ fn a_sent_message_gives_back_its_mentions() {
     );
 }
 
+/// A recalled message keeps its first line's indentation (t3code's #52566).
+#[test]
+fn a_recalled_message_keeps_its_first_lines_indentation() {
+    let code = "    if ready:\n        print(\"go\")";
+    assert_eq!(
+        super::super::prompt_history::sent_prompt(code),
+        vec![PromptPart::Text(code.into())]
+    );
+}
+
 /// t3code's large paste: 32 KiB of text or more goes to the thread's machine as a file the
 /// message mentions, and Cmd-Shift-V (Zed's PasteRaw) types it in instead.
 #[gpui::test]

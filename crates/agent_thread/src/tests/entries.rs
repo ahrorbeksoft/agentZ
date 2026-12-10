@@ -26,6 +26,29 @@ fn mentions_of_paths_with_spaces_stay_one_link() {
     );
 }
 
+/// A message of more than one line goes keeping its first line's indentation (t3code's
+/// `trimMessageText`); one of one line goes trimmed.
+#[test]
+fn a_sent_message_keeps_its_first_lines_indentation() {
+    let text =
+        |parts: Vec<MessagePart>| message_markdown(&crate::message_parts::trim_message(parts));
+    assert_eq!(
+        text(vec![MessagePart::Text(
+            "\n    if ready:\n        go()\n\n".into()
+        )]),
+        "    if ready:\n        go()"
+    );
+    assert_eq!(text(vec![MessagePart::Text("   hello  ".into())]), "hello");
+    assert_eq!(
+        text(vec![
+            MessagePart::Text("  look at ".into()),
+            MessagePart::Folder(PathBuf::from("/tmp/a")),
+            MessagePart::Text("\n  and this".into()),
+        ]),
+        "  look at [@a](file:///tmp/a)\n  and this"
+    );
+}
+
 #[test]
 fn diff_line_counts() {
     let diff = FileDiff {

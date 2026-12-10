@@ -285,6 +285,7 @@ impl AgentThread {
     #[cfg(test)]
     pub(crate) fn set_working_for_test(&mut self, working: bool, cx: &mut Context<Self>) {
         self.view.state.turn_started_at = working.then(std::time::SystemTime::now);
+        self.view.state.turn_started_entries = self.view.entries.len();
         cx.notify();
     }
 
