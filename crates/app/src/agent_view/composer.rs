@@ -224,6 +224,7 @@ impl AgentView {
             .on_action(cx.listener(Self::cycle_favorite_models))
             .on_action(cx.listener(Self::cycle_mode))
             .on_action(cx.listener(Self::paste_raw))
+            .on_action(cx.listener(Self::toggle_dictation))
             // Only while there's a queue, so the command palette lists them only then.
             .when(
                 !self.thread.read(cx).state.queued_messages.is_empty(),
@@ -323,6 +324,7 @@ impl AgentView {
                                     })
                                     .children(settings_loading)
                                     .children(self.render_session_settings(cx))
+                                    .children(self.render_dictation_control(cx))
                                     .child(send_button),
                             ),
                     ),

@@ -11,6 +11,7 @@ mod command_palette;
 mod confirm_dialog;
 mod controls;
 mod diagnostics;
+mod dictation;
 mod diff_panel;
 mod elicitation_card;
 mod go_to_picker;
@@ -311,6 +312,7 @@ fn main() {
             snooze::init(cx);
             project_icon_picker::init(cx);
             agent_view::init(cx);
+            dictation::init(cx);
             thread_inspector::init(cx);
             agent_login::init(cx);
             elicitation_card::init(cx);

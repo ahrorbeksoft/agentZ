@@ -30,6 +30,7 @@ mod checkout_pickers;
 mod composer;
 mod conversation;
 mod delegation;
+mod dictation;
 mod drafts;
 mod entries;
 mod find;
@@ -176,6 +177,7 @@ const DRAWER_HEIGHT: Pixels = px(280.);
 pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
 pub fn init(cx: &mut App) {
+    dictation::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
@@ -394,6 +396,8 @@ pub struct AgentView {
     /// The thread's agent, which follows the store's as the thread goes on with another.
     agent_id: Option<AgentId>,
     composer: Entity<TextInput>,
+    /// Dictating into the composer.
+    dictation: dictation::Dictation,
     /// The composer's right-click menu, where it was opened.
     composer_menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
     pending_composer_menu: Option<Point<Pixels>>,
@@ -707,6 +711,7 @@ impl AgentView {
             composer,
             composer_menu: None,
             pending_composer_menu: None,
+            dictation: Default::default(),
             list_state: {
                 let list_state = ListState::new(0, ListAlignment::Top, px(2048.));
                 list_state.set_follow_mode(FollowMode::Tail);

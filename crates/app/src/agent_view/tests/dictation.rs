@@ -1,0 +1,129 @@
+//! Tests of dictating into the composer, with a fake helper that speaks the real one's
+//! protocol: no test can hear a microphone.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::dictation::{self, Support};
+
+use super::*;
+use crate::agent_view::dictation::{DictationPhase, LastLanguage};
+
+/// A helper that hears "hello", then on `stop` says the final words are "Hello world."; with
+/// `fail`, it finds no speech instead.
+fn fake_helper(directory: &Path, fail: bool) -> PathBuf {
+    let path = directory.join(if fail { "failing" } else { "hearing" });
+    let ending = if fail {
+        r#"echo '{"event":"error","code":"no-speech","message":"agentZ didn'"'"'t hear any words."}'"#
+    } else {
+        r#"echo '{"event":"text","committed":"Hello world.","tentative":"","language":"en-US"}'
+echo '{"event":"done","text":"Hello world.","language":"en-US"}'"#
+    };
+    let script = format!(
+        r#"#!/bin/sh
+echo '{{"event":"recording","locale":"en-US"}}'
+echo '{{"event":"level","level":0.5}}'
+echo '{{"event":"text","committed":"","tentative":"hello","language":"en-US"}}'
+read command
+[ "$command" = "stop" ] || exit 0
+{ending}
+"#
+    );
+    std::fs::write(&path, script).expect("writing the fake helper");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("making it executable");
+    }
+    path
+}
+
+/// Runs the view until `done`, as the helper is a real process.
+fn run_until(
+    view: &Entity<AgentView>,
+    cx: &mut VisualTestContext,
+    what: &str,
+    done: impl Fn(&AgentView, &App) -> bool,
+) {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if view.read_with(cx, |view, cx| done(view, cx)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never {what}");
+}
+
+fn composer_text(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string())
+}
+
+/// One test for both, as the composers share the one microphone.
+#[gpui::test]
+fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    let composer = view.read_with(cx, |view, _| view.composer.clone());
+    composer.update(cx, |composer, cx| composer.set_text("Fix ", cx));
+    let focus = composer.read_with(cx, |composer, cx| composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+
+    // Where this Mac can't dictate, there's no microphone.
+    cx.update(|_, cx| dictation::set_support_for_test(Support::Unavailable, None, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-listening").is_none());
+
+    let helper = fake_helper(directory.path(), false);
+    cx.update(|_, cx| dictation::set_support_for_test(Support::Available, Some(helper), cx));
+    // t3code's shortcut starts it, and the words heard appear at the cursor.
+    cx.simulate_keystrokes("cmd-shift-d");
+    run_until(&view, cx, "listened", |view, _| {
+        view.dictation.phase() == &DictationPhase::Listening
+    });
+    run_until(&view, cx, "showed what it heard", |view, cx| {
+        view.composer.read(cx).text() == "Fix hello"
+    });
+    assert!(cx.debug_bounds("dictation-listening").is_some());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.dictation.level, 0.5);
+        assert_eq!(view.dictation.language.as_deref(), Some("en-US"));
+    });
+
+    // Stopping puts the final words in place of the partial ones.
+    cx.simulate_keystrokes("cmd-shift-d");
+    run_until(&view, cx, "finished", |view, _| {
+        view.dictation.phase() == &DictationPhase::Idle
+    });
+    assert_eq!(composer_text(&view, cx), "Fix Hello world.");
+    // The next dictation tries the language this one was in first.
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.try_global::<LastLanguage>()
+                .map(|language| language.0.clone()),
+            Some("en-US".to_string())
+        )
+    });
+
+    // A dictation that fails takes its words back out and says why.
+    let failing = fake_helper(directory.path(), true);
+    cx.update(|_, cx| dictation::set_support_for_test(Support::Available, Some(failing), cx));
+    view.update(cx, |view, cx| view.start_dictation(cx));
+    run_until(&view, cx, "showed what it heard", |view, cx| {
+        view.composer.read(cx).text() == "Fix Hello world. hello"
+    });
+    view.update(cx, |view, cx| view.finish_dictation(cx));
+    run_until(&view, cx, "failed", |view, _| {
+        matches!(view.dictation.phase(), DictationPhase::Error { .. })
+    });
+    assert_eq!(composer_text(&view, cx), "Fix Hello world.");
+    assert!(cx.debug_bounds("dictation-error").is_some());
+    // Escape dismisses the notice.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.dictation.phase().clone()),
+        DictationPhase::Idle
+    );
+}
