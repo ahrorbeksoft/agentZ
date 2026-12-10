@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::dictation::{self, Support};
 
 use super::*;
-use crate::agent_view::dictation::{DictationPhase, LastLanguage};
+use crate::dictation::session::{DictationPhase, DictationSession, LastLanguage};
 
 /// A helper that hears "hello", then on `stop` says the final words are "Hello world."; with
 /// `fail`, it finds no speech instead.
@@ -63,6 +63,9 @@ fn composer_text(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> String
 /// One test for both, as the composers share the one microphone.
 #[gpui::test]
 fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .expect("the microphone test lock");
     cx.executor().allow_parking();
     let directory = tempfile::tempdir().expect("temporary directory");
     let (view, cx) = open(2, false, cx);
@@ -80,22 +83,25 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     cx.update(|_, cx| dictation::set_support_for_test(Support::Available, Some(helper), cx));
     // t3code's shortcut starts it, and the words heard appear at the cursor.
     cx.simulate_keystrokes("cmd-shift-d");
-    run_until(&view, cx, "listened", |view, _| {
-        view.dictation.phase() == &DictationPhase::Listening
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
     });
     run_until(&view, cx, "showed what it heard", |view, cx| {
         view.composer.read(cx).text() == "Fix hello"
     });
     assert!(cx.debug_bounds("dictation-listening").is_some());
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.dictation.level, 0.5);
-        assert_eq!(view.dictation.language.as_deref(), Some("en-US"));
+    cx.update(|_, cx| {
+        assert_eq!(DictationSession::global(cx).read(cx).level(), 0.5);
+        assert_eq!(
+            DictationSession::global(cx).read(cx).language(),
+            Some("en-US")
+        );
     });
 
     // Stopping puts the final words in place of the partial ones.
     cx.simulate_keystrokes("cmd-shift-d");
-    run_until(&view, cx, "finished", |view, _| {
-        view.dictation.phase() == &DictationPhase::Idle
+    run_until(&view, cx, "finished", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
     });
     assert_eq!(composer_text(&view, cx), "Fix Hello world.");
     // The next dictation tries the language this one was in first.
@@ -115,15 +121,18 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         view.composer.read(cx).text() == "Fix Hello world. hello"
     });
     view.update(cx, |view, cx| view.finish_dictation(cx));
-    run_until(&view, cx, "failed", |view, _| {
-        matches!(view.dictation.phase(), DictationPhase::Error { .. })
+    run_until(&view, cx, "failed", |_, cx| {
+        matches!(
+            DictationSession::global(cx).read(cx).phase(),
+            DictationPhase::Error { .. }
+        )
     });
     assert_eq!(composer_text(&view, cx), "Fix Hello world.");
     assert!(cx.debug_bounds("dictation-error").is_some());
     // Escape dismisses the notice.
     cx.simulate_keystrokes("escape");
     assert_eq!(
-        view.read_with(cx, |view, _| view.dictation.phase().clone()),
+        cx.update(|_, cx| DictationSession::global(cx).read(cx).phase().clone()),
         DictationPhase::Idle
     );
 }

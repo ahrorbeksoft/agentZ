@@ -5,6 +5,7 @@
 //! the words go in the message is [`insertion`].
 
 pub mod insertion;
+pub mod session;
 #[cfg(test)]
 mod tests;
 
@@ -352,6 +353,14 @@ pub async fn probe(helper: &Path, executor: gpui::BackgroundExecutor) -> Result<
         Some(HelperEvent::Error { message, .. }) => anyhow::bail!(message),
         other => anyhow::bail!("the helper answered {other:?}"),
     }
+}
+
+/// The process-wide mutex tests that open the one microphone take, as Rust runs them in
+/// parallel although two real apps couldn't use it at once.
+#[cfg(test)]
+pub(crate) fn microphone_test_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    &LOCK
 }
 
 /// The one microphone: only one composer dictates at a time, as in t3code.

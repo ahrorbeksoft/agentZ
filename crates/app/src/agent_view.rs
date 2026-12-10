@@ -177,6 +177,7 @@ const DRAWER_HEIGHT: Pixels = px(280.);
 pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
 pub fn init(cx: &mut App) {
+    crate::dictation::session::init(cx);
     dictation::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
@@ -396,8 +397,6 @@ pub struct AgentView {
     /// The thread's agent, which follows the store's as the thread goes on with another.
     agent_id: Option<AgentId>,
     composer: Entity<TextInput>,
-    /// Dictating into the composer.
-    dictation: dictation::Dictation,
     /// The composer's right-click menu, where it was opened.
     composer_menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
     pending_composer_menu: Option<Point<Pixels>>,
@@ -651,6 +650,12 @@ impl AgentView {
                 this.load_subthread_changes(cx);
                 cx.notify();
             }),
+            // Dictation lives outside this view, so its state changes have to notify it:
+            // the mic turns red here even when this composer did not start it.
+            cx.observe(
+                &crate::dictation::session::DictationSession::global(cx),
+                |_, _, cx| cx.notify(),
+            ),
         ];
         // What's typed is saved as the view closes, when the user leaves the thread.
         cx.on_release(|this, cx| this.save_unsent_text_now(cx))
@@ -711,7 +716,6 @@ impl AgentView {
             composer,
             composer_menu: None,
             pending_composer_menu: None,
-            dictation: Default::default(),
             list_state: {
                 let list_state = ListState::new(0, ListAlignment::Top, px(2048.));
                 list_state.set_follow_mode(FollowMode::Tail);

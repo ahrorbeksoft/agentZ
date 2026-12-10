@@ -245,6 +245,23 @@ impl Shell {
                     }
                 },
             ),
+            cx.observe_in(
+                &crate::dictation::session::DictationSession::global(cx),
+                window,
+                |this, session, _, cx| {
+                    let session = session.read(cx);
+                    // Once the microphone is off, a hidden target is only a retained view.
+                    // Close it as leaving the thread ordinarily does, so its draft is saved
+                    // and the server doesn't treat the thread as open in this window.
+                    if !session.is_active()
+                        && let Some(target) = session.target_key()
+                        && this.active_thread != Some(target)
+                    {
+                        this.open_threads.remove(&target);
+                    }
+                    cx.notify();
+                },
+            ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
                 this.push_page_theme(cx);
                 // Close views (and stop their agents) for threads that were deleted, removed

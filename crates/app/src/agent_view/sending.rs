@@ -174,7 +174,7 @@ impl AgentView {
         true
     }
 
-    pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
         if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }
