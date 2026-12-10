@@ -1,7 +1,7 @@
 {
   "topics": {
     "accounts": {
-      "pick": null,
+      "pick": "A",
       "picks": [],
       "none": false,
       "comments": {},
@@ -15,7 +15,47 @@
       "comments": {},
       "note": "",
       "also": []
+    },
+    "effort": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "search": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "favorites": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "manage": {
+      "pick": "C",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "star": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
     }
   },
-  "updated": "2026-12-10T22:28:45.023Z"
+  "updated": "2026-12-10T22:47:21.303Z"
 }
