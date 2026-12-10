@@ -319,6 +319,8 @@ pub struct ProjectStore {
     local_servers: BTreeMap<ThreadId, Vec<LocalServer>>,
     /// Counts changes, so the owner can tell whether a call changed anything.
     revision: u64,
+    /// Counts changes to what's saved ([`ProjectStore::saved_revision`]).
+    saved_revision: u64,
     saver: Option<Saver<PersistedState>>,
 }
 

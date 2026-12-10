@@ -29,7 +29,8 @@ pub(super) struct StorageReads {
     reading: bool,
     /// A measurement waits for [`MEASURE_INTERVAL`] to pass.
     scheduled: bool,
-    /// The projects' revision as of the last measurement.
+    /// The projects' saved revision as of the last measurement: what the server reports about
+    /// running threads (branches, statuses) changes nothing on disk.
     measured_revision: Option<u64>,
     measured_at: Option<Instant>,
     fully_measured_at: Option<Instant>,
@@ -47,7 +48,7 @@ impl Server {
         let full = reads
             .fully_measured_at
             .is_none_or(|at| at.elapsed() >= FULL_MEASURE_INTERVAL);
-        let revision = self.projects.revision();
+        let revision = self.projects.saved_revision();
         if !full && !reads.agents_due && reads.measured_revision == Some(revision) {
             return;
         }

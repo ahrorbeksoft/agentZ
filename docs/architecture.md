@@ -286,7 +286,10 @@ the old file or the whole new one. Only its owner can read it (0600): agents' se
 servers keep API keys. Writes from background tasks go in the order they were asked for
 (`projects::OrderedWrites`), so an older one never lands over a newer. A `state.json` that's
 there but can't be read stops the server from starting, since an empty store would take every
-thread for deleted and remove its files.
+thread for deleted and remove its files. `state.json` is written only when what it keeps
+changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
+threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
+local servers: `runtime_changed`), which clients still hear of through `revision`.
 
 ## Features
 

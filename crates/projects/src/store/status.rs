@@ -46,7 +46,7 @@ impl ProjectStore {
             self.complete_thread(id);
             self.record_thread_activity(id);
         } else {
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -96,7 +96,7 @@ impl ProjectStore {
             self.blocked_threads.remove(&id)
         };
         if changed {
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -112,7 +112,7 @@ impl ProjectStore {
             self.awaiting_input_threads.remove(&id)
         };
         if changed {
-            self.changed();
+            self.runtime_changed();
         }
     }
 
