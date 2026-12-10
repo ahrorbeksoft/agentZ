@@ -132,6 +132,7 @@ impl AgentThread {
                 subagent_sessions: self.subagent_sessions.clone(),
                 stoppable_subagents: self.stoppable_subagents.clone(),
                 handoff_in_flight: self.handoff_in_flight.clone(),
+                instructions_delivered: self.instructions_delivered.clone(),
                 agent: self.agent.clone(),
                 agent_version: self.agent_version.clone(),
                 unanswered: wire.unanswered,
@@ -204,6 +205,7 @@ impl AgentThread {
         this.view.state.status = ConnectionStatus::Connecting;
         this.previous_session = snapshot.previous_session;
         this.handoff_in_flight = snapshot.handoff_in_flight;
+        this.instructions_delivered = snapshot.instructions_delivered;
         this.agent = snapshot.agent;
         this.agent_version = snapshot.agent_version;
         this.pending_title = snapshot.pending_title;

@@ -118,6 +118,7 @@ mod tests {
             choices: transcript.choices.as_ref(),
             usage: transcript.usage,
             edits: &transcript.edits,
+            instructions: transcript.instructions.as_ref(),
         };
         save(data_dir.path(), thread_id, saved).expect("saved");
         assert_eq!(

@@ -62,7 +62,7 @@ impl Server {
                 "supportedVersions": [MCP_VERSION],
                 "capabilities": mcp_tools::capabilities(),
                 "serverInfo": mcp_tools::server_info(),
-                "instructions": mcp_tools::INSTRUCTIONS,
+                "instructions": mcp_tools::instructions(self.native_subagents),
             })),
             "ping" => acp::MessageMcpResponse::success(json!({})),
             "tools/list" => acp::MessageMcpResponse::success(

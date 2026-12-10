@@ -17,6 +17,7 @@ use anyhow::{Context as _, Result, anyhow};
 use collections::HashSet;
 use projects::ThreadId;
 
+use super::native_subagents::give_instructions;
 use super::{ClientId, ConnectionId, Server};
 use crate::handoff::{self, AgentPipes, HandedOffThread, Handover, Manifest};
 
@@ -320,6 +321,7 @@ impl Server {
             thread.set_queued_messages(queued_messages, steering);
             if let Some(token) = handed.token {
                 self.tool_sessions.insert(token, thread_id);
+                give_instructions(&mut thread, self.native_subagents);
             }
             // The server before saved it as it handed the thread over.
             if let Some(revision) = thread.conversation_revision() {

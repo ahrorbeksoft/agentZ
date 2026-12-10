@@ -37,8 +37,8 @@ use crate::transcripts;
 
 use super::{
     Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, local_server_scans,
-    model_preferences, queue_requests, restarts, storage_reads, subthread_limit, tools,
-    workspace_cleanup,
+    model_preferences, native_subagents, queue_requests, restarts, storage_reads, subthread_limit,
+    tools, workspace_cleanup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -102,6 +102,7 @@ impl Server {
             .log_err()
             .unwrap_or(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
         let acp_v2 = acp_v2::load(&data_dir).log_err().unwrap_or(false);
+        let native_subagents = native_subagents::load(&data_dir).log_err().unwrap_or(true);
         let model_preferences = model_preferences::load(&data_dir)
             .log_err()
             .unwrap_or_default();
@@ -223,6 +224,7 @@ impl Server {
             subthread_limit,
             model_preferences,
             acp_v2,
+            native_subagents,
             reading_task_changes: HashSet::default(),
             told_questions: HashMap::default(),
             left_running_since: HashMap::default(),

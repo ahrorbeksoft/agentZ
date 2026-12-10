@@ -11,7 +11,8 @@ use super::{
 
 /// The tools as MCP tool definitions, for `tools/list`. Names, descriptions and behavior follow
 /// t3code's orchestrator tools, with `agentz_` for `t3_`.
-pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
+pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bool) -> Value {
+    let subagents = crate::orchestration_instructions::subagent_rule(native_subagents);
     let thread_id =
         json!({"type": "integer", "description": "A thread id from agentz_thread_list."});
     let client_request_id = json!({
@@ -145,7 +146,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "agentz_thread_send",
             "title": "Send to an agentZ thread",
-            "description": "Send a message to another agentZ thread in the calling project. mode='auto' (the default) starts an idle thread's turn, steers a running thread directly if its agent takes messages mid-turn (delivery='steered'), or queues behind the running turn; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. clientRequestId makes retries idempotent.",
+            "description": "Send a message to another agentZ thread in the calling project. mode='auto' (the default) starts an idle thread's turn, steers a running thread directly if its agent takes messages mid-turn (delivery='steered'), or queues behind the running turn; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. A task this thread delegated takes more work with task_send; a subagent an agent runs itself is read-only, so message its parent. A thread waiting on a question isn't steered: answer it with agentz_pending_request. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -242,7 +243,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "delegate_task",
             "title": "Delegate a child task",
-            "description": "Delegate one task to an agentZ-owned child agent (a subagent) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. Prefer your own native subagent tools for same-agent work when they support the chosen model; use this for other agents or models, or for explicitly agentZ-owned child tasks. For several tasks at once, use delegate_tasks. The agent and model inherit from this thread unless given, effort is the agent's default unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. By default (mode async) it returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. mode wait is only for when this turn needs the result: it returns once the task ends, asks a question (hasPendingQuestion; read and answer it with agentz_pending_request on childThreadId, or the user does) or asks for an approval (pendingApproval, which only the user gives), or after timeoutMs (at most 45000) with waitTimedOut, which leaves the task running. A question also wakes this thread with a message once its turn ends. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel.",
+            "description": format!("Delegate one task to an agentZ-owned child agent (a subagent, which agentZ calls a subthread) of THIS thread, which runs it with only the supplied task prompt, without the parent's conversation. {subagents} For several tasks at once, use delegate_tasks. The agent and model inherit from this thread unless given, effort is the agent's default unless given, and the child keeps this thread's mode. The child is not an ordinary top-level thread: it shows under this thread. A thread runs a few tasks at once (the user's setting); more are queued (status queued) and start in order as others end. By default (mode async) it returns at once: when the task ends, this thread is sent a message with its result, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting; use task_status only when the result is needed mid-turn. mode wait is only for when this turn needs the result: it returns once the task ends, asks a question (hasPendingQuestion; read and answer it with agentz_pending_request on childThreadId, or the user does) or asks for an approval (pendingApproval, which only the user gives), or after timeoutMs (at most 45000) with waitTimedOut, which leaves the task running. A question also wakes this thread with a message once its turn ends. A child can't delegate tasks of its own unless canDelegate is true. With machine, the child runs on that machine and still shows under this thread; its taskId is this machine's, so call task_status, task_send and task_cancel without machine. Keep the taskId for task_status, task_send and task_cancel."),
             "inputSchema": {
                 "type": "object",
                 "properties": delegate_task_properties,
@@ -254,7 +255,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Value {
         {
             "name": "delegate_tasks",
             "title": "Delegate child tasks",
-            "description": "Delegate several tasks at once, each to its own agentZ-owned child agent of THIS thread, as delegate_task does for one. Each task gets only its own task prompt, followed by the shared instructions when given (context or rules every child needs). Each entry may choose its title, agent, account, model, effort, workspace and machine; parallel tasks that edit files should each get a worktree or pasture. They start together, up to the number of tasks a thread runs at once (the user's setting); the rest are queued and start in order as others end. The result lists every task in order with its taskId. When they end, this thread is sent one message with their results, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting. clientRequestId makes retries idempotent.",
+            "description": format!("Delegate several tasks at once, each to its own agentZ-owned child agent of THIS thread, as delegate_task does for one. {subagents} Each task gets only its own task prompt, followed by the shared instructions when given (context or rules every child needs). Each entry may choose its title, agent, account, model, effort, workspace and machine; parallel tasks that edit files should each get a worktree or pasture. They start together, up to the number of tasks a thread runs at once (the user's setting); the rest are queued and start in order as others end. The result lists every task in order with its taskId. When they end, this thread is sent one message with their results, sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, so end the turn instead of polling or waiting. clientRequestId makes retries idempotent."),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -449,7 +450,7 @@ mod tests {
     /// Clients name the tools from the protocol's list, so it must be the server's.
     #[test]
     fn the_protocol_lists_every_tool_with_its_title() {
-        let definitions = super::definitions(&Default::default());
+        let definitions = super::definitions(&Default::default(), true);
         let defined: Vec<(&str, &str)> = definitions
             .as_array()
             .into_iter()

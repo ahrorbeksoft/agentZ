@@ -5,6 +5,7 @@ mod answers;
 mod choices;
 mod entries;
 mod hand_off;
+mod instructions;
 mod logins;
 mod modes;
 mod sessions;

@@ -12,6 +12,7 @@ use futures::FutureExt as _;
 use projects::{ProjectId, Thread, ThreadCreator};
 use serde_json::{Value, json};
 
+use super::tasks::read_only_subagent;
 use super::{
     Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
     DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
@@ -380,11 +381,18 @@ impl Server {
                 "A thread can't send messages to itself.",
             ));
         }
-        if self
+        if let Some(delegated) = self
             .projects
             .thread(thread_id)
-            .is_some_and(|thread| thread.task.is_some())
+            .and_then(|thread| thread.task.as_ref())
         {
+            if delegated.is_agents_own() {
+                return Err(read_only_subagent(
+                    thread_id,
+                    delegated.parent,
+                    caller.thread_id == Some(delegated.parent),
+                ));
+            }
             return Err(failure(
                 "thread_not_sendable",
                 "The thread is a delegated task. Use task_send, task_status or task_cancel.",
@@ -443,6 +451,7 @@ impl Server {
                     "restarted"
                 }
                 SendMode::Auto if self.can_steer_thread(thread_id) => {
+                    self.refuse_steering_into_question(thread_id)?;
                     self.steer_from_agent(thread_id, message, from)?;
                     "steered"
                 }

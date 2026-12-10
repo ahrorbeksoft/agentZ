@@ -101,6 +101,13 @@ thread's first message) is named at the end of the echo: "Echo: next [with agent
 So are resource links (their URIs) and images (their MIME types). With MOCK_IMAGES set, it
 takes images. A prompt of "image" shows an image in a tool call's output and in its reply.
 
+A prompt agentZ wrapped in its instructions (`<agentz_instructions>…</agentz_instructions>`
+then `<user_request>…</user_request>`) runs as the request inside, and is recorded whole, as
+agents replay it. "instructions" replies "Instructions: <marks>", a mark for each prompt so far,
+itself included: "none" for one without them, "own-subagents" or "delegate-only" for the rule
+for subagents they gave. "mcp-instructions" asks agentZ's MCP server on the ACP connection
+(`server/discover`) for its instructions and replies "MCP instructions: <mark>".
+
 A prompt of "form" asks the client to fill in a form (a session elicitation) and replies
 "Form: <action> <content as JSON>". "question" and "questions" ask one question and two, as
 Claude Agent's AskUserQuestion does for JetBrains AIR (an "Asking for your input" tool call,
@@ -401,6 +408,20 @@ background_task_count = 0
 v2_background = {}
 # The resources embedded in the prompt being answered.
 prompt_resources = []
+# What agentZ's instructions said in each prompt so far, as "instructions" names them.
+instruction_marks = []
+INSTRUCTIONS = re.compile(
+    r"<agentz_instructions>\n(.*)\n</agentz_instructions>\n\n<user_request>\n(.*)\n</user_request>",
+    re.S)
+
+
+def instructions_mark(instructions):
+    """Which rule for subagents agentZ's instructions gave."""
+    if "including when the child uses your agent and model" in instructions:
+        return "delegate-only"
+    if "split off by yourself" in instructions:
+        return "own-subagents"
+    return "other"
 
 
 def offered_models():
@@ -1453,7 +1474,14 @@ for message in incoming():
         # agentZ's mark for its own v2 translation, which no agent should get.
         if "agentz/steered" in (params.get("_meta") or {}):
             prompt_resources.append("agentz/steered")
+        # As an agent replays it: the instructions agentZ wrapped around it too.
         record(text_chunk("user_message_chunk", prompt_text))
+        wrapped = INSTRUCTIONS.fullmatch(prompt_text)
+        if wrapped:
+            instruction_marks.append(instructions_mark(wrapped.group(1)))
+            prompt_text = wrapped.group(2)
+        else:
+            instruction_marks.append("none")
         prompt_text = SCRIPTS.get(prompt_text, prompt_text)
         if running_turn is not None and ANTIGRAVITY and antigravity_steers():
             # `agy acp` carries the running turn on under the new prompt.
@@ -1502,6 +1530,17 @@ for message in incoming():
             update(params["sessionId"], text_chunk(
                 "agent_message_chunk",
                 "Remembered: " + (", ".join(forked_messages) or "nothing")))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text == "instructions":
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk", "Instructions: " + " ".join(instruction_marks)))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text == "mcp-instructions":
+            server = next((s for s in mcp_servers if s.get("type") == "acp"), None)
+            reply = mcp_message(server, "server/discover", {}) if server else None
+            instructions = reply["result"]["result"]["instructions"] if reply else ""
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk", "MCP instructions: " + instructions_mark(instructions)))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "mcp-servers":
             names = [server["name"] + (f" ({server['type']})"

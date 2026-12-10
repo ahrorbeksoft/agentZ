@@ -15,6 +15,7 @@ mod client_handlers;
 mod connection;
 mod hand_off;
 mod inbox;
+mod instructions;
 mod logins;
 mod message_parts;
 mod modes;
@@ -34,6 +35,7 @@ mod wire;
 
 pub use attachments::Attachments;
 pub use background_work::BackgroundWait;
+pub use instructions::DeliveredInstructions;
 pub use message_parts::MessagePart;
 pub use session_listing::{
     SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
@@ -407,6 +409,10 @@ pub struct AgentThread {
     last_message: Option<SentMessage>,
     /// Given to the agent with every session it opens.
     mcp_servers: Vec<acp::McpServer>,
+    /// What each session is told with its first prompt ([`Self::set_instructions`]).
+    instructions: Option<String>,
+    /// What the agent was told, in which session, kept with the transcript.
+    instructions_delivered: Option<DeliveredInstructions>,
     /// Where images the agent shows or replays are kept, for messages to link to.
     attachments: Option<Attachments>,
     terminal_host: Option<TerminalHost>,
@@ -623,6 +629,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::handoff_in_flight`].
     #[serde(default)]
     handoff_in_flight: Vec<PendingHandoff>,
+    /// [`AgentThread::instructions_delivered`].
+    #[serde(default)]
+    instructions_delivered: Option<DeliveredInstructions>,
     /// [`AgentThread::agent`].
     #[serde(default)]
     agent: Option<ThreadAgent>,
@@ -712,6 +721,8 @@ impl AgentThread {
             turn_outcome: TurnOutcome::Completed,
             last_message: None,
             mcp_servers: Vec::new(),
+            instructions: None,
+            instructions_delivered: None,
             attachments: None,
             terminal_host: None,
             mcp_host: None,

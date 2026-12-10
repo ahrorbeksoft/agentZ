@@ -89,6 +89,7 @@ impl Machines {
         self.sync_model_preferences(cx);
         self.sync_acp_v2(cx);
         self.sync_continue_after_restarts(cx);
+        self.sync_native_subagents(cx);
         self.sync_shared_settings(cx);
     }
 
@@ -247,6 +248,19 @@ impl Machines {
             .ok();
         });
         self.shared_list_syncs.insert(machine, task);
+    }
+
+    /// Gives each server the Agents use their own subagents setting, which it keeps.
+    fn sync_native_subagents(&mut self, cx: &mut Context<Self>) {
+        let native_subagents = AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .native_subagents;
+        for client in self.clients.clone() {
+            client.update(cx, |client, cx| {
+                client.set_native_subagents(native_subagents, cx)
+            });
+        }
     }
 
     /// Gives each server the ACP v2 setting, which it keeps.

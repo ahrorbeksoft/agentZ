@@ -205,6 +205,9 @@ From Zed's guidelines, which this code follows:
   Claude Agent does (`subagents permission` has the first ask for permission, and
   `subagents resume` then sends the first more work; `subagent-stop` runs one there that
   searches until it's stopped).
+  A prompt agentZ wrapped in its instructions runs as the request inside, and
+  `instructions` names, for each prompt so far, whether it brought them and which rule for
+  subagents they gave (`mcp-instructions` asks the MCP server on its ACP connection).
   It answers ACP's `auth/status` and reports logins with `auth/status_update`.
   With `MOCK_LOGIN_FILE` in its env it needs a login, and
   offers every kind: plain, terminal, browser (a page to open), API key and gateway; with

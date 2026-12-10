@@ -36,11 +36,9 @@ impl Server {
                 format!("This thread has no task {}.", task.0),
             ));
         };
+        // Only the parent reaches its tasks here.
         if delegated.is_agents_own() {
-            return Err(failure(
-                "thread_not_sendable",
-                "The task is the agent's own subagent, which only its agent runs.",
-            ));
+            return Err(read_only_subagent(task, delegated.parent, true));
         }
         if delegated.runs_on.is_some() {
             return self.task_send_elsewhere(task, arguments);
@@ -92,6 +90,9 @@ impl Server {
                  goes on.",
             ));
         }
+        if self.can_steer_thread(task) {
+            self.refuse_steering_into_question(task)?;
+        }
         self.reopen_task(task);
         let delivery = if self.can_steer_thread(task) {
             self.steer_from_agent(task, follow_up.text, follow_up.from)?;
@@ -115,6 +116,29 @@ impl Server {
             "status": self.task_status(task).0,
             "note": END_TURN_NOTE,
         })))
+    }
+
+    /// A message steered into a turn that waits on a question never reaches the question
+    /// (t3code's #52085), so it isn't sent: the caller reads and answers the question, or asks
+    /// the user. Queued, a message goes once the question is answered.
+    pub(super) fn refuse_steering_into_question(&self, thread_id: ThreadId) -> Result<(), Failure> {
+        let questions = self.pending_questions(thread_id);
+        if questions.is_empty() {
+            return Ok(());
+        }
+        let request_ids: Vec<String> = questions.iter().map(u64::to_string).collect();
+        Err(failure(
+            "thread_not_sendable",
+            format!(
+                "Nothing was sent: thread {0} is waiting on a question, and a message cannot \
+                 reach it. Read the question with agentz_pending_request action read, threadId \
+                 {0}, and requestId {1}. Answer it with action respond only when the answer \
+                 follows from the user's instructions; otherwise ask the user. Never guess an \
+                 answer.",
+                thread_id.0,
+                request_ids.join(" or "),
+            ),
+        ))
     }
 
     /// Whether a message from another agent can steer `thread_id`'s running turn directly,
@@ -454,4 +478,30 @@ pub(in crate::server) fn interrupt_unfinished_tasks(
             });
         });
     }
+}
+
+/// Why a message to a subagent an agent runs itself wasn't sent, as t3code words it (#52350):
+/// it takes no messages, and its work changes through its parent.
+pub(super) fn read_only_subagent(
+    thread_id: ThreadId,
+    parent: ThreadId,
+    caller_is_parent: bool,
+) -> Failure {
+    let next = if caller_is_parent {
+        " It is your own subagent: use your agent's own subagent tool if it can still reach it."
+            .to_string()
+    } else {
+        format!(
+            " To change its work, message its parent thread {}.",
+            parent.0
+        )
+    };
+    failure(
+        "thread_not_sendable",
+        format!(
+            "Nothing was sent: thread {} is a subagent its agent runs, so it is read-only. Do \
+             not send to it again. agentz_thread_read shows its work.{next}",
+            thread_id.0
+        ),
+    )
 }

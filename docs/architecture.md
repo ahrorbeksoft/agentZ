@@ -262,6 +262,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models, favorites, their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
+| `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
 | `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it), and agents' messages queued for threads |
@@ -524,6 +525,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`Request::SetSubthreadLimit`, `Machines::sync_subthread_limit`) and kept in
   `subthread-limit.json`, so tasks delegated while the app is closed keep to it. See
   Subthreads for what it limits.
+- **Agents use their own subagents** (`AppSettings::native_subagents`, t3code's
+  `nativeSubagents`, on by default; `agentz_server::server::native_subagents`): no Settings
+  row yet, as its design round is pending. Sent to every server as the subthread limit is
+  (`Request::SetNativeSubagents`, `Machines::sync_native_subagents`) and kept in
+  `native-subagents.json`. See Subthreads for what agents are told.
 - **ACP v2** (`AppSettings::acp_v2`, Settings › General › Experimental, a switch, off by
   default; `agentz_server::server::acp_v2`): sent to every server as the subthread limit is
   (`Request::SetAcpV2`, `Machines::sync_acp_v2`) and kept in `acp-v2.json`. Agents started
@@ -2932,6 +2938,33 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   a `clientRequestId` that's each one's with `#1`, `#2`, … after it). A subthread may
   delegate tasks of its own only with `canDelegate` (`Task::can_delegate`, false by default;
   `capability_denied` otherwise).
+- **What agents are told** (`agentz_server::orchestration_instructions`, t3code's
+  `t3CodeOrchestrationSections` and `t3AcpPromptWithInstructions`): ACP has no system
+  prompt, so a session whose agent has agentZ's tools gets t3code's orchestration
+  instructions, reworded for agentZ's tools, wrapped around its first prompt
+  (`<agentz_instructions>…</agentz_instructions>`, then `<user_request>…</user_request>`;
+  `AgentThread::set_instructions`, `agent_thread/src/instructions.rs`). They go again once
+  the agent compacts its context (a completed `compaction_update`), in a new session (an
+  edited message, a lost conversation, a fork), when they change (the setting), or after the
+  prompt that brought them failed; what each session has is kept with the transcript and a
+  handed-over agent (`DeliveredInstructions`), so a session loaded after a restart isn't told
+  again. A prompt starting with `/` goes as typed, since an agent runs a slash command only at
+  the start, and the next prompt brings them. Only the agent sees them: the conversation,
+  titles, message history and handoffs are built from the message as typed, and what an
+  agent replays of them is dropped (`without_instructions`). In the user's words, a
+  "subthread", a delegation, a hand-off to a child, or work in the background or for a long
+  time is always `delegate_task`/`delegate_tasks`, never the agent's own subagent tool. With
+  Agents use their own subagents on, the agent's own tool is only for same-agent work it
+  splits off by itself, unasked; off, every subagent is `delegate_task`. `delegate_task`'s and
+  `delegate_tasks`' descriptions and the `agentz` MCP server's instructions say the same (the
+  bridge reads the setting from `AGENTZ_NATIVE_SUBAGENTS`, as it was when the agent started).
+- **Refused sends** (`read_only_subagent`, `refuse_steering_into_question`): `task_send` or
+  `agentz_thread_send` to an agent's own subagent sends nothing, in t3code's words (#52350):
+  it's read-only, `agentz_thread_read` shows its work, and its parent is told to use its own
+  subagent tool, anyone else to message the parent. A message `agentz_thread_send` (`auto`)
+  or `task_send` would steer into a turn waiting on a question (a form elicitation) never
+  reaches it, so it's refused as t3code refuses it (#52085), naming the
+  `agentz_pending_request` read that shows it; `queue` still queues.
 - **Agent and model** (`Server::launch_spec`): a task runs on the agent, account and model
   it names (`agentId`, `account`, `model`), else on the delegating thread's agent and the
   agent's account for new threads. On the delegating thread's agent it takes that thread's

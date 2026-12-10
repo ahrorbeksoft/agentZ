@@ -27,6 +27,7 @@ mod machine_kind;
 mod machine_load;
 mod mcp_servers;
 pub mod mcp_tools;
+pub mod orchestration_instructions;
 mod pages;
 mod repositories;
 mod server;

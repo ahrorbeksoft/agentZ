@@ -276,6 +276,11 @@ pub struct AppSettings {
     /// Threads a restart of the server cut short go on by themselves once it's back, on every
     /// machine (t3code's "Continue threads after restarts", on by default).
     pub continue_after_restarts: bool,
+    /// Agents use their own subagents for same-agent work they split off by themselves
+    /// (t3code's `nativeSubagents`, on by default); off, every subagent is a subthread. A
+    /// subthread the user asks for is always one. Given to every machine's server. Its
+    /// Settings row waits on a design round.
+    pub native_subagents: bool,
     /// When a published artifact's page opens in the browser.
     pub artifact_auto_open: ArtifactAutoOpen,
     /// Which of an account's windows the composer's usage gauge and its agent picker show.
@@ -358,6 +363,7 @@ impl Default for AppSettings {
             model_preferences: Default::default(),
             acp_v2: false,
             continue_after_restarts: true,
+            native_subagents: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
             external_usage: Default::default(),

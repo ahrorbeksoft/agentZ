@@ -888,6 +888,10 @@ impl Server {
                 self.set_acp_v2(acp_v2)?;
                 Ok(Response::Ok)
             }
+            Request::SetNativeSubagents(native_subagents) => {
+                self.set_native_subagents(native_subagents)?;
+                Ok(Response::Ok)
+            }
             Request::SetContinueAfterRestarts(enabled) => {
                 self.set_continue_after_restarts(enabled)?;
                 Ok(Response::Ok)

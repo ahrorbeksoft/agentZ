@@ -29,6 +29,7 @@ mod mcp_over_acp;
 mod mcp_server_requests;
 mod message_edits;
 mod model_preferences;
+mod native_subagents;
 mod prompt_requests;
 mod queue_requests;
 mod repository_reads;
@@ -313,6 +314,8 @@ pub(crate) struct Server {
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.
     acp_v2: bool,
+    /// Agents use their own subagents for same-agent work they split off by themselves.
+    native_subagents: bool,
     /// Ended tasks whose changes are being read, announced once they're known.
     reading_task_changes: HashSet<ThreadId>,
     /// The questions of each running task its parent was woken to, or given by a wait.
