@@ -170,6 +170,15 @@ for server in "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
     fi
 done
 sign "$app"
+# Started by the login item, the server is the responsible process for every agent and terminal
+# command, and macOS asks it for Local Network access by the Info.plist its build.rs embeds.
+# Without one bound to its signature, macOS refuses every connection to this network unasked.
+for server in "$app/Contents/MacOS/agentz-server" "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
+    if [ -f "$server" ] && ! codesign -dvv "$server" 2>&1 | grep -q '^Info.plist entries='; then
+        echo "error: $server has no Info.plist bound to its signature" >&2
+        exit 1
+    fi
+done
 codesign --verify --strict "$app"
 
 if [ -z "$target" ]; then

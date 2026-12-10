@@ -188,6 +188,18 @@ outside the search list, so `codesign` never asks for it. Without the certificat
 bundle is signed ad hoc with a warning, and `--dmg` fails. The Info.plist declares Local
 Network use (`NSLocalNetworkUsageDescription`, and `NSBonjourServices` with `_agentz._tcp`),
 which macOS 15 needs before the app or its children reach this network.
+`agentz-server` carries an Info.plist of its own with the same keys: started by the login
+item (parent launchd), it's the responsible process for every agent and terminal command,
+so macOS asks it, not the app, for Local Network access, and without a usage description
+there it refuses every connection to this network (EHOSTUNREACH) and never asks.
+`crates/agentz_server/build.rs` embeds `resources/Info.plist` in the macOS binary's
+`__TEXT,__info_plist` section (`-sectcreate`), with `CFBundleIdentifier`
+`dev.agentz.agentZ.server` to match its signature, and codesign binds it as it signs;
+`bundle-mac.sh` fails if a server's signature shows `Info.plist=not bound`. Embedding keeps
+the server a single binary, so the login item, `agentz-server update` and the app's lookup
+beside its executable stay as they are, where a helper bundle
+(`Contents/Helpers/agentz-server.app`) would have moved it. The grant is kept for the
+server's designated requirement, so it survives updates as the app's does.
 
 ### Releases and installing
 

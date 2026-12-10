@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.agentz.agentZ.server</string>
+	<key>CFBundleName</key>
+	<string>agentz-server</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>agentZ connects to your machines on this network, and the commands its terminals and agents run reach devices on it.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_agentz._tcp</string>
+	</array>
+</dict>
+</plist>
