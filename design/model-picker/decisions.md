@@ -34,11 +34,13 @@ Picked on the design board (`design/model-picker/`, see `design/README.md`). Eac
 
 **A. A search field on top of the first menu** (from today’s search, across every agent): The first menu starts with “Search models…”, focused as it opens; typing turns the menu into one flat list of every agent’s matching models, each with its agent’s mark (and account), Up/Down/Enter to pick.
 
-## 5. Keys: Not decided yet
+## 5. Keys: A. Zed’s, across agents, plus number keys
 
 *The picker*
 
 **Today:** ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the model menu and ⌥⇥ moves the thread to its agent’s next favorite (Zed’s, model-visibility topic 12 A). Up, Down and Enter pick in the menu.
+
+**A. Zed’s, across agents, plus number keys** (from Zed’s ToggleModelSelector and CycleFavoriteModels, t3code’s modelPicker.jump): ⌥⌘/ opens the first menu; ⌘1–⌘9 pick the favorite with that number (shown at its row’s end); ⌥⇥ cycles through every favorite, across agents. → opens a submenu, ← closes it, Enter picks.
 
 ## 6. Favorites across agents: A. An agent and a model, on top of the first menu
 
