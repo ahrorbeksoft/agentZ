@@ -3300,7 +3300,11 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):
   Zed's element, key mappings (`agentz_protocol::terminal_keys`), IME, mouse, selection. Font
-  size with Cmd-+, Cmd-- and Cmd-0.
+  size with Cmd-+, Cmd-- and Cmd-0. A terminal is subscribed only while one of its views may
+  be on screen: Workspaces hides the panes of other tabs and workspaces, and all of them
+  behind the Agents view, and the shell the terminal threads kept open but not shown
+  (`TerminalView::set_hidden`). Once every view is hidden it unsubscribes, keeping its last
+  screen, and subscribes again for a whole frame when one is shown.
 - **Find** (Zed's terminal search): Cmd-F opens a find bar above a scrolling terminal, seeded
   with the selection. The server searches the screen and history as plain text (smart case:
   lowercase ignores case), returning the 1,024 matches nearest the prompt and the total

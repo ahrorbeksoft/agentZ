@@ -212,6 +212,8 @@ pub struct TerminalView {
     link_position: Option<Point<Pixels>>,
     /// The link a Cmd-press (Ctrl-press) was on: released on it, it opens.
     mouse_down_link: Option<HoveredLink>,
+    /// Its owner hid it ([`Self::set_hidden`]).
+    is_hidden: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -236,10 +238,11 @@ impl TerminalView {
             }),
             cx.on_release(move |_, cx| {
                 weak_terminal
-                    .update(cx, |terminal, _| terminal.remove_view(view))
+                    .update(cx, |terminal, cx| terminal.remove_view(view, cx))
                     .ok();
             }),
         ];
+        terminal.update(cx, |terminal, cx| terminal.add_view(view, cx));
         Self {
             terminal,
             focus_handle,
@@ -255,12 +258,25 @@ impl TerminalView {
             hovered_link: None,
             link_position: None,
             mouse_down_link: None,
+            is_hidden: false,
             _subscriptions: subscriptions,
         }
     }
 
     pub fn terminal(&self) -> &Entity<Terminal> {
         &self.terminal
+    }
+
+    /// Its owner shows or hides it: a terminal stops streaming while every view is hidden.
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.is_hidden == hidden {
+            return;
+        }
+        self.is_hidden = hidden;
+        let view = cx.entity_id();
+        self.terminal.update(cx, |terminal, cx| {
+            terminal.set_view_hidden(view, hidden, cx)
+        });
     }
 
     pub(crate) fn set_grid_layout(&mut self, grid: GridLayout) {

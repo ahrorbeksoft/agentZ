@@ -548,6 +548,7 @@ impl Render for Shell {
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
         let shows_workspaces = self.view == MainView::Workspaces;
+        self.sync_hidden_terminal_threads(shows_workspaces || is_diff_full_screen, cx);
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window.window_decorations();

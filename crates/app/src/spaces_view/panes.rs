@@ -10,6 +10,7 @@ use agentz_protocol::spaces::{
     Pane, PaneContent, PaneTerminal, Space, SpaceFolder, SpaceRequest, Tab,
 };
 use agentz_protocol::terminal::TerminalKey;
+use collections::HashSet;
 use gpui::{
     Action, AnyElement, App, Context, DragMoveEvent, ElementId, Entity, MouseButton, Window,
     relative,
@@ -58,6 +59,30 @@ impl Render for DraggedSplit {
 }
 
 impl SpacesView {
+    /// Hides the terminal panes not on screen, in other tabs and workspaces or all of them
+    /// behind the Agents view, so their terminals stop streaming frames until shown again.
+    pub(super) fn sync_hidden_terminals(&mut self, cx: &mut Context<Self>) {
+        let shown: HashSet<PaneKey> = match self.visible_tab(cx).filter(|_| self.is_visible) {
+            Some((_, space, tab_key)) => space
+                .tabs
+                .iter()
+                .filter(|tab| tab.id == tab_key.tab)
+                .flat_map(|tab| &tab.panes)
+                .map(|pane| PaneKey {
+                    machine: tab_key.machine,
+                    pane: pane.id,
+                })
+                .collect(),
+            None => HashSet::default(),
+        };
+        for (key, open) in &self.panes {
+            if let PaneView::Terminal(view) = &open.view {
+                let hidden = !shown.contains(key);
+                view.update(cx, |view, cx| view.set_hidden(hidden, cx));
+            }
+        }
+    }
+
     /// The view for a pane's content, made the first time it's needed.
     pub(super) fn ensure_view(
         &mut self,
@@ -73,10 +98,12 @@ impl SpacesView {
         let client = self.machines.read(cx).client(key.machine, cx)?;
         let (view, subscriptions) = match content {
             PaneContent::Terminal(_) => {
+                // The view draws the terminal's frames; this view draws nothing of it, so
+                // it doesn't observe it, or every frame of any pane's terminal, in a tab not
+                // shown too, would redraw the window.
                 let terminal = Terminal::shared(&client, TerminalKey::Pane(key.pane), cx);
-                let subscription = cx.observe(&terminal, |_, _, cx| cx.notify());
                 let view = cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
-                (PaneView::Terminal(view), vec![subscription])
+                (PaneView::Terminal(view), Vec::new())
             }
             PaneContent::Thread(thread_id) => {
                 let thread_id = *thread_id;
@@ -84,10 +111,9 @@ impl SpacesView {
                 let thread = store.read(cx).thread(thread_id)?.clone();
                 if thread.terminal.is_some() {
                     let terminal = Terminal::shared(&client, TerminalKey::Thread(thread_id), cx);
-                    let subscription = cx.observe(&terminal, |_, _, cx| cx.notify());
                     let view =
                         cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
-                    (PaneView::Terminal(view), vec![subscription])
+                    (PaneView::Terminal(view), Vec::new())
                 } else {
                     let agent_id = thread.agent_id.clone().map(AgentId::new);
                     let agent_thread = AgentThread::shared(&client, thread_id, cx);
