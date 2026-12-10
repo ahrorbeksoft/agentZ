@@ -232,7 +232,13 @@ impl Server {
                 Ok(scanned) => scanned,
                 Err(error) => {
                     log::error!("scanning the usage history panicked: {error}");
-                    server.usage_stats.waiting.clear();
+                    for waiting in std::mem::take(&mut server.usage_stats.waiting) {
+                        server.respond(
+                            waiting.client,
+                            waiting.id,
+                            Err(anyhow!("reading the agents' history failed")),
+                        );
+                    }
                     return;
                 }
             };
