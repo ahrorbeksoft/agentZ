@@ -299,3 +299,18 @@ fn only_a_publish_while_connected_is_news(cx: &mut TestAppContext) {
         vec![("report".to_string(), 1), ("plan".to_string(), 2)]
     );
 }
+
+#[test]
+fn names_a_request_by_its_variant() {
+    use agentz_protocol::Request;
+    assert_eq!(
+        super::request_name(&Request::SubscribeSession),
+        "SubscribeSession"
+    );
+    assert_eq!(
+        super::request_name(&Request::BrowseDirectories {
+            partial_path: "~/projects".to_string()
+        }),
+        "BrowseDirectories"
+    );
+}
