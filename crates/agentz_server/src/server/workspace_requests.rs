@@ -610,6 +610,8 @@ impl Server {
             choices: None,
             usage: None,
             edits: &[],
+            // The fork's session is told them itself.
+            instructions: None,
         };
         transcripts::save(&self.data_dir, fork, transcript).log_err();
         continuations::save(&self.data_dir, fork, &handoffs).log_err();
@@ -629,6 +631,7 @@ impl Server {
                 choices: None,
                 usage: None,
                 edits: Vec::new(),
+                instructions: None,
             });
             thread.set_handoffs(handoffs);
             if let Some(source_session) = source_session {

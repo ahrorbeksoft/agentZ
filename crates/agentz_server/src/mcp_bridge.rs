@@ -5,7 +5,7 @@
 //! others.
 
 use agentz_protocol::{ClientKind, Request, Response, ToolCaller};
-use agentz_server::mcp_tools;
+use agentz_server::{mcp_tools, orchestration_instructions};
 use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -20,6 +20,9 @@ const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025
 pub(crate) async fn run() -> Result<()> {
     let token = std::env::var("AGENTZ_MCP_TOKEN").context("AGENTZ_MCP_TOKEN isn't set")?;
     let mut connection = crate::connect_for_tools(ClientKind::Mcp).await?;
+    // As the setting was when the agent started, which is when it reads the instructions.
+    let native_subagents = std::env::var(orchestration_instructions::NATIVE_SUBAGENTS_VARIABLE)
+        .map_or(true, |value| value != "0");
 
     let (outgoing, mut outgoing_messages) = mpsc::unbounded::<Value>();
     let writer = tokio::spawn(async move {
@@ -73,7 +76,7 @@ pub(crate) async fn run() -> Result<()> {
                             "protocolVersion": protocol_version,
                             "capabilities": mcp_tools::capabilities(),
                             "serverInfo": mcp_tools::server_info(),
-                            "instructions": mcp_tools::INSTRUCTIONS,
+                            "instructions": mcp_tools::instructions(native_subagents),
                         }),
                     ),
                 );

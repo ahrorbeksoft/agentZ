@@ -722,6 +722,11 @@ pub enum Request {
     /// app's setting, given to each server as it connects and as it changes. Agents started
     /// after it changes use it.
     SetAcpV2(bool),
+    /// Whether agents use their own subagents for same-agent work they split off by
+    /// themselves; off, every subagent is a subthread. A subthread the user asks for is
+    /// always one. The app's setting, given to each server as it connects and as it changes.
+    /// Each session hears of a change with its next prompt.
+    SetNativeSubagents(bool),
     /// Whether threads a restart of the server cut short are continued once it's back
     /// (Settings › General › Continue threads after restarts). The app's setting, given to each
     /// server as it connects and as it changes.

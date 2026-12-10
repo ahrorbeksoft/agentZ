@@ -323,6 +323,7 @@ impl AgentThread {
                         self.view.state.auth_description = auth_description(&error);
                         self.message_failed(FailedMessage::NeedsLogin);
                         self.return_handoff();
+                        self.forget_instructions();
                         self.turn_outcome = TurnOutcome::Failed;
                     }
                     Err(error) => {
@@ -330,6 +331,7 @@ impl AgentThread {
                         self.view.state.turn_error = Some(error_message(&error).into());
                         self.message_failed(FailedMessage::TurnFailed);
                         self.return_handoff();
+                        self.forget_instructions();
                         self.turn_outcome = TurnOutcome::Failed;
                     }
                 }

@@ -953,6 +953,9 @@ impl Server {
         let project_id = caller
             .and_then(|caller| self.resolve_caller(&caller).ok())
             .and_then(|caller| caller.project_id);
-        definitions(&self.artifacts.design_defaults(project_id))
+        definitions(
+            &self.artifacts.design_defaults(project_id),
+            self.native_subagents,
+        )
     }
 }

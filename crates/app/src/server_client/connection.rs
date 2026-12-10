@@ -42,6 +42,7 @@ impl ServerClient {
         self.model_preferences_sent = None;
         self.acp_v2_sent = None;
         self.continue_after_restarts_sent = None;
+        self.native_subagents_sent = None;
         self.shared_titles_sent = None;
         self.shared_cleanup_sent = None;
         self.session_loaded = false;

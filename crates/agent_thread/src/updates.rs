@@ -11,6 +11,7 @@ use anyhow::Context as _;
 use base64::Engine as _;
 
 use crate::AgentThread;
+use crate::instructions::without_instructions;
 
 impl AgentThread {
     /// Keeps an image the agent sent, for a message to link to.
@@ -77,14 +78,19 @@ impl AgentThread {
 
     pub(crate) fn apply_update(&mut self, update: acp::SessionUpdate) {
         match update {
-            acp::SessionUpdate::UserMessageChunk(chunk) => self.append_text(
-                chunk.content,
-                |text| Entry::UserMessage(text),
-                |entry| match entry {
-                    Entry::UserMessage(text) => Some(text),
-                    _ => None,
-                },
-            ),
+            acp::SessionUpdate::UserMessageChunk(chunk) => {
+                let Some(content) = without_instructions(chunk.content) else {
+                    return;
+                };
+                self.append_text(
+                    content,
+                    |text| Entry::UserMessage(text),
+                    |entry| match entry {
+                        Entry::UserMessage(text) => Some(text),
+                        _ => None,
+                    },
+                )
+            }
             acp::SessionUpdate::AgentMessageChunk(chunk) => self.append_text(
                 chunk.content,
                 |text| Entry::AgentMessage(text),
@@ -210,6 +216,10 @@ impl AgentThread {
                     .join("\n\n"),
             ),
         };
+        // The summary the agent goes on from may leave the instructions out.
+        if update.status == acp::CompactionStatus::Completed {
+            self.forget_instructions();
+        }
         let index = self.compaction_index(&update.compaction_id);
         let mut compaction = match index {
             Some(index) => match &self.view.entries[index] {

@@ -19,8 +19,10 @@ use util::ResultExt as _;
 use crate::checkpoints::Checkpoints;
 use crate::continuations;
 use crate::mcp_servers;
+use crate::orchestration_instructions::NATIVE_SUBAGENTS_VARIABLE;
 use crate::transcripts;
 
+use super::native_subagents::give_instructions;
 use super::{Input, Server};
 
 impl Server {
@@ -178,8 +180,10 @@ impl Server {
             account,
         };
         let mut mcp_servers = Vec::new();
+        let mut gives_agentz = false;
         if let Some(control) = self.agent_control.clone() {
             if mcp_servers::gives_agentz(&self.mcp_servers, &session_account) {
+                gives_agentz = true;
                 let token = uuid::Uuid::new_v4().to_string();
                 self.tool_sessions.insert(token.clone(), thread_id);
                 // Agents that take MCP servers on their ACP connection get this one in place
@@ -197,6 +201,10 @@ impl Server {
                                 control.socket.to_string_lossy().into_owned(),
                             ),
                             acp::EnvVariable::new("AGENTZ_MCP_TOKEN", token),
+                            acp::EnvVariable::new(
+                                NATIVE_SUBAGENTS_VARIABLE,
+                                if self.native_subagents { "1" } else { "0" },
+                            ),
                         ]),
                 ));
             }
@@ -256,6 +264,9 @@ impl Server {
             &session_account,
         ));
         agent_thread.set_mcp_servers(mcp_servers);
+        if gives_agentz {
+            give_instructions(&mut agent_thread, self.native_subagents);
+        }
         agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
         agent_thread.set_attachments(Attachments::for_thread(&self.data_dir, thread_id));
         let (queued_messages, steering) = self.queues.state(thread_id);

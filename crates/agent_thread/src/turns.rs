@@ -279,6 +279,7 @@ impl AgentThread {
             }
         });
         prompt.splice(0..0, blocks);
+        self.wrap_in_instructions(&parts, &mut prompt);
         self.handoff_in_flight = handoffs;
         self.last_message = Some(SentMessage { parts });
         let Some(session) = &self.session else {

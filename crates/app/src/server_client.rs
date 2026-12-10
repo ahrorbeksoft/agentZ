@@ -201,6 +201,8 @@ pub struct ServerClient {
     /// Whether the server was last told to ask agents for ACP v2, this connection.
     acp_v2_sent: Option<bool>,
     continue_after_restarts_sent: Option<bool>,
+    /// Whether the server was last told agents use their own subagents, this connection.
+    native_subagents_sent: Option<bool>,
     /// Shared's thread titles and cleanup rules as last given, this connection, while the
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
@@ -270,6 +272,7 @@ impl ServerClient {
                 model_preferences_sent: None,
                 acp_v2_sent: None,
                 continue_after_restarts_sent: None,
+                native_subagents_sent: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
                 #[cfg(test)]
@@ -652,6 +655,15 @@ impl ServerClient {
         }
         self.send(Request::SetContinueAfterRestarts(enabled), cx);
         self.continue_after_restarts_sent = Some(enabled);
+    }
+
+    /// Tells the server whether agents use their own subagents, when that's changed.
+    pub(crate) fn set_native_subagents(&mut self, native_subagents: bool, cx: &App) {
+        if !self.is_online() || self.native_subagents_sent == Some(native_subagents) {
+            return;
+        }
+        self.send(Request::SetNativeSubagents(native_subagents), cx);
+        self.native_subagents_sent = Some(native_subagents);
     }
 
     /// The server was told of this checkout, so its agents may work there. Without one, the

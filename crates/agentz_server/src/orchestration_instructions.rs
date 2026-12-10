@@ -1,0 +1,126 @@
+//! What agentZ tells agents about its tools: the instructions wrapped around a session's first
+//! prompt (t3code's `t3CodeOrchestrationSections`, reworded for agentZ's tools), the `agentz`
+//! MCP server's instructions, and the rule for subagents both share. The user's "Agents use
+//! their own subagents" (t3code's `nativeSubagents`, on by default) decides which subagents
+//! an agent may run itself.
+
+/// The bridge's environment variable saying whether agents use their own subagents, as the
+/// setting was when the agent started: the bridge answers `initialize` without the server.
+pub const NATIVE_SUBAGENTS_VARIABLE: &str = "AGENTZ_NATIVE_SUBAGENTS";
+
+/// The user's words: a subthread, or a child in the background, is always agentZ's.
+const SUBTHREAD_RULE: &str = "When the user says \"subthread\", or asks you to delegate, hand \
+off to a child, or run something in the background or for a long time, always use \
+`delegate_task` (`delegate_tasks` for several), never your own subagent tool. A background or \
+long-running child is always `delegate_task`, never a background subagent of your own.";
+
+const NATIVE_SUBAGENTS: &str = "Your own subagent tool (Claude `Agent` with \
+`run_in_background:false`; Codex `spawn_agent`, then wait) is only for same-agent work you \
+split off by yourself, unasked: on your agent, a model it offers and no settings beyond yours. \
+Use `delegate_task` for another agent or model, settings the user asked for, a separate \
+checkout (`workspaceStrategy` worktree or pasture), another machine, or when the user names \
+it. A subagent type of your own on another agent's model counts too.";
+
+const NO_NATIVE_SUBAGENTS: &str = "Use `delegate_task` for subagents, including when the child \
+uses your agent and model. Set `workspaceStrategy` (worktree or pasture) for a separate \
+checkout.";
+
+/// Which subagents go to `delegate_task`, with the setting.
+pub fn subagent_rule(native_subagents: bool) -> String {
+    let own = if native_subagents {
+        NATIVE_SUBAGENTS
+    } else {
+        NO_NATIVE_SUBAGENTS
+    };
+    format!("{SUBTHREAD_RULE} {own}")
+}
+
+/// The instructions a session's first prompt brings, as t3code's ACP prompts do: ACP has no
+/// system prompt.
+pub fn prompt_instructions(native_subagents: bool) -> String {
+    let subagents = subagent_rule(native_subagents);
+    format!(
+        "## agentZ orchestration
+
+Ordinary coding tasks need no agentZ tools.
+
+- Subthreads: {subagents}
+- Call `orchestrator_capabilities` once per thread, before the first `delegate_task`. Again only \
+after an error or a user-named agent change. Choose with `agentId`, `account`, `model` and \
+`effort`. Agent or model unavailable: say so. Never switch unasked or fall back to your own \
+subagents or CLIs. Never make a child's checkout in the shell or in `task`: use \
+`workspaceStrategy`.
+- Every new delegate review or re-check is a new `delegate_task` (brief, findings, objections), \
+never an `agentz_thread_send`. Fix small review findings yourself; start no delegate for them. \
+When told to proceed without a delegate, or to run fewer, `task_cancel` the extras. Start no \
+replacement.
+- A delegated task's end wakes this thread with its result, so end your turn instead of waiting. \
+Don't poll it (`task_status`, `sleep`, watchers, monitors). Give a task more work with \
+`task_send`. Stop a task you replace or no longer need with `task_cancel`, never \
+`agentz_thread_interrupt`. A task blocked on a question: read it with `agentz_pending_request`, \
+and answer it only when the answer follows from the user's instructions; otherwise ask the user.
+- As a subthread, do the work yourself. Delegate nothing unless your task says to.
+
+- `agentz_thread_launch` and `create_threads` make new top-level threads, only when the user asks \
+for a new thread. \"Subthread\", \"subagent\", \"delegate\" and \"parallel\" never mean one. \
+Worktree or pasture thread: set `workspaceStrategy`, and honor a requested `baseRef`. No \
+`workspaceStrategy`: the project's own checkout, not your worktree.
+- Given a thread id, `agentz_thread_read` it before you answer about it. A subagent your agent \
+runs is read-only: read it, and message its parent to change its work.
+- Another machine: `orchestrator_capabilities` lists `otherMachines`. Pass its name as `machine` \
+to `delegate_task` and the thread tools; thread ids are per machine.
+- To wait for a background command you started (tests, a build, a timer) and go on once it \
+ends, call `agentz_background_wait` with its id before you end your turn. Don't mark dev \
+servers or work you leave running.
+- agentZ tools may load late. Try the name once before you call it absent."
+    )
+}
+
+/// The `agentz` MCP server's instructions.
+pub fn mcp_instructions(native_subagents: bool) -> String {
+    let subagents = subagent_rule(native_subagents);
+    format!(
+        "Tools for managing the threads of this agentZ project: list and read threads, start new \
+ones, message, wait for, interrupt, rename and archive them, read the changes each thread made \
+(agentz_thread_diff), work in git worktrees and copy-on-write pastures (agentz_workspace_*, and \
+workspaceStrategy when launching or delegating), and delegate tasks to child agents. A \
+delegated task is child work owned by this thread, a subthread: use delegate_task, or \
+delegate_tasks for several at once (see orchestrator_capabilities for agents and models), keep \
+each taskId, and use task_send, task_status or task_cancel to manage it. {subagents} \
+Delegating returns at once, and each task's end is announced to this thread with its result, \
+sent into this turn if this agent takes messages mid-turn and otherwise queued until it ends, \
+so end the turn instead of polling, waiting or spawning watchers; use task_status only when a \
+result is needed mid-turn. agentz_thread_launch and create_threads make ordinary top-level \
+threads: use them only when the user asks for separate or new threads, never merely because \
+they said subthread or subagent. When this project is also on other machines \
+(orchestrator_capabilities' otherMachines), the thread tools take machine to work there; \
+thread ids are per machine. agentz_document_publish publishes a Markdown document for the user \
+to read in their browser, and agentz_design_publish a design of variants to pick from, each \
+with a version per publish; agentz_artifact_list and agentz_artifact_read find them again on \
+any machine, a design with the user's picks and comments. To wait for a background command or \
+monitor you started (tests, a build, a timer) and go on once it ends, call \
+agentz_background_wait with its task id before ending your turn, so this thread shows Waiting \
+until it ends; don't mark dev servers or work you leave running."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A subthread is always agentZ's; the setting decides only whether the agent splits off
+    /// same-agent work with its own tool.
+    #[test]
+    fn the_setting_decides_which_subagents_are_the_agents_own() {
+        for native_subagents in [true, false] {
+            for text in [
+                prompt_instructions(native_subagents),
+                mcp_instructions(native_subagents),
+            ] {
+                assert!(text.contains(SUBTHREAD_RULE), "{text}");
+                assert_eq!(text.contains(NATIVE_SUBAGENTS), native_subagents, "{text}");
+                assert_eq!(text.contains(NO_NATIVE_SUBAGENTS), !native_subagents);
+            }
+        }
+    }
+}

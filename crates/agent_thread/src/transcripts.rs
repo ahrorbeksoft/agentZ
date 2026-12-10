@@ -10,7 +10,7 @@ use agentz_protocol::thread::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::AgentThread;
+use crate::{AgentThread, DeliveredInstructions};
 
 /// A thread's conversation as its server keeps it, as t3code keeps each thread's messages, so
 /// the thread opens with all of it: an agent's `session/load` may replay only the end of a long
@@ -34,6 +34,8 @@ pub struct Transcript {
     pub usage: Option<ContextUsage>,
     /// What the user's edits of earlier messages replaced, in order.
     pub edits: Vec<ReplacedPart>,
+    /// The instructions the agent has in its session ([`AgentThread::set_instructions`]).
+    pub instructions: Option<DeliveredInstructions>,
 }
 
 /// A [`Transcript`] borrowed from its thread, which saves in the same form. The server saves
@@ -54,6 +56,7 @@ pub struct TranscriptRef<'a> {
     pub choices: Option<&'a SessionDefaults>,
     pub usage: Option<ContextUsage>,
     pub edits: &'a [ReplacedPart],
+    pub instructions: Option<&'a DeliveredInstructions>,
 }
 
 impl From<TranscriptRef<'_>> for Transcript {
@@ -72,6 +75,7 @@ impl From<TranscriptRef<'_>> for Transcript {
             choices: transcript.choices.cloned(),
             usage: transcript.usage,
             edits: transcript.edits.to_vec(),
+            instructions: transcript.instructions.cloned(),
         }
     }
 }
@@ -98,6 +102,7 @@ impl AgentThread {
         self.view.state.usage = transcript.usage;
         self.view.state.edits = transcript.edits.iter().map(|part| part.mark).collect();
         self.replaced = transcript.edits;
+        self.instructions_delivered = transcript.instructions;
         self.entry_changed(0);
         self.has_conversation = true;
     }
@@ -124,6 +129,7 @@ impl AgentThread {
             choices: self.choices.as_ref(),
             usage: self.view.state.usage,
             edits: &self.replaced,
+            instructions: self.instructions_delivered.as_ref(),
         })
     }
 
