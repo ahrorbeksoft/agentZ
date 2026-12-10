@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
-use agentz_protocol::accounts::{AccountStatus, LimitWindow};
+use agentz_protocol::accounts::{AccountStatus, LimitPool, LimitWindow};
 use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use regex::Regex;
@@ -350,22 +350,31 @@ impl Cli {
     }
 }
 
-/// The quotas `agy usage` reports that agentZ shows: Gemini models' 5-hour and Weekly windows
-/// only (ignoring Argon and third-party Claude/GPT pools).
-const QUOTAS: [Quota; 2] = [
-    Quota::new("gemini-5h", Window::FiveHours),
-    Quota::new("gemini-weekly", Window::Weekly),
+/// The quotas `agy usage` reports that agentZ shows: Gemini models' windows, and the
+/// third-party Claude and GPT models' (Argon's separate allowance is ignored).
+const QUOTAS: [Quota; 4] = [
+    Quota::new("gemini-5h", Window::FiveHours, Pool::Gemini),
+    Quota::new("gemini-weekly", Window::Weekly, Pool::Gemini),
+    Quota::new("3p-5h", Window::FiveHours, Pool::ThirdParty),
+    Quota::new("3p-weekly", Window::Weekly, Pool::ThirdParty),
 ];
 
 struct Quota {
     id: &'static str,
     window: Window,
+    pool: Pool,
 }
 
 impl Quota {
-    const fn new(id: &'static str, window: Window) -> Self {
-        Quota { id, window }
+    const fn new(id: &'static str, window: Window, pool: Pool) -> Self {
+        Quota { id, window, pool }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pool {
+    Gemini,
+    ThirdParty,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -418,6 +427,9 @@ struct UsageData {
 
 #[derive(Deserialize)]
 struct UsageGroup {
+    /// The CLI's name for the models the group's quotas are for ("Gemini Models", "Claude and
+    /// GPT models"), which labels the pool.
+    name: Option<String>,
     /// Read one at a time: a quota agentZ doesn't know, or a disabled one, may be in any shape.
     buckets: Vec<serde_json::Map<String, serde_json::Value>>,
 }
@@ -429,9 +441,10 @@ struct UsageBucket {
     reset_time: Option<String>,
 }
 
-/// The account's Gemini quotas in `agy usage --json`'s answer: Gemini's 5-hour and Weekly
-/// windows only. A known Gemini quota it can't read fails the read, as in OpenUsage, so a change
-/// in the CLI's answer shows rather than a quota quietly going missing.
+/// The account's quotas in `agy usage --json`'s answer: Gemini's windows in its own pool, and
+/// the third-party Claude and GPT models' in another. A known quota it can't read fails the
+/// read, as in OpenUsage, so a change in the CLI's answer shows rather than a quota quietly
+/// going missing.
 fn usage(stdout: &[u8]) -> Result<AccountStatus> {
     let answer: UsageAnswer = serde_json::from_slice(stdout)
         .map_err(|_| anyhow!("the Antigravity CLI's usage isn't in the expected shape"))?;
@@ -442,52 +455,71 @@ fn usage(stdout: &[u8]) -> Result<AccountStatus> {
         answer.command.name
     );
     let mut found: Vec<(&Quota, LimitWindow)> = Vec::new();
-    for bucket in answer
-        .command
-        .data
-        .groups
-        .into_iter()
-        .flat_map(|group| group.buckets)
-    {
-        let id = bucket
-            .get("id")
-            .and_then(|id| id.as_str())
-            .context("a quota in the Antigravity CLI's usage has no id")?;
-        let Some(quota) = QUOTAS.iter().find(|quota| quota.id == id) else {
-            continue;
-        };
-        let disabled = match bucket.get("disabled") {
-            None | Some(serde_json::Value::Null) => false,
-            Some(disabled) => disabled
-                .as_bool()
-                .with_context(|| format!("the Antigravity CLI's {id} is disabled: {disabled}"))?,
-        };
-        if disabled {
-            continue;
+    let mut gemini_pool = None;
+    let mut third_party_pool = None;
+    for group in answer.command.data.groups {
+        for bucket in group.buckets {
+            let id = bucket
+                .get("id")
+                .and_then(|id| id.as_str())
+                .context("a quota in the Antigravity CLI's usage has no id")?;
+            let Some(quota) = QUOTAS.iter().find(|quota| quota.id == id) else {
+                continue;
+            };
+            let disabled = match bucket.get("disabled") {
+                None | Some(serde_json::Value::Null) => false,
+                Some(disabled) => disabled.as_bool().with_context(|| {
+                    format!("the Antigravity CLI's {id} is disabled: {disabled}")
+                })?,
+            };
+            if disabled {
+                continue;
+            }
+            ensure!(
+                found.iter().all(|(other, _)| other.id != id),
+                "the Antigravity CLI reported {id} twice"
+            );
+            match quota.pool {
+                Pool::Gemini => gemini_pool = gemini_pool.or(group.name.clone()),
+                Pool::ThirdParty => third_party_pool = third_party_pool.or(group.name.clone()),
+            }
+            found.push((quota, window(quota, bucket)?));
         }
-        ensure!(
-            found.iter().all(|(other, _)| other.id != id),
-            "the Antigravity CLI reported {id} twice"
-        );
-        found.push((quota, window(quota, bucket)?));
     }
-    let windows: Vec<LimitWindow> = QUOTAS
+    let windows = ordered_windows(Pool::Gemini, &found);
+    ensure!(
+        !windows.is_empty(),
+        "the Antigravity CLI's usage has no Gemini quotas"
+    );
+    let third_party_windows = ordered_windows(Pool::ThirdParty, &found);
+    let other_pools = if third_party_windows.is_empty() {
+        Vec::new()
+    } else {
+        vec![LimitPool {
+            label: third_party_pool.unwrap_or_else(|| "Claude models".into()),
+            windows: third_party_windows,
+        }]
+    };
+    Ok(AccountStatus {
+        windows,
+        pool: (!other_pools.is_empty())
+            .then(|| gemini_pool.unwrap_or_else(|| "Gemini models".into())),
+        other_pools,
+        ..AccountStatus::default()
+    })
+}
+
+fn ordered_windows(pool: Pool, found: &[(&Quota, LimitWindow)]) -> Vec<LimitWindow> {
+    QUOTAS
         .iter()
+        .filter(|quota| quota.pool == pool)
         .filter_map(|quota| {
             found
                 .iter()
                 .find(|(found, _)| found.id == quota.id)
                 .map(|(_, window)| window.clone())
         })
-        .collect();
-    ensure!(
-        !windows.is_empty(),
-        "the Antigravity CLI's usage has no Gemini quotas"
-    );
-    Ok(AccountStatus {
-        windows,
-        ..AccountStatus::default()
-    })
+        .collect()
 }
 
 fn window(
