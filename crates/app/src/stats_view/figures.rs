@@ -1,27 +1,23 @@
-//! The figures at the top of the Stats page (topics 6 A, 8 A, 9 B, 12 A, t3code's
-//! `UsagePage`): the big total with its sessions and "API estimate ⓘ", External's "+ $X"
-//! under it, a line per agent with its External tagged under it; then Totals, External's in a
-//! muted second line, and the cost or tokens by type (t3code's `UsageShareBar`), which the
-//! model dialog draws too.
+//! The figures at the top of the Stats page (`design/composer-subthreads` topic 14 A, t3code's
+//! figures as tiles): a row of tiles, Cost with "API estimate ⓘ", Tokens, Sessions, Cache
+//! hit and Cache savings; and the cost or tokens by type (t3code's `UsageShareBar`), which
+//! the model dialog draws too.
 
 use gpui::{AnyElement, App, Hsla, relative};
 use ui::{Tooltip, prelude::*};
 
 use super::filters::StatsMetric;
-use super::format::{self, Names};
-use crate::usage_stats::{Figures, MergedStats};
+use super::format;
+use crate::usage_stats::Figures;
 
-/// The total and each agent's line, at the left of the chart.
-pub(super) fn render_summary(
-    merged: &MergedStats,
-    metric: StatsMetric,
-    names: &Names,
-    cx: &App,
-) -> AnyElement {
-    let total = &merged.total;
+/// A tile's narrowest, before the row wraps.
+const TILE_MIN_WIDTH: Pixels = px(150.);
+
+/// The tiles, of every figure shown (with work outside agentZ when it's included).
+pub(super) fn render_tiles(figures: &Figures, cx: &App) -> AnyElement {
     let unpriced = format::share(
-        total.agentz.unpriced_tokens as f64,
-        total.agentz.tokens.total() as f64,
+        figures.unpriced_tokens as f64,
+        figures.tokens.total() as f64,
     );
     let estimate_note: SharedString = if unpriced > 0. {
         format!(
@@ -33,127 +29,73 @@ pub(super) fn render_summary(
     } else {
         "Costs at published API prices, not your bill.".into()
     };
-    let sessions_line = h_flex()
+    let estimate = h_flex()
         .gap_1()
         .child(
-            Label::new(format::sessions(total.agentz.sessions))
+            Label::new("API estimate")
                 .size(LabelSize::XSmall)
-                .color(Color::Muted),
+                .color(Color::Placeholder),
         )
-        .when(metric == StatsMetric::Cost, |line| {
-            line.child(
-                Label::new("· API estimate")
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
-            .child(
-                div()
-                    .id("stats-estimate-info")
-                    .child(
-                        Icon::new(IconName::Info)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .tooltip(Tooltip::text(estimate_note)),
-            )
-        });
-    let external_line = (!total.external.is_empty()).then(|| {
-        h_flex()
-            .debug_selector(|| "stats-total-external".into())
-            .gap_1p5()
-            .child(format::external_tag(cx))
-            .child(
-                Label::new(format!(
-                    "+ {} · {}",
-                    format::lead(metric, &total.external),
-                    format::sessions(total.external.sessions)
-                ))
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
-            )
-    });
-    let agents = merged.agents.iter().map(|row| {
-        let look = names.agent(&row.key);
-        let figures = &row.figures.agentz;
-        let whole = format::value(metric, &total.agentz);
-        let mut detail = format!(
-            "{} · {} of {} · {}",
-            format::sessions(figures.sessions),
-            format::percent(format::share(format::value(metric, figures), whole)),
-            metric.label().to_lowercase(),
-            format::other(metric, figures),
-        );
-        if metric == StatsMetric::Cost && figures.unpriced_tokens > 0 {
-            detail.push_str(" · some unpriced");
-        }
-        let external = &row.figures.external;
-        let selector = format!("stats-agent-{}", row.key);
-        v_flex()
-            .debug_selector(move || selector)
-            .gap_0p5()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(format::dot(look.color))
-                    .child(look.icon.size(IconSize::Small))
-                    .child(Label::new(look.name.clone()).truncate())
-                    .child(div().flex_1())
-                    .child(
-                        Label::new(format::lead(metric, figures)).weight(gpui::FontWeight::MEDIUM),
-                    ),
-            )
-            .child(
-                div().pl(px(38.)).child(
-                    Label::new(detail)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder)
-                        .truncate(),
-                ),
-            )
-            .when(!external.is_empty(), |line| {
-                let selector = format!("stats-agent-{}-external", row.key);
-                line.child(
-                    h_flex()
-                        .debug_selector(move || selector)
-                        .pl(px(38.))
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .w(px(10.))
-                                .h(px(7.))
-                                .rounded_sm()
-                                .bg(format::hatch(look.color)),
-                        )
-                        .child(format::external_tag(cx))
-                        .child(
-                            Label::new(format::sessions(external.sessions))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Label::new(format!("+ {}", format::lead(metric, external)))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                )
-            })
-    });
-    v_flex()
-        .w(px(270.))
-        .flex_none()
         .child(
             div()
-                .debug_selector(|| "stats-total".into())
-                .text_size(px(34.))
-                .line_height(px(38.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(cx.theme().colors().text)
-                .child(format::lead(metric, &total.agentz)),
+                .id("stats-estimate-info")
+                .child(
+                    Icon::new(IconName::Info)
+                        .size(IconSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .tooltip(Tooltip::text(estimate_note)),
         )
-        .child(div().mt_1().child(sessions_line))
-        .children(external_line.map(|line| div().mt_0p5().child(line)))
-        .child(v_flex().mt_4().gap_3().children(agents))
+        .into_any_element();
+    let hit = figures
+        .cache_hit_rate()
+        .map_or("—".to_string(), format::percent);
+    let tiles = [
+        (
+            "stats-total",
+            "Cost",
+            format::money(figures.cost_usd),
+            Some(estimate),
+        ),
+        (
+            "stats-tokens",
+            "Tokens",
+            format::tokens(figures.tokens.total()),
+            None,
+        ),
+        (
+            "stats-sessions",
+            "Sessions",
+            format::grouped(figures.sessions),
+            None,
+        ),
+        ("stats-cache-hit", "Cache hit", hit, None),
+        (
+            "stats-cache-savings",
+            "Cache savings",
+            format::money(figures.cache_savings_usd),
+            None,
+        ),
+    ];
+    let colors = cx.theme().colors();
+    h_flex()
+        .debug_selector(|| "stats-tiles".into())
+        .flex_wrap()
+        .items_stretch()
+        .gap_3()
+        .children(tiles.into_iter().map(|(selector, label, value, under)| {
+            v_flex()
+                .debug_selector(move || selector.to_string())
+                .flex_1()
+                .min_w(TILE_MIN_WIDTH)
+                .px_3()
+                .py_2p5()
+                .rounded_lg()
+                .border_1()
+                .border_color(colors.border)
+                .child(render_figure(label, value, px(20.), cx))
+                .children(under)
+        }))
         .into_any_element()
 }
 
@@ -172,59 +114,6 @@ pub(super) fn render_figure(label: &str, value: String, size: Pixels, cx: &App) 
                 .text_color(cx.theme().colors().text)
                 .child(value),
         )
-        .into_any_element()
-}
-
-/// Totals (topic 9 B): t3code's, with the cache hit rate among them; agentZ's, and
-/// External's in a muted line under them (topic 12 A).
-pub(super) fn render_totals(merged: &MergedStats, cx: &App) -> AnyElement {
-    let figures = &merged.total.agentz;
-    let hit = |figures: &Figures| {
-        figures
-            .cache_hit_rate()
-            .map_or("—".to_string(), format::percent)
-    };
-    let items = [
-        ("Processed tokens", format::tokens(figures.tokens.total())),
-        ("Cached input", format::tokens(figures.tokens.cache_read)),
-        ("Uncached input", format::tokens(figures.tokens.input)),
-        ("Output", format::tokens(figures.tokens.output)),
-        ("Cache hit rate", hit(figures)),
-        ("Cache savings", format::money(figures.cache_savings_usd)),
-    ];
-    let external = &merged.total.external;
-    let external_line = (!external.is_empty()).then(|| {
-        h_flex()
-            .debug_selector(|| "stats-totals-external".into())
-            .gap_1p5()
-            .child(format::external_tag(cx))
-            .child(
-                Label::new(format!(
-                    "{} processed · {} cached input · {} uncached · {} output · {} cache hit · \
-                     {} savings",
-                    format::tokens(external.tokens.total()),
-                    format::tokens(external.tokens.cache_read),
-                    format::tokens(external.tokens.input),
-                    format::tokens(external.tokens.output),
-                    hit(external),
-                    format::money(external.cache_savings_usd),
-                ))
-                .size(LabelSize::XSmall)
-                .color(Color::Placeholder),
-            )
-    });
-    v_flex()
-        .debug_selector(|| "stats-totals".into())
-        .gap_2()
-        .child(Label::new("Totals").weight(gpui::FontWeight::MEDIUM))
-        .child(
-            h_flex().gap(px(28.)).flex_wrap().children(
-                items
-                    .into_iter()
-                    .map(|(label, value)| render_figure(label, value, px(16.), cx)),
-            ),
-        )
-        .children(external_line)
         .into_any_element()
 }
 

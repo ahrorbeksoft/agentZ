@@ -1,7 +1,7 @@
 //! Every machine's Stats answer added up (`design/usage-stats/plan.md` › How the app puts
 //! machines together): one machine added twice counts once, one login's accounts on several
 //! machines are one row, combined projects one row, and External is kept beside agentZ's
-//! figures, never in them (round topic 12 A).
+//! figures until the view adds it in or leaves it out ([`MergedStats::with_external`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::SystemTime;
@@ -85,6 +85,17 @@ impl Figures {
     pub fn is_empty(&self) -> bool {
         self.calls == 0 && self.sessions == 0
     }
+
+    /// Adds another's figures: sessions too, as a session is either agentZ's or External's.
+    fn absorb(&mut self, other: &Figures) {
+        self.tokens.add(&other.tokens);
+        self.cost_usd += other.cost_usd;
+        self.cost_by_type.add(&other.cost_by_type);
+        self.cache_savings_usd += other.cache_savings_usd;
+        self.unpriced_tokens += other.unpriced_tokens;
+        self.calls += other.calls;
+        self.sessions += other.sessions;
+    }
 }
 
 /// agentZ's figures and External's beside them.
@@ -95,6 +106,14 @@ pub struct Split {
 }
 
 impl Split {
+    /// External added into agentZ's figures, or dropped, leaving one side.
+    fn fold(&mut self, include: bool) {
+        let external = std::mem::take(&mut self.external);
+        if include {
+            self.agentz.absorb(&external);
+        }
+    }
+
     fn side(&mut self, account: &UsageAccount) -> &mut Figures {
         match account {
             UsageAccount::External => &mut self.external,
@@ -332,17 +351,58 @@ pub fn merge(answers: &[Answer], filter: &StatsFilter) -> MergedStats {
     merged.agents = by_cost(agents.into_values().collect());
     merged.models = by_cost(models.into_values().collect());
     let mut accounts = by_cost(accounts.into_values().collect());
-    // The accounts first, then titles, then External: by kind, stable within it.
-    accounts.sort_by_key(|row| match row.key {
-        AccountKey::Login { .. } | AccountKey::Account { .. } | AccountKey::Removed { .. } => 0,
-        AccountKey::ThreadTitles(_) => 1,
-        AccountKey::External(_) => 2,
-    });
+    sort_accounts(&mut accounts);
     merged.accounts = accounts;
     merged.machines = by_cost(machines.into_values().collect());
     merged.projects = by_cost(projects.into_values().collect());
     merged.days = days.into_values().collect();
     merged
+}
+
+impl MergedStats {
+    /// Stats' "Include work outside agentZ" (`design/composer-subthreads` topic 14 A): on,
+    /// External is added into every figure; off, it's left out. Either way `external` is
+    /// empty after, and the rows are in order again.
+    pub fn with_external(mut self, include: bool) -> Self {
+        self.total.fold(include);
+        for bar in &mut self.chart {
+            for split in bar.agents.values_mut() {
+                split.fold(include);
+            }
+        }
+        self.agents = fold_rows(std::mem::take(&mut self.agents), include);
+        self.models = fold_rows(std::mem::take(&mut self.models), include);
+        self.accounts = fold_rows(std::mem::take(&mut self.accounts), include);
+        sort_accounts(&mut self.accounts);
+        self.machines = fold_rows(std::mem::take(&mut self.machines), include);
+        self.projects = fold_rows(std::mem::take(&mut self.projects), include);
+        for day in &mut self.days {
+            day.figures.fold(include);
+        }
+        self
+    }
+}
+
+/// Each row with External folded, those left with nothing dropped, by cost again.
+fn fold_rows<K: Ord>(rows: Vec<Row<K>>, include: bool) -> Vec<Row<K>> {
+    by_cost(
+        rows.into_iter()
+            .map(|mut row| {
+                row.figures.fold(include);
+                row
+            })
+            .filter(|row| !row.figures.agentz.is_empty() || row.figures.agentz.tokens.total() > 0)
+            .collect(),
+    )
+}
+
+/// The accounts first, then titles, then External: by kind, stable within it.
+fn sort_accounts(accounts: &mut [Row<AccountKey>]) {
+    accounts.sort_by_key(|row| match row.key {
+        AccountKey::Login { .. } | AccountKey::Account { .. } | AccountKey::Removed { .. } => 0,
+        AccountKey::ThreadTitles(_) => 1,
+        AccountKey::External(_) => 2,
+    });
 }
 
 fn row<K: Ord + Clone>(

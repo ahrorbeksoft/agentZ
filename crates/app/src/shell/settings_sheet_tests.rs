@@ -81,7 +81,7 @@ fn is_open(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     shell.read_with(cx, |shell, _| shell.settings_page.is_some())
 }
 
-/// Cmd-, opens a 980 × 620 sheet in the middle of the window, over the sidebar and the thread,
+/// Cmd-, opens a sheet over the window but its title bar, 24 px in from its edges, over the sidebar and the thread,
 /// which stay drawn behind it, with focus in its search; Escape closes it and gives the
 /// terminal its focus back.
 #[gpui::test]
@@ -94,12 +94,11 @@ fn settings_open_as_a_sheet_over_the_window(cx: &mut TestAppContext) {
     let sheet = cx
         .debug_bounds("settings-sheet")
         .expect("the sheet is drawn");
-    assert_eq!((sheet.size.width, sheet.size.height), (px(980.), px(620.)));
     let backdrop = cx
         .debug_bounds("settings-backdrop")
         .expect("the window is dimmed");
-    assert_eq!(sheet.center().x, backdrop.center().x);
-    assert_eq!(sheet.center().y, backdrop.center().y);
+    super::sheets_tests::assert_fills_the_window(sheet, backdrop);
+    assert!(backdrop.top() >= super::title_bar::TITLE_BAR_HEIGHT);
     assert!(cx.debug_bounds("sidebar-search").is_some());
     assert!(cx.debug_bounds("settings-nav-general").is_some());
     shell.update_in(cx, |shell, window, cx| {

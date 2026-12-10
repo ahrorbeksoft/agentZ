@@ -1,6 +1,6 @@
-//! The Stats sheet's tests, on machines answering with stubbed figures: the total and lines,
-//! Cost | Tokens, the breakdown switch, the dialog and Set price, External kept apart and its
-//! switches, the chart's hover list, the partial line and the empty state.
+//! The Stats sheet's tests, on machines answering with stubbed figures: the tiles, the chart
+//! and its legend, Cost | Tokens, the breakdown switch, the dialog and Set price, "Include
+//! work outside agentZ", the chart's hover list, the partial line and the empty state.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -243,47 +243,51 @@ fn merged(sheet: &mut Sheet) -> crate::usage_stats::MergedStats {
     })
 }
 
-/// The total, the lines and Totals are agentZ's; External shows beside them, under the
-/// total, under its agent's line and in Totals' second line, never added in. Cost | Tokens
-/// switches what each leads with.
+/// The tiles, the chart with its legend and the breakdown are agentZ's while work outside it
+/// isn't included; Cost | Tokens switches what the chart and breakdown lead with.
 #[gpui::test]
-fn the_total_is_agentzs_with_external_beside_it(cx: &mut TestAppContext) {
+fn the_tiles_the_chart_and_the_breakdown(cx: &mut TestAppContext) {
     let mut sheet = stats_sheet(cx, mac_answer(), false);
     let merged = merged(&mut sheet);
     assert_eq!(
         format::lead(StatsMetric::Cost, &merged.total.agentz),
         "$2.00"
     );
-    assert_eq!(
-        format::lead(StatsMetric::Cost, &merged.total.external),
-        "$1.00"
-    );
+    assert!(merged.total.external.is_empty());
+    assert_eq!(merged.total.agentz.sessions, 2);
     let cx = &mut *sheet.cx;
     for selector in [
+        "stats-external",
+        "stats-tiles",
         "stats-total",
-        "stats-total-external",
-        "stats-agent-mock",
-        "stats-agent-mock-external",
-        "stats-agent-devin",
-        "stats-totals",
-        "stats-totals-external",
+        "stats-tokens",
+        "stats-sessions",
+        "stats-cache-hit",
+        "stats-cache-savings",
         "stats-chart",
+        "stats-legend",
+        "stats-agent-mock",
+        "stats-agent-devin",
         "stats-breakdown",
         "stats-foot",
     ] {
         assert!(drawn(cx, selector), "{selector} is drawn");
     }
-    // Devin has no External.
-    assert!(!drawn(cx, "stats-agent-devin-external"));
     assert!(!drawn(cx, "stats-empty"));
+    // The tiles share a row, and the chart takes the page's width under them.
+    let tiles = cx.debug_bounds("stats-tiles").expect("the tiles");
+    let cost = cx.debug_bounds("stats-total").expect("Cost");
+    let savings = cx
+        .debug_bounds("stats-cache-savings")
+        .expect("Cache savings");
+    assert_eq!(cost.top(), savings.top());
+    let chart = cx.debug_bounds("stats-chart").expect("the chart");
+    assert!(chart.top() > tiles.bottom());
+    assert_eq!(chart.right(), tiles.right());
 
     assert_eq!(
         format::lead(StatsMetric::Tokens, &merged.total.agentz),
         "4.8K"
-    );
-    assert_eq!(
-        format::other(StatsMetric::Tokens, &merged.total.agentz),
-        "$2.00"
     );
     cx.update(|_, cx| {
         StatsView::update_filters(|filters| filters.metric = StatsMetric::Tokens, cx)
@@ -296,50 +300,61 @@ fn the_total_is_agentzs_with_external_beside_it(cx: &mut TestAppContext) {
     assert!(drawn(cx, "stats-total"));
 }
 
-/// The switch picks the breakdown, kept with the filters; External's rows come after
-/// agentZ's ("Mock External" after the accounts).
+/// The switch picks the breakdown, kept with the filters. With work outside agentZ included,
+/// its figures are in every row and each agent's is an Account row of its own after the
+/// accounts.
 #[gpui::test]
-fn the_breakdown_switch_lists_external_last(cx: &mut TestAppContext) {
+fn the_breakdown_switch_and_work_outside_agentz(cx: &mut TestAppContext) {
     let mut sheet = stats_sheet(cx, mac_answer(), false);
-    let merged = merged(&mut sheet);
-    let cx = &mut *sheet.cx;
-    let rows = |breakdown, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
+    let rows = |breakdown, sheet: &mut Sheet| {
+        let merged = merged(sheet);
+        sheet.cx.update(|_, cx| {
             let names = Names::new(&merged, cx);
             lines(breakdown, &merged, &names, cx)
                 .into_iter()
-                .map(|line| (line.name.to_string(), line.external))
+                .map(|line| (line.name.to_string(), line.figures.cost_usd))
                 .collect::<Vec<_>>()
         })
     };
     assert_eq!(
-        rows(StatsBreakdown::Model, cx),
-        vec![
-            ("opus".into(), false),
-            ("swe-2".into(), false),
-            ("opus".into(), true)
-        ]
+        rows(StatsBreakdown::Model, &mut sheet),
+        vec![("opus".into(), 2.), ("swe-2".into(), 0.)]
     );
-    assert!(drawn(cx, "stats-row-2"));
+    assert!(drawn(sheet.cx, "stats-row-1"));
+    assert!(!drawn(sheet.cx, "stats-row-2"));
 
-    cx.update(|_, cx| {
-        StatsView::update_filters(|filters| filters.breakdown = StatsBreakdown::Account, cx)
+    sheet.cx.update(|_, cx| {
+        StatsView::update_filters(
+            |filters| {
+                filters.breakdown = StatsBreakdown::Account;
+                filters.include_external = true;
+            },
+            cx,
+        )
     });
-    cx.run_until_parked();
+    sheet.cx.run_until_parked();
     assert_eq!(
-        rows(StatsBreakdown::Account, cx),
+        rows(StatsBreakdown::Model, &mut sheet),
+        vec![("opus".into(), 3.), ("swe-2".into(), 0.)]
+    );
+    assert_eq!(
+        rows(StatsBreakdown::Account, &mut sheet),
         vec![
-            ("Account 1".into(), false),
-            ("Account 1".into(), false),
-            ("Mock".into(), true)
+            ("Account 1".into(), 2.),
+            ("Account 1".into(), 0.),
+            ("Outside agentZ".into(), 1.)
         ]
     );
-    assert!(drawn(cx, "stats-row-2"));
-    assert!(!drawn(cx, "stats-row-3"));
-    let kept = cx.update(|_, cx| StatsView::filters(cx));
+    assert!(drawn(sheet.cx, "stats-row-2"));
+    assert!(!drawn(sheet.cx, "stats-row-3"));
+    let total = merged(&mut sheet).total;
+    assert_eq!(format::lead(StatsMetric::Cost, &total.agentz), "$3.00");
+    assert_eq!(total.agentz.sessions, 3);
+    let kept = sheet.cx.update(|_, cx| StatsView::filters(cx));
     let written = serde_json::to_value(&kept).expect("filters serialize");
     let read: StatsFilters = serde_json::from_value(written).expect("filters deserialize");
     assert_eq!(read.breakdown, StatsBreakdown::Account);
+    assert!(read.include_external);
 }
 
 /// A row opens its dialog over the sheet, and Escape closes the dialog, not the sheet. An
@@ -405,28 +420,25 @@ fn a_row_opens_its_dialog_and_an_unpriced_model_sets_a_price(cx: &mut TestAppCon
     assert!(drawn(cx, "stats-details"));
 }
 
-/// The agent menu ends in External's switches, with the folder each reads; turning one on
-/// keeps it in the app's settings and asks the machines again with it.
+/// "Include work outside agentZ" is one switch in the header: off, no machine is asked to
+/// read an agent's own home; on, the switch is kept in the app's settings and the machines
+/// are asked again to read every installed agent's.
 #[gpui::test]
-fn external_is_switched_on_in_the_agent_menu(cx: &mut TestAppContext) {
+fn work_outside_agentz_is_one_switch_in_the_header(cx: &mut TestAppContext) {
     let sheet = stats_sheet(cx, mac_answer(), false);
     let asked = sheet.asked;
     let cx = sheet.cx;
-    click(cx, "stats-agents");
-    assert!(drawn(cx, "stats-external-0"));
-    assert!(!drawn(cx, "stats-external-1"));
-    click(cx, "stats-external-0");
-    let external = cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .external_usage
-            .clone()
-    });
-    assert!(external.contains(&AgentId::new("mock")));
     assert!(matches!(
         asked.borrow().last(),
-        Some(Request::UsageStats(query)) if query.external.contains(&AgentId::new("mock"))
+        Some(Request::UsageStats(query)) if query.external.is_empty()
+    ));
+    click(cx, "stats-external");
+    assert!(cx.update(|_, cx| StatsView::filters(cx).include_external));
+    assert!(matches!(
+        asked.borrow().last(),
+        Some(Request::UsageStats(query))
+            if query.external.contains(&AgentId::new("mock"))
+                && query.external.contains(&AgentId::new("devin"))
     ));
 }
 

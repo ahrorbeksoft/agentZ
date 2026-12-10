@@ -1,6 +1,7 @@
 //! What the Stats sheet's header picks (topics 6 A, 8 A, 15 A, 18 D): the range, Cost or
-//! Tokens, the machines and agents shown, and the breakdown, kept in the app's settings so
-//! the sheet opens as it was left. One small struct, for the body to read what to show from.
+//! Tokens, the machines and agents shown, whether work outside agentZ counts, and the
+//! breakdown, kept in the app's settings so the sheet opens as it was left. One small struct,
+//! for the body to read what to show from.
 
 use agentz_protocol::agents::AgentId;
 use chrono::{DateTime, Days, Local};
@@ -134,6 +135,10 @@ pub struct StatsFilters {
     pub breakdown: StatsBreakdown,
     pub(crate) machines: MachineFilter,
     pub(crate) agents: Filter<AgentId>,
+    /// "Include work outside agentZ" (`design/composer-subthreads` topic 14 A): the agents'
+    /// own homes are read on every machine, their use outside agentZ and agentZ's threads
+    /// from before it kept every login, and added into every figure. Off by default.
+    pub include_external: bool,
 }
 
 #[cfg(test)]

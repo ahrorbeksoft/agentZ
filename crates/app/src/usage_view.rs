@@ -1,14 +1,20 @@
-//! The Usage sheet (`design/usage-stats` topics 3 D, 4 A, 5 A, 14 B, 15 A, 17 A, 18 B and D):
-//! every account agentZ keeps, on every machine, as a card each, two to a row under its agent;
-//! a login on several machines is one card naming them. Its header's "All machines ⌄" picks
-//! the machines, which the app's settings remember, and ↻ reads every account again; a line
-//! under it says while reads are partial or a machine can't be reached. The limit timeline
-//! follows the cards. The External login, which agentZ never uses, isn't here.
+//! The Usage sheet (`design/usage-stats` topics 3 D, 4 A, 15 A, 17 A, 18 B and D, and
+//! `design/composer-subthreads` topic 13 C): a strip on top with a tile per agent, what it has
+//! left across all its accounts and which account has most; under it a bordered group per
+//! agent with a row per account and its limit windows side by side. A login on several
+//! machines is one row naming them. Its header's "All machines ⌄" picks the machines, which
+//! the app's settings remember, and ↻ reads every account again; a line under it says while
+//! reads are partial or a machine can't be reached. The limit timeline follows the groups.
+//! The External login, which agentZ never uses, isn't here.
 //!
-//! `accounts.rs` merges the machines' accounts and `card.rs` draws one.
+//! `accounts.rs` merges the machines' accounts, `pool.rs` adds an agent's up, `strip.rs`
+//! draws the tiles, `rows.rs` the groups and rows, and `hover_card.rs` a row's hover card.
 
 mod accounts;
-mod card;
+mod hover_card;
+mod pool;
+mod rows;
+mod strip;
 #[cfg(test)]
 mod tests;
 
@@ -42,7 +48,7 @@ use accounts::{
     AccountCopy, AgentOnMachine, MachineAccounts, UsageAccount, UsageAgent, usage_agents,
 };
 
-/// How often the cards' "read 2m ago" and countdowns are drawn again.
+/// How often the countdowns and hover cards' "read 2m ago" are drawn again.
 const TICK: Duration = Duration::from_secs(30);
 /// How long ↻ waits for the reads it asked for before it stops spinning: a reader that hangs
 /// mustn't keep it spinning.
@@ -339,7 +345,7 @@ impl UsageView {
         }
     }
 
-    /// Use Reset on the account's card, which asks first: a reset can't be given back. It's
+    /// Use Reset in the account's hover card, which asks first: a reset can't be given back. It's
     /// used on the machine whose read has it.
     fn confirm_limit_reset(
         &mut self,
@@ -523,15 +529,13 @@ impl UsageView {
             ];
         }
         let now = SystemTime::now();
-        let mut sections: Vec<AnyElement> = agents
-            .iter()
-            .map(|agent| self.render_agent(agent, now, cx))
-            .collect();
+        let mut sections = vec![strip::render_strip(agents, now, cx)];
+        sections.extend(agents.iter().map(|agent| self.render_agent(agent, now, cx)));
         sections.push(self.render_timeline(agents, now, cx));
         sections
     }
 
-    /// The limit timeline, under the cards as it was under Settings' tables.
+    /// The limit timeline, under the groups as it was under Settings' tables.
     fn render_timeline(
         &self,
         agents: &[UsageAgent],
@@ -632,10 +636,15 @@ impl Render for UsageView {
                             .size_full()
                             .px_6()
                             .py(px(18.))
-                            .gap_5()
+                            .gap_4()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .children(body),
+                            // Each its own height, not shrunk to fit the sheet: the body
+                            // scrolls.
+                            .children(
+                                body.into_iter()
+                                    .map(|section| v_flex().flex_none().child(section)),
+                            ),
                     )
                     .vertical_scrollbar_for(&self.scroll, window, cx),
             )

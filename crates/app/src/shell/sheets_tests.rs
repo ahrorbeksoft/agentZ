@@ -4,6 +4,7 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::settings_sheet_tests::{shell_with_a_terminal, terminal_is_focused};
+use super::sheets::SHEET_INSET;
 use super::*;
 use crate::app_settings::AppSettingsStore;
 use crate::stats_view::{StatsMetric, StatsRange};
@@ -12,6 +13,21 @@ use crate::{OpenStats, OpenUsage};
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// A sheet covers the dimmed window under the title bar but a 24 px margin (topic 12 B).
+pub(super) fn assert_fills_the_window(sheet: gpui::Bounds<Pixels>, backdrop: gpui::Bounds<Pixels>) {
+    assert_eq!(
+        sheet.origin,
+        backdrop.origin + point(SHEET_INSET, SHEET_INSET)
+    );
+    assert_eq!(
+        (sheet.size.width, sheet.size.height),
+        (
+            backdrop.size.width - SHEET_INSET * 2.,
+            backdrop.size.height - SHEET_INSET * 2.
+        )
+    );
 }
 
 fn shown_sheet(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'static str> {
@@ -24,7 +40,7 @@ fn shown_sheet(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'st
 }
 
 /// The sidebar ends in Settings, Usage and Stats, 28 px icon buttons in a row at its left.
-/// Usage opens its own sheet the size of Settings', Escape closes it, and Stats opens its sheet
+/// Usage opens its own sheet the size of Settings', almost the whole window, Escape closes it, and Stats opens its sheet
 /// the same way, over an empty body, which a click on the dimmed app closes.
 #[gpui::test]
 fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
@@ -42,7 +58,7 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown_sheet(&shell, cx), Some("usage"));
     let sheet = bounds(cx, "usage-sheet");
-    assert_eq!((sheet.size.width, sheet.size.height), (px(980.), px(620.)));
+    assert_fills_the_window(sheet, bounds(cx, "usage-backdrop"));
     assert!(sheet.contains(&bounds(cx, "close-usage").center()));
     assert!(cx.debug_bounds("usage-machines").is_some());
     assert!(cx.debug_bounds("usage-refresh").is_some());
@@ -54,7 +70,7 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown_sheet(&shell, cx), Some("stats"));
     let sheet = bounds(cx, "stats-sheet");
-    assert_eq!((sheet.size.width, sheet.size.height), (px(980.), px(620.)));
+    assert_fills_the_window(sheet, bounds(cx, "stats-backdrop"));
     for part in [
         "stats-machines",
         "stats-agents",

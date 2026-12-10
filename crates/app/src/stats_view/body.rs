@@ -1,8 +1,9 @@
-//! The Stats sheet's body, under its header (topics 6 A, 12 A, 16 C, 17 A): the partial line,
-//! then t3code's page: the total and each agent's line beside the chart (`figures.rs`,
-//! `chart.rs`), Totals, the cost or tokens by type, the Breakdown (`breakdown.rs`), and the
-//! note at the foot. It asks [`UsageStatsStore`] as the sheet opens, as the range or the
-//! External switches change, and on ↻, and adds up its answers as the header's menus pick.
+//! The Stats sheet's body, under its header (`design/usage-stats` topics 6 A, 16 C, 17 A;
+//! `design/composer-subthreads` topic 14 A): the partial line, then a row of tiles
+//! (`figures.rs`), the chart across the whole width with the agents as its legend
+//! (`chart.rs`), the cost or tokens by type, the Breakdown (`breakdown.rs`), and the note at
+//! the foot. It asks [`UsageStatsStore`] as the sheet opens, as the range or "Include work
+//! outside agentZ" change, and on ↻, and adds up its answers as the header's menus pick.
 
 use std::collections::BTreeSet;
 use std::time::SystemTime;
@@ -16,17 +17,18 @@ use super::StatsView;
 use super::breakdown::{lines, render_breakdown};
 use super::chart::render_chart;
 use super::details::Details;
-use super::figures::{render_share, render_summary, render_totals, type_segments};
+use super::external::external_agents;
+use super::figures::{render_share, render_tiles, type_segments};
 use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
-use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::sheet_header::join_names;
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
 pub(crate) struct StatsBody {
     pub(super) store: Entity<UsageStatsStore>,
-    /// The range and External switches last asked for, to ask again when they change.
+    /// The range and the agents whose own homes were last asked for, to ask again when they
+    /// change.
     asked: Option<(StatsRange, BTreeSet<AgentId>)>,
     refreshing: bool,
     pub(super) hovered_bar: Option<usize>,
@@ -46,32 +48,26 @@ impl StatsBody {
         }
     }
 
-    fn external(cx: &App) -> BTreeSet<AgentId> {
-        AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .external_usage
-            .clone()
-    }
-
-    /// Asks every machine as the sheet opens, and again once the range or the External
-    /// switches change, which the store doesn't watch.
+    /// Asks every machine as the sheet opens, and again once the range or "Include work
+    /// outside agentZ" change, which the store doesn't watch.
     pub(crate) fn sync(&mut self, filters: &StatsFilters, cx: &mut App) {
-        let asking = (filters.range, Self::external(cx));
+        let asking = (filters.range, external_agents(filters.include_external, cx));
         if self.asked.as_ref() == Some(&asking) {
             return;
         }
-        self.asked = Some(asking);
+        self.asked = Some(asking.clone());
+        let (range, external) = asking;
         self.store
-            .update(cx, |store, cx| store.ask(filters.range, false, cx));
+            .update(cx, |store, cx| store.ask(range, external, false, cx));
     }
 
     /// ↻: every machine scans again now.
     pub(crate) fn refresh(&mut self, filters: &StatsFilters, cx: &mut App) {
-        self.asked = Some((filters.range, Self::external(cx)));
+        let (range, external) = (filters.range, external_agents(filters.include_external, cx));
+        self.asked = Some((range, external.clone()));
         self.refreshing = true;
         self.store
-            .update(cx, |store, cx| store.ask(filters.range, true, cx));
+            .update(cx, |store, cx| store.ask(range, external, true, cx));
     }
 
     /// Whether what ↻ asked for is still coming, which spins it.
@@ -118,6 +114,7 @@ impl StatsBody {
         self.store
             .read(cx)
             .merged(&self.stats_filter(filters, cx), cx)
+            .with_external(filters.include_external)
     }
 
     /// The machines shown whose figures are still coming.
@@ -257,16 +254,17 @@ impl StatsBody {
         let names = Names::new(merged, cx);
         let pending = self.pending(filters, cx);
         let metric = filters.metric;
-        let empty =
-            (!pending && merged.total.agentz.is_empty() && merged.total.external.is_empty())
-                .then(|| format!("No usage in the {}.", filters.range.label().to_lowercase()));
+        let empty = (!pending && merged.total.agentz.is_empty())
+            .then(|| format!("No usage in the {}.", filters.range.label().to_lowercase()));
         let lines = lines(filters.breakdown, merged, &names, cx);
         let by_type = match metric {
             StatsMetric::Cost => "Cost by type",
             StatsMetric::Tokens => "Tokens by type",
         };
-        // Figures still coming are dimmed (topic 17 A).
+        // Figures still coming are dimmed (topic 17 A). Each section keeps its height, not
+        // shrunk to fit the sheet: the page scrolls.
         let dim = |element: Div, opacity: f32| {
+            let element = element.flex_none();
             if pending {
                 element.opacity(opacity)
             } else {
@@ -281,21 +279,15 @@ impl StatsBody {
             .gap_6()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap(px(28.))
-                    .child(dim(div(), 0.55).child(render_summary(merged, metric, &names, cx)))
-                    .child(dim(div().flex_1().min_w_0(), 0.7).child(render_chart(
-                        merged,
-                        metric,
-                        filters.range,
-                        &names,
-                        self.hovered_bar,
-                        cx,
-                    ))),
-            )
-            .child(dim(div(), 0.55).child(render_totals(merged, cx)))
+            .child(dim(div(), 0.55).child(render_tiles(&merged.total.agentz, cx)))
+            .child(dim(div(), 0.7).child(render_chart(
+                merged,
+                metric,
+                filters.range,
+                &names,
+                self.hovered_bar,
+                cx,
+            )))
             .child(dim(div(), 0.55).child(render_share(
                 by_type,
                 type_segments(metric, &merged.total.agentz),

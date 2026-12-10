@@ -1,8 +1,8 @@
-//! The Breakdown table (topics 6 A, 9 B, 12 A; t3code's breakdown, ccusage's columns): its
-//! switch, t3code's Model and Day with agentZ's Agent, Account, Machine and Project, and a row
-//! for each with its share bar, Cost, Share, Tokens and Cache hit. External's rows follow
-//! agentZ's, tagged and hatched, so they're never in its figures ("Claude Agent External"
-//! after the accounts). A row opens the details dialog (topic 10 A).
+//! The Breakdown table (`design/usage-stats` topics 6 A, 9 B; t3code's breakdown, ccusage's
+//! columns): its switch, t3code's Model and Day with agentZ's Agent, Account, Machine and
+//! Project, and a row for each with its share bar, Cost, Share, Tokens and Cache hit. With
+//! work outside agentZ included, each agent's is an Account row of its own, "Outside agentZ",
+//! after the accounts. A row opens the details dialog (topic 10 A).
 
 use std::collections::BTreeSet;
 
@@ -14,7 +14,7 @@ use super::StatsView;
 use super::filters::{StatsBreakdown, StatsMetric};
 use super::format::{self, Names};
 use crate::machines::MachineId;
-use crate::usage_stats::{AccountKey, Figures, MergedStats, ModelKey, ProjectKey, Row, Split};
+use crate::usage_stats::{AccountKey, Figures, MergedStats, ModelKey, ProjectKey, Row};
 
 /// A row of the breakdown, and what its dialog shows.
 #[derive(Clone)]
@@ -23,7 +23,6 @@ pub(super) struct Line {
     pub icon: Option<Icon>,
     /// What it is, beside its share in its dialog: a model's or account's agent, "Machine".
     pub kind: SharedString,
-    pub external: bool,
     pub figures: Figures,
     pub color: Hsla,
     /// A model's key, for Set price.
@@ -31,7 +30,7 @@ pub(super) struct Line {
     pub machines: BTreeSet<MachineId>,
 }
 
-/// What a row is, before its figures are split into agentZ's and External's.
+/// What a row is, before its figures.
 struct Look {
     name: SharedString,
     icon: Option<Icon>,
@@ -40,7 +39,7 @@ struct Look {
     model: Option<ModelKey>,
 }
 
-/// Every row of `breakdown`: agentZ's in the merge's order, then External's.
+/// Every row of `breakdown`, in the merge's order.
 pub(super) fn lines(
     breakdown: StatsBreakdown,
     merged: &MergedStats,
@@ -89,7 +88,7 @@ pub(super) fn lines(
             ),
             AccountKey::Removed { agent, .. } => of_agent(agent, Some("Removed account".into())),
             AccountKey::ThreadTitles(agent) => of_agent(agent, Some("Thread titles".into())),
-            AccountKey::External(agent) => of_agent(agent, None),
+            AccountKey::External(agent) => of_agent(agent, Some("Outside agentZ".into())),
         }),
         StatsBreakdown::Machine => split(&merged.machines, |row| {
             let (name, icon) = names.machine(row.key);
@@ -120,46 +119,28 @@ pub(super) fn lines(
 }
 
 fn split<K>(rows: &[Row<K>], look: impl Fn(&Row<K>) -> Look) -> Vec<Line> {
-    let mut agentz = Vec::new();
-    let mut external = Vec::new();
-    for row in rows {
-        let Split {
-            agentz: ours,
-            external: theirs,
-        } = &row.figures;
-        for (is_external, figures, lines) in
-            [(false, ours, &mut agentz), (true, theirs, &mut external)]
-        {
-            if figures.is_empty() && figures.tokens.total() == 0 {
-                continue;
-            }
+    rows.iter()
+        .filter(|row| !row.figures.agentz.is_empty() || row.figures.agentz.tokens.total() > 0)
+        .map(|row| {
             let look = look(row);
-            lines.push(Line {
+            Line {
                 name: look.name,
                 icon: look.icon,
                 kind: look.kind,
-                external: is_external,
-                figures: figures.clone(),
+                figures: row.figures.agentz.clone(),
                 color: look.color,
                 model: look.model,
                 machines: row.machines.clone(),
-            });
-        }
-    }
-    agentz.extend(external);
-    agentz
+            }
+        })
+        .collect()
 }
 
-/// A line's share of its side's whole: agentZ's of agentZ's, External's of External's.
+/// A line's share of the whole.
 pub(super) fn line_share(line: &Line, merged: &MergedStats, metric: StatsMetric) -> f64 {
-    let whole = if line.external {
-        &merged.total.external
-    } else {
-        &merged.total.agentz
-    };
     format::share(
         format::value(metric, &line.figures),
-        format::value(metric, whole),
+        format::value(metric, &merged.total.agentz),
     )
 }
 
@@ -244,12 +225,8 @@ pub(super) fn render_breakdown(
                 .mt_1()
                 .h(px(2.))
                 .rounded_sm()
-                .w(px((value / peak.max(f64::MIN_POSITIVE)) as f32 * SHARE_BAR_WIDTH).max(px(4.)));
-            let bar = if line.external {
-                bar.bg(format::hatch(line.color))
-            } else {
-                bar.bg(line.color)
-            };
+                .w(px((value / peak.max(f64::MIN_POSITIVE)) as f32 * SHARE_BAR_WIDTH).max(px(4.)))
+                .bg(line.color);
             let opened = line.clone();
             h_flex()
                 .id(("stats-row", index))
@@ -286,7 +263,6 @@ pub(super) fn render_breakdown(
                                         .size(LabelSize::Small)
                                         .truncate(),
                                 )
-                                .when(line.external, |name| name.child(format::external_tag(cx)))
                                 .when(
                                     matches!(
                                         breakdown,

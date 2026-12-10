@@ -22,14 +22,13 @@ use gpui::{App, AppContext as _, Context, Entity, Task};
 use ui::SharedString;
 use util::ResultExt as _;
 
-use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::server_client::ServerClient;
 use crate::stats_view::StatsRange;
 
 pub use merge::{
-    AccountKey, Answer, ChartBar, Figures, MergedStats, ModelKey, ProjectKey, Row, Split,
-    StatsFilter, merge,
+    AccountKey, Answer, ChartBar, Figures, MergedStats, ModelKey, ProjectKey, Row, StatsFilter,
+    merge,
 };
 
 /// How soon a machine that answered while scanning is asked again.
@@ -81,6 +80,8 @@ pub struct MachineStats {
 /// Stats' answers from every machine, for the range last asked.
 pub struct UsageStatsStore {
     range: StatsRange,
+    /// The agents whose own homes are read for External, as last asked.
+    external: BTreeSet<AgentId>,
     machines: Vec<MachineStats>,
     /// Bumped with each ask, so a late answer to an older one is dropped.
     asked: u64,
@@ -91,6 +92,7 @@ impl UsageStatsStore {
     pub fn new(cx: &mut App) -> Entity<Self> {
         cx.new(|_| Self {
             range: StatsRange::default(),
+            external: BTreeSet::new(),
             machines: Vec::new(),
             asked: 0,
             _asking: Vec::new(),
@@ -109,13 +111,26 @@ impl UsageStatsStore {
             .filter(|machine| !machine.state.is_done())
     }
 
-    /// Asks every machine for `range`, as Stats opens or its range changes; `refresh` is
+    /// Asks every machine for `range`, reading the own homes of `external`'s agents, as
+    /// Stats opens or its range or "Include work outside agentZ" changes; `refresh` is
     /// Refresh's, which has each machine scan again now.
-    pub fn ask(&mut self, range: StatsRange, refresh: bool, cx: &mut Context<Self>) {
+    pub fn ask(
+        &mut self,
+        range: StatsRange,
+        external: BTreeSet<AgentId>,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
         if range != self.range {
             self.machines.clear();
         }
         self.range = range;
+        self.external = external;
+        self.ask_again_now(refresh, cx);
+    }
+
+    /// Asks every machine again what it was last asked, as after Set price.
+    pub fn ask_again_now(&mut self, refresh: bool, cx: &mut Context<Self>) {
         self.asked += 1;
         self._asking.clear();
         let clients: Vec<Entity<ServerClient>> = Machines::global(cx).read(cx).clients().to_vec();
@@ -151,14 +166,7 @@ impl UsageStatsStore {
     }
 
     fn ask_machine(&mut self, client: Entity<ServerClient>, refresh: bool, cx: &mut Context<Self>) {
-        let query = query(
-            self.range,
-            &AppSettingsStore::global(cx)
-                .read(cx)
-                .settings()
-                .external_usage,
-            refresh,
-        );
+        let query = query(self.range, &self.external, refresh);
         let machine = client.read(cx).machine();
         let asked = self.asked;
         let response = client.read(cx).usage_stats(query);
@@ -254,7 +262,7 @@ impl UsageStatsStore {
     }
 }
 
-/// The query for `range` in the app's time zone, reading the agents whose External is on.
+/// The query for `range` in the app's time zone, reading `external`'s agents' own homes.
 fn query(range: StatsRange, external: &BTreeSet<AgentId>, refresh: bool) -> UsageStatsQuery {
     let now = jiff::Zoned::now();
     UsageStatsQuery {
