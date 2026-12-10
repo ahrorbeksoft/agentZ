@@ -17,6 +17,7 @@ fn conversation() -> (Vec<Entry>, Vec<TurnTime>) {
         model: None,
         effort: None,
         outcome: TurnOutcome::Completed,
+        ended_at: None,
     };
     (
         vec![

@@ -164,6 +164,10 @@ pub struct ThreadState {
     pub cost: Option<acp::Cost>,
     pub available_commands: Vec<acp::AvailableCommand>,
     pub turn_started_at: Option<SystemTime>,
+    /// How many entries there were when the turn in progress started: the user messages after
+    /// them were sent into it ([`ThreadView::steered_messages`]).
+    #[serde(default)]
+    pub turn_started_entries: usize,
     /// How long each turn that ended here took, by where its entries ended (t3code's turn
     /// time under the answer). Turns replayed from history have none.
     #[serde(default)]
@@ -247,6 +251,10 @@ pub struct TurnTime {
     pub effort: Option<String>,
     #[serde(default)]
     pub outcome: TurnOutcome,
+    /// When it ended, for how long it went on after a message sent into it. Missing on turns
+    /// from before it was recorded.
+    #[serde(default)]
+    pub ended_at: Option<SystemTime>,
 }
 
 /// How a turn ended.
@@ -300,6 +308,26 @@ impl ThreadView {
             .iter()
             .find(|turn| turn.entries_end > index)
             .filter(|turn| turn.entries_start <= index)
+    }
+
+    /// The user messages sent into a turn while it ran (steered), by entry index, in order:
+    /// those after a turn's first entry, ended or running. Turns from before their first
+    /// entry was recorded have none.
+    pub fn steered_messages(&self) -> Vec<usize> {
+        let running_since = Some(self.state.turn_started_entries)
+            .filter(|start| self.is_working() && *start > 0);
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(index, entry)| {
+                matches!(entry, Entry::UserMessage(_))
+                    && (running_since.is_some_and(|start| *index >= start)
+                        || self
+                            .turn_record(*index)
+                            .is_some_and(|turn| turn.entries_start > 0))
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// How long the turn that `index` belongs to took, if it ended here.

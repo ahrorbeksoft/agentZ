@@ -50,6 +50,8 @@ async fn a_steering_message_on_v1_goes_after_the_turn() {
         .await;
     assert_eq!(user_messages(&thread.thread), ["permission", "later"]);
     assert!(thread.thread.state.steering_messages.is_empty());
+    // It went as a turn of its own.
+    assert!(thread.thread.steered_messages().is_empty());
 }
 
 /// On v2 a message sent into the turn is a prompt of its own, which the agent takes in when
@@ -103,6 +105,13 @@ async fn steers_a_message_into_a_v2_turn() {
     thread.handle_messages_for(Duration::from_millis(300)).await;
     assert!(thread.thread.steered_prompts.is_empty());
     assert!(!thread.thread.is_working());
+    // It joined the turn, which the timeline folds as one.
+    let steered = thread
+        .thread
+        .entries()
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "use tabs"));
+    assert_eq!(thread.thread.steered_messages(), Vec::from_iter(steered));
 }
 
 /// `agy acp` 1.5 steers a running turn on ACP v1 with the next prompt: it answers the

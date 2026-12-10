@@ -162,6 +162,7 @@ fn turn(entries: std::ops::Range<usize>, agent: &ThreadAgent, outcome: TurnOutco
         model: None,
         effort: None,
         outcome,
+        ended_at: None,
     }
 }
 

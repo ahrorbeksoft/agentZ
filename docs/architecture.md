@@ -1520,7 +1520,24 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
   the turn's messages and runs in order. Delegations, subagents, compactions and a tool call
-  waiting for permission never fold or group. A turn of messages alone has no fold. A turn the
+  waiting for permission never fold or group. A turn of messages alone has no fold. Folded, a
+  turn keeps in view, besides its last message, the replies t3code's rules keep
+  (`timeline/fold_replies.rs`, from `turnFoldReplies.ts`): the reply before a question the user
+  answered, the reply a message sent into the turn responded to when it answered (120
+  characters or more and no progress note such as "Let me check…", `looksLikeInterimNarration`,
+  or any length when the user answered a question or permission after it), the first reply after
+  such a message once another reply came after it (t3code's `selectTurnFoldSteerAnswerIds`,
+  but past work too, so the answer to a steered question doesn't hide behind the sign-off), and
+  the answer a thin sign-off followed (the last reply 260 characters or less with no heading,
+  code, table or real list, the one before it at least half as long again and no progress note,
+  looking past up to four calls that wait or tidy up: `agentz_background_wait`,
+  `agentz_thread_organize`, Claude's `TaskStop`). A message sent into a running turn
+  (`ThreadView::steered_messages`: a user message after the turn's first entry,
+  `TurnTime::entries_start`, or `ThreadState::turn_started_entries` while it runs) doesn't
+  start a turn: the turn's head keeps "Worked for …" for the whole turn, and what it did after
+  each such message folds under its own head below it, "Continued for 2m 0s ›" (to the next
+  such message or the turn's end, `TurnTime::ended_at`; "Continued" without times), which
+  opens on its own (t3code's `steerSegments`). A turn the
   agent refused (ACP's stop reason `refusal`) or stopped at its output limit (`max_tokens`)
   ends with a row of its own after its reply (`Row::TurnEnd`, `agent_view/turn_marks.rs`;
   `design/planned-ui` topic 11 B): a red cross and "Claude Agent refused to respond", Zed's

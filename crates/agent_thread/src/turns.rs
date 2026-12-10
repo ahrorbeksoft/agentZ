@@ -397,18 +397,23 @@ impl AgentThread {
                 .and_then(|started| started.elapsed().ok())
         {
             self.view.state.finished_turns.push(TurnTime {
-                entries_start: self.turn_started_entries.min(self.view.entries.len()),
+                entries_start: self
+                    .view
+                    .state
+                    .turn_started_entries
+                    .min(self.view.entries.len()),
                 entries_end: self.view.entries.len(),
                 duration,
                 agent: self.agent.clone(),
                 model: self.view.model_name(),
                 effort: self.view.effort_name(),
                 outcome,
+                ended_at: Some(SystemTime::now()),
             });
             self.conversation_revision += 1;
         }
         if working {
-            self.turn_started_entries = self.view.entries.len();
+            self.view.state.turn_started_entries = self.view.entries.len();
         }
         self.view.state.turn_started_at = working.then(SystemTime::now);
         if !self.is_quiet_work() {

@@ -92,6 +92,7 @@ mod tests {
                 model: Some("Sonnet".into()),
                 effort: None,
                 outcome: agent_thread::TurnOutcome::Stopped,
+                ended_at: None,
             }],
             sent_times: vec![(0, std::time::SystemTime::UNIX_EPOCH)],
             edits: vec![agentz_protocol::thread::ReplacedPart {

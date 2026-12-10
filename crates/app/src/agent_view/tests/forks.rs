@@ -67,6 +67,7 @@ fn two_turns() -> (Vec<Entry>, Vec<TurnTime>) {
         model: None,
         effort: None,
         outcome: agentz_protocol::thread::TurnOutcome::Completed,
+        ended_at: None,
     };
     (
         vec![
