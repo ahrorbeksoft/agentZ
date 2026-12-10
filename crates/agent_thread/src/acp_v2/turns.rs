@@ -78,6 +78,7 @@ impl Translator {
             "terminal_update" | "terminal_output_chunk" => {
                 self.terminal_update(&session, &kind, &update)
             }
+            "usage_update" => vec![self.v1_usage_update(&session, update)],
             // v1 has the same plans by id.
             "plan_update" | "plan_removed" => vec![Value::Object(update)],
             "available_commands_update" => {

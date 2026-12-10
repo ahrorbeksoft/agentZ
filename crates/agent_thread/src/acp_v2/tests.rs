@@ -569,3 +569,40 @@ fn carries_its_state_to_another_connection() {
     )));
     assert_eq!(idle[1]["id"], 5);
 }
+
+#[test]
+fn patches_each_sessions_context_counts_for_v1() {
+    let mut translator = on_v2();
+    let mut usage = |session: &str, patch: Value| {
+        let mut patch = patch;
+        patch["sessionUpdate"] = "usage_update".into();
+        let lines = parse(&translator.incoming(update(session, patch)));
+        let update = &lines[0]["params"]["update"];
+        (
+            update["used"].clone(),
+            update["size"].clone(),
+            update["cost"].clone(),
+        )
+    };
+    let cost = json!({"amount": 0.42, "currency": "USD"});
+    assert_eq!(
+        usage("a", json!({"cost": cost})),
+        (json!(0), json!(0), cost)
+    );
+    assert_eq!(
+        usage("a", json!({"size": 10000})),
+        (json!(0), json!(10000), Value::Null)
+    );
+    assert_eq!(
+        usage("a", json!({"used": 3000})),
+        (json!(3000), json!(10000), Value::Null)
+    );
+    assert_eq!(
+        usage("b", json!({"used": 1})),
+        (json!(1), json!(0), Value::Null)
+    );
+    assert_eq!(
+        usage("a", json!({"size": null})),
+        (json!(3000), json!(0), Value::Null)
+    );
+}

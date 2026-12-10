@@ -7,7 +7,7 @@
 
 use std::sync::atomic::Ordering;
 
-use agent_client_protocol::mcp_server::MCP_SERVER_UNAVAILABLE;
+use agent_client_protocol::ErrorCode;
 use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::{Response, ServerMessage, ToolCaller};
@@ -43,7 +43,7 @@ impl Server {
         if !self.tool_sessions.contains_key(&token) {
             responder
                 .respond_with_error(agent_client_protocol::Error::new(
-                    MCP_SERVER_UNAVAILABLE,
+                    ErrorCode::RESOURCE_NOT_FOUND,
                     "This agent's agentZ credential is no longer valid.",
                 ))
                 .log_err();
@@ -136,7 +136,7 @@ impl Server {
                     )),
                     // The server stopped.
                     Either::Left((None, _)) => Err(agent_client_protocol::Error::new(
-                        MCP_SERVER_UNAVAILABLE,
+                        ErrorCode::RESOURCE_NOT_FOUND,
                         "agentZ stopped",
                     )),
                     Either::Right(((), _)) => {
