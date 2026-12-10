@@ -61,7 +61,7 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
         "stats-range",
         "stats-metric",
         "stats-refresh",
-        "stats-empty",
+        "stats-total",
     ] {
         assert!(
             sheet.contains(&bounds(cx, part).center()),

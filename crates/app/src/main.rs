@@ -193,6 +193,7 @@ fn init_for_test(cx: &mut App) {
     model_picker::init(cx);
     spaces_view::init(cx);
     sheet_header::init(cx);
+    stats_view::init(cx);
     bind_keys(cx);
 }
 
@@ -318,6 +319,7 @@ fn main() {
             terminal_thread_view::init(cx);
             settings_page::init(cx);
             sheet_header::init(cx);
+            stats_view::init(cx);
             agent_icons::init(cx);
             machines::init(cx);
             init_actions(cx);

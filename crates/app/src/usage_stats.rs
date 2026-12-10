@@ -3,10 +3,6 @@
 //! machine's state for the partial line (round topic 17 A), and the answers are added up by
 //! [`merge`]. A machine still scanning is asked again until it's done.
 
-// The Stats sheet's body is built on this next (`design/usage-stats`, the usage-sheet work):
-// until then only the tests use it, and this goes once the sheet does.
-#![allow(dead_code, unused_imports)]
-
 mod merge;
 #[cfg(test)]
 mod tests;
@@ -23,13 +19,13 @@ use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, Entity, Task};
-use serde::{Deserialize, Serialize};
 use ui::SharedString;
 use util::ResultExt as _;
 
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::server_client::ServerClient;
+use crate::stats_view::StatsRange;
 
 pub use merge::{
     AccountKey, Answer, ChartBar, Figures, MergedStats, ModelKey, ProjectKey, Row, Split,
@@ -39,43 +35,18 @@ pub use merge::{
 /// How soon a machine that answered while scanning is asked again.
 const SCANNING_ASK_AGAIN: Duration = Duration::from_secs(1);
 
-/// Stats' range (t3code's Past 24h, 7 days, 30 days, 90 days).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StatsRange {
-    PastDay,
-    #[default]
-    Week,
-    Month,
-    Quarter,
-}
-
-impl StatsRange {
-    pub const ALL: [StatsRange; 4] = [Self::PastDay, Self::Week, Self::Month, Self::Quarter];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::PastDay => "Past 24h",
-            Self::Week => "7 days",
-            Self::Month => "30 days",
-            Self::Quarter => "90 days",
-        }
+/// The range in the app's time zone, up to today: hours for Past 24h, else days.
+fn usage_range(range: StatsRange, today: jiff::civil::Date) -> UsageRange {
+    if range == StatsRange::Day {
+        return UsageRange::Hours(24);
     }
-
-    /// The range in the app's time zone, up to today: hours for Past 24h, else days.
-    fn usage_range(self, today: jiff::civil::Date) -> UsageRange {
-        let days = match self {
-            Self::PastDay => return UsageRange::Hours(24),
-            Self::Week => 7,
-            Self::Month => 30,
-            Self::Quarter => 90,
-        };
-        let since = today
-            .checked_sub(jiff::Span::new().days(days - 1))
-            .unwrap_or(today);
-        UsageRange::Days {
-            since: since.to_string(),
-            until: today.to_string(),
-        }
+    let days = range.days() as i64;
+    let since = today
+        .checked_sub(jiff::Span::new().days(days - 1))
+        .unwrap_or(today);
+    UsageRange::Days {
+        since: since.to_string(),
+        until: today.to_string(),
     }
 }
 
@@ -124,10 +95,6 @@ impl UsageStatsStore {
             asked: 0,
             _asking: Vec::new(),
         })
-    }
-
-    pub fn range(&self) -> StatsRange {
-        self.range
     }
 
     /// Every machine, in the machines' order, with its state and answer.
@@ -291,7 +258,7 @@ impl UsageStatsStore {
 fn query(range: StatsRange, external: &BTreeSet<AgentId>, refresh: bool) -> UsageStatsQuery {
     let now = jiff::Zoned::now();
     UsageStatsQuery {
-        range: range.usage_range(now.date()),
+        range: usage_range(range, now.date()),
         time_zone: now.time_zone().iana_name().unwrap_or("UTC").to_string(),
         external: external.clone(),
         refresh,

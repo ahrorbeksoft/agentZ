@@ -413,6 +413,7 @@ impl UsageView {
             items,
             Rc::new(|cx| Self::filters(cx).machines),
             Rc::new(Self::set_machine_filter),
+            None,
             window,
             cx,
         );

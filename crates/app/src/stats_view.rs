@@ -1,12 +1,22 @@
-//! The Stats sheet (`design/usage-stats` topics 2 B, 6 A, 8 A, 15 A, 18 B and D): its header,
-//! t3code's Usage page's, with the name, "All machines ⌄" and "All agents ⌄", the range, Cost
-//! | Tokens and ↻, over its body. What the header picks is [`StatsFilters`], kept in the app's
-//! settings; `body.rs` draws what it shows.
+//! The Stats sheet (`design/usage-stats` topics 2 B, 6 A to 13, 15 to 18): its header,
+//! t3code's Usage page's, with the name, "All machines ⌄" and "All agents ⌄" (with External's
+//! switches), the range, Cost | Tokens and ↻, over its body, and a breakdown row's dialog over
+//! both. What the header picks is [`StatsFilters`], kept in the app's settings.
 //!
-//! `filters.rs` has the header's state and `body.rs` the figures under it.
+//! `filters.rs` has the header's state, `external.rs` the agent menu's External switches,
+//! `body.rs` the page under the header, with `figures.rs`, `chart.rs` and `breakdown.rs` its
+//! parts, `details.rs` the dialog, and `format.rs` how figures are written.
 
 mod body;
+mod breakdown;
+mod chart;
+mod details;
+mod external;
+mod figures;
 mod filters;
+mod format;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,6 +36,10 @@ use crate::sheet_header::{
 };
 use body::StatsBody;
 pub use filters::{StatsFilters, StatsMetric, StatsRange};
+
+pub fn init(cx: &mut App) {
+    details::init(cx);
+}
 
 pub enum StatsViewEvent {
     Close,
@@ -47,13 +61,19 @@ impl Focusable for StatsView {
 
 impl StatsView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut body = StatsBody::new(cx);
+        body.sync(&Self::filters(cx), cx);
         let subscriptions = vec![
             cx.observe(&Machines::global(cx), |_, _, cx| cx.notify()),
-            cx.observe(&AppSettingsStore::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&AppSettingsStore::global(cx), |view, _, cx| {
+                view.body.sync(&Self::filters(cx), cx);
+                cx.notify()
+            }),
+            cx.observe(&body.store, |_, _, cx| cx.notify()),
         ];
         Self {
             focus_handle: cx.focus_handle(),
-            body: StatsBody::default(),
+            body,
             _subscriptions: subscriptions,
         }
     }
@@ -119,6 +139,7 @@ impl StatsView {
             machine_items(cx, move |machine, _| states.get(&machine).cloned()),
             Rc::new(|cx| Self::filters(cx).machines),
             Rc::new(|machines, cx| Self::update_filters(|filters| filters.machines = machines, cx)),
+            None,
             window,
             cx,
         );
@@ -131,6 +152,7 @@ impl StatsView {
             Rc::new(|agents: Filter<AgentId>, cx| {
                 Self::update_filters(|filters| filters.agents = agents, cx)
             }),
+            Some(external::external_rows(self.body.store.clone())),
             window,
             cx,
         );
@@ -166,7 +188,7 @@ impl StatsView {
         let refresh = render_refresh_button(
             "stats-refresh",
             "Refresh Stats",
-            self.body.is_refreshing(),
+            self.body.is_refreshing(cx),
             cx.listener(|this, _, _, cx| {
                 let filters = Self::filters(cx);
                 this.body.refresh(&filters, cx);
@@ -209,8 +231,15 @@ impl Render for StatsView {
         let colors = cx.theme().colors().clone();
         let filters = Self::filters(cx);
         let header = self.render_header(&filters, window, cx);
-        let body = self.body.render(&filters, window, cx);
+        let merged = self.body.merged(&filters, cx);
+        let body = self.body.render(&filters, &merged, window, cx);
+        let details = self
+            .body
+            .details
+            .as_ref()
+            .map(|details| self.render_details(details, &merged, &filters, window, cx));
         v_flex()
+            .relative()
             .key_context(sheet_header::KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSheet, _, cx| cx.emit(StatsViewEvent::Close)))
@@ -222,5 +251,6 @@ impl Render for StatsView {
             .overflow_hidden()
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
+            .children(details)
     }
 }

@@ -57,6 +57,10 @@ pub struct UsageStats {
     /// The sessions that used anything in the range, which can't be added up from buckets.
     pub sessions: Vec<UsageSession>,
     pub prices: UsagePrices,
+    /// Every agent whose own home the machine can read for External, with that home as Stats'
+    /// agent menu names it (the user's home as `~`), whether External is on or not.
+    #[serde(default)]
+    pub external_homes: BTreeMap<AgentId, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

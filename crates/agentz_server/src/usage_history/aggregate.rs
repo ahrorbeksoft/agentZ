@@ -205,6 +205,7 @@ pub(crate) fn answer(
             updated_at: Some(plan.prices_updated_at),
             set: plan.set_prices.clone(),
         },
+        external_homes: BTreeMap::new(),
     };
     (stats, unlisted)
 }
