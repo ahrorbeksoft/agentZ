@@ -246,7 +246,6 @@ impl Shell {
                 },
             ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
-                this.push_page_theme(cx);
                 // Close views (and stop their agents) for threads that were deleted, removed
                 // along with their project, or whose machine was removed. Archived threads stay
                 // open, read-only.
@@ -405,6 +404,9 @@ impl Shell {
                 .log_err();
             cx.activate(true);
         });
+        // Machines give it to each server as it connects, and the observers above as it
+        // changes.
+        artifact_pages::push_page_theme(&machines, cx);
         Self {
             focus_handle: cx.focus_handle(),
             machines,

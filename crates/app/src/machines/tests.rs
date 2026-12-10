@@ -422,3 +422,62 @@ fn folders_without_a_remote_stand_alone() {
     );
     assert_eq!(groups.len(), 2);
 }
+
+/// The server writes the pages' theme to disk, so a machine is given it once, and again only
+/// when it changes: not for every change of the machines' threads and projects.
+#[gpui::test]
+fn the_page_theme_is_sent_once_until_it_changes(cx: &mut gpui::TestAppContext) {
+    use agentz_protocol::Request;
+    use agentz_protocol::artifacts::PageTheme;
+    use agentz_protocol::spaces::SpacesSnapshot;
+
+    use crate::server_client::ServerClient;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        super::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let sent = |cx: &mut gpui::TestAppContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter(|request| matches!(request, Request::SetPageTheme(_)))
+                .count()
+        })
+    };
+    let dark = PageTheme {
+        dark: true,
+        ..PageTheme::default()
+    };
+    cx.update(|cx| {
+        super::Machines::global(cx)
+            .update(cx, |machines, cx| machines.set_page_theme(dark.clone(), cx))
+    });
+    assert_eq!(sent(cx), 1);
+
+    // A minute of a busy machine: its projects and threads change many times a second.
+    for _ in 0..600 {
+        client.update(cx, |client, cx| {
+            client.projects().update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(sent(cx), 1);
+
+    cx.update(|cx| {
+        super::Machines::global(cx).update(cx, |machines, cx| {
+            machines.set_page_theme(PageTheme::default(), cx)
+        })
+    });
+    assert_eq!(sent(cx), 2);
+}

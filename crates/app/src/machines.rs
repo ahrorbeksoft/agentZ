@@ -18,7 +18,7 @@ use crate::server_client::{ServerClient, ServerClientEvent, Transport};
 use crate::shared_settings::ListStep;
 use crate::spaces_view::PaneKey;
 use agentz_protocol::MachineKind;
-use agentz_protocol::artifacts::Artifact;
+use agentz_protocol::artifacts::{Artifact, PageTheme};
 
 mod project_groups;
 mod relay;
@@ -204,6 +204,8 @@ pub struct Machines {
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
     shared_list_attempts: HashMap<MachineId, Vec<ListStep>>,
+    /// The app's theme for every machine's pages, given to each as it connects.
+    page_theme: Option<PageTheme>,
     _settings_subscription: Subscription,
     _wake_subscription: Subscription,
 }
@@ -234,6 +236,7 @@ pub fn init(cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            page_theme: None,
             _settings_subscription: cx
                 .observe(&settings, |this: &mut Machines, _, cx| this.sync(cx)),
             _wake_subscription: Machines::observe_wake(cx),
@@ -261,6 +264,7 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            page_theme: None,
             _settings_subscription: cx.observe(&settings, |this: &mut Machines, _, cx| {
                 this.sync_servers(cx)
             }),

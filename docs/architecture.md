@@ -2769,8 +2769,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   the same way, and the home page lists every machine's.
 - **The theme** (`Shell::push_page_theme`, `page_theme`): the app's colors and fonts as CSS
   variables (`--background`, `--text`, `--accent`, `--selected`, `--success`, …), sent to
-  every machine's server as the theme changes (`Request::SetPageTheme`) and given to pages as
-  they load and live. With a picture behind the window, agentZ's own pages show it too (the
+  every machine's server as the theme changes and as the server connects
+  (`Request::SetPageTheme`, `Machines::sync_page_theme`; once a connection until it changes,
+  since the server writes it to disk) and given to pages as they load and live. With a picture behind the window, agentZ's own pages show it too (the
   server serves the copy the theme names at `/background/<name>`, with the token, so never to
   what an agent made) under the window's see-through colors; text on a fill, covers over
   thumbnails (`--solid-background`) and menus (`--elevated`) take the solid theme's

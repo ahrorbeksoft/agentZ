@@ -10,7 +10,7 @@ use agentz_client::Connection;
 use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccounts;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
-use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings};
+use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings, PageTheme};
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
@@ -207,6 +207,8 @@ pub struct ServerClient {
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
     shared_cleanup_sent: Option<CleanupRules>,
+    /// The theme the server's pages were last given, this connection.
+    page_theme_sent: Option<PageTheme>,
     #[cfg(test)]
     sent_for_test: std::cell::RefCell<Vec<Request>>,
     /// Answers requests as the server would, for a test client.
@@ -275,6 +277,7 @@ impl ServerClient {
                 native_subagents_sent: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
+                page_theme_sent: None,
                 #[cfg(test)]
                 sent_for_test: Default::default(),
                 #[cfg(test)]

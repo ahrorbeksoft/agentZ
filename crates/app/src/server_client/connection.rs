@@ -45,6 +45,7 @@ impl ServerClient {
         self.native_subagents_sent = None;
         self.shared_titles_sent = None;
         self.shared_cleanup_sent = None;
+        self.page_theme_sent = None;
         self.session_loaded = false;
         self.is_outdated = is_outdated;
         self.status = MachineStatus::Online;
