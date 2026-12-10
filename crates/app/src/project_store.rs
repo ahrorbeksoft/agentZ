@@ -19,13 +19,15 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
 use projects::{
-    PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, ProjectsUpdate, Thread,
-    ThreadCreator, ThreadId, ThreadOrder, ThreadSection, UnsentMention, WorkspaceKind,
+    PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, Thread, ThreadCreator, ThreadId,
+    ThreadOrder, ThreadSection, UnsentMention, WorkspaceKind,
 };
 use util::ResultExt as _;
 
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
+
+mod attention;
 
 /// What a thread needs from the user, as t3code's sidebar shows it. Ordered by priority, so a
 /// project shows the most pressing status of its threads.
@@ -132,71 +134,9 @@ impl ProjectStore {
         self.has_snapshot
     }
 
-    /// Makes the server's change to the projects it last sent.
-    pub(crate) fn apply_update(&mut self, update: ProjectsUpdate, cx: &mut Context<Self>) {
-        let mut snapshot = self.store.snapshot();
-        snapshot.apply(update);
-        self.set_snapshot(snapshot, cx);
-    }
-
-    pub(crate) fn set_snapshot(&mut self, snapshot: ProjectsSnapshot, cx: &mut Context<Self>) {
-        let store = projects::ProjectStore::from_snapshot(snapshot);
-        // The first snapshot only shows where things are; changes after it are news.
-        if std::mem::replace(&mut self.has_snapshot, true) {
-            for thread in store.threads() {
-                let became_blocked =
-                    store.is_thread_blocked(thread.id) && !self.store.is_thread_blocked(thread.id);
-                let became_awaiting_input = store.is_thread_awaiting_input(thread.id)
-                    && !self.store.is_thread_awaiting_input(thread.id);
-                // A subthread is its parent's business: its requests show on its top-level
-                // thread without a sound, and its end reaches the parent, which completes
-                // after its last subthread.
-                if thread.task.is_some() {
-                    continue;
-                }
-                let completed = !store.is_thread_working(thread.id)
-                    && thread.completed_at.is_some()
-                    && thread.completed_at
-                        != self
-                            .store
-                            .thread(thread.id)
-                            .and_then(|thread| thread.completed_at);
-                // The turn ended, and the agent goes on once its background work ends.
-                let started_waiting = store.is_thread_waiting(thread.id)
-                    && !store.is_thread_working(thread.id)
-                    && (self.store.is_thread_working(thread.id)
-                        || !self.store.is_thread_waiting(thread.id));
-                if became_blocked {
-                    cx.emit(ProjectStoreEvent::NeedsAttention(
-                        thread.id,
-                        ThreadStatus::PendingApproval,
-                    ));
-                } else if became_awaiting_input {
-                    cx.emit(ProjectStoreEvent::NeedsAttention(
-                        thread.id,
-                        ThreadStatus::AwaitingInput,
-                    ));
-                } else if completed {
-                    cx.emit(ProjectStoreEvent::NeedsAttention(
-                        thread.id,
-                        ThreadStatus::Completed,
-                    ));
-                } else if started_waiting {
-                    cx.emit(ProjectStoreEvent::NeedsAttention(
-                        thread.id,
-                        ThreadStatus::Waiting,
-                    ));
-                }
-            }
-        }
-        self.store = store;
-        self.schedule_wake(cx);
-        cx.notify();
-    }
-
     /// A snoozed thread's state is worked out from the time (t3code's `effectiveSnoozed`), and
     /// nothing else changes as its snooze ends, so this notifies then.
-    fn schedule_wake(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_wake(&mut self, cx: &mut Context<Self>) {
         let now = SystemTime::now();
         let soonest = self
             .store

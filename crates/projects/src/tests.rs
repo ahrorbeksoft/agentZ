@@ -363,9 +363,32 @@ fn updates_carry_only_the_threads_that_changed() {
         .collect();
     assert_eq!(changed, [second, fourth]);
     assert_eq!(update.changed.blocked_threads, [first]);
+    let mut copy = ProjectStore::from_snapshot(before.clone());
+    let revision = copy.revision();
     let mut applied = before;
-    applied.apply(update);
+    applied.apply(update.clone());
     assert_eq!(applied, after);
+
+    // A client's copy makes the change in place, its index of threads and subthreads too.
+    assert!(copy.thread(third).is_some());
+    copy.apply_update(update);
+    assert_eq!(copy.snapshot(), after);
+    assert!(copy.revision() > revision);
+    assert!(copy.thread(third).is_none());
+    assert_eq!(
+        copy.thread(fourth).map(|thread| thread.title.as_str()),
+        Some("Fourth")
+    );
+    let task: Task = serde_json::from_value(serde_json::json!({
+        "parent": first.0,
+        "prompt": "Look into it",
+    }))
+    .expect("a task");
+    let subthread = store.add_subthread(task, None).expect("subthread");
+    copy.apply_update(after.update_to(&store.snapshot()));
+    assert_eq!(copy.thread_and_subthreads(first), [first, subthread]);
+    assert_eq!(copy.thread_and_subthreads(second), [second]);
+    assert_eq!(copy.root_thread(subthread), first);
 }
 
 #[test]

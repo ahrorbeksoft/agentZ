@@ -25,6 +25,7 @@ pub use thread::{
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use collections::HashSet;
@@ -320,6 +321,8 @@ pub struct ProjectStore {
     /// Counts changes, so the owner can tell whether a call changed anything.
     revision: u64,
     saver: Option<Saver<PersistedState>>,
+    /// Made when first needed after the threads change.
+    index: OnceLock<store::ThreadIndex>,
 }
 
 /// The project a folder is in: the deepest whose folder, worktree or pasture holds it.

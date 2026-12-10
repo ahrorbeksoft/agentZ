@@ -2,6 +2,7 @@
 //! reports about them are in the submodules.
 
 mod folder_info;
+mod index;
 mod status;
 mod terminals;
 mod thread_details;
@@ -10,10 +11,13 @@ mod workspaces;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use anyhow::Result;
 use collections::HashSet;
+
+pub(crate) use index::ThreadIndex;
 
 use crate::{
     PersistedState, Project, ProjectIcon, ProjectId, ProjectScope, ProjectStore, ProjectsSnapshot,
@@ -57,6 +61,7 @@ impl ProjectStore {
             local_servers: BTreeMap::new(),
             revision: 0,
             saver: state_path.map(|path| Saver::new(path, "projects-saver")),
+            index: OnceLock::new(),
         };
         let highest_id = this
             .projects
@@ -67,17 +72,23 @@ impl ProjectStore {
         if let Some(highest_id) = highest_id {
             this.next_id = this.next_id.max(highest_id + 1);
         }
-        this.threads.retain(|thread| {
-            thread.in_workspaces()
-                || thread.is_chat()
-                || this.projects.iter().any(|p| p.id == thread.project_id)
-        });
-        if let ProjectScope::Project(id) = this.scope
-            && this.project(id).is_none()
-        {
-            this.scope = ProjectScope::All;
-        }
+        this.drop_orphans();
         this
+    }
+
+    /// Drops the threads of projects that are gone, and the scope of one.
+    fn drop_orphans(&mut self) {
+        let project_ids: HashSet<ProjectId> =
+            self.projects.iter().map(|project| project.id).collect();
+        self.threads.retain(|thread| {
+            thread.in_workspaces() || thread.is_chat() || project_ids.contains(&thread.project_id)
+        });
+        if let ProjectScope::Project(id) = self.scope
+            && !project_ids.contains(&id)
+        {
+            self.scope = ProjectScope::All;
+        }
+        self.threads_changed();
     }
 
     /// Goes up by at least one with every change.
@@ -379,12 +390,12 @@ impl ProjectStore {
     }
 
     /// A client's read-only copy of a server's store. Nothing is saved.
-    pub fn from_snapshot(snapshot: ProjectsSnapshot) -> Self {
+    pub fn from_snapshot(mut snapshot: ProjectsSnapshot) -> Self {
         let mut this = Self::from_state(
             PersistedState {
                 next_id: 0,
-                projects: snapshot.projects,
-                threads: snapshot.threads,
+                projects: std::mem::take(&mut snapshot.projects),
+                threads: std::mem::take(&mut snapshot.threads),
                 scope: snapshot.scope,
                 thread_order: snapshot.thread_order,
                 archived_expanded: snapshot.archived_expanded,
@@ -392,26 +403,32 @@ impl ProjectStore {
             },
             None,
         );
-        this.working_threads = snapshot.working_threads.into_iter().collect();
-        this.blocked_threads = snapshot.blocked_threads.into_iter().collect();
-        this.awaiting_input_threads = snapshot.awaiting_input_threads.into_iter().collect();
-        this.waiting_threads = snapshot.waiting_threads.into_iter().collect();
-        this.busy_since = snapshot.busy_since.into_iter().collect();
-        this.terminal_agents = snapshot.terminal_agents.into_iter().collect();
-        this.terminal_commands = snapshot.terminal_commands.into_iter().collect();
-        this.terminal_folders = snapshot.terminal_folders.into_iter().collect();
-        this.git_heads = snapshot.git_heads.into_iter().collect();
-        this.favicons = snapshot.favicons.into_iter().collect();
-        this.copy_statuses = snapshot.copy_statuses.into_iter().collect();
-        this.drawer_commands = snapshot
+        this.set_reports(snapshot);
+        this
+    }
+
+    /// Takes what the server reports about threads and folders from its snapshot.
+    fn set_reports(&mut self, snapshot: ProjectsSnapshot) {
+        self.working_threads = snapshot.working_threads.into_iter().collect();
+        self.blocked_threads = snapshot.blocked_threads.into_iter().collect();
+        self.awaiting_input_threads = snapshot.awaiting_input_threads.into_iter().collect();
+        self.waiting_threads = snapshot.waiting_threads.into_iter().collect();
+        self.busy_since = snapshot.busy_since.into_iter().collect();
+        self.terminal_agents = snapshot.terminal_agents.into_iter().collect();
+        self.terminal_commands = snapshot.terminal_commands.into_iter().collect();
+        self.terminal_folders = snapshot.terminal_folders.into_iter().collect();
+        self.git_heads = snapshot.git_heads.into_iter().collect();
+        self.favicons = snapshot.favicons.into_iter().collect();
+        self.copy_statuses = snapshot.copy_statuses.into_iter().collect();
+        self.drawer_commands = snapshot
             .drawer_commands
             .into_iter()
             .map(|(id, number, command)| ((id, number), command))
             .collect();
+        self.local_servers = BTreeMap::new();
         for (id, server) in snapshot.local_servers {
-            this.local_servers.entry(id).or_default().push(server);
+            self.local_servers.entry(id).or_default().push(server);
         }
-        this
     }
 
     /// Writes the state now, and returns once it's written.
@@ -436,6 +453,7 @@ impl ProjectStore {
 
     fn changed(&mut self) {
         self.revision += 1;
+        self.threads_changed();
         let Some(saver) = &self.saver else {
             return;
         };
