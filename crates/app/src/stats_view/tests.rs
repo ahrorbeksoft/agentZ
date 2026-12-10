@@ -133,77 +133,92 @@ struct Sheet<'a> {
     asked: Rc<RefCell<Vec<Request>>>,
 }
 
-/// This Mac answers with `answer`; devbox1 is still scanning when `devbox_scans`, else not
-/// added; proton can't be reached.
+/// This Mac answers with `answer`, its requests kept in `asked`; devbox1 is still scanning
+/// when `devbox_scans`, else not added; proton can't be reached.
+fn install_machines(
+    answer: UsageStats,
+    devbox_scans: bool,
+    asked: Rc<RefCell<Vec<Request>>>,
+    cx: &mut App,
+) {
+    crate::init_for_test(cx);
+    let mut machines = vec![(MachineId::Local, "This Mac")];
+    if devbox_scans {
+        machines.push((DEVBOX, "devbox1"));
+    }
+    machines.push((PROTON, "proton"));
+    let agents: Vec<AgentListing> =
+        std::iter::once(("mock", "Mock"))
+            .chain(answer.buckets.iter().filter_map(
+                |bucket| match bucket.agent.to_string().as_str() {
+                    "claude-acp" => Some(("claude-acp", "Claude Agent")),
+                    "codex-acp" => Some(("codex-acp", "Codex")),
+                    "devin" => Some(("devin", "Devin")),
+                    _ => None,
+                },
+            ))
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_iter()
+            .map(|(id, name)| listing(id, name))
+            .collect();
+    let clients = machines
+        .into_iter()
+        .map(|(machine, label)| {
+            let client =
+                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            client
+                .read(cx)
+                .registry()
+                .clone()
+                .update(cx, |registry, cx| {
+                    registry.set_snapshot(
+                        RegistrySnapshot {
+                            agents: agents.clone(),
+                            is_fetching: false,
+                            fetch_error: None,
+                        },
+                        cx,
+                    )
+                });
+            if machine != PROTON {
+                let asked = asked.clone();
+                let answer = answer.clone();
+                client.update(cx, |client, cx| {
+                    client.set_online_for_test(cx);
+                    client.add_capability_for_test(CAPABILITY_USAGE_STATS);
+                    client.answer_for_test(move |request| {
+                        if machine == MachineId::Local {
+                            asked.borrow_mut().push(request.clone());
+                        }
+                        match request {
+                            Request::UsageStats(_) if machine == DEVBOX => {
+                                Some(Response::UsageStats(UsageStats {
+                                    machine_id: "devbox".into(),
+                                    scanning: Some(ScanProgress {
+                                        files_read: 1,
+                                        files: 9,
+                                    }),
+                                    buckets: Vec::new(),
+                                    sessions: Vec::new(),
+                                    ..answer.clone()
+                                }))
+                            }
+                            Request::UsageStats(_) => Some(Response::UsageStats(answer.clone())),
+                            Request::SetModelPrice { .. } => Some(Response::Ok),
+                            _ => None,
+                        }
+                    });
+                });
+            }
+            client
+        })
+        .collect();
+    crate::machines::init_for_test(clients, cx);
+}
+
 fn stats_sheet(cx: &mut TestAppContext, answer: UsageStats, devbox_scans: bool) -> Sheet<'_> {
     let asked = Rc::new(RefCell::new(Vec::new()));
-    cx.update(|cx| {
-        crate::init_for_test(cx);
-        let mut machines = vec![(MachineId::Local, "This Mac")];
-        if devbox_scans {
-            machines.push((DEVBOX, "devbox1"));
-        }
-        machines.push((PROTON, "proton"));
-        let clients = machines
-            .into_iter()
-            .map(|(machine, label)| {
-                let client = ServerClient::new_for_test(
-                    machine,
-                    label.into(),
-                    SpacesSnapshot::default(),
-                    cx,
-                );
-                client
-                    .read(cx)
-                    .registry()
-                    .clone()
-                    .update(cx, |registry, cx| {
-                        registry.set_snapshot(
-                            RegistrySnapshot {
-                                agents: vec![listing("mock", "Mock"), listing("devin", "Devin")],
-                                is_fetching: false,
-                                fetch_error: None,
-                            },
-                            cx,
-                        )
-                    });
-                if machine != PROTON {
-                    let asked = asked.clone();
-                    let answer = answer.clone();
-                    client.update(cx, |client, cx| {
-                        client.set_online_for_test(cx);
-                        client.add_capability_for_test(CAPABILITY_USAGE_STATS);
-                        client.answer_for_test(move |request| {
-                            if machine == MachineId::Local {
-                                asked.borrow_mut().push(request.clone());
-                            }
-                            match request {
-                                Request::UsageStats(_) if machine == DEVBOX => {
-                                    Some(Response::UsageStats(UsageStats {
-                                        machine_id: "devbox".into(),
-                                        scanning: Some(ScanProgress {
-                                            files_read: 1,
-                                            files: 9,
-                                        }),
-                                        buckets: Vec::new(),
-                                        sessions: Vec::new(),
-                                        ..answer.clone()
-                                    }))
-                                }
-                                Request::UsageStats(_) => {
-                                    Some(Response::UsageStats(answer.clone()))
-                                }
-                                Request::SetModelPrice { .. } => Some(Response::Ok),
-                                _ => None,
-                            }
-                        });
-                    });
-                }
-                client
-            })
-            .collect();
-        crate::machines::init_for_test(clients, cx);
-    });
+    cx.update(|cx| install_machines(answer, devbox_scans, asked.clone(), cx));
     let (view, cx) = cx.add_window_view(|_, cx| StatsView::new(cx));
     cx.simulate_resize(gpui::size(px(980.), px(1600.)));
     cx.run_until_parked();

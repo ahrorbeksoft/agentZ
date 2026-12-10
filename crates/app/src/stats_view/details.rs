@@ -259,12 +259,17 @@ impl StatsView {
             .unwrap_or_else(|| details.line.clone());
         let figures = &line.figures;
         let unpriced = figures.cost_usd == 0. && figures.unpriced_tokens > 0;
-        let share = format!(
-            "{} · {} of {}",
-            line.kind,
-            format::percent(line_share(line, merged, metric)),
-            metric.label().to_lowercase()
-        );
+        // An unpriced model has no share of the cost (t3code's dialog leaves it out too).
+        let share = if unpriced && metric == StatsMetric::Cost {
+            line.kind.to_string()
+        } else {
+            format!(
+                "{} · {} of {}",
+                line.kind,
+                format::percent(line_share(line, merged, metric)),
+                metric.label().to_lowercase()
+            )
+        };
         let can_set_price = line.model.is_some()
             && (figures.unpriced_tokens > 0 || self.set_price(line, cx).is_some());
         let price = match &details.price {

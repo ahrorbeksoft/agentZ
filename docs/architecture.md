@@ -629,13 +629,38 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   figures are dimmed while it's read again or when none of its machines can be reached. The
   External login isn't here (topic 14 B). The limit timeline (below) follows the cards; it
   wasn't among the round's topics and was kept as it was under Settings' tables.
-- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, body}.rs`; topics 6 A, 8 A, 15 A,
-  18 B and D): its header has "All machines ⌄" and "All agents ⌄", the span ("Nov 11 – Dec
-  10"), the range (24h, 7d, 30d, 90d, named Past 24 hours … in their tooltips, 30d first), Cost
-  | Tokens (Cost first) and ↻. What the header picks is one struct, `StatsFilters` (range,
-  metric, machines, agents), kept in the app's settings. The body is `StatsBody`, handed the
-  filters each frame, with `refresh` and `is_refreshing` for ↻; until the servers keep a
-  history it says "No usage yet."
+- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
+  breakdown, details, format}.rs`; topics 6 to 13 and 15 to 18): its header has "All machines
+  ⌄" and "All agents ⌄", the span ("Nov 11 – Dec 10"), the range (24h, 7d, 30d, 90d, named Past
+  24 hours … in their tooltips, 30d first), Cost | Tokens (Cost first) and ↻. What the header
+  picks is one struct, `StatsFilters` (range, metric, breakdown, machines, agents), kept in the
+  app's settings. The agent menu ends, under a line, in External usage's switches
+  (`external.rs`, topic 11 A): one per installed agent whose own home a machine can read, with
+  the folder as the answers name it (`UsageStats::external_homes`, "~/.claude · on every
+  machine"), kept in `AppSettings::external_usage`. The body (`StatsBody`) owns a
+  `UsageStatsStore`, asked as the sheet opens, again when the range or the External switches
+  change (`sync`), and with `refresh` on ↻, which spins while a machine is still asked or
+  scanning. Its page is t3code's (topic 6 A): the big total, "N sessions · API estimate ⓘ"
+  (the tooltip says it isn't a bill, and the share of tokens nothing priced), and a line per
+  agent with its share and the other figure small under it (topic 8 A), beside stacked bars a
+  day (an hour for 24h) in the agents' colors (`chart.rs`, topic 7 B; the theme's accents, in
+  the agent menu's order), whose hover lists the period's agents; then Totals with the cache
+  hit rate (topic 9 B), the cost or tokens by type (t3code's share bar), and the Breakdown by
+  Model, Agent, Account, Machine, Project or Day (newest first), with a share bar, Cost, Share,
+  Tokens and Cache hit per row (`breakdown.rs`). External is beside agentZ's, never in it
+  (topic 12 A): "+ $X · N sessions" under the total, tagged under its agent's line, hatched
+  above its agent in the bars, a muted second line under Totals, and in every breakdown its
+  rows after agentZ's, tagged and hatched, each row's share being of its own side. A row opens
+  a dialog over the sheet (`details.rs`, topic 10 A, t3code's `UsageModelDialog`): Cost,
+  Tokens, Per 1M tokens and Cache hit, Cost by type and Tokens by type; Escape closes it, not
+  the sheet. A model with unpriced tokens, or a price set, has Set price (topic 18 C): per
+  million input, output, cache read and cache write tokens, or priced as another model, sent
+  to each machine its row's figures come from, which are then asked again. Figures still
+  coming are dimmed under a partial line (topic 17 A: "Totals are partial while proton
+  scans.", and in yellow the machines that can't be reached, need an update or failed), an
+  empty range says "No usage in the past 30 days." in the table, and the foot says the costs
+  are API-equivalent estimates with the prices' date (topic 16 C) and which agents' usage
+  isn't counted yet.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
   query. Each word of the query must begin a word (split at anything not a letter or digit)
@@ -2460,7 +2485,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 
 What agents used, in tokens and an API-equivalent cost, read from their own history files
 (`design/usage-stats/`, its `plan.md` for the data and `decisions.md` topics 6–18 for the
-view). The data is built; the Stats sheet's body, which shows it, comes next. Ported from
+view; the sheet is in Window, sidebar and settings › The Stats sheet). Ported from
 t3code's `apps/server/src/usage/` (readers, scan cache, pricing, aggregation) rather than run
 as `npx ccusage`: every machine's server reads its own disk, with no Node needed there.
 
@@ -2477,7 +2502,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   models and periods, since sessions don't add up across buckets), and where its `prices`
   came from. `UsageAccount` is an account, a Removed one (kept until retention), External, or
   Thread titles; `UsagePlace` a project (Chats and the Workspaces view by their ids), Thread
-  titles, or Not in a project.
+  titles, or Not in a project. It also names every agent's own home the machine could read
+  for External (`external_homes`, the user's home as `~`), on or not, for the agent menu.
 - **Reading** (`agentz_server/src/usage_history.rs`, a module per format beside it): each
   agent's description names its history (`AgentDescription::history`: format and folder in a
   home; `agents/custom.json` can too): Claude Code's transcripts (`claude.rs`, Qoder's alike),
