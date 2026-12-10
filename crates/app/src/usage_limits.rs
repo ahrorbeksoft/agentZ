@@ -225,6 +225,7 @@ pub(crate) fn render_limit_cell(
 /// the next expires, with Use Reset, which asks first.
 pub(crate) fn render_limit_resets(
     key: &str,
+    icon: IconName,
     resets: LimitResets,
     using: bool,
     now: SystemTime,
@@ -235,11 +236,7 @@ pub(crate) fn render_limit_resets(
     h_flex()
         .debug_selector(move || selector)
         .gap_2()
-        .child(
-            Icon::new(IconName::RotateCcw)
-                .size(IconSize::Small)
-                .color(Color::Muted),
-        )
+        .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
         // Wraps rather than pushing the button out of a narrow popover.
         .child(
             div().flex_1().min_w_0().child(
@@ -624,6 +621,7 @@ impl Render for UsagePopover {
                 let ask = self.limit_reset.ask.clone();
                 div().pt_0p5().child(render_limit_resets(
                     "gauge",
+                    IconName::RotateCcw,
                     resets,
                     self.limit_reset.using,
                     SystemTime::now(),

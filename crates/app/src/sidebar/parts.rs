@@ -1,32 +1,51 @@
 //! Small pieces of a thread's row that other views draw too (the inspector, the Workspaces
 //! view, Settings, the project switcher): its agent icon and account color, status pill and
-//! dot, lineage labels, branch, relative time and the footer row. Apart so the sidebar's own
+//! dot, lineage labels, branch, relative time and the foot's buttons. Apart so the sidebar's own
 //! modules aren't where those views reach.
 
 use std::path::Path;
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, Window};
+use gpui::{Action, AnyElement, App, Entity, FontWeight, Hsla};
 use projects::{Thread, ThreadId};
-use ui::{ContextMenu, ContextMenuEntry, prelude::*};
+use ui::{ContextMenu, ContextMenuEntry, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_icon;
 use crate::controls::{AgentIcon, account_fill_color};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
+use crate::{OpenSettings, OpenStats, OpenUsage};
 
-/// The row at the bottom of the sidebar. Settings shows its Back row with this same layout, so
-/// the two land under the same pointer position.
-pub fn render_footer_item(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+/// The sidebar's foot (`design/usage-stats` topic 1 A, t3code's `SidebarUtilityItem`s): Settings,
+/// Usage and Stats as 28 px icon buttons at the left of a row as tall as one, each named by its
+/// tooltip. `id` tells the Agents and Workspaces sidebars' apart.
+pub fn render_sidebar_foot(id: &'static str, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
+    let hover = colors.ghost_element_hover;
+    let button = |name: &'static str, icon: IconName, action: Box<dyn Action>| {
+        let element_id = format!("{id}-{name}");
+        let selector = element_id.clone();
+        let tooltip_action = action.boxed_clone();
+        let title = match name {
+            "settings" => "Settings",
+            "usage" => "Usage",
+            _ => "Stats",
+        };
+        h_flex()
+            .id(SharedString::from(element_id))
+            .debug_selector(move || selector)
+            .size(px(28.))
+            .flex_none()
+            .justify_center()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(move |button| button.bg(hover))
+            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+            .tooltip(move |_, cx| Tooltip::for_action(title, tooltip_action.as_ref(), cx))
+            .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+    };
     div()
         .flex_none()
         .p_1()
@@ -34,16 +53,18 @@ pub fn render_footer_item(
         .border_color(colors.border)
         .child(
             h_flex()
-                .id(id)
-                .h(px(28.))
-                .px_2()
-                .gap_2()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|item| item.bg(colors.ghost_element_hover))
-                .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-                .child(Label::new(label).color(Color::Muted))
-                .on_click(on_click),
+                .gap(px(2.))
+                .child(button(
+                    "settings",
+                    IconName::Settings,
+                    Box::new(OpenSettings),
+                ))
+                .child(button("usage", IconName::Gauge, Box::new(OpenUsage)))
+                .child(button(
+                    "stats",
+                    IconName::ChartNoAxesColumn,
+                    Box::new(OpenStats),
+                )),
         )
         .into_any_element()
 }

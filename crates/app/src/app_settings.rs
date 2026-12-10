@@ -1,6 +1,7 @@
 //! App-wide preferences, saved as JSON in the data directory: the theme, picked the way Zed
 //! picks it (a mode, plus one theme for light appearance and one for dark), a picture behind
-//! the window, the saved machines, and which projects the sidebar shows.
+//! the window, the saved machines, which projects the sidebar shows, and what the Usage and
+//! Stats sheets show.
 //!
 //! Agent settings belong to each machine's server; its client keeps the app's copy.
 
@@ -18,6 +19,8 @@ use util::ResultExt as _;
 
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode, Scope};
 use crate::shared_settings::{MachineSharing, SharedMachineSettings};
+use crate::stats_view::StatsFilters;
+use crate::usage_view::UsageFilters;
 use crate::window_background;
 
 const DEFAULT_LIGHT_THEME: &str = "One Light";
@@ -311,6 +314,10 @@ pub struct AppSettings {
     /// `threadDetailsItems`).
     #[serde(default)]
     pub thread_panel_items: std::collections::BTreeMap<String, bool>,
+    /// The machines the Usage sheet shows (`design/usage-stats` topic 18 D).
+    pub usage_filters: UsageFilters,
+    /// The Stats sheet's range, Cost or Tokens, and the machines and agents it shows.
+    pub stats_filters: StatsFilters,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -361,6 +368,8 @@ impl Default for AppSettings {
             shared: SharedMachineSettings::default(),
             thread_panel_order: Vec::new(),
             thread_panel_items: Default::default(),
+            usage_filters: UsageFilters::default(),
+            stats_filters: StatsFilters::default(),
         }
     }
 }

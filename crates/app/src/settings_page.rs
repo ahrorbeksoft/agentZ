@@ -1,6 +1,6 @@
 //! The settings page, laid out like t3code's: a list of pages on the left under small headings
 //! (agentZ: General, Appearance, Notifications; Threads: Threads, Subthreads, Thread titles,
-//! Artifacts; Agents: Agents, Usage, Skills, MCP Servers; Machines: Machines, Storage; then one
+//! Artifacts; Agents: Agents, Skills, MCP Servers; Machines: Machines, Storage; then one
 //! entry per project) under Zed's search, and the chosen page's rows on the right. The shell
 //! shows it as a sheet over the window.
 
@@ -33,7 +33,6 @@ mod sharing;
 mod skills;
 mod storage;
 mod thread_titles;
-mod usage;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -55,8 +54,8 @@ use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_store::ProjectStore;
 use crate::registry_store::AgentRegistryStore;
 use crate::server_client::ServerClient;
-use crate::usage_timeline::TimelineZoom;
 
+pub(crate) use account_card::read_ago;
 pub use account_dialog::AccountDialog;
 pub(crate) use account_entries::{
     AccountEntry, account_entries, account_entry, account_selector, render_entry_avatar,
@@ -66,6 +65,7 @@ pub(crate) use accounts_tab::logged_in_title;
 use agent_defaults::with_offers;
 use agent_env::{EnvRow, new_text_input, new_variable_row};
 use agent_panel::{AccountView, AgentPanel, AgentTab};
+pub(crate) use agents_list::counts_as_installed;
 use custom_agent::CustomAgentForm;
 use project_page::next_copy;
 pub(crate) use project_page::remove_workspace;
@@ -79,8 +79,8 @@ const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
 const ACCOUNT_DIALOG_KEY_CONTEXT: &str = "AccountDialog";
 /// An account card's avatar, which its limits line up after.
 const AVATAR_SIZE: Pixels = px(32.);
-/// A window's column in a Usage page table, and the gap between columns. Narrower than the
-/// design's 128 and 18, whose page was 64 px wider, so three windows leave room for an email.
+/// A window's column in an agent's table of account lines, and the gap between columns.
+/// Narrower than the design's 128 and 18, so three windows leave room for an email.
 const USAGE_COLUMN_WIDTH: Pixels = px(112.);
 const USAGE_COLUMN_GAP: Pixels = px(16.);
 /// An account's avatar in a menu and on its trigger.
@@ -152,7 +152,6 @@ enum Section {
     ThreadTitles,
     Artifacts,
     Agents,
-    Usage,
     Skills,
     McpServers,
     Machines,
@@ -191,10 +190,6 @@ pub struct SettingsPage {
     name_input: Entity<TextInput>,
     /// The machine whose agents Settings › Agents shows.
     agents_machine: MachineId,
-    usage_timeline_zoom: TimelineZoom,
-    /// The Usage timeline's tracks' width when last drawn, which says whose bars fit their
-    /// words.
-    usage_timeline_width: Pixels,
     /// What Settings › Thread titles shows: Shared, or a machine's own.
     titles_scope: sharing::MachineScope,
     /// Skills and MCP Servers show Shared rather than `agents_machine`'s.
@@ -316,8 +311,6 @@ impl SettingsPage {
             project_copies: Vec::new(),
             name_input,
             agents_machine: MachineId::Local,
-            usage_timeline_zoom: TimelineZoom::default(),
-            usage_timeline_width: px(488.),
             titles_scope: sharing::MachineScope::Shared,
             lists_shared: true,
             storage_shared: false,
@@ -524,7 +517,6 @@ impl SettingsPage {
                     self.render_agents(window, cx),
                 );
             }
-            Section::Usage => (self.render_usage_header(window, cx), self.render_usage(cx)),
             Section::Skills => (
                 self.render_skills_header(window, cx),
                 self.render_skills(window, cx),

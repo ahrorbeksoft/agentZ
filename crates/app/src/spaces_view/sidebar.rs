@@ -11,12 +11,11 @@ use ui::{PopoverMenu, Tooltip, WithScrollbar as _, prelude::*};
 
 use super::space_drag::DraggedSpace;
 use super::{NewWorkspace, SEARCH_KEY_CONTEXT, SpaceKey, SpacesView};
-use crate::OpenSettings;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::MachineId;
 use crate::new_space_picker::NewSpacePicker;
 use crate::search_text::{SearchText as _, fold_search_text};
-use crate::sidebar::{SIDEBAR_WIDTH, render_footer_item};
+use crate::sidebar::{SIDEBAR_WIDTH, render_sidebar_foot};
 use crate::slide_drag::render_raised_rows;
 
 impl SpacesView {
@@ -190,13 +189,7 @@ impl SpacesView {
             .when(has_spaces, |sidebar| {
                 sidebar.child(self.render_agents(has_remotes, window, cx))
             })
-            .child(render_footer_item(
-                "workspaces-open-settings",
-                IconName::Settings,
-                "Settings",
-                |_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx),
-                cx,
-            ))
+            .child(render_sidebar_foot("workspaces-foot", cx))
     }
 
     fn render_sidebar_header(&self, cx: &mut Context<Self>) -> impl IntoElement {

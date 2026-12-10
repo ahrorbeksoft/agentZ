@@ -14,8 +14,6 @@ use projects::{GitHead, Thread, Workspace};
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
-use crate::OpenSettings;
-
 mod details;
 mod drag;
 #[cfg(test)]
@@ -42,7 +40,7 @@ pub(crate) use details::{
 use drag::{DraggedThread, ThreadDrag};
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, render_chat_icon, render_folder_icon,
-    render_footer_item, render_status_dot, render_status_pill, repository_branch,
+    render_sidebar_foot, render_status_dot, render_status_pill, repository_branch,
     thread_agent_icon, with_regenerate_title,
 };
 use snoozing::SnoozeMenu;
@@ -285,12 +283,6 @@ impl Render for Sidebar {
             .children(self.render_raised_thread(cx))
             .children(self.render_snooze_menu())
             .children(self.render_undo_notice(cx))
-            .child(render_footer_item(
-                "open-settings",
-                IconName::Settings,
-                "Settings",
-                |_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx),
-                cx,
-            ))
+            .child(render_sidebar_foot("sidebar-foot", cx))
     }
 }

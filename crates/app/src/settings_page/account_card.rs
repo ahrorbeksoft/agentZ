@@ -376,6 +376,7 @@ impl SettingsPage {
             let (name, agent_name, status) = (title.clone(), agent_name.clone(), status.clone());
             Some(render_limit_resets(
                 &selector,
+                IconName::RotateCcw,
                 resets,
                 panel.using_limit_reset.contains(&account),
                 SystemTime::now(),
@@ -908,7 +909,7 @@ pub(super) fn render_check_entry(name: &'static str, is_current: bool) -> AnyEle
 }
 
 /// When an account's limits were read: "read just now", "read 5m ago".
-fn read_ago(read_at: SystemTime, now: SystemTime) -> String {
+pub(crate) fn read_ago(read_at: SystemTime, now: SystemTime) -> String {
     match format_relative_time(read_at, now).as_str() {
         "now" => "read just now".to_string(),
         ago => format!("read {ago} ago"),

@@ -1,0 +1,121 @@
+//! What the Stats sheet's header picks (topics 6 A, 8 A, 15 A, 18 D): the range, Cost or
+//! Tokens, and the machines and agents shown, kept in the app's settings so the sheet opens as
+//! it was left. One small struct, for the body to read what to show from.
+
+use agentz_protocol::agents::AgentId;
+use chrono::{DateTime, Days, Local};
+use serde::{Deserialize, Serialize};
+
+use crate::sheet_header::{Filter, MachineFilter};
+
+/// t3code's periods: the past day by the hour, or days.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatsRange {
+    Day,
+    Week,
+    #[default]
+    Month,
+    Quarter,
+}
+
+impl StatsRange {
+    pub const ALL: [Self; 4] = [Self::Day, Self::Week, Self::Month, Self::Quarter];
+
+    /// Its segment's label, as the mock's.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Day => "24h",
+            Self::Week => "7d",
+            Self::Month => "30d",
+            Self::Quarter => "90d",
+        }
+    }
+
+    /// t3code's name for it, in its segment's tooltip.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Day => "Past 24 hours",
+            Self::Week => "Past 7 days",
+            Self::Month => "Past 30 days",
+            Self::Quarter => "Past 90 days",
+        }
+    }
+
+    pub fn days(self) -> u64 {
+        match self {
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+            Self::Quarter => 90,
+        }
+    }
+
+    /// What it spans up to `now`: "Nov 11 – Dec 10", or the hours of the past day.
+    pub fn span_label(self, now: DateTime<Local>) -> String {
+        if self == Self::Day {
+            let start = now - chrono::Duration::hours(24);
+            return format!(
+                "{} – {}",
+                start.format("%b %-d, %H:%M"),
+                now.format("%b %-d, %H:%M")
+            );
+        }
+        let today = now.date_naive();
+        let first = today
+            .checked_sub_days(Days::new(self.days() - 1))
+            .unwrap_or(today);
+        format!("{} – {}", first.format("%b %-d"), today.format("%b %-d"))
+    }
+}
+
+/// t3code's metric tabs, Cost first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatsMetric {
+    #[default]
+    Cost,
+    Tokens,
+}
+
+impl StatsMetric {
+    pub const ALL: [Self; 2] = [Self::Cost, Self::Tokens];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cost => "Cost",
+            Self::Tokens => "Tokens",
+        }
+    }
+}
+
+/// The Stats header's state.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatsFilters {
+    pub range: StatsRange,
+    pub metric: StatsMetric,
+    pub(crate) machines: MachineFilter,
+    pub(crate) agents: Filter<AgentId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone as _;
+
+    use super::*;
+
+    #[test]
+    fn a_range_names_its_days() {
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 10, 14, 30, 0)
+            .single()
+            .expect("a time");
+        assert_eq!(StatsRange::Month.span_label(now), "Nov 11 – Dec 10");
+        assert_eq!(StatsRange::Week.span_label(now), "Dec 4 – Dec 10");
+        assert_eq!(
+            StatsRange::Day.span_label(now),
+            "Dec 9, 14:30 – Dec 10, 14:30"
+        );
+    }
+}
