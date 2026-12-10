@@ -1,6 +1,6 @@
 //! What the Stats sheet's header picks (topics 6 A, 8 A, 15 A, 18 D): the range, Cost or
-//! Tokens, and the machines and agents shown, kept in the app's settings so the sheet opens as
-//! it was left. One small struct, for the body to read what to show from.
+//! Tokens, the machines and agents shown, and the breakdown, kept in the app's settings so
+//! the sheet opens as it was left. One small struct, for the body to read what to show from.
 
 use agentz_protocol::agents::AgentId;
 use chrono::{DateTime, Days, Local};
@@ -89,12 +89,49 @@ impl StatsMetric {
     }
 }
 
-/// The Stats header's state.
+/// What the Breakdown table lists a row for (topic 6 A): t3code's Model and Day, with agentZ's
+/// Agent, Account, Machine and Project, in the switch's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatsBreakdown {
+    #[default]
+    Model,
+    Agent,
+    Account,
+    Machine,
+    Project,
+    Day,
+}
+
+impl StatsBreakdown {
+    pub const ALL: [Self; 6] = [
+        Self::Model,
+        Self::Agent,
+        Self::Account,
+        Self::Machine,
+        Self::Project,
+        Self::Day,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Model => "Model",
+            Self::Agent => "Agent",
+            Self::Account => "Account",
+            Self::Machine => "Machine",
+            Self::Project => "Project",
+            Self::Day => "Day",
+        }
+    }
+}
+
+/// The Stats header's state, and the breakdown picked under it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatsFilters {
     pub range: StatsRange,
     pub metric: StatsMetric,
+    pub breakdown: StatsBreakdown,
     pub(crate) machines: MachineFilter,
     pub(crate) agents: Filter<AgentId>,
 }

@@ -131,9 +131,13 @@ pub(crate) fn machine_items(
         .collect()
 }
 
+/// Rows a breadcrumb menu adds after its items, as it's rebuilt.
+pub(crate) type MenuRows = Rc<dyn Fn(ContextMenu, &mut App) -> ContextMenu>;
+
 /// A breadcrumb menu of ticks (t3code's `UsageEnvironmentFilter` and `UsageProviderFilter`):
 /// All, a line, then each item, staying open as they're ticked. `filter` reads what's kept
-/// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one.
+/// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one. `more` adds
+/// rows after the items (Stats' External switches).
 pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     id: &'static str,
     all: &'static str,
@@ -141,6 +145,7 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     items: Vec<MenuItem<T>>,
     filter: Rc<dyn Fn(&App) -> Filter<T>>,
     on_change: Rc<dyn Fn(Filter<T>, &mut App)>,
+    more: Option<MenuRows>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -185,7 +190,10 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
                 },
             );
         }
-        menu
+        match &more {
+            Some(more) => more(menu, cx),
+            None => menu,
+        }
     });
     let trigger = Label::new(label).color(Color::Muted).into_any_element();
     div()

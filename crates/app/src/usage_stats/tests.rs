@@ -85,6 +85,7 @@ fn stats(machine_id: &str, buckets: Vec<UsageBucket>, sessions: Vec<UsageSession
             updated_at: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)),
             set: BTreeMap::new(),
         },
+        external_homes: BTreeMap::new(),
     }
 }
 
@@ -380,19 +381,16 @@ fn uncounted_agents_and_prices_are_told() {
 #[test]
 fn ranges_end_today() {
     let today: jiff::civil::Date = "2026-12-10".parse().expect("a date");
+    assert_eq!(usage_range(StatsRange::Day, today), UsageRange::Hours(24));
     assert_eq!(
-        StatsRange::PastDay.usage_range(today),
-        UsageRange::Hours(24)
-    );
-    assert_eq!(
-        StatsRange::Week.usage_range(today),
+        usage_range(StatsRange::Week, today),
         UsageRange::Days {
             since: "2026-12-04".into(),
             until: "2026-12-10".into()
         }
     );
     assert_eq!(
-        StatsRange::Quarter.usage_range(today),
+        usage_range(StatsRange::Quarter, today),
         UsageRange::Days {
             since: "2026-09-12".into(),
             until: "2026-12-10".into()

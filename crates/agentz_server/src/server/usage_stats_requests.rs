@@ -15,6 +15,7 @@ use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use projects::ProjectId;
 use util::ResultExt as _;
+use util::paths::PathExt as _;
 
 use super::{ClientId, Input, Server};
 use crate::accounts;
@@ -341,6 +342,31 @@ impl Server {
         }
     }
 
+    /// The own home of every agent with accounts or installed whose history is read, for
+    /// the External switches in Stats' agent menu.
+    fn external_homes(&self) -> BTreeMap<AgentId, String> {
+        let mut agents: BTreeSet<AgentId> = self
+            .accounts
+            .all()
+            .iter()
+            .filter(|(_, accounts)| !accounts.accounts.is_empty())
+            .map(|(agent_id, _)| agent_id.clone())
+            .collect();
+        agents.extend(self.registry.installed().cloned());
+        agents
+            .into_iter()
+            .filter_map(|agent_id| {
+                let description = self.account_description(&agent_id)?;
+                description.history.as_ref()?;
+                let home = match &self.agent_cli_home {
+                    Some(home) => home.join(&description.normal_home),
+                    None => description.external_home(),
+                };
+                Some((agent_id, home.compact().to_string_lossy().into_owned()))
+            })
+            .collect()
+    }
+
     /// The sources of agents whose history isn't read, which Stats says aren't counted.
     fn uncounted_usage_sources(&self, external: &BTreeSet<AgentId>) -> Vec<UsageSource> {
         let mut sources = Vec::new();
@@ -421,10 +447,12 @@ impl Server {
             prices_updated_at: prices.updated_at,
         };
         let table = prices.table.clone();
+        let external_homes = self.external_homes();
         self.spawn_then(
             tokio::task::spawn_blocking(move || usage_history::answer(&cache, &plan, &table)),
             move |server, answered| match answered {
-                Ok((stats, unlisted)) => {
+                Ok((mut stats, unlisted)) => {
+                    stats.external_homes = external_homes;
                     server.fetch_prices_for(unlisted);
                     server.respond(client, id, Ok(Response::UsageStats(stats)));
                 }

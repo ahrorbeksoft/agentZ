@@ -105,6 +105,8 @@ async fn stats_count_an_accounts_turns_under_their_project() {
 
     let stats = client.usage_stats(query(&[], false)).await;
     assert_eq!(stats.machine_id, client.welcome.machine.id);
+    // The menu's External switch names the folder it would read, though it's off.
+    assert_eq!(stats.external_homes.len(), 1);
     assert_eq!(stats.scanning, None);
     assert_eq!(stats.buckets.len(), 1);
     let bucket = &stats.buckets[0];
