@@ -209,6 +209,10 @@ pub struct ServerClient {
     shared_cleanup_sent: Option<CleanupRules>,
     /// The theme the server's pages were last given, this connection.
     page_theme_sent: Option<PageTheme>,
+    /// Settings › Storage shows this machine, so its server measures what agentZ keeps.
+    watches_storage: bool,
+    /// What the server was last told of it, this connection.
+    watches_storage_sent: bool,
     #[cfg(test)]
     sent_for_test: std::cell::RefCell<Vec<Request>>,
     /// Answers requests as the server would, for a test client.
@@ -278,6 +282,8 @@ impl ServerClient {
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
                 page_theme_sent: None,
+                watches_storage: false,
+                watches_storage_sent: false,
                 #[cfg(test)]
                 sent_for_test: Default::default(),
                 #[cfg(test)]

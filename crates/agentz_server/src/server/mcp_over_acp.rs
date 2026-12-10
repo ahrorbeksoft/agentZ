@@ -107,6 +107,7 @@ impl Server {
             Client {
                 outgoing,
                 subscribed_to_session: false,
+                watches_storage: false,
                 threads: Default::default(),
                 terminals: Default::default(),
                 machine_load: false,

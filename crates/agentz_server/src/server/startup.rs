@@ -174,6 +174,7 @@ impl Server {
             favicon_projects: BTreeMap::new(),
             reading_favicons: false,
             reading_copy_statuses: false,
+            reading_spaces_git: false,
             storage: Storage {
                 cleanup: WorkspaceCleanup {
                     rules: cleanup_file.rules.clone(),
@@ -328,7 +329,12 @@ impl Server {
             loop {
                 tokio::time::sleep(REPOSITORY_SWEEP_INTERVAL).await;
                 let sweep = Input::Run(Box::new(|server: &mut Server| {
-                    server.refresh_repositories()
+                    server.refresh_repositories();
+                    // An icon put in a project's folder, while an app shows them. A new
+                    // project or a chosen icon is looked at at once.
+                    if server.has_session_subscribers() {
+                        server.refresh_favicons();
+                    }
                 }));
                 if inputs.unbounded_send(sweep).is_err() {
                     break;
@@ -341,7 +347,6 @@ impl Server {
                 tokio::time::sleep(GIT_HEAD_INTERVAL).await;
                 let refresh = Input::Run(Box::new(|server: &mut Server| {
                     server.refresh_git_heads();
-                    server.refresh_favicons();
                     server.refresh_copy_statuses();
                 }));
                 if inputs.unbounded_send(refresh).is_err() {

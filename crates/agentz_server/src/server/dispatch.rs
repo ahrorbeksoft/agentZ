@@ -68,6 +68,7 @@ impl Server {
                     Client {
                         outgoing,
                         subscribed_to_session: false,
+                        watches_storage: false,
                         threads: HashMap::default(),
                         terminals: HashMap::default(),
                         machine_load: false,
@@ -315,6 +316,9 @@ impl Server {
                 // An app opened: what wasn't read lately is read now, then every 5 minutes.
                 if first {
                     self.refresh_usage();
+                    // Read only while an app shows them, so they're read now.
+                    self.refresh_favicons();
+                    self.refresh_spaces_git();
                 }
                 self.refresh_storage();
                 Ok(Response::Session(SessionSnapshot {
@@ -906,6 +910,11 @@ impl Server {
             }
             Request::SubscribeMachineLoad => self.subscribe_machine_load(client),
             Request::UnsubscribeMachineLoad => self.unsubscribe_machine_load(client),
+            Request::WatchStorage(watches) => {
+                self.client(client)?.watches_storage = watches;
+                self.refresh_storage();
+                Ok(Response::Ok)
+            }
             Request::Unknown(request) => Err(anyhow!("unsupported request: {request}")),
         }
     }

@@ -377,6 +377,22 @@ impl ServerClient {
         self.page_theme_sent = Some(theme.clone());
     }
 
+    /// Whether Settings › Storage shows this machine: its server measures what agentZ keeps
+    /// only while it does.
+    pub fn watch_storage(&mut self, watches: bool, cx: &App) {
+        self.watches_storage = watches;
+        self.send_storage_watch(cx);
+    }
+
+    /// Tells the server, when it's changed or the server has connected since.
+    pub(super) fn send_storage_watch(&mut self, cx: &App) {
+        if !self.is_online() || self.watches_storage_sent == self.watches_storage {
+            return;
+        }
+        self.send(Request::WatchStorage(self.watches_storage), cx);
+        self.watches_storage_sent = self.watches_storage;
+    }
+
     pub(super) fn set_storage(&mut self, storage: Storage, cx: &mut Context<Self>) {
         if storage != self.storage {
             self.storage = storage;

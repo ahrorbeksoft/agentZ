@@ -284,6 +284,22 @@ impl ServerHandle {
         self.handed_off.load(Ordering::Acquire)
     }
 
+    /// Runs `run` on the server, between its inputs, and returns what it returned.
+    #[cfg(test)]
+    pub(crate) async fn on_server<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(&mut server::Server) -> T + Send + 'static,
+    ) -> T {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let input = Input::Run(Box::new(move |server: &mut server::Server| {
+            sender.send(run(server)).ok();
+        }));
+        self.inputs
+            .unbounded_send(input)
+            .expect("the server is running");
+        receiver.await.expect("the server ran it")
+    }
+
     /// Resolves once the server has shut down.
     pub async fn stopped(&self) {
         let mut stopped = self.stopped.clone();

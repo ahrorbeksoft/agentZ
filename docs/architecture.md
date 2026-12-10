@@ -410,8 +410,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
   projects (`ProjectStore::git_head`), so remote machines' cards show theirs too. It finds its
-  projects' favicons the same way, as t3code's server does (`favicons.rs`,
-  `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`): its well-known files in
+  projects' favicons as t3code's server does (`favicons.rs`,
+  `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`), on session subscribe, when a
+  project changes and every 60 seconds while an app is subscribed: its well-known files in
   order, then the icon an `index.html` or a root route declares, inside the project's folder.
   The app shows this Mac's from disk and fetches another machine's from its server
   (`Request::ProjectFavicon`), with the monogram while it loads or when there's none.
@@ -990,9 +991,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
   (`Request::ClearStorage`). Only the cleanup rules (below) delete anything on their own. With
   more than one machine, a machine picker with Shared (above) sits in the header. The server
-  measures as `du` does, on a blocking thread (`storage::measure`), only while an app is
-  subscribed: threads again at most every 5 seconds after they change, worktrees, pastures and
-  agents every 5 minutes or when an agent is installed or removed, and sends it in the session
+  measures as `du` does, on a blocking thread (`storage::measure`), only while Settings ›
+  Storage shows the machine (`Request::WatchStorage`): threads again at most every 5 seconds
+  after their saved state changes, worktrees, pastures and
+  agents every 5 minutes or when an agent is installed or removed (reusing downloaded Node.js's
+  size for the same version between full checks), and sends it in the session
   snapshot and `Event::Storage`. Worktrees and pastures left in `worktrees/` and `pastures/` by
   a removed project are listed too; without `force`, the server won't remove a left pasture with
   commits on no remote, as it won't a project's.
@@ -3522,15 +3525,19 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 herdr's model (`concepts.mdx`, `src/layout.rs`, `src/workspace/`). Called *spaces* in code,
 since a thread's workspace is its checkout.
 
-- **Server** (`spaces.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
+- **Server** (`spaces.rs`, `spaces/folder_git.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
   with tabs of split-pane trees (`agentz_protocol::layout`, herdr's `TileLayout` with its tests).
   Saved in `spaces.json` and restored after a restart: terminals as new shells in their folders
   (after a handoff, the same ones), or with the agent CLIs that ran there resumed (Terminals ›
   Resuming agents after a restart), threads reattached. A workspace is where most of its tabs are: each tab by its top-left pane's
   folder (a shell's foreground process, as terminal threads are followed; a thread pane's
   terminal folder or checkout), a tie going to the earliest tab. That folder, not the one it was
-  opened in, names it unless renamed, and its branch and ahead/behind are looked up every
-  5 seconds and whenever a pane `cd`s or tabs change (`Space::current`, not saved).
+  opened in, names it unless renamed, and its branch and ahead/behind are looked up (`space_git`,
+  with `GIT_OPTIONAL_LOCKS=0`) when a client subscribes, every 5 seconds while an app is
+  subscribed (one batched pass at a time, each folder read once across workspaces and terminal
+  threads; terminal threads in their own folders read only repository and branch via
+  `folder_git`), and whenever a pane moves the workspace to another folder or tabs change
+  (`Space::current`, not saved).
 - **App** (`spaces_view.rs`; its sidebar in `spaces_view/sidebar.rs`, `spaces_view/space_row.rs`,
   `spaces_view/space_details.rs` and `spaces_view/agents.rs`; tabs in `spaces_view/tabs.rs`;
   panes in `spaces_view/panes.rs`; dragging in `spaces_view/tab_drag.rs`,

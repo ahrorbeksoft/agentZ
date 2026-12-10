@@ -22,7 +22,25 @@ pub(crate) async fn is_repository(cwd: &Path) -> bool {
         .is_ok_and(|output| output.trim() == "true")
 }
 
+/// How many git commands were started in each folder, for tests that count them: tests run
+/// at once, each in folders of its own.
+#[cfg(test)]
+static COMMANDS: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+pub(crate) fn commands_in(folder: &Path) -> usize {
+    COMMANDS
+        .lock()
+        .map(|commands| commands.get(folder).copied().unwrap_or_default())
+        .unwrap_or_default()
+}
+
 pub(crate) fn command(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
+    #[cfg(test)]
+    if let Ok(mut commands) = COMMANDS.lock() {
+        *commands.entry(cwd.to_path_buf()).or_default() += 1;
+    }
     let mut command = Command::new("git");
     command
         .args(args)

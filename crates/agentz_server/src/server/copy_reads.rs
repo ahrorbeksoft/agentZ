@@ -8,10 +8,7 @@ use std::path::{Path, PathBuf};
 use projects::{CopyStatus, ProjectId};
 
 use super::Server;
-use crate::spaces::{parse_ahead_behind, sum_numstat};
-
-/// Reads every few seconds mustn't take git's index lock from under the user's own commands.
-const NO_LOCKS: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
+use crate::spaces::{NO_LOCKS, parse_ahead_behind, sum_numstat};
 
 impl Server {
     pub(super) fn refresh_copy_statuses(&mut self) {

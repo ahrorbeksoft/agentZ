@@ -429,3 +429,128 @@ async fn terminal_panes_show_their_agents() {
         .wait_until(|client| agent(client).is_some_and(|agent| agent.state == PaneAgentState::Idle))
         .await;
 }
+
+/// A repository with a commit, for counting the git commands run in it.
+async fn committed_repository(folder: &std::path::Path) {
+    git(folder, &["init", "--quiet", "--initial-branch", "main"]).await;
+    std::fs::write(folder.join("README.md"), "hi\n").expect("a file");
+    git(folder, &["add", "-A"]).await;
+    git(
+        folder,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "Start",
+        ],
+    )
+    .await;
+}
+
+/// The Workspaces view's and terminal threads' folders are read in git every 5 seconds: only
+/// while an app shows them, one read at a time, and each folder once however many workspaces
+/// are in it. A terminal thread's header takes two git commands, a workspace's seven.
+#[tokio::test(flavor = "multi_thread")]
+async fn workspaces_git_is_read_once_per_folder_and_only_while_shown() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    committed_repository(&folder).await;
+
+    // What each read takes.
+    let before = crate::git::commands_in(&folder);
+    let space_git = crate::spaces::space_git(&folder)
+        .await
+        .expect("a repository");
+    let per_space = crate::git::commands_in(&folder) - before;
+    assert_eq!(space_git.branch.as_deref(), Some("main"));
+    assert_eq!(space_git.main_checkout.as_ref(), Some(&folder));
+    let before = crate::git::commands_in(&folder);
+    let folder_git = crate::spaces::folder_git(&folder)
+        .await
+        .expect("a repository");
+    let per_terminal = crate::git::commands_in(&folder) - before;
+    assert_eq!(folder_git.branch.as_deref(), Some("main"));
+    assert_eq!(folder_git.repository, space_git.repository);
+    assert_eq!((per_space, per_terminal), (7, 2));
+
+    // Three workspaces in one folder.
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    for _ in 0..3 {
+        client
+            .space_pane(SpaceRequest::CreateSpace {
+                folder: folder.clone(),
+                project_id: None,
+                content: shell_in(&folder),
+            })
+            .await;
+    }
+    client
+        .wait_until(|client| {
+            let spaces = client.space_snapshot();
+            spaces.spaces.len() == 3 && spaces.spaces.iter().all(|space| space.git.is_some())
+        })
+        .await;
+
+    // A minute of the 5-second refresh, each starting as the last ends, or overlapping.
+    let tick = || async {
+        server
+            .handle
+            .on_server(|server| server.refresh_spaces_git())
+            .await;
+        server
+            .handle
+            .on_server(|server| server.refresh_spaces_git())
+            .await;
+        while server
+            .handle
+            .on_server(|server| server.is_reading_spaces_git())
+            .await
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    // Wait for any refresh already in flight (from the server's timer) before counting.
+    while server
+        .handle
+        .on_server(|server| server.is_reading_spaces_git())
+        .await
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let before = crate::git::commands_in(&folder);
+    for _ in 0..12 {
+        tick().await;
+    }
+    let shown = crate::git::commands_in(&folder) - before;
+    // The server's own 5-second timer can fit at most one extra refresh in between ticks.
+    assert!(
+        (12 * per_space..=13 * per_space).contains(&shown),
+        "{shown} git commands for 12 refreshes of 3 workspaces in one folder"
+    );
+
+    // Nobody shows them.
+    drop(client);
+    while server
+        .handle
+        .on_server(|server| server.has_session_subscribers())
+        .await
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let before = crate::git::commands_in(&folder);
+    for _ in 0..12 {
+        tick().await;
+    }
+    assert_eq!(crate::git::commands_in(&folder) - before, 0);
+    eprintln!(
+        "spaces git: {per_space} commands a workspace, {per_terminal} a terminal thread; \
+         {shown} for a minute of 3 workspaces in one folder while shown, 0 while not"
+    );
+}

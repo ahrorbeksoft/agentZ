@@ -108,6 +108,9 @@ pub enum Request {
     /// last one at once if there's one. Read only while some client subscribes.
     SubscribeMachineLoad,
     UnsubscribeMachineLoad,
+    /// Whether the client shows Settings › Storage for this machine: what agentZ keeps here is
+    /// measured ([`Event::Storage`]) only while a client does, at once as one starts to.
+    WatchStorage(bool),
     TerminalInput {
         terminal: TerminalKey,
         input: TerminalInput,

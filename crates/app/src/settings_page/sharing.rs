@@ -105,6 +105,7 @@ impl SettingsPage {
             self.set_agents_machine(machine, cx);
         }
         self.storage_page.error = None;
+        self.sync_storage_watch(cx);
         cx.notify();
     }
 

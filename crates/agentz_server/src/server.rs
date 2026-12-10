@@ -154,6 +154,8 @@ pub(crate) struct FollowUp {
 struct Client {
     outgoing: mpsc::UnboundedSender<ServerMessage>,
     subscribed_to_session: bool,
+    /// The client shows Settings › Storage ([`agentz_protocol::Request::WatchStorage`]).
+    watches_storage: bool,
     /// What the client has been sent of each thread it subscribed to.
     threads: HashMap<ConnectionId, ThreadView>,
     /// And of each terminal it watches.
@@ -234,6 +236,8 @@ pub(crate) struct Server {
     favicon_projects: BTreeMap<ProjectId, Option<PathBuf>>,
     reading_favicons: bool,
     reading_copy_statuses: bool,
+    /// The workspaces' and terminal threads' folders are being read in git.
+    reading_spaces_git: bool,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
