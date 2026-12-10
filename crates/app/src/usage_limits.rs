@@ -336,7 +336,7 @@ pub(crate) fn limit_resets_summary(resets: LimitResets, now: SystemTime) -> Stri
 /// The fill is what's left, colored by pace; the hairline is the share of the window still to
 /// come, where spending evenly would have left the fill. The tooltip has the exact figures, the
 /// pace and the time. Past the reset it's empty until the next read.
-fn render_bar(
+pub(crate) fn render_bar(
     key: &str,
     index: usize,
     window: &LimitWindow,

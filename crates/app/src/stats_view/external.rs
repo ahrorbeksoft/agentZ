@@ -1,136 +1,84 @@
-//! External usage's switches (topic 11 A, t3code's Usage access switch): after the agents in
-//! "All agents ⌄", under a line, a switch per agent with the folder it reads ("~/.claude · on
-//! every machine"). The choice is the app's (`AppSettings::external_usage`), for every
-//! machine; a machine reads an agent's own home only while it's on.
+//! "Include work outside agentZ" (`design/composer-subthreads` topic 14 A), one switch in the
+//! Stats header in place of a switch per agent and a second line under every figure: on,
+//! every machine reads the installed agents' own homes (their use outside agentZ, and
+//! agentZ's threads from before it kept every login) for numbers only, and their figures are
+//! added into every tile, bar and row ([`crate::usage_stats::MergedStats::with_external`]).
+//! The choice is the app's, for every machine (`StatsFilters::include_external`); its tooltip
+//! names the folders the machines said they can read.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
-use gpui::{App, Entity};
-use ui::{ContextMenu, Switch, ToggleState, prelude::*};
+use gpui::{AnyElement, App, Entity};
+use ui::{Switch, SwitchLabelPosition, ToggleState, Tooltip, prelude::*};
 
 use super::StatsView;
-use crate::app_settings::AppSettingsStore;
-use crate::sheet_header::MenuRows;
 use crate::usage_stats::UsageStatsStore;
 
-/// An agent whose own home some machine can read.
-struct ExternalSwitch {
-    agent: AgentId,
-    name: SharedString,
-    icon: Icon,
-    folder: SharedString,
-}
-
-/// The agent menu's External switches, for every installed agent whose own home a machine
-/// said it can read, in the menu's order.
-fn external_switches(store: &UsageStatsStore, cx: &App) -> Vec<ExternalSwitch> {
+/// The agents whose own homes the machines are asked to read: every installed one while the
+/// switch is on, none while it's off.
+pub(super) fn external_agents(include: bool, cx: &App) -> BTreeSet<AgentId> {
+    if !include {
+        return BTreeSet::new();
+    }
     StatsView::agent_items(cx)
         .into_iter()
-        .filter_map(|item| {
-            let mut folders: Vec<&str> = Vec::new();
-            for answer in store
-                .machines()
-                .iter()
-                .filter_map(|stats| stats.answer.as_ref())
-            {
-                if let Some(folder) = answer.external_homes.get(&item.item)
-                    && !folders.contains(&folder.as_str())
-                {
-                    folders.push(folder);
-                }
-            }
-            if folders.is_empty() {
-                return None;
-            }
-            Some(ExternalSwitch {
-                folder: format!("{} · on every machine", folders.join(", ")).into(),
-                agent: item.item,
-                name: item.name,
-                icon: item.icon.unwrap_or_else(|| Icon::new(IconName::Sparkle)),
-            })
-        })
+        .map(|item| item.item)
         .collect()
 }
 
-fn external_usage(cx: &App) -> BTreeSet<AgentId> {
-    AppSettingsStore::global(cx)
-        .read(cx)
-        .settings()
-        .external_usage
-        .clone()
+/// "Reads ~/.claude and ~/.codex on every machine, for numbers only.", from what the machines
+/// said they can read.
+fn folders_note(store: &UsageStatsStore) -> String {
+    let mut folders: Vec<&str> = Vec::new();
+    for answer in store
+        .machines()
+        .iter()
+        .filter_map(|stats| stats.answer.as_ref())
+    {
+        for folder in answer.external_homes.values() {
+            if !folders.contains(&folder.as_str()) {
+                folders.push(folder);
+            }
+        }
+    }
+    if folders.is_empty() {
+        return "Reads the agents' own folders on every machine, for numbers only.".to_string();
+    }
+    let names: Vec<SharedString> = folders
+        .into_iter()
+        .map(|folder| SharedString::from(folder.to_string()))
+        .collect();
+    format!(
+        "Reads {} on every machine, for numbers only.",
+        crate::sheet_header::join_names(&names)
+    )
 }
 
-pub(super) fn set_external_usage(agent: &AgentId, on: bool, cx: &mut App) {
-    let agent = agent.clone();
-    AppSettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(
-            |settings| {
-                if on {
-                    settings.external_usage.insert(agent);
-                } else {
-                    settings.external_usage.remove(&agent);
-                }
-            },
-            cx,
+pub(super) fn render_external_switch(
+    store: &Entity<UsageStatsStore>,
+    include: bool,
+    cx: &App,
+) -> AnyElement {
+    let note: SharedString = format!(
+        "Your agents' use outside agentZ, and threads from before agentZ kept their logins. {}",
+        folders_note(store.read(cx))
+    )
+    .into();
+    div()
+        .id("stats-external")
+        .debug_selector(|| "stats-external".into())
+        .child(
+            Switch::new("stats-external-switch", ToggleState::from(include))
+                .label("Include work outside agentZ")
+                .label_position(SwitchLabelPosition::Start)
+                .label_size(LabelSize::Small)
+                .label_color(Color::Muted)
+                .on_click(|state, _, cx| {
+                    let include = *state == ToggleState::Selected;
+                    StatsView::update_filters(|filters| filters.include_external = include, cx)
+                }),
         )
-    });
-}
-
-/// The rows the agent menu adds: a line, a heading and each switch, read anew as the menu is
-/// rebuilt after each change.
-pub(super) fn external_rows(store: Entity<UsageStatsStore>) -> MenuRows {
-    Rc::new(move |mut menu: ContextMenu, cx: &mut App| {
-        let switches = external_switches(store.read(cx), cx);
-        if switches.is_empty() {
-            return menu;
-        }
-        let on = external_usage(cx);
-        menu = menu
-            .separator()
-            .header("External usage · their own logins, read for numbers only");
-        for (index, switch) in switches.into_iter().enumerate() {
-            let shown = on.contains(&switch.agent);
-            let selector = format!("stats-external-{index}");
-            let ExternalSwitch {
-                agent,
-                name,
-                icon,
-                folder,
-            } = switch;
-            menu = menu.custom_entry(
-                move |_, _| {
-                    h_flex()
-                        .debug_selector({
-                            let selector = selector.clone();
-                            move || selector
-                        })
-                        .w_full()
-                        .min_w(px(300.))
-                        .gap_2()
-                        .child(icon.clone().size(IconSize::Small).color(Color::Muted))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Label::new(name.clone()))
-                                .child(
-                                    Label::new(folder.clone())
-                                        .size(LabelSize::XSmall)
-                                        .color(Color::Placeholder)
-                                        .truncate(),
-                                ),
-                        )
-                        .child(Switch::new(
-                            SharedString::from(format!("{selector}-switch")),
-                            ToggleState::from(shown),
-                        ))
-                        .into_any_element()
-                },
-                move |_, cx| set_external_usage(&agent, !shown, cx),
-            );
-        }
-        menu
-    })
+        .tooltip(Tooltip::text(note))
+        .into_any_element()
 }

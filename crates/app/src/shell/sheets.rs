@@ -1,7 +1,9 @@
 //! The sheets over the dimmed window, as Zed's settings window laid out inside this one
 //! (`design/planned-ui`, topic 1): Settings, and Usage and Stats, each a sheet of its own
 //! (`design/usage-stats`, topic 2 B). One shows at a time, and a click on the dimmed app
-//! closes it.
+//! closes it. Each covers the window but the title bar, 24 px in from its edges, and follows
+//! the window as it resizes (`design/composer-subthreads` topic 12 B, as t3code's Settings and
+//! Usage pages take the window).
 
 use gpui::{AnyElement, BoxShadow, Context, Entity, Focusable as _, MouseButton, Window};
 use ui::prelude::*;
@@ -13,8 +15,8 @@ use crate::stats_view::{StatsView, StatsViewEvent};
 use crate::usage_view::{UsageView, UsageViewEvent};
 use crate::{OpenStats, OpenUsage};
 
-const SHEET_WIDTH: Pixels = px(980.);
-const SHEET_HEIGHT: Pixels = px(620.);
+/// How far in from the window's edges (and from the title bar) a sheet sits.
+pub(super) const SHEET_INSET: Pixels = px(24.);
 
 /// Usage or Stats, shown as a sheet as Settings is.
 #[derive(Clone)]
@@ -53,7 +55,7 @@ impl Shell {
     }
 
     /// The sheet shown, `name` naming its elements in tests (`settings-sheet`, `usage-sheet`):
-    /// 980 × 620, smaller in a smaller window, centered below the title bar.
+    /// the window below the title bar, [`SHEET_INSET`] in from its edges.
     pub(super) fn render_sheet(
         &self,
         name: &'static str,
@@ -71,9 +73,7 @@ impl Shell {
             .right_0()
             .bottom_0()
             .flex()
-            .items_center()
-            .justify_center()
-            .p_4()
+            .p(SHEET_INSET)
             .bg(gpui::black().opacity(0.45))
             // As the modal layer: nothing under it gets the mouse, and pressing on it closes.
             .occlude()
@@ -85,10 +85,7 @@ impl Shell {
                 div()
                     .id(SharedString::from(sheet.clone()))
                     .debug_selector(move || sheet)
-                    .w(SHEET_WIDTH)
-                    .h(SHEET_HEIGHT)
-                    .max_w_full()
-                    .max_h_full()
+                    .size_full()
                     .rounded(SETTINGS_CORNER_RADIUS)
                     .shadow(vec![
                         BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.55))

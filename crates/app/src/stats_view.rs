@@ -1,9 +1,10 @@
-//! The Stats sheet (`design/usage-stats` topics 2 B, 6 A to 13, 15 to 18): its header,
-//! t3code's Usage page's, with the name, "All machines ⌄" and "All agents ⌄" (with External's
-//! switches), the range, Cost | Tokens and ↻, over its body, and a breakdown row's dialog over
-//! both. What the header picks is [`StatsFilters`], kept in the app's settings.
+//! The Stats sheet (`design/usage-stats` topics 2 B, 6 A to 10, 15 to 18, and
+//! `design/composer-subthreads` topic 14 A): its header, t3code's Usage page's, with the
+//! name, "All machines ⌄" and "All agents ⌄", "Include work outside agentZ", the range,
+//! Cost | Tokens and ↻, over its body, and a breakdown row's dialog over both. What the
+//! header picks is [`StatsFilters`], kept in the app's settings.
 //!
-//! `filters.rs` has the header's state, `external.rs` the agent menu's External switches,
+//! `filters.rs` has the header's state, `external.rs` its switch for work outside agentZ,
 //! `body.rs` the page under the header, with `figures.rs`, `chart.rs` and `breakdown.rs` its
 //! parts, `details.rs` the dialog, and `format.rs` how figures are written.
 
@@ -152,7 +153,7 @@ impl StatsView {
             Rc::new(|agents: Filter<AgentId>, cx| {
                 Self::update_filters(|filters| filters.agents = agents, cx)
             }),
-            Some(external::external_rows(self.body.store.clone())),
+            None,
             window,
             cx,
         );
@@ -199,6 +200,7 @@ impl StatsView {
             "Stats",
             vec![machines, agents],
             vec![
+                external::render_external_switch(&self.body.store, filters.include_external, cx),
                 span,
                 segments(
                     "stats-range",

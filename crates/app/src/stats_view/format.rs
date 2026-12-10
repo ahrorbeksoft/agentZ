@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::usage_stats::UsagePeriod;
-use gpui::{App, Hsla, pattern_slash};
+use gpui::{App, Hsla};
 use ui::prelude::*;
 
 use super::StatsView;
@@ -20,7 +20,7 @@ pub(super) fn money(value: f64) -> String {
     format!("${}.{:02}", grouped(cents / 100), cents % 100)
 }
 
-fn grouped(value: u64) -> String {
+pub(super) fn grouped(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {
@@ -121,16 +121,10 @@ pub(super) fn value_text(metric: StatsMetric, value: f64) -> String {
     }
 }
 
-/// The figure the metric picks, and the other one, shown small under it (topic 8 A).
+/// The figure the metric picks, as the tests read it.
+#[cfg(test)]
 pub(super) fn lead(metric: StatsMetric, figures: &Figures) -> String {
     value_text(metric, value(metric, figures))
-}
-
-pub(super) fn other(metric: StatsMetric, figures: &Figures) -> String {
-    match metric {
-        StatsMetric::Cost => format!("{} tokens", tokens(figures.tokens.total())),
-        StatsMetric::Tokens => money(figures.cost_usd),
-    }
 }
 
 pub(super) fn sessions(count: u64) -> String {
@@ -138,27 +132,6 @@ pub(super) fn sessions(count: u64) -> String {
         1 => "1 session".into(),
         count => format!("{} sessions", grouped(count)),
     }
-}
-
-/// External drawn in its agent's color, hatched, so it never reads as agentZ's (topic 12 A).
-pub(super) fn hatch(color: Hsla) -> gpui::Background {
-    pattern_slash(color, 2., 2.)
-}
-
-/// The "External" tag beside External's figures.
-pub(super) fn external_tag(cx: &App) -> impl IntoElement {
-    div()
-        .flex_none()
-        .px_1()
-        .rounded_sm()
-        .border_1()
-        .border_dashed()
-        .border_color(cx.theme().colors().text_placeholder)
-        .child(
-            Label::new("External")
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
-        )
 }
 
 /// A dot in an agent's color.

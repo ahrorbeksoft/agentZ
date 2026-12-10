@@ -226,10 +226,9 @@ impl StatsView {
                         }
                     }
                 }
-                let range = StatsView::filters(cx).range;
                 view.body
                     .store
-                    .update(cx, |store, cx| store.ask(range, false, cx));
+                    .update(cx, |store, cx| store.ask_again_now(false, cx));
                 cx.notify();
             })
             .log_err();
@@ -251,11 +250,7 @@ impl StatsView {
         let names = Names::new(merged, cx);
         let line = &lines(filters.breakdown, merged, &names, cx)
             .into_iter()
-            .find(|line| {
-                line.name == details.line.name
-                    && line.kind == details.line.kind
-                    && line.external == details.line.external
-            })
+            .find(|line| line.name == details.line.name && line.kind == details.line.kind)
             .unwrap_or_else(|| details.line.clone());
         let figures = &line.figures;
         let unpriced = figures.cost_usd == 0. && figures.unpriced_tokens > 0;
@@ -317,7 +312,6 @@ impl StatsView {
                             .gap_2()
                             .children(line.icon.clone().map(|icon| icon.size(IconSize::Medium)))
                             .child(Label::new(line.name.clone()).size(LabelSize::Large))
-                            .when(line.external, |row| row.child(format::external_tag(cx)))
                             .child(div().flex_1())
                             .child(
                                 IconButton::new("stats-details-close", IconName::Close)
@@ -411,7 +405,7 @@ impl StatsView {
         let mut others: Vec<String> = merged
             .models
             .iter()
-            .filter(|row| row.figures.agentz.cost_usd > 0. || row.figures.external.cost_usd > 0.)
+            .filter(|row| row.figures.agentz.cost_usd > 0.)
             .map(|row| row.key.model.clone())
             .filter(|model| Some(model) != current.as_ref())
             .collect();

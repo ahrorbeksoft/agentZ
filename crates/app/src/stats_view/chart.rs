@@ -1,7 +1,7 @@
-//! The chart beside the total (topic 7 B, ccusage's daily bars): a bar a day, or an hour for
-//! the past 24 hours, its height the period's cost or tokens, stacked by agent in their
-//! colors with each agent's External hatched above it (topic 12 A). Hovering a bar lists the
-//! period's agents with their figures.
+//! The chart across the Stats page (`design/usage-stats` topic 7 B, ccusage's daily bars;
+//! `design/composer-subthreads` topic 14 A): a bar a day, or an hour for the past 24 hours,
+//! its height the period's cost or tokens, stacked by agent in their colors, the agents its
+//! legend beside its title. Hovering a bar lists the period's agents with their figures.
 
 use gpui::{AnyElement, Context, relative};
 use ui::prelude::*;
@@ -16,17 +16,16 @@ const CHART_HEIGHT: Pixels = px(210.);
 const AXIS_WIDTH: Pixels = px(40.);
 const TICKS_HEIGHT: Pixels = px(20.);
 
-/// A bar's parts, bottom up: each agent, costliest first, then its External.
-fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usize, bool, f64)> {
+/// A bar's parts, bottom up: each agent, costliest first.
+fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usize, f64)> {
     let mut parts = Vec::new();
     for (index, row) in merged.agents.iter().enumerate() {
         let Some(split) = bar.agents.get(&row.key) else {
             continue;
         };
-        parts.push((index, false, format::value(metric, &split.agentz)));
-        parts.push((index, true, format::value(metric, &split.external)));
+        parts.push((index, format::value(metric, &split.agentz)));
     }
-    parts.retain(|(_, _, value)| *value > 0.);
+    parts.retain(|(_, value)| *value > 0.);
     parts
 }
 
@@ -46,21 +45,20 @@ pub(super) fn render_chart(
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
-    let bars: Vec<Vec<(usize, bool, f64)>> = merged
+    let bars: Vec<Vec<(usize, f64)>> = merged
         .chart
         .iter()
         .map(|bar| parts(bar, merged, metric))
         .collect();
     let peak = bars
         .iter()
-        .map(|parts| parts.iter().map(|(_, _, value)| value).sum::<f64>())
+        .map(|parts| parts.iter().map(|(_, value)| value).sum::<f64>())
         .fold(0., f64::max);
     let looks: Vec<_> = merged
         .agents
         .iter()
         .map(|row| names.agent(&row.key))
         .collect();
-    let has_external = !merged.total.external.is_empty();
 
     let title = match (range, metric) {
         (StatsRange::Day, StatsMetric::Cost) => "Hourly cost",
@@ -89,17 +87,12 @@ pub(super) fn render_chart(
     });
     let count = bars.len();
     let columns = bars.iter().enumerate().map(|(index, parts)| {
-        let segments = parts.iter().rev().map(|(agent, external, value)| {
-            let color = looks[*agent].color;
-            let segment = div()
+        let segments = parts.iter().rev().map(|(agent, value)| {
+            div()
                 .w_full()
                 .flex_none()
-                .h(relative((*value / peak) as f32));
-            if *external {
-                segment.bg(format::hatch(color))
-            } else {
-                segment.bg(color)
-            }
+                .h(relative((*value / peak) as f32))
+                .bg(looks[*agent].color)
         });
         div()
             .id(("stats-bar", index))
@@ -182,44 +175,32 @@ pub(super) fn render_chart(
                 .children(ticks),
         );
     let legend = h_flex()
+        .debug_selector(|| "stats-legend".into())
         .gap_3()
         .flex_wrap()
-        .children(looks.iter().map(|look| {
-            h_flex().gap_1().child(format::dot(look.color)).child(
-                Label::new(look.name.clone())
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
+        .children(looks.iter().zip(&merged.agents).map(|(look, row)| {
+            let selector = format!("stats-agent-{}", row.key);
+            h_flex()
+                .debug_selector(move || selector)
+                .gap_1()
+                .child(format::dot(look.color))
+                .child(
+                    Label::new(look.name.clone())
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                )
         }));
     v_flex()
-        .min_w_0()
-        .flex_1()
+        .w_full()
         .gap_2()
         .child(
             h_flex()
+                .gap_3()
                 .child(Label::new(title).weight(gpui::FontWeight::MEDIUM))
                 .child(div().flex_1())
-                .when(has_external, |row| {
-                    row.child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .w(px(12.))
-                                    .h(px(8.))
-                                    .rounded_sm()
-                                    .bg(format::hatch(colors.text_muted)),
-                            )
-                            .child(
-                                Label::new("External")
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted),
-                            ),
-                    )
-                }),
+                .child(legend),
         )
         .child(plot)
-        .child(legend)
         .into_any_element()
 }
 
@@ -241,27 +222,19 @@ fn render_hover(
             continue;
         };
         let look = names.agent(&row.key);
-        for (external, figures) in [(false, &split.agentz), (true, &split.external)] {
-            let value = format::value(metric, figures);
-            if value <= 0. {
-                continue;
-            }
-            total += value;
-            let swatch = div().size(px(8.)).flex_none().rounded_sm();
-            lines.push(
-                h_flex()
-                    .gap_1p5()
-                    .child(if external {
-                        swatch.bg(format::hatch(look.color))
-                    } else {
-                        swatch.bg(look.color)
-                    })
-                    .child(Label::new(look.name.clone()).size(LabelSize::Small))
-                    .when(external, |line| line.child(format::external_tag(cx)))
-                    .child(div().flex_1().min_w(px(12.)))
-                    .child(Label::new(format::value_text(metric, value)).size(LabelSize::Small)),
-            );
+        let value = format::value(metric, &split.agentz);
+        if value <= 0. {
+            continue;
         }
+        total += value;
+        lines.push(
+            h_flex()
+                .gap_1p5()
+                .child(div().size(px(8.)).flex_none().rounded_sm().bg(look.color))
+                .child(Label::new(look.name).size(LabelSize::Small))
+                .child(div().flex_1().min_w(px(12.)))
+                .child(Label::new(format::value_text(metric, value)).size(LabelSize::Small)),
+        );
     }
     let fraction = index as f32 / count.max(1) as f32;
     let popover = div()

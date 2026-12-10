@@ -1,5 +1,6 @@
-//! The Usage sheet's tests: a card per login across machines, two to a row under its agent,
-//! the timeline under them, the status line, and the machine filter the app's settings keep.
+//! The Usage sheet's tests: a row per login across machines in its agent's group, the strip
+//! of tiles over them and the timeline under them, a row's hover card, the status line, and
+//! the machine filter the app's settings keep.
 
 use std::cell::RefCell;
 use std::time::{Duration, SystemTime};
@@ -14,7 +15,7 @@ use agentz_protocol::agents::{
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
-use super::card::read_tooltip;
+use super::hover_card::read_tooltip;
 use super::*;
 use crate::app_settings::AppSettings;
 use crate::server_client::ServerClient;
@@ -161,23 +162,31 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pi
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
-/// One login on three machines is one card, named as This Mac names it and showing devbox1's
-/// newer read; the cards sit two to a row under their agent, the timeline under them, and a
-/// click on a card opens the account on This Mac's agent page.
+/// One login on three machines is one row, named as This Mac names it and showing devbox1's
+/// newer read; the rows sit one under another in their agent's group, under the strip, the
+/// timeline under them, and a click on a row opens the account on This Mac's agent page.
 #[gpui::test]
-fn a_login_on_several_machines_is_one_card(cx: &mut TestAppContext) {
+fn a_login_on_several_machines_is_one_row(cx: &mut TestAppContext) {
     let (view, cx) = usage_sheet(cx);
+    let strip = bounds(cx, "usage-strip");
     let agent = bounds(cx, "usage-mock");
     let dana = bounds(cx, "usage-mock-local-1");
     let sam = bounds(cx, "usage-mock-local-2");
     let kim = bounds(cx, "usage-mock-remote-1-2");
     assert!(cx.debug_bounds("usage-mock-remote-1-1").is_none());
     assert!(cx.debug_bounds("usage-mock-remote-2-3").is_none());
+    assert!(agent.top() > strip.bottom());
     assert!(agent.contains(&dana.center()));
-    assert_eq!(dana.top(), sam.top());
-    assert!(sam.left() > dana.right());
-    assert!(kim.top() > dana.bottom());
-    assert!(bounds(cx, "usage-timeline").top() > kim.bottom());
+    assert_eq!(dana.left(), sam.left());
+    assert!(sam.top() >= dana.bottom());
+    assert!(kim.top() >= sam.bottom());
+    // The group holds all its rows rather than clipping them.
+    assert!(agent.bottom() >= kim.bottom());
+    assert!(bounds(cx, "usage-timeline").top() > agent.bottom());
+    // Each window sits in its row, its bar under its figures.
+    let window = bounds(cx, "usage-mock-local-1-window-0");
+    assert!(dana.contains(&window.center()));
+    assert!(window.contains(&bounds(cx, "limit-usage-mock-local-1-bar-0").center()));
 
     view.read_with(cx, |view, cx| {
         let agents = view.usage_agents(cx);
@@ -190,8 +199,6 @@ fn a_login_on_several_machines_is_one_card(cx: &mut TestAppContext) {
         assert_eq!(dana.newest_copy().machine, MachineId::Remote(1));
         assert_eq!(dana.entry.windows[0].used_percent, 64.);
     });
-    assert!(read_tooltip("devbox1", SystemTime::now()).starts_with("Read on devbox1 at "));
-    assert!(cx.debug_bounds("usage-mock-local-1-read").is_some());
 
     let opened = std::rc::Rc::new(RefCell::new(Vec::new()));
     cx.update(|_, cx| {
@@ -209,6 +216,46 @@ fn a_login_on_several_machines_is_one_card(cx: &mut TestAppContext) {
         opened.borrow().as_slice(),
         &[(MachineId::Local, AgentId::new("mock"))]
     );
+}
+
+/// The agent's tile pools each window over its accounts (Dana's 36%, Sam's 95% and Kim's
+/// 88% left: 73%), and names the account with most left.
+#[gpui::test]
+fn the_strip_pools_an_agents_accounts(cx: &mut TestAppContext) {
+    let (view, cx) = usage_sheet(cx);
+    let tile = bounds(cx, "usage-tile-mock");
+    assert!(tile.contains(&bounds(cx, "usage-tile-mock-0").center()));
+    view.read_with(cx, |view, cx| {
+        let agents = view.usage_agents(cx);
+        let now = SystemTime::now();
+        let pools = pool::pooled_windows(&agents[0], now);
+        assert_eq!(pools.len(), 1);
+        assert_eq!(
+            (pools[0].label.as_str(), pools[0].left_percent),
+            ("5-hour", 73)
+        );
+        let most = pool::most_left(&agents[0], now).expect("an account");
+        assert_eq!(agents[0].accounts[most.account].entry.name.as_ref(), "Side");
+    });
+}
+
+/// Hovering a row shows its hover card, with which machine read it and when.
+#[gpui::test]
+fn a_rows_hover_card_says_when_it_was_read(cx: &mut TestAppContext) {
+    let (_, cx) = usage_sheet(cx);
+    assert!(cx.debug_bounds("usage-mock-local-1-card").is_none());
+    let dana = bounds(cx, "usage-mock-local-1");
+    // The avatar and name, clear of the bars' own tooltips.
+    cx.simulate_mouse_move(
+        gpui::point(dana.left() + px(40.), dana.center().y),
+        None,
+        Modifiers::none(),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("usage-mock-local-1-card").is_some());
+    assert!(cx.debug_bounds("usage-mock-local-1-read").is_some());
+    assert!(read_tooltip("devbox1", SystemTime::now()).starts_with("on devbox1 at "));
 }
 
 /// A line under the header says what's partial while a machine connects, and none shows once

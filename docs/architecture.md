@@ -614,8 +614,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Archived lists them with the chat icon, only them under Chats.
 - **Settings sheet** (`shell/sheets.rs`, `Shell::{open_settings, close_settings}` in
   `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
-  sheet): Settings opens as a 980 × 620 sheet (smaller in a smaller window) centered over the
-  window below the title bar, which it dims at 45%; the sidebar, the thread and its Changes
+  sheet; `design/composer-subthreads` topic 12 B, as t3code's Settings and Usage pages take
+  the window): Settings opens as a sheet over the window below the title bar, 24 px in from
+  its edges (`SHEET_INSET`) and following the window as it resizes, which it dims at 45%; the sidebar, the thread and its Changes
   panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at its top right (`close-settings`),
@@ -632,7 +633,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
   open_stats, close_usage_sheet}`; topic 2 B): each opens its own sheet of the Settings
-  sheet's size and behavior (the same `render_sheet`: dimmed window, a press outside, × or
+  sheet's size (almost the whole window) and behavior (the same `render_sheet`: dimmed window, a press outside, × or
   Escape closes it, focus given back). One sheet shows at a time: opening another closes the
   one open (`replace_sheet`) and keeps the focus to give back from before the first. Both
   headers are `sheet_header.rs`'s (topics 15 A, 18 B): the view's name, then t3code's
@@ -642,58 +643,69 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   menu keeps what it leaves out (`Filter`, t3code's hidden providers), so a machine added later
   shows; the picks are in the app's settings (`AppSettings::{usage_filters, stats_filters}`,
   topic 18 D), so the sheets open as they were left.
-- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, card}.rs`; topics 3 D, 4 A,
-  5 A, 14 B, 17 A): every account agentZ keeps on the machines shown, of each installed agent
-  whose limits are read (`accounts.reads_usage`), grouped by agent (by name), two cards to a
-  row. Each machine's server keeps its own accounts, so `usage_agents` merges them as t3code's
-  `accountKey` does: one card per agent, email (case aside) and plan, as Add Account tells
-  logins apart; one with no email is only itself. Accounts found logged out, or with no
-  window read, are left out, as on the page before. A card (the Account tab's) has the
-  avatar, name and color as its first machine has them (This Mac first), its plan and email,
-  its machines' tags, and "read 2m ago" from the newest of its machines' reads, whose
-  windows, resets and credits it shows; that label's tooltip names the machine and time
-  ("Read on devbox1 at 14:05"). Under the windows, limit resets with the ticket icon and Use
-  Reset (asking first in the shell's modal layer, then used on the machine whose read has
-  them), and usage credits with Manage ↗. A click elsewhere on the card opens the account's
-  agent page on its first machine (`UsageViewEvent::OpenAccount`). ↻ asks every logged-in
-  account shown to be read again (`Request::RefreshUsage`) and spins until each read comes in,
-  fails, or a minute passes. A line under the header says "Usage is partial while proton
-  connects." (or reads its accounts), and in yellow which machines can't be reached; a card's
-  figures are dimmed while it's read again or when none of its machines can be reached. The
-  External login isn't here (topic 14 B). The limit timeline (below) follows the cards; it
-  wasn't among the round's topics and was kept as it was under Settings' tables.
+- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, strip, rows,
+  hover_card}.rs`; `design/usage-stats` topics 3 D, 4 A, 14 B, 17 A, and
+  `design/composer-subthreads` topic 13 C): every account agentZ keeps on the machines
+  shown, of each installed agent whose limits are read (`accounts.reads_usage`), grouped by
+  agent (by name). Each machine's server keeps its own accounts, so `usage_agents` merges
+  them as t3code's `accountKey` does: one row per agent, email (case aside) and plan, as Add
+  Account tells logins apart; one with no email is only itself. Accounts found logged out,
+  or with no window read, are left out. On top, a strip with a tile per agent
+  (`strip.rs`): its big figures are what it has left across all its accounts, a window each
+  ("48% Session left · 56% Weekly left"; the user's "big cards are total percentage"),
+  pooled as t3code's "All N accounts" row pools them (`pool.rs`: each window by its name
+  over the accounts that report it, a window past its reset counting as all left, every
+  account alike since agentZ's plan names don't give t3code's plan sizes), and under them
+  the account with most left in its tightest window and when that resets ("Most left: Side
+  · 78% Weekly · resets in 4d 23h"). Under the strip, a bordered group per agent (its logo,
+  name, "3 accounts") with a row per account (`rows.rs`): the avatar, name (Rename's, else
+  the email), plan and email, its machines' tags, then each window side by side (its name,
+  "38% left", a bar with the even-pace tick, `usage_limits::render_bar`, and "resets in 2h"
+  or, red with the flame, "runs out in 1h 42m"). A row's hover card (`hover_card.rs`, a
+  hoverable tooltip, so its buttons can be reached) has the account, its machines, "Read 2m
+  ago on devbox1 at 14:05" from the newest of its machines' reads, whose windows it shows,
+  then its limit resets with Use Reset (asking first in the shell's modal layer, then used on
+  the machine whose read has them) and its usage credits with Manage ↗. A click on a row
+  opens the account's agent page on its first machine (`UsageViewEvent::OpenAccount`). ↻
+  asks every logged-in account shown to be read again (`Request::RefreshUsage`) and spins
+  until each read comes in, fails, or a minute passes. A line under the header says "Usage is
+  partial while proton connects." (or reads its accounts), and in yellow which machines can't
+  be reached; a row's windows are dimmed while it's read again or when none of its machines
+  can be reached. The External login isn't here (topic 14 B). The limit timeline (below)
+  follows the groups. Every section keeps its height and the body scrolls.
 - **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
-  breakdown, details, format}.rs`; topics 6 to 13 and 15 to 18): its header has "All machines
-  ⌄" and "All agents ⌄", the span ("Nov 11 – Dec 10"), the range (24h, 7d, 30d, 90d, named Past
-  24 hours … in their tooltips, 30d first), Cost | Tokens (Cost first) and ↻. What the header
-  picks is one struct, `StatsFilters` (range, metric, breakdown, machines, agents), kept in the
-  app's settings. The agent menu ends, under a line, in External usage's switches
-  (`external.rs`, topic 11 A): one per installed agent whose own home a machine can read, with
-  the folder as the answers name it (`UsageStats::external_homes`, "~/.claude · on every
-  machine"), kept in `AppSettings::external_usage`. The body (`StatsBody`) owns a
-  `UsageStatsStore`, asked as the sheet opens, again when the range or the External switches
-  change (`sync`), and with `refresh` on ↻, which spins while a machine is still asked or
-  scanning. Its page is t3code's (topic 6 A): the big total, "N sessions · API estimate ⓘ"
-  (the tooltip says it isn't a bill, and the share of tokens nothing priced), and a line per
-  agent with its share and the other figure small under it (topic 8 A), beside stacked bars a
-  day (an hour for 24h) in the agents' colors (`chart.rs`, topic 7 B; the theme's accents, in
-  the agent menu's order), whose hover lists the period's agents; then Totals with the cache
-  hit rate (topic 9 B), the cost or tokens by type (t3code's share bar), and the Breakdown by
-  Model, Agent, Account, Machine, Project or Day (newest first), with a share bar, Cost, Share,
-  Tokens and Cache hit per row (`breakdown.rs`). External is beside agentZ's, never in it
-  (topic 12 A): "+ $X · N sessions" under the total, tagged under its agent's line, hatched
-  above its agent in the bars, a muted second line under Totals, and in every breakdown its
-  rows after agentZ's, tagged and hatched, each row's share being of its own side. A row opens
-  a dialog over the sheet (`details.rs`, topic 10 A, t3code's `UsageModelDialog`): Cost,
-  Tokens, Per 1M tokens and Cache hit, Cost by type and Tokens by type; Escape closes it, not
-  the sheet. A model with unpriced tokens, or a price set, has Set price (topic 18 C): per
-  million input, output, cache read and cache write tokens, or priced as another model, sent
-  to each machine its row's figures come from, which are then asked again. Figures still
-  coming are dimmed under a partial line (topic 17 A: "Totals are partial while proton
-  scans.", and in yellow the machines that can't be reached, need an update or failed), an
-  empty range says "No usage in the past 30 days." in the table, and the foot says the costs
-  are API-equivalent estimates with the prices' date (topic 16 C) and which agents' usage
-  isn't counted yet.
+  breakdown, details, format}.rs`; `design/usage-stats` topics 6 to 10 and 15 to 18, and
+  `design/composer-subthreads` topic 14 A): its header has "All machines ⌄" and "All agents
+  ⌄", "Include work outside agentZ" (a switch), the span ("Nov 11 – Dec 10"), the range
+  (24h, 7d, 30d, 90d, named Past 24 hours … in their tooltips, 30d first), Cost | Tokens (Cost
+  first) and ↻. What the header picks is one struct, `StatsFilters` (range, metric,
+  breakdown, machines, agents, `include_external`), kept in the app's settings. The switch
+  (`external.rs`) replaces the agent menu's switch per agent and External's second line
+  under every figure: on, every machine is asked to read the installed agents' own homes
+  (their use outside agentZ, and agentZ's threads from before it kept every login; its
+  tooltip names the folders the answers give, `UsageStats::external_homes`), and their
+  figures are added into every tile, bar and row (`MergedStats::with_external`); off, none is
+  read or shown. The body (`StatsBody`) owns a `UsageStatsStore`, asked as the sheet opens,
+  again when the range or the switch change (`sync`), and with `refresh` on ↻, which spins
+  while a machine is still asked or scanning. Its page (topic 14 A) is a row of tiles
+  (`figures.rs`: Cost with "API estimate ⓘ", whose tooltip says it isn't a bill and the share
+  of tokens nothing priced, Tokens, Sessions, Cache hit, t3code's `cacheHitRate`, and Cache
+  savings), then the chart across the whole width (`chart.rs`, topic 7 B): stacked bars a day
+  (an hour for 24h) in the agents' colors (the theme's accents, in the agent menu's order),
+  the agents its legend beside its title, whose hover lists the period's agents; then the
+  cost or tokens by type (t3code's share bar), and the Breakdown by Model, Agent, Account,
+  Machine, Project or Day (newest first), with a share bar, Cost, Share, Tokens and Cache hit
+  per row (`breakdown.rs`); with work outside agentZ included, each agent's is an Account row
+  of its own, "Outside agentZ", after the accounts. A row opens a dialog over the sheet
+  (`details.rs`, topic 10 A, t3code's `UsageModelDialog`): Cost, Tokens, Per 1M tokens and
+  Cache hit, Cost by type and Tokens by type; Escape closes it, not the sheet. A model with
+  unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
+  cache read and cache write tokens, or priced as another model, sent to each machine its
+  row's figures come from, which are then asked again. Figures still coming are dimmed under
+  a partial line (topic 17 A: "Totals are partial while proton scans.", and in yellow the
+  machines that can't be reached, need an update or failed), an empty range says "No usage
+  in the past 30 days." in the table, and the foot says the costs are API-equivalent
+  estimates with the prices' date (topic 16 C) and which agents' usage isn't counted yet.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
   query. Each word of the query must begin a word (split at anything not a letter or digit)
@@ -877,8 +889,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   picker sits in the header. Registry icons are single-color (`currentColor`), so they are
   drawn in the text color on a neutral tile.
 - **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
-  usage round topic 1): one window of an account in the Account tab, the gauge's popover, the
-  Usage sheet's cards and (as a cell) the account lines. A row has the window's name, "26% left" ("Used up" in red), a bar
+  usage round topic 1): one window of an account in the Account tab, the gauge's popover and
+  (as a cell) the account lines; the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
   of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
   "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
   "resetting" until the next read, with no percentage or fill, since the last read's is out of
@@ -893,10 +905,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
   "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
 - **The limit timeline** (`usage_timeline.rs`, CLIProxyAPI's quota chart;
-  `design/subscription-timeline/decisions.md`): under the Usage sheet's cards, "Limit windows"
+  `design/subscription-timeline/decisions.md`): under the Usage sheet's groups, "Limit windows"
   from today, two weeks a day a cell (Weekly) or three days six hours a cell (5-hour, only
   windows five hours long). A row with each agent's icon and name, then a lane per account in
-  the cards' order: its avatar, name, plan and the drawn window, which is its longest window
+  the rows' order: its avatar, name, plan and the drawn window, which is its longest window
   that fits (`lane_window`; a longer one, such as a monthly window, is left to the card). The current window is a bar
   from when it opened to its reset, filled from the left with what's used and colored by pace
   (`usage_limits::pace`), labeled "13% left · resets in 2d 18h" (above it when it's too
@@ -2525,7 +2537,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
 - **Request** (`agentz_protocol/src/usage_stats.rs`, `Request::UsageStats`,
   `CAPABILITY_USAGE_STATS`): the app asks every machine for a range (`UsageRange::Days`
   `since`–`until` in its time zone, or `Hours(24)` for Past 24h), its IANA time zone, the
-  agents whose External is on (`external`, from `AppSettings::external_usage`) and `refresh`
+  agents whose own homes to read (`external`: every installed agent while Stats' "Include
+  work outside agentZ" is on, else none) and `refresh`
   (Refresh). The answer (`UsageStats`) has the machine's `machine-id`, `scanning` progress
   while a scan runs, its `sources` (each agent's account or own home, with its folder and
   status: Read, Missing, Not counted, Same as an account's, Partial, Failed), every `period`
@@ -2600,7 +2613,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   counts once (its sources by `machine-id`), one login's accounts on several machines are one
   Account row (agent, email in lower case and plan, named by the first machine's Rename),
   combined projects one Project row, and External is kept beside agentZ's figures in every
-  total, bar and row (`Split`), its Account rows one per agent after the accounts. Sessions
+  total, bar and row (`Split`), its Account rows one per agent after the accounts, until
+  `MergedStats::with_external` adds it in or drops it for the view. Sessions
   are counted per row from the answers' sessions. The cache hit rate is t3code's
   `cacheHitRate`: cache reads over all input, cache writes counted as misses.
 

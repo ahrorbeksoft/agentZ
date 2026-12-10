@@ -447,7 +447,9 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
         old.update(cx, |client, cx| client.set_online_for_test(cx));
         crate::machines::init_for_test(vec![local, devbox, old], cx);
         let store = UsageStatsStore::new(cx);
-        store.update(cx, |store, cx| store.ask(StatsRange::Week, false, cx));
+        store.update(cx, |store, cx| {
+            store.ask(StatsRange::Week, BTreeSet::new(), false, cx)
+        });
         store
     });
     cx.run_until_parked();
