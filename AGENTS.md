@@ -9,9 +9,17 @@ This file is for any agent continuing the work. Read it before changing anything
 
 ## Where the design comes from
 
-- **Zed** (`references/zed`, a read-only clone, gitignored) is the source for GPUI, the `ui`
+- **Zed** (`references/zed`, a read-only clone, gitignored) is the source for the `ui`
   components, themes, and the agent thread UI (`crates/agent_ui` there). Agent behavior should
   match Zed's: read Zed's code first and copy its behavior and wording.
+- **GPUI** (`references/gpui`, a read-only clone of `zed-industries/gpui`, gitignored,
+  Apache-2.0) is where GPUI lives now: it moved out of Zed into its own repository, and Zed
+  depends on it by git revision (`gpui = { git = …, rev = … }` in Zed's `Cargo.toml`), so
+  `references/zed` no longer has `gpui`, its platform crates or `sum_tree`. Port GPUI fixes
+  from there. Its crates are renamed against the copies in `crates/` (`gpui_platform_macos`
+  for `gpui_macos`, and likewise `_apple`, `_linux`, `_ios`, `_web` and `_windows`;
+  `gpui_renderer_wgpu` and `gpui_renderer_d3d11` for `gpui_wgpu` and `gpui_d3d11`; a new
+  `gpui_scheduler`), so find a change by its file, not its crate path.
 - **t3code** (`references/t3code`, a read-only clone, gitignored) is the model for the sidebar,
   thread cards, details popover, settings layout and search. Archiving replaces t3code's
   "settle".
@@ -25,10 +33,11 @@ This file is for any agent continuing the work. Read it before changing anything
 - **Don't invent extras.** Build what was asked, the way Zed or t3code does it. If neither has
   it, keep it minimal and say what you chose.
 
-agentZ is a *lean port*, not a fork. The Zed crates it needs (gpui, ui, theme, markdown, rope, …)
-are copied into `crates/` at the same relative paths as in Zed, and Zed's `Cargo.lock` is reused.
-Never path-depend on `references/`. To port something from Zed, read it there and rewrite it here
-without pulling in its dependency closure (Zed's `agent_ui` alone needs ~155 crates).
+agentZ is a *lean port*, not a fork. The Zed and GPUI crates it needs (gpui, ui, theme,
+markdown, rope, …) are copied into `crates/` at the same relative paths as in Zed before GPUI
+moved out, and Zed's `Cargo.lock` is reused. Never path-depend on `references/`. To port
+something from Zed or GPUI, read it there and rewrite it here without pulling in its dependency
+closure (Zed's `agent_ui` alone needs ~155 crates).
 
 ## Layout
 

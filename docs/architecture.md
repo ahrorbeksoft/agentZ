@@ -6,7 +6,8 @@ source there first and keep agentZ's behavior and wording the same.
 
 | Reference | License | Taken from it |
 |---|---|---|
-| Zed (`references/zed`) | GPL/Apache | GPUI, `ui`, themes, the agent thread view, terminals, the SSH remote server, Node.js for npm agents |
+| Zed (`references/zed`) | GPL/Apache | `ui`, themes, the agent thread view, terminals, the SSH remote server, Node.js for npm agents |
+| GPUI (`references/gpui`, github.com/zed-industries/gpui) | Apache-2.0 | GPUI and its platform crates, `sum_tree` |
 | t3code (`references/t3code`) | MIT | Sidebar, thread cards, settings, agent control (orchestrator MCP), subthreads, checkpoints and diffs, worktrees, terminal drawer, machines and merged projects |
 | herdr (`references/herdr`) | Apache-2.0 | Background server, attention states, terminal agent detection, SSH machines, the Workspaces view (spaces, tabs, split panes) |
 | cow (`references/cow`) | MIT | Pastures: copy-on-write project copies, their sync and bring-back |
