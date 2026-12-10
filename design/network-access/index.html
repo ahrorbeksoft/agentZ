@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Access Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="network-access" data-title="Network access">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Network access <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You asked for three things: <b>agentZ in a browser</b>; servers on the <b>same network found and connected by themselves</b>, with no Tailscale; and machines <b>elsewhere reached over Tailscale</b>. SSH stays as it is, as one more way to reach a machine.</p>
+<p><b>How it works underneath</b> (the plan is in <code>design/network-access/plan.md</code>): each server can listen on the network besides its socket, encrypted with its own key, which an app checks against the one it learned when it paired. On this network it announces itself over Bonjour (<code>_agentz._tcp</code>); over Tailscale it listens on its tailnet address, and apps find it among the tailnet's peers. Every way to a machine is a <i>route</i>; the app uses the fastest that answers and moves back when a better one returns, as t3code does. A browser gets the same app built for the web by GPUI (<code>gpui_web</code>), served by the server and talking to it over a WebSocket with the same protocol.</p>
+<p><b>t3code is the model</b> (<code>docs/user/remote-access.md</code>, <code>internals/05_remote.md</code>): pairing links and codes, LAN and Tailscale routes learned by themselves, Tailscale HTTPS for browsers, Sharing &amp; access per machine. It also has a relay service of its own (T3 Connect), which this round leaves out: remote is Tailscale. Options marked <b>new</b> come from neither Zed, t3code, herdr nor cow.</p>
+<p>The mocks use three machines: <b>This Mac</b>; <b>devbox1</b>, a Linux box at home, today over SSH; <b>proton</b>, a VPS on your tailnet; and <b>studio</b>, a Mac mini at home running agentZ, not added yet. Today's images are rendered from the app's own code.</p>`;
+</script>
+<script src="mock-network.js"></script>
+<script src="topics-machines.js"></script>
+<script src="topics-browser.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
