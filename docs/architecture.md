@@ -175,6 +175,20 @@ December 8, 2026: speed of the app and of the build locally, size only for publi
 `tooling/build-remote-servers.sh` builds the servers (the Linux ones cross-built) with the
 `release-server` profile.
 
+The bundle is signed with agentZ's self-signed certificate, made once by
+`tooling/make-signing-identity.sh` into `~/.agentz-signing` (`agentZ.p12` and its password),
+and in releases from the `AGENTZ_SIGNING_P12` (base64) and `AGENTZ_SIGNING_PASSWORD` secrets.
+macOS keeps privacy grants (Full Disk Access, Local Network, Files and Folders) against the
+app's designated requirement, as t3code relies on with its Developer ID: an ad-hoc
+signature's is the binary's hash, so every update was a new app and lost them, while the
+certificate's (`identifier "dev.agentz.agentZ" and certificate leaf = H"…"`) stays the same.
+`agentz-server` is signed as `dev.agentz.agentZ.server`: started by the login item, it's an
+app of its own to macOS. Each build imports the certificate into a keychain of its own,
+outside the search list, so `codesign` never asks for it. Without the certificate a local
+bundle is signed ad hoc with a warning, and `--dmg` fails. The Info.plist declares Local
+Network use (`NSLocalNetworkUsageDescription`, and `NSBonjourServices` with `_agentz._tcp`),
+which macOS 15 needs before the app or its children reach this network.
+
 ### Releases and installing
 
 - **Releases** (`.github/workflows/release.yml`): a `v<version>` tag matching the workspace's
@@ -195,7 +209,7 @@ December 8, 2026: speed of the app and of the build locally, size only for publi
   takes the latest release (or `AGENTZ_VERSION`) and checks it against `SHA256SUMS`. It installs
   only the app: a machine reached over SSH gets its server from the app. On a Mac it copies
   `agentZ.app` out of the DMG for its chip into `/Applications` (curl doesn't quarantine it,
-  so the ad-hoc signature is enough). Releases up to 0.3.0 had a universal zip and a
+  so the self-signed certificate is enough, with no notarization). Releases up to 0.3.0 had a universal zip and a
   `.tar.gz`, which it still installs. On Linux, in a desktop session (or with `AGENTZ_APP=1`), it puts the app in
   `~/.local/agentz.app` as Zed's script puts Zed: `agentz` linked from `~/.local/bin`, and its
   desktop entry in `~/.local/share/applications` pointing there.

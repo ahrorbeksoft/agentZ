@@ -73,8 +73,18 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: tooling/build-remote-servers.sh aarch64-apple-darwin x86_64-apple-darwin
-      - run: tooling/bundle-mac.sh --dmg aarch64-apple-darwin
-      - run: tooling/bundle-mac.sh --dmg x86_64-apple-darwin
+      # Signed with agentZ's certificate (tooling/make-signing-identity.sh), so macOS keeps the
+      # app's privacy grants across updates; bundle-mac.sh fails without it.
+      - name: Bundle the apps
+        env:
+          AGENTZ_SIGNING_PASSWORD: ${{ secrets.AGENTZ_SIGNING_PASSWORD }}
+          SIGNING_P12_BASE64: ${{ secrets.AGENTZ_SIGNING_P12 }}
+        run: |
+          export AGENTZ_SIGNING_P12="$RUNNER_TEMP/agentZ.p12"
+          printf '%s' "$SIGNING_P12_BASE64" | base64 --decode > "$AGENTZ_SIGNING_P12"
+          tooling/bundle-mac.sh --dmg aarch64-apple-darwin
+          tooling/bundle-mac.sh --dmg x86_64-apple-darwin
+          rm -f "$AGENTZ_SIGNING_P12"
       - name: Gather the DMGs and compress the servers
         run: |
           mkdir -p target/release-assets

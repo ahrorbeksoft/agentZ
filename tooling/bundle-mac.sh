@@ -1,8 +1,14 @@
 #!/bin/sh
 # Builds target/bundle/agentZ.app: the app and agentz-server in Contents/MacOS, the servers
-# from tooling/build-remote-servers.sh (if built) in Contents/Resources, the icon, and an
-# ad-hoc signature. Run from a bundle, macOS shows agentZ's notifications, and `open -g` starts
-# it without taking focus.
+# from tooling/build-remote-servers.sh (if built) in Contents/Resources, the icon, and a
+# signature with agentZ's certificate. Run from a bundle, macOS shows agentZ's notifications, and
+# `open -g` starts it without taking focus.
+#
+# The certificate (tooling/make-signing-identity.sh) is what keeps macOS's privacy grants (Full
+# Disk Access, Local Network) across builds: an ad-hoc signature names the binary's hash, so
+# each build was a new app to macOS. It's read from ~/.agentz-signing, or AGENTZ_SIGNING_P12
+# and AGENTZ_SIGNING_PASSWORD as in the release workflow. Without it a local build is signed ad
+# hoc, with a warning, and --dmg fails.
 #
 #   tooling/bundle-mac.sh [--debug | --dmg <rust target>]
 #
@@ -105,6 +111,12 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<string>$version</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>agentZ connects to your machines on this network, and the commands its terminals and agents run reach devices on it.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_agentz._tcp</string>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>10.15.7</string>
 	<key>NSHighResolutionCapable</key>
@@ -116,14 +128,48 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$app/Contents/Info.plist" > /dev/null
 
-# Inside out: the servers, then the bundle, which seals the app and its resources.
-codesign --force --sign - "$app/Contents/MacOS/agentz-server"
+signing_dir=${AGENTZ_SIGNING_DIR:-$HOME/.agentz-signing}
+p12=${AGENTZ_SIGNING_P12:-$signing_dir/agentZ.p12}
+keychain=
+if [ -f "$p12" ]; then
+    password=${AGENTZ_SIGNING_PASSWORD:-$(cat "$signing_dir/password")}
+    # A keychain of its own for this build, never in the search list, so codesign uses the key
+    # without asking and the user's keychains stay as they are.
+    keychain_dir=$(mktemp -d)
+    keychain="$keychain_dir/signing.keychain-db"
+    keychain_password=$(openssl rand -hex 16)
+    trap 'security delete-keychain "$keychain" 2> /dev/null; rm -rf "$keychain_dir"' EXIT
+    security create-keychain -p "$keychain_password" "$keychain"
+    security set-keychain-settings "$keychain"
+    security unlock-keychain -p "$keychain_password" "$keychain"
+    security import "$p12" -k "$keychain" -P "$password" -T /usr/bin/codesign > /dev/null
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" \
+        "$keychain" > /dev/null
+elif [ -n "$target" ]; then
+    echo "error: no $p12: a release signed ad hoc would lose every user's privacy grants" >&2
+    exit 1
+else
+    echo "warning: no $p12 (tooling/make-signing-identity.sh makes it), so this build is" \
+        "signed ad hoc and macOS forgets its privacy grants" >&2
+fi
+
+sign() {
+    if [ -n "$keychain" ]; then
+        codesign --force --keychain "$keychain" --sign "agentZ Code Signing" "$@"
+    else
+        codesign --force --sign - "$@"
+    fi
+}
+
+# Inside out: the servers, then the bundle, which seals the app and its resources. A server
+# started at login is its own app to macOS, so it gets its own identifier.
+sign --identifier dev.agentz.agentZ.server "$app/Contents/MacOS/agentz-server"
 for server in "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
     if [ -f "$server" ]; then
-        codesign --force --sign - "$server"
+        sign --identifier dev.agentz.agentZ.server "$server"
     fi
 done
-codesign --force --sign - "$app"
+sign "$app"
 codesign --verify --strict "$app"
 
 if [ -z "$target" ]; then
