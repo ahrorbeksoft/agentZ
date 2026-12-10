@@ -1,0 +1,21 @@
+{
+  "topics": {
+    "accounts": {
+      "pick": null,
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "layout": {
+      "pick": "C",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    }
+  },
+  "updated": "2026-12-10T22:28:45.023Z"
+}

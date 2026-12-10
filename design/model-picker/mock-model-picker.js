@@ -71,3 +71,62 @@ const mpAgentRows = (agentId, { account, current = '', favorites = MP_FAVORITES,
 
 // Settings groups: a small heading over each group's rows.
 const mpGroups = (groups) => groups.map(([heading, body]) => `<div class="xs" style="color:var(--mu);margin:16px 0 6px">${heading}</div>${body}`).join('');
+
+// Option C's cascading menus (decided for topic 1): rows are { html, hl, sub, kb, dim } items,
+// '—' for a rule, or { label } for a small heading. A menu is placed by its top-left corner;
+// the next one opens beside the highlighted row of the one before it.
+const MP_ROW_HEIGHT = { it: 26, hr: 9, lbl: 21 };
+const mpRowKind = (row) => (row === '—' ? 'hr' : row.label !== undefined ? 'lbl' : 'it');
+const mpMenuHeight = (rows) => 8 + rows.reduce((sum, row) => sum + MP_ROW_HEIGHT[mpRowKind(row)], 0);
+const mpRowTop = (rows, index) => 4 + rows.slice(0, index).reduce((sum, row) => sum + MP_ROW_HEIGHT[mpRowKind(row)], 0);
+const mpRowHtml = (row) => {
+  const kind = mpRowKind(row);
+  if (kind === 'hr') return '<div class="hr"></div>';
+  if (kind === 'lbl') return `<div class="lbl">${row.label}</div>`;
+  return `<div class="it ${row.hl ? 'hl' : ''} ${row.dim ? 'dis' : ''}">${row.html}${row.kb !== undefined || row.sub ? `<span class="kb row g1" style="color:${row.kbColor || 'var(--ph)'}">${row.kb || ''}${row.sub ? ic('chev-right', 'xs') : ''}</span>` : ''}</div>`;
+};
+const mpMenuAt = (rows, { left, top, w }) => `<div class="menu" style="left:${left}px;top:${top}px;width:${w}px;min-width:0">${rows.map(mpRowHtml).join('')}</div>`;
+// Lays out up to three menus: each after the first opens beside the first highlighted row of
+// the one before it. The first menu's bottom sits just over the composer.
+const mpCascade = (menus, { bottom = 372, left = 36 } = {}) => {
+  let html = '';
+  let x = left;
+  let top = bottom - mpMenuHeight(menus[0].rows);
+  menus.forEach((menu, index) => {
+    if (index > 0) {
+      const before = menus[index - 1];
+      const hover = Math.max(0, before.rows.findIndex((row) => row && row.hl));
+      top = top + mpRowTop(before.rows, hover) - 4;
+      x += before.w + 4;
+    }
+    html += mpMenuAt(menu.rows, { left: x, top, w: menu.w });
+  });
+  return html;
+};
+// The scene grows to fit a tall first menu; the menus' bottom sits just over the composer.
+const mpCascadeScene = (menus, options = {}) => {
+  const h = Math.max(500, mpMenuHeight(menus[0].rows) + 150);
+  return mpScene(mpCascade(menus, { ...options, bottom: h - 128 }), { w: options.w || 760, h });
+};
+
+// Rows the cascade's mocks share.
+const mpSearchRow = (text = '') => ({ html: `${ic('search', 'xs')}<span style="${text ? 'color:var(--t)' : 'color:var(--ph)'}">${text || 'Search models…'}</span>` });
+const mpAgentRow = (agent, { hl = false, left } = {}) => ({ html: `${csLogo(agent.id)}${agent.name}`, hl, sub: true, kb: left === undefined ? '' : `${left}%`, kbColor: left !== undefined && left <= 10 ? 'var(--del)' : undefined });
+const mpAccountRow = (agent, account, { hl = false } = {}) => ({ html: `${mpSquare(agent, account, 15)}${MP_AGENTS.find((entry) => entry.id === agent).name} · ${MP_ACCOUNTS[account].name}`, hl, sub: true, kb: MP_ACCOUNTS[account].resets ? MP_ACCOUNTS[account].resets : `${MP_ACCOUNTS[account].left}%`, kbColor: MP_ACCOUNTS[account].left <= 10 ? 'var(--del)' : undefined, dim: MP_ACCOUNTS[account].left === 0 });
+const mpFavRow = (fav, { hl = false, jump = '', star = false, extra = '' } = {}) => ({ html: `${mpMark(fav.agent, fav.account)}${fav.model}${extra}${star ? `<span style="margin-left:6px">${mpStar(true)}</span>` : ''}`, hl, kb: jump });
+const mpModelRow = (model, { hl = false, current = false, fav = false, starHover = false, sub = true, level = '' } = {}) => ({ html: `${model}${current ? ic('check', 'xs') : ''}<span class="grow"></span>${mpStar(fav, starHover)}`, hl, sub, kb: level });
+const MP_USAGE = { claude: 86, antigravity: 65, codex: 92 };
+// The first menu as C draws it: favorites, then every agent (each account of one with several).
+const mpFirstMenu = ({ hl = 'claude', search = false, favorites = true, jumps = true, perAccount = true, extra = [] } = {}) => [
+  ...(search ? [mpSearchRow(), '—'] : []),
+  ...(favorites ? [{ label: 'Favorites' }, ...MP_FAVORITES.map((fav, index) => mpFavRow(fav, { jump: jumps ? `⌘${index + 1}` : '', hl: hl === `fav${index}` })), '—'] : []),
+  ...MP_AGENTS.flatMap((agent) => (agent.accounts && perAccount
+    ? agent.accounts.map((account) => mpAccountRow(agent.id, account, { hl: hl === `${agent.id}:${account}` }))
+    : [mpAgentRow(agent, { hl: hl === agent.id, left: agent.accounts ? undefined : MP_USAGE[agent.id] })])),
+  ...extra,
+];
+const mpModelsMenu = (agentId, { hl = '', current = '', account, starHover = '', fav = true, sub = true, extra = [] } = {}) => [
+  ...MP_AGENTS.find((agent) => agent.id === agentId).models.map((model) => mpModelRow(model, { hl: model === hl, current: model === current, fav: fav && MP_FAVORITES.some((entry) => entry.agent === agentId && entry.model === model && (!entry.account || entry.account === account)), starHover: model === starHover, sub })),
+  ...extra,
+];
+const mpEffortMenu = (level = 'High', levels = ['Low', 'Medium', 'High', 'Xhigh', 'Max']) => [{ label: 'Effort' }, ...levels.map((name) => ({ html: `${name}${name === level ? `<span class="grow"></span>${ic('check', 'xs')}` : ''}`, hl: name === level }))];
