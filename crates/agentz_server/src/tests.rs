@@ -77,6 +77,7 @@ mod threads;
 mod titles;
 mod turns;
 mod usage;
+mod usage_stats;
 mod workspaces;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -413,6 +414,7 @@ fn mock_accounts() -> crate::AgentDescription {
         }),
         usage_page: None,
         no_usage_polling: false,
+        history: None,
     }
 }
 

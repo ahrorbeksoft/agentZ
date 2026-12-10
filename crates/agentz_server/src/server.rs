@@ -45,6 +45,7 @@ mod thread_changes;
 mod title_requests;
 mod tools;
 mod usage_reads;
+mod usage_stats_requests;
 mod workspace_cleanup;
 mod workspace_requests;
 mod workspace_setup;
@@ -237,6 +238,8 @@ pub(crate) struct Server {
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,
+    /// Stats: the agents' history as last scanned, and the requests waiting for a scan.
+    usage_stats: usage_stats_requests::UsageStats,
     /// The machine's load, sampled while a client subscribes to it.
     machine_load: machine_load_requests::MachineLoadReads,
     /// What Settings › Storage's cleanup rules noted and are doing, besides the rules and the

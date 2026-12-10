@@ -15,7 +15,9 @@ use util::ResultExt as _;
 
 use super::login_checks::account_command;
 use super::readers::{Read, account_variable, format_number, json_rpc_answer};
-use super::{AgentDescription, LoginCheck, Reader, SHARED_SKILLS_FOLDER};
+use super::{
+    AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, Reader, SHARED_SKILLS_FOLDER,
+};
 
 const INITIALIZE_REQUEST: u64 = 1;
 const SUBSCRIPTION_REQUEST: u64 = 2;
@@ -83,6 +85,11 @@ pub(super) fn description() -> AgentDescription {
         // OpenUsage's.
         usage_page: Some("https://grok.com/?_s=usage".into()),
         no_usage_polling: false,
+        history: Some(HistoryFiles {
+            format: HistoryFormat::Grok,
+            folder: "sessions".into(),
+            title_runs: false,
+        }),
     }
 }
 

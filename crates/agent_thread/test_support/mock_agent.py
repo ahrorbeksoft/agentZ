@@ -85,6 +85,11 @@ gives the login that email in place of mock@example.com, and while a `usage_fail
 there, `--usage` fails (it exits with 1). A `.mock/settings.json`
 in MOCK_HOME with a list of `models` offers only those, as an organization's plan offers fewer.
 
+With MOCK_HISTORY set too, each reply writes a line of Claude Code's transcript format to
+`projects/<its folder, / as ->/<session>.jsonl` in MOCK_HOME, with the usage of a call on its
+current model (1,000 tokens in, 2,000 read from the cache, 100 out), as Claude Code keeps its
+history, for Stats to read.
+
 A `limit_resets` file in MOCK_HOME holds how many limit resets the home has, as Codex grants
 them: `--usage` reports them, the first expiring in 27 days. `--usage` with
 AGENTZ_LIMIT_RESET_ATTEMPT set uses one instead, clearing the window, and prints the outcome
@@ -785,7 +790,28 @@ def finish_prompt(request_id, session_id, prompt_text, chosen=None):
     if USAGE_FILE:
         with open(USAGE_FILE, "w") as file:
             file.write(str(min(used_percent() + 10, 100)))
+    write_history(session_id)
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+
+
+def write_history(session_id):
+    """A reply's call, as Claude Code writes it to its transcript (MOCK_HISTORY)."""
+    if not (os.environ.get("MOCK_HISTORY") and os.environ.get("MOCK_HOME")):
+        return
+    # Unique across the agent's restarts, as a real call's ids are.
+    call = f"{session_id}-{time.time_ns()}"
+    folder = os.path.join(os.environ["MOCK_HOME"], "projects", session_cwd.replace("/", "-"))
+    os.makedirs(folder, exist_ok=True)
+    line = {"type": "assistant", "sessionId": session_id, "cwd": session_cwd,
+            "requestId": f"req-{call}",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+            "message": {"id": f"msg-{call}", "model": settings["model"],
+                        "content": [{"type": "text", "text": "Echo"}],
+                        "usage": {"input_tokens": 1000, "cache_read_input_tokens": 2000,
+                                  "cache_creation_input_tokens": 0, "output_tokens": 100}}}
+    with open(os.path.join(folder, f"{session_id}.jsonl"), "a") as file:
+        file.write(json.dumps(line) + "\n")
+
 
 
 def client_request(method, params):

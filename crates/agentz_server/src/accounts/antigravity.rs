@@ -142,6 +142,8 @@ pub(super) fn description() -> AgentDescription {
             reader: None,
         }),
         usage_page: None,
+        // Its conversations are protobuf in SQLite, not read yet (design/usage-stats/plan.md).
+        history: None,
     }
 }
 

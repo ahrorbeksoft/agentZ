@@ -15,7 +15,9 @@ use util::ResultExt as _;
 
 use super::login_checks::account_command;
 use super::readers::{LimitResetOutcome, LimitResetUse, Read, format_number, json_rpc_answer};
-use super::{AgentDescription, LoginCheck, Reader, SHARED_SKILLS_FOLDER};
+use super::{
+    AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, Reader, SHARED_SKILLS_FOLDER,
+};
 
 /// The adapter runs Codex itself with the arguments after this one.
 const CLI: &str = "cli";
@@ -64,6 +66,11 @@ pub(super) fn description() -> AgentDescription {
         key_login: None,
         usage_page: Some("https://chatgpt.com/settings/usage".into()),
         no_usage_polling: false,
+        history: Some(HistoryFiles {
+            format: HistoryFormat::Codex,
+            folder: "sessions".into(),
+            title_runs: false,
+        }),
     }
 }
 

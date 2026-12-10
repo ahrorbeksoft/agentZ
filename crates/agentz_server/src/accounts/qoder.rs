@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use super::{AgentDescription, KeyLogin, LoginCheck, SHARED_SKILLS_FOLDER};
+use super::{
+    AgentDescription, HistoryFiles, HistoryFormat, KeyLogin, LoginCheck, SHARED_SKILLS_FOLDER,
+};
 
 /// Qoder keeps its login (`.auth/`), settings, sessions and skills in `QODER_CONFIG_DIR`, or
 /// else `~/.qoder`.
@@ -44,6 +46,11 @@ pub(super) fn description() -> AgentDescription {
         }),
         usage_page: None,
         no_usage_polling: false,
+        history: Some(HistoryFiles {
+            format: HistoryFormat::ClaudeCode,
+            folder: "projects".into(),
+            title_runs: false,
+        }),
     }
 }
 

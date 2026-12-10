@@ -182,6 +182,7 @@ impl Server {
                 ..Storage::default()
             },
             storage_reads: storage_reads::StorageReads::default(),
+            usage_stats: Default::default(),
             machine_load: Default::default(),
             scanning_local_servers: false,
             cleanups: workspace_cleanup::Cleanups::new(&cleanup_file),

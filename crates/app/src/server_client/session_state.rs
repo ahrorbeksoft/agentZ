@@ -149,6 +149,11 @@ impl ServerClient {
         self.accounts.get(agent_id).cloned().unwrap_or_default()
     }
 
+    /// Every agent's accounts on the machine.
+    pub fn all_accounts(&self) -> &BTreeMap<AgentId, AgentAccounts> {
+        &self.accounts
+    }
+
     /// [`AgentAccounts::thread_color`], as `#rrggbb`.
     pub fn thread_color(&self, agent_id: &AgentId, account: Option<AccountId>) -> Option<&str> {
         self.accounts.get(agent_id)?.thread_color(account)

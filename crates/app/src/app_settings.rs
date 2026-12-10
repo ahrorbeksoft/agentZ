@@ -280,6 +280,11 @@ pub struct AppSettings {
     pub artifact_auto_open: ArtifactAutoOpen,
     /// Which of an account's windows the composer's usage gauge and its agent picker show.
     pub usage_window: UsageWindow,
+    /// The agents whose own home Stats reads on every machine (External usage, switched on
+    /// in Stats' agent menu): their use outside agentZ, and agentZ's threads from before it
+    /// kept every login. Off for every agent by default.
+    #[serde(default)]
+    pub external_usage: std::collections::BTreeSet<agentz_protocol::agents::AgentId>,
     /// What agents' designs are like unless they hear otherwise (`design/artifacts-2`, topic
     /// 21), given to every machine's server for its agents' design tool.
     pub design_defaults: DesignDefaults,
@@ -355,6 +360,7 @@ impl Default for AppSettings {
             continue_after_restarts: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
+            external_usage: Default::default(),
             design_defaults: DesignDefaults::default(),
             project_design_defaults: Default::default(),
             play_sound_when_finished: PlaySound::WhenInAnotherThread,
