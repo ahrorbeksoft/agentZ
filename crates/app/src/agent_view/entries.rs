@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use agentz_protocol::terminal::TerminalKey;
-use agentz_protocol::thread::{Entry, TurnOutcome, without_handoff};
+use agentz_protocol::thread::{Entry, TurnOutcome, trim_message_text, without_handoff};
 use gpui::{App, Context};
 use markdown::{Markdown, MarkdownOptions};
 use ui::prelude::*;
@@ -179,7 +179,7 @@ impl AgentView {
                 // An agent may replay a continued thread's first message with what it brought.
                 // Its images show where they are in it, as the composer's chips.
                 Entry::UserMessage(text) => {
-                    self.sync_markdown((index, 0), without_handoff(text).trim(), cx);
+                    self.sync_markdown((index, 0), trim_message_text(without_handoff(text)), cx);
                 }
                 Entry::AgentMessage(text) => {
                     for (part, piece) in message_pieces(text).into_iter().enumerate() {

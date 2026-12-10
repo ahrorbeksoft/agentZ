@@ -1418,7 +1418,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `composerPromptHistory.ts`): the user's own, not another agent's, the CLI's or a subthread's
   task, one step for a prompt sent twice in a row, their mentions as chips again
   (`prompt_history::sent_prompt` reads Zed's `[@name](uri)` back; another machine's thread as
-  its name). While a recalled prompt is as it came, Up from its first row goes further back and
+  its name). A message of more than one line goes, shows and comes back keeping its first
+  line's indentation, so pasted code keeps its shape, while one of one line or a command is
+  trimmed (t3code's `trimMessageText`, `agentz_protocol::thread::trim_message_text`). While a recalled prompt is as it came, Up from its first row goes further back and
   Down from its last row forward, then past the newest to the draft Up started from; once it's
   edited, it's the user's text. Never while a menu is open, nor while a chip is still on its
   way or marked up. The shortcut sheet lists them as "Last Queued or Previous Prompt" and "Next

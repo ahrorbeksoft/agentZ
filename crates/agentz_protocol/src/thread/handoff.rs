@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use agent_client_protocol::v1::schema as acp;
 use serde::{Deserialize, Serialize};
 
+use super::message_text::without_leading_blank_lines;
 use super::{ContextUsage, Entry, ThreadAgent, ThreadView, ToolAnswer, ToolCall, TurnOutcome};
 
 /// Opens the context a handoff brings with a message: [`switch_handoff`], [`fork_handoff`],
@@ -811,7 +812,10 @@ pub fn without_handoff(text: &str) -> &str {
             return rest;
         }
         match trimmed.find(HANDOFF_CLOSING) {
-            Some(end) => rest = trimmed[end + HANDOFF_CLOSING.len()..].trim_start(),
+            // The message after it keeps its first line's indentation.
+            Some(end) => {
+                rest = without_leading_blank_lines(&trimmed[end + HANDOFF_CLOSING.len()..]);
+            }
             None => return rest,
         }
     }

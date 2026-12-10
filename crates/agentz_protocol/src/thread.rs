@@ -6,6 +6,7 @@ mod entries;
 mod file_diff;
 mod handoff;
 mod login;
+mod message_text;
 mod model_switch;
 
 pub use edits::{EditMark, ReplacedPart, replaced_message_count};
@@ -27,6 +28,7 @@ pub use login::{
     AuthAccount, AuthStatus, LoginInput, api_key_meta, gateway_meta, login_code, login_input,
     logs_in_through_terminal, terminal_login_command,
 };
+pub use message_text::{trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch};
 
 use std::path::PathBuf;
@@ -314,8 +316,8 @@ impl ThreadView {
     /// those after a turn's first entry, ended or running. Turns from before their first
     /// entry was recorded have none.
     pub fn steered_messages(&self) -> Vec<usize> {
-        let running_since = Some(self.state.turn_started_entries)
-            .filter(|start| self.is_working() && *start > 0);
+        let running_since =
+            Some(self.state.turn_started_entries).filter(|start| self.is_working() && *start > 0);
         self.entries
             .iter()
             .enumerate()
