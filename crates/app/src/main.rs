@@ -54,6 +54,7 @@ mod thread_find;
 mod thread_inspector;
 mod tool_calls;
 mod usage_limits;
+mod usage_stats;
 mod usage_timeline;
 mod welcome;
 mod window_background;

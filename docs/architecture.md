@@ -151,8 +151,8 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | Crate | What it is |
 |---|---|
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
-| `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update`, `mcp-bridge`, `tools`, `call`, and the hidden `open-url`). `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, and the tests are in `tests/` by topic. |
-| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`). |
+| `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update`, `mcp-bridge`, `tools`, `call`, and the hidden `open-url`). `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
+| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
 | `agentz_client` | A connection to a server, and starting a local one; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`). |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.5.1 as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
@@ -227,6 +227,9 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu) |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
+| `usage-history.json` | server | What Stats' scans read of the agents' history: each history file's identity, where to read on from, and its model calls, kept 92 days; derived, so dropped and rebuilt when its version changes |
+| `usage-prices.json` | server | LiteLLM's published model prices as last fetched, cut to the prices, with when |
+| `model-prices.json` | server | Model prices set on this machine (Stats › a model's Set Price), by model |
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models, favorites, their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
@@ -238,7 +241,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
-| `settings.json` | app | Theme, the window's picture, saved machines, sidebar and terminal preferences, saved layouts, Shared settings (each agent's model choices among them) and what each machine takes from them |
+| `settings.json` | app | Theme, the window's picture, saved machines, the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
 | `viewed.json` | app | Completions this client has displayed |
@@ -2293,6 +2296,95 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   where `ui`'s styles fall short.
 - **Background turns** (`agentz_server`, herdr): agents keep working when the app quits; the app
   reattaches with a snapshot, then live events.
+
+### Stats
+
+What agents used, in tokens and an API-equivalent cost, read from their own history files
+(`design/usage-stats/`, its `plan.md` for the data and `decisions.md` topics 6–18 for the
+view). The data is built; the Stats sheet's body, which shows it, comes next. Ported from
+t3code's `apps/server/src/usage/` (readers, scan cache, pricing, aggregation) rather than run
+as `npx ccusage`: every machine's server reads its own disk, with no Node needed there.
+
+- **Request** (`agentz_protocol/src/usage_stats.rs`, `Request::UsageStats`,
+  `CAPABILITY_USAGE_STATS`): the app asks every machine for a range (`UsageRange::Days`
+  `since`–`until` in its time zone, or `Hours(24)` for Past 24h), its IANA time zone, the
+  agents whose External is on (`external`, from `AppSettings::external_usage`) and `refresh`
+  (Refresh). The answer (`UsageStats`) has the machine's `machine-id`, `scanning` progress
+  while a scan runs, its `sources` (each agent's account or own home, with its folder and
+  status: Read, Missing, Not counted, Same as an account's, Partial, Failed), every `period`
+  of the range, the `buckets` (period × agent × account × model × place, with tokens: input
+  not from the cache, cache reads, cache writes, output with reasoning in it; cost, cost by
+  type, cache savings, unpriced tokens and calls), the `sessions` that used anything (their
+  models and periods, since sessions don't add up across buckets), and where its `prices`
+  came from. `UsageAccount` is an account, a Removed one (kept until retention), External, or
+  Thread titles; `UsagePlace` a project (Chats and the Workspaces view by their ids), Thread
+  titles, or Not in a project.
+- **Reading** (`agentz_server/src/usage_history.rs`, a module per format beside it): each
+  agent's description names its history (`AgentDescription::history`: format and folder in a
+  home; `agents/custom.json` can too): Claude Code's transcripts (`claude.rs`, Qoder's alike),
+  Codex's rollouts with cumulative counters and `.jsonl.zst` (`codex.rs`, t3code's parser
+  ported closely: model carried from `turn_context`, rewinds, restarts, forks' copied history,
+  interrupted turns, request ledgers), Grok's `updates.jsonl` split by model with its reported
+  cost (`grok.rs`), and Devin's `sessions.db`, opened read-only (`devin.rs`; its fields are the
+  plan's, not checked against a real database yet). Antigravity's protobuf databases aren't
+  read yet: its accounts' sources say Not counted. No message text leaves a parser, and
+  nothing is ever written, copied or run in an agent's folder.
+- **Scanning** (`scan.rs`, `files.rs`, `server/usage_stats_requests.rs`): only when asked. A
+  request is answered from the last scan if it's under a minute old and for the same
+  `external`, else after a scan; one that waits over 2 seconds is answered with what's read so
+  far, marked `scanning`, and the app asks again every second until it's done. A scan walks
+  each source's files changed since the retention cutoff (less 36 hours for time zones),
+  without following symlinks; a file with the same device, inode, size and time is taken from
+  the cache, one that grew is read on from its last complete line if the 64 bytes before it
+  still match (a line without its newline yet is read next time), and others are read again.
+  Lines are picked by an ASCII marker before any JSON parse. A database is read on from its
+  highest row. What it read is kept in `usage-history.json` (records, not daily totals, in
+  t3code's compact arrays, its dedupe keys as 64-bit hashes), saved after a scan that changed
+  it; a cache of another version is dropped. Calls are kept 92 days, after their files are
+  deleted too (Claude Code's 30-day cleanup).
+- **External** (round topics 11–13): an agent's own home (its `CLAUDE_CONFIG_DIR`-style
+  variable in the server's environment, else `normal_home`; `ServerConfig::agent_cli_home`
+  stands for the user's home in tests) is read only while the request names the agent, and
+  only its history files: never a login file or the agent's CLI. Turned off, its records leave
+  the cache at the next scan. Threads from before accounts count as External, under their
+  project. agentZ's thread titles, which Claude Code's `-p` writes in its own home
+  (`agentz-title-*` folders), are read with External off too and count as Thread titles
+  (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
+- **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
+  that is or is inside an account's folder is Same as the account's and isn't read; a walk
+  skips folders that are other sources' roots, and logs an account folder inside an own home.
+  Every call has a key (Claude's message and request ids, Codex's response id or session,
+  time and counts, Grok's session, prompt, time and model, Devin's request id), and an agent's
+  calls are deduplicated across all its files, accounts' first: a call found in both counts as
+  the account's, its copies merged to each channel's largest (Grok's to the smallest).
+- **Places**: a call's session maps to its thread's project (earlier agents' sessions too),
+  else its folder to a project's folder, worktree or pasture (a pasture whose workspace is
+  gone by its repository's name), a chat's folder to Chats, a title run's to Thread titles,
+  else Not in a project. Worked out at answer time, so a renamed project is current.
+- **Pricing** (`pricing.rs`, `price_list.rs`, t3code's `usagePricing.ts`): LiteLLM's
+  `model_prices_and_context_window.json`, fetched (GitHub's API as the fallback) at most once
+  a day as a request comes, saved cut to its prices as `usage-prices.json`; before one could
+  be fetched, the copy built into the server (`usage_history/prices-snapshot.json`, Anthropic,
+  OpenAI, xAI and Google, made by `tooling/usage-prices-snapshot.py` at each release). A model
+  it lacks has the list fetched early, once per model, never within an hour of the last fetch.
+  A model is found by its name, its maker's prefix, or without a date at its end; bare names
+  take the maker's own price over a reseller's. Each call is priced at its tier (a prompt past
+  `above_200k` bills every token there) and speed (Claude's fast multiple, Codex's priority),
+  1-hour cache writes at their rate, and a cost the agent reported wins, split as the computed
+  one. A price the user set (`Request::SetModelPrice`, per million tokens or the same as
+  another model; round topic 18 C) beats both and is kept on that machine in
+  `model-prices.json`. Unpriced tokens add no cost and are counted apart.
+- **The app** (`app/src/usage_stats.rs`): `UsageStatsStore` asks every machine at once
+  (`ServerClient::usage_stats`) and keeps each machine's answer with its state: Asking,
+  Scanning, Answered, Can't be reached, Update required (no `usage_stats` capability) or
+  Failed, for the menu's states and the partial line. `merge` (`usage_stats/merge.rs`) adds
+  the answers up as the machine and agent menus pick (`StatsFilter`): one machine added twice
+  counts once (its sources by `machine-id`), one login's accounts on several machines are one
+  Account row (agent, email in lower case and plan, named by the first machine's Rename),
+  combined projects one Project row, and External is kept beside agentZ's figures in every
+  total, bar and row (`Split`), its Account rows one per agent after the accounts. Sessions
+  are counted per row from the answers' sessions. The cache hit rate is t3code's
+  `cacheHitRate`: cache reads over all input, cache writes counted as misses.
 
 ### Chats
 

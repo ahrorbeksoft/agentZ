@@ -237,7 +237,10 @@ From Zed's guidelines, which this code follows:
   only for the login that prompted it, as agents keep sessions per account. A `limit_resets` file (a
   count) gives it Codex's limit resets, which `--usage` with `AGENTZ_LIMIT_RESET_ATTEMPT`
   uses, answering with Codex's outcome. A `models` list in
-  `.mock/settings.json` in its home limits the models it offers, as a plan can.
+  `.mock/settings.json` in its home limits the models it offers, as a plan can. With
+  `MOCK_HISTORY` too, each reply appends a line of Claude Code's transcript format to
+  `projects/<folder>/<session>.jsonl` in its home, for Stats (`tests/usage_stats.rs`, whose
+  mock names that history in its description and its own home as a temporary folder).
 - **Server:** `agentz_server` tests run the server in-process over in-memory streams with the
   mock agent as a custom agent, with an account (`AccountId(1)`, in `accounts/mock/1/` of the
   test's data directory, where `MOCK_HOME` points) unless the test wrote its own

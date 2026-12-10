@@ -38,6 +38,7 @@ hdrhistogram.workspace = true
 http_client.workspace = true
 idna.workspace = true
 image.workspace = true
+jiff.workspace = true
 log.workspace = true
 markdown.workspace = true
 menu.workspace = true
