@@ -22,7 +22,7 @@ use super::{
     ClosePane, OpenPane, PaneKey, PaneView, SpacesView, SpacesViewEvent, SplitDown, SplitRight,
     TabKey, ToggleZoom,
 };
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::agent_view::{AgentView, AgentViewEvent, TOOLBAR_HEIGHT};
 use crate::controls::AgentIcon;
 use crate::machines::{MachineId, Machines, ThreadKey};
@@ -229,7 +229,7 @@ impl SpacesView {
                     Some(pane_folder_label(&space, folder).into())
                 });
                 (
-                    pane_agent_icon(pane, cx).color(color).into(),
+                    pane_agent_icon(pane, color, cx).into(),
                     title.into(),
                     folder,
                 )
@@ -835,14 +835,17 @@ fn render_divider(drag: DraggedSplit, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A terminal pane's icon: its agent CLI's, as the ACP Registry draws that agent, or a terminal.
-pub(super) fn pane_agent_icon(pane: &Pane, cx: &App) -> Icon {
-    pane.agent
+/// A terminal pane's icon: its agent CLI's logo ([`agent_logo_or`]) in its own color or else
+/// `color`, or a terminal.
+pub(super) fn pane_agent_icon(pane: &Pane, color: Color, cx: &App) -> Icon {
+    match pane
+        .agent
         .as_ref()
         .and_then(|agent| agent.registry_agent.clone())
-        .and_then(|agent| agent_icon(&AgentId::new(agent), cx))
-        .map(Icon::from_svg_markup)
-        .unwrap_or_else(|| Icon::new(IconName::Terminal))
+    {
+        Some(agent) => agent_logo_or(&AgentId::new(agent), IconName::Terminal, color, cx),
+        None => Icon::new(IconName::Terminal).color(color),
+    }
 }
 
 /// Where a pane is: within its workspace's folder as "storefront/src", elsewhere as its

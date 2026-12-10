@@ -36,6 +36,7 @@ mod account_settings;
 mod accounts;
 mod agents;
 mod general;
+mod permissions;
 mod project_page;
 mod search;
 mod server_update;

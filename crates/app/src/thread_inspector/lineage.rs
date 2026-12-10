@@ -11,7 +11,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::{AgentLogo, agent_logo};
 use crate::agent_view::format_elapsed;
 use crate::markdown_text::markdown_text;
 use crate::project_store::ThreadStatus;
@@ -105,7 +105,7 @@ impl ThreadInspector {
             let icon = thread
                 .agent_id
                 .as_ref()
-                .and_then(|agent| agent_icon(&AgentId::new(agent.clone()), cx));
+                .and_then(|agent| agent_logo(&AgentId::new(agent.clone()), cx));
             let started_at = task.started_at(thread.created_at);
             let card = SubthreadCard {
                 title: thread.title.clone().into(),
@@ -413,12 +413,14 @@ impl ThreadInspector {
         let hover = rows::row_hover(cx);
         let is_queued = state == LineageState::Queued;
         let icon = match &kind {
-            LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
+            LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp).color(Color::Muted),
             // A clock while it waits its turn, without a dot.
-            LineageKind::Subthread { .. } if is_queued => Icon::new(IconName::Clock),
-            LineageKind::Subthread { icon: Some(markup) } => Icon::from_svg_markup(markup.clone()),
-            LineageKind::Subthread { icon: None } => Icon::new(IconName::Bot),
-            LineageKind::Subchat => Icon::new(IconName::MessagesSquare),
+            LineageKind::Subthread { .. } if is_queued => {
+                Icon::new(IconName::Clock).color(Color::Muted)
+            }
+            LineageKind::Subthread { icon: Some(logo) } => logo.icon(Color::Muted),
+            LineageKind::Subthread { icon: None } => Icon::new(IconName::Bot).color(Color::Muted),
+            LineageKind::Subchat => Icon::new(IconName::MessagesSquare).color(Color::Muted),
         };
         let dot = match state {
             LineageState::Running | LineageState::Queued | LineageState::Waiting => status.info,
@@ -469,7 +471,7 @@ impl ThreadInspector {
                     .relative()
                     .flex_none()
                     .size(IconSize::Medium.rems())
-                    .child(icon.size(IconSize::Medium).color(Color::Muted))
+                    .child(icon.size(IconSize::Medium))
                     .when(!is_queued, |icon| {
                         icon.child(
                             div()
@@ -592,7 +594,7 @@ struct LineageRow {
 #[derive(Clone)]
 struct SubthreadCard {
     title: SharedString,
-    icon: Option<SharedString>,
+    icon: Option<AgentLogo>,
     detail: SharedString,
     state: LineageState,
     elapsed: Option<String>,
@@ -606,7 +608,7 @@ enum LineageKind {
     },
     /// With its agent's icon.
     Subthread {
-        icon: Option<SharedString>,
+        icon: Option<AgentLogo>,
     },
     Subchat,
 }
@@ -634,11 +636,10 @@ fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElement {
                 .gap_1p5()
                 .child(
                     match &card.icon {
-                        Some(markup) => Icon::from_svg_markup(markup.clone()),
-                        None => Icon::new(IconName::Bot),
+                        Some(logo) => logo.icon(Color::Muted),
+                        None => Icon::new(IconName::Bot).color(Color::Muted),
                     }
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
+                    .size(IconSize::Small),
                 )
                 .child(
                     Label::new(card.detail.clone())

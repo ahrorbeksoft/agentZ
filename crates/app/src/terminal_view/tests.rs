@@ -1,4 +1,4 @@
-//! Tests of the terminal view: its font size keys, links, and the find bar.
+//! Tests of the terminal view: the app's font size keys in it, links, and the find bar.
 
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::terminal::{
@@ -12,9 +12,29 @@ use projects::ThreadId;
 use super::*;
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
+use crate::terminal_element;
 
+/// A terminal inside the shell's key context, where the app's font size keys are bound.
+struct InShell {
+    terminal: Entity<TerminalView>,
+}
+
+impl Render for InShell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .key_context(crate::shell::KEY_CONTEXT)
+            .on_action(crate::text_size::increase)
+            .on_action(crate::text_size::decrease)
+            .on_action(crate::text_size::reset)
+            .size_full()
+            .child(self.terminal.clone())
+    }
+}
+
+/// The app's font size keys reach the shell from a focused terminal, which doesn't send them to
+/// its program, and every terminal follows the text size in step.
 #[gpui::test]
-fn cmd_plus_and_minus_size_every_terminal(cx: &mut TestAppContext) {
+fn the_text_size_keys_size_terminals_in_step(cx: &mut TestAppContext) {
     let terminal = cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(
@@ -25,27 +45,26 @@ fn cmd_plus_and_minus_size_every_terminal(cx: &mut TestAppContext) {
         );
         Terminal::shared(&client, TerminalKey::Drawer(ThreadId(1)), cx)
     });
-    let (view, cx) =
-        cx.add_window_view(|_, cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
+    let (host, cx) = cx.add_window_view(|_, cx| InShell {
+        terminal: cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx)),
+    });
+    let view = host.read_with(cx, |host, _| host.terminal.clone());
     view.update_in(cx, |view, window, cx| {
         window.focus(&view.focus_handle(cx), cx)
     });
     let size =
         |cx: &mut VisualTestContext| cx.update(|_, cx| f32::from(terminal_element::font_size(cx)));
-    assert_eq!(size(cx), terminal_element::DEFAULT_FONT_SIZE);
+    assert_eq!(size(cx), 12.);
     cx.simulate_keystrokes(crate::platform_keys("cmd-=", "ctrl-="));
-    assert_eq!(size(cx), terminal_element::DEFAULT_FONT_SIZE + 1.);
+    assert_eq!(size(cx), 13.);
     cx.simulate_keystrokes(crate::platform_keys(
         "cmd-- cmd-- cmd--",
         "ctrl-- ctrl-- ctrl--",
     ));
-    assert_eq!(size(cx), terminal_element::DEFAULT_FONT_SIZE - 2.);
-    for _ in 0..20 {
-        cx.simulate_keystrokes(crate::platform_keys("cmd--", "ctrl--"));
-    }
-    assert_eq!(size(cx), terminal_element::MIN_FONT_SIZE);
+    assert_eq!(size(cx), 10.);
+    assert_eq!(cx.update(|_, cx| crate::text_size::text_size(cx)), 12.);
     cx.simulate_keystrokes(crate::platform_keys("cmd-0", "ctrl-0"));
-    assert_eq!(size(cx), terminal_element::DEFAULT_FONT_SIZE);
+    assert_eq!(size(cx), 12.);
 }
 
 #[gpui::test]

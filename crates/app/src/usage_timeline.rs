@@ -64,7 +64,7 @@ impl TimelineZoom {
 /// An agent's lanes: its accounts as the Usage sheet's cards list them.
 pub(crate) struct TimelineAgent {
     pub(crate) name: SharedString,
-    pub(crate) icon: Option<SharedString>,
+    pub(crate) icon: Option<crate::agent_icons::AgentLogo>,
     pub(crate) accounts: Vec<TimelineAccount>,
 }
 
@@ -820,9 +820,9 @@ fn grid_line(cell: &AxisCell, colors: &theme::ThemeColors) -> Hsla {
 /// The agent's row over its lanes.
 fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
-    let icon = match agent.icon.clone() {
-        Some(markup) => Icon::from_svg_markup(markup),
-        None => Icon::new(IconName::Sparkle),
+    let icon = match &agent.icon {
+        Some(logo) => logo.icon(Color::Muted),
+        None => Icon::new(IconName::Sparkle).color(Color::Muted),
     };
     h_flex()
         .px_3()
@@ -832,7 +832,7 @@ fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
         .border_t_1()
         .border_color(colors.border)
         .bg(colors.text.opacity(0.02))
-        .child(icon.size(IconSize::XSmall).color(Color::Muted))
+        .child(icon.size(IconSize::XSmall))
         .child(
             Label::new(agent.name.clone())
                 .size(LabelSize::Small)

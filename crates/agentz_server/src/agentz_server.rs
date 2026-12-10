@@ -23,6 +23,7 @@ mod git_actions;
 pub mod handoff;
 mod keep_awake;
 mod local_servers;
+mod mac_permissions;
 mod machine_kind;
 mod machine_load;
 mod mcp_servers;

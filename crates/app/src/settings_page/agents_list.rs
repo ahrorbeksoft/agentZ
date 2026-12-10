@@ -15,7 +15,7 @@ use util::ResultExt as _;
 use super::rows::{ContentRow, render_section_with_actions};
 use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::machines::MachineId;
 use crate::search_text::{SearchText as _, fold_search_text};
 use crate::settings_page::rows::SettingsSelect as _;
@@ -745,14 +745,11 @@ pub(crate) fn counts_as_installed(state: &InstallState) -> bool {
     )
 }
 
-/// An agent's icon at full contrast on a neutral tile. The ACP Registry's icons are drawn in
-/// `currentColor`, so they take the text color.
+/// An agent's logo on a neutral tile, in its own color or else at full contrast: the ACP
+/// Registry's icons are drawn in `currentColor`, so they take the text color.
 fn render_agent_tile(agent: &AgentId, size: Pixels, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
-    let icon = match agent_icon(agent, cx) {
-        Some(markup) => Icon::from_svg_markup(markup),
-        None => Icon::new(IconName::Sparkle),
-    };
+    let icon = agent_logo_or(agent, IconName::Sparkle, Color::Default, cx);
     div()
         .size(size)
         .flex_none()
@@ -763,10 +760,7 @@ fn render_agent_tile(agent: &AgentId, size: Pixels, cx: &App) -> AnyElement {
         .border_1()
         .border_color(colors.border)
         .bg(colors.element_background)
-        .child(
-            icon.size(IconSize::Custom(rems_from_px(f32::from(size) / 2.)))
-                .color(Color::Default),
-        )
+        .child(icon.size(IconSize::Custom(rems_from_px(f32::from(size) / 2.))))
         .into_any_element()
 }
 

@@ -11,7 +11,7 @@ use gpui::{Action, AnyElement, App, Entity, FontWeight, Hsla};
 use projects::{Thread, ThreadId};
 use ui::{ContextMenu, ContextMenuEntry, Tooltip, prelude::*};
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::controls::{AgentIcon, account_fill_color};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
@@ -113,21 +113,25 @@ pub(crate) fn with_regenerate_title(
     )
 }
 
-/// The icon of the agent a thread runs, in `color`, on its account's color
-/// ([`thread_account_color`]). A terminal thread's is a terminal.
+/// The icon of the agent a thread runs: its logo in its own color (else in `color`), or white
+/// on its account's color ([`thread_account_color`]) while its agent has more than one account.
+/// A terminal thread's is a terminal.
 pub(crate) fn thread_agent_icon(
     machine: MachineId,
     thread: &Thread,
     color: Color,
     cx: &App,
 ) -> AgentIcon {
-    let icon = thread
-        .agent_id
-        .as_ref()
-        .and_then(|agent_id| agent_icon(&AgentId::new(agent_id.clone()), cx))
-        .map(Icon::from_svg_markup)
-        .unwrap_or_else(|| Icon::new(IconName::Terminal));
-    AgentIcon::new(icon.color(color), thread_account_color(machine, thread, cx))
+    let icon = match &thread.agent_id {
+        Some(agent_id) => agent_logo_or(
+            &AgentId::new(agent_id.clone()),
+            IconName::Terminal,
+            color,
+            cx,
+        ),
+        None => Icon::new(IconName::Terminal).color(color),
+    };
+    AgentIcon::new(icon, thread_account_color(machine, thread, cx))
 }
 
 /// The color of the account a thread runs on, while its agent has others

@@ -8,7 +8,7 @@ use markdown::{MarkdownElement, MarkdownFont, MarkdownStyle};
 use ui::prelude::*;
 
 use super::{AgentLogin, CARD_WIDTH, LoginLayout};
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::controls::icon_tile;
 
 impl AgentLogin {
@@ -149,12 +149,8 @@ impl AgentLogin {
         let agent_name = thread.agent_name().clone();
         let has_terminal_method = thread.auth_methods().iter().any(logs_in_through_terminal);
         let auth_error = thread.auth_error().cloned();
-        let icon = match self
-            .agent_id
-            .as_ref()
-            .and_then(|agent_id| agent_icon(agent_id, cx))
-        {
-            Some(markup) => Icon::from_svg_markup(markup),
+        let icon = match &self.agent_id {
+            Some(agent_id) => agent_logo_or(agent_id, IconName::Sparkle, Color::Default, cx),
             None => Icon::new(IconName::Sparkle),
         };
         let step = self.render_step(window, cx);
@@ -204,21 +200,18 @@ impl AgentLogin {
             .border_color(colors.border)
             .bg(colors.elevated_surface_background)
             .child(
-                h_flex()
-                    .gap_3()
-                    .child(icon_tile(icon.color(Color::Default), px(32.), cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(
-                                Label::new(format!("Log in to {agent_name}"))
-                                    .size(LabelSize::Custom(rems_from_px(15_f32))),
-                            )
-                            .child(head_line)
-                            .children(auth_error),
-                    ),
+                h_flex().gap_3().child(icon_tile(icon, px(32.), cx)).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            Label::new(format!("Log in to {agent_name}"))
+                                .size(LabelSize::Custom(rems_from_px(15_f32))),
+                        )
+                        .child(head_line)
+                        .children(auth_error),
+                ),
             )
             .child(body)
             .children(footer)

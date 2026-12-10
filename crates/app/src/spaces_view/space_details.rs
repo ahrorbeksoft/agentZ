@@ -245,7 +245,7 @@ impl SpacesView {
         for pane in space.tabs.iter().flat_map(|tab| &tab.panes) {
             match &pane.content {
                 PaneContent::Terminal(_) if pane.agent.is_some() => {
-                    icons.push(pane_agent_icon(pane, cx).color(color).into())
+                    icons.push(pane_agent_icon(pane, color, cx).into())
                 }
                 PaneContent::Thread(thread_id) if threads.insert(*thread_id) => {
                     let Some(thread) = store.and_then(|store| store.thread(*thread_id)) else {

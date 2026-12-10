@@ -906,6 +906,9 @@ impl Server {
             }
             Request::SubscribeMachineLoad => self.subscribe_machine_load(client),
             Request::UnsubscribeMachineLoad => self.unsubscribe_machine_load(client),
+            Request::MacPermissions { ask } => {
+                crate::mac_permissions::read(ask).map(Response::MacPermissions)
+            }
             Request::Unknown(request) => Err(anyhow!("unsupported request: {request}")),
         }
     }

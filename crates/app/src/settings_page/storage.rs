@@ -20,7 +20,7 @@ use ui::{Tooltip, prelude::*};
 use super::sharing::MachineScope;
 use super::skills::render_error;
 use super::{SettingsPage, render_rows};
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::controls::ACCOUNT_COLORS;
 use crate::machines::MachineId;
 use groups::listed_threads;
@@ -233,13 +233,9 @@ impl SettingsPage {
         let mut agent_rows: Vec<AnyElement> = agents
             .iter()
             .map(|agent| {
-                let lead = match agent_icon(&agent.agent_id, cx) {
-                    Some(markup) => Icon::from_svg_markup(markup),
-                    None => Icon::new(IconName::Sparkle),
-                }
-                .size(IconSize::Small)
-                .color(Color::Muted)
-                .into_any_element();
+                let lead = agent_logo_or(&agent.agent_id, IconName::Sparkle, Color::Muted, cx)
+                    .size(IconSize::Small)
+                    .into_any_element();
                 let name = self
                     .registry(cx)
                     .read(cx)

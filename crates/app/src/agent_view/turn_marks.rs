@@ -7,7 +7,7 @@ use agentz_protocol::thread::TurnOutcome;
 use gpui::{AnyElement, Context};
 use ui::{Tooltip, prelude::*};
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 
 use super::AgentView;
 
@@ -90,11 +90,13 @@ impl AgentView {
                     .flex_none()
                     .gap_1p5()
                     .child(
-                        agent_icon(&AgentId::new(update.agent_id.clone()), cx)
-                            .map(Icon::from_svg_markup)
-                            .unwrap_or_else(|| Icon::new(IconName::Sparkle))
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
+                        agent_logo_or(
+                            &AgentId::new(update.agent_id.clone()),
+                            IconName::Sparkle,
+                            Color::Muted,
+                            cx,
+                        )
+                        .size(IconSize::XSmall),
                     )
                     .child(
                         Label::new(format!("{} updated to {}", update.name, update.version))

@@ -124,7 +124,7 @@ pub(crate) fn machine_items(
             MenuItem {
                 item: machine,
                 name: client.read(cx).label().clone(),
-                icon: Some(Icon::new(machines.machine_icon(machine, cx))),
+                icon: Some(Icon::new(machines.machine_icon(machine, cx)).color(Color::Muted)),
                 state: state(machine, cx),
             }
         })
@@ -234,7 +234,7 @@ fn render_tick_row(
                         .color(Color::Accent)
                 })),
         )
-        .children(icon.map(|icon| icon.size(IconSize::Small).color(Color::Muted)))
+        .children(icon.map(|icon| icon.size(IconSize::Small)))
         .child(Label::new(name))
         .child(div().flex_1().min_w(px(16.)))
         .children(state.map(|(state, color)| Label::new(state).size(LabelSize::Small).color(color)))

@@ -11,7 +11,7 @@ use ui::{Tooltip, prelude::*};
 
 use super::accounts::{UsageAccount, UsageAgent};
 use super::{UsageView, UsageViewEvent};
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::machines::Machines;
 use crate::settings_page::{read_ago, render_entry_avatar};
 use crate::usage_limits::{render_extra_usage, render_limit_resets, render_limit_windows};
@@ -28,10 +28,7 @@ impl UsageView {
         now: SystemTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let icon = match agent_icon(&agent.id, cx) {
-            Some(markup) => Icon::from_svg_markup(markup),
-            None => Icon::new(IconName::Sparkle),
-        };
+        let icon = agent_logo_or(&agent.id, IconName::Sparkle, Color::Muted, cx);
         let count = agent.accounts.len();
         let selector = format!("usage-{}", agent.id.0);
         v_flex()
@@ -40,7 +37,7 @@ impl UsageView {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(icon.size(IconSize::Small).color(Color::Muted))
+                    .child(icon.size(IconSize::Small))
                     .child(Label::new(agent.name.clone()).weight(gpui::FontWeight::MEDIUM))
                     .when(count > 1, |title| {
                         title.child(

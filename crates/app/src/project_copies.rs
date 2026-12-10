@@ -13,7 +13,7 @@ use agentz_protocol::agents::AgentId;
 use projects::CopyStatus;
 use ui::prelude::*;
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::sidebar::format_relative_time;
 
 /// A copy of the project, as the picker shows it.
@@ -143,11 +143,7 @@ pub(crate) fn render_copy_row(row: &CopyRow, first: Option<&CopyStatus>, cx: &Ap
         h_flex()
             .gap_1()
             .child(
-                agent_icon(agent_id, cx)
-                    .map(Icon::from_svg_markup)
-                    .unwrap_or_else(|| Icon::new(IconName::Sparkle))
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
+                agent_logo_or(agent_id, IconName::Sparkle, Color::Muted, cx).size(IconSize::XSmall),
             )
             .child(
                 Label::new(format!("Uses {name}"))

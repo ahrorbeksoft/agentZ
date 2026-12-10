@@ -7,7 +7,7 @@ use agentz_protocol::thread::{HandoffSource, ModelSwitch, PendingHandoff, Thread
 use gpui::{AnyElement, App, Context, Hsla, Window};
 use ui::{ScrollAxes, Tooltip, prelude::*};
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::controls::account_fill_color;
 use crate::settings_page::account_entry;
 
@@ -96,11 +96,8 @@ impl AgentView {
             h_flex()
                 .gap_1()
                 .child(
-                    agent_icon(&agent_id, cx)
-                        .map(Icon::from_svg_markup)
-                        .unwrap_or_else(|| Icon::new(IconName::Sparkle))
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
+                    agent_logo_or(&agent_id, IconName::Sparkle, Color::Muted, cx)
+                        .size(IconSize::XSmall),
                 )
                 .child(Label::new(name).size(LabelSize::Small).color(Color::Muted))
         };

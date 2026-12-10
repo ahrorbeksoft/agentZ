@@ -26,7 +26,7 @@ use super::{
     AgentsPage, MENU_AVATAR_SIZE, SESSIONS_INITIAL_COUNT, SettingsPage, SettingsPageEvent,
     agent_models,
 };
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::{ActionButton, ActionStyle, icon_tile, status_badge};
@@ -157,10 +157,7 @@ impl SettingsPage {
             std::iter::once(detail).chain(separator)
         });
 
-        let icon = match agent_icon(&id, cx) {
-            Some(markup) => Icon::from_svg_markup(markup),
-            None => Icon::new(IconName::Sparkle),
-        };
+        let icon = agent_logo_or(&id, IconName::Sparkle, Color::Default, cx);
         let menu_name = name.clone();
         let menu_id = id.clone();
         let is_custom = listing.is_some_and(AgentListing::is_custom);
@@ -206,7 +203,7 @@ impl SettingsPage {
 
         h_flex()
             .gap_4()
-            .child(icon_tile(icon.color(Color::Default), px(52.), cx))
+            .child(icon_tile(icon, px(52.), cx))
             .child(
                 v_flex()
                     .flex_1()

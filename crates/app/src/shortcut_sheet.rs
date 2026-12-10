@@ -26,14 +26,13 @@ use crate::spaces_view::{
 };
 use crate::terminal_thread_view::{self, CloseTerminal};
 use crate::terminal_view::{
-    self, Clear, DecreaseFontSize, DismissFind, Find, IncreaseFontSize, ResetFontSize,
-    ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop,
-    SelectNextMatch, SelectPreviousMatch,
+    self, Clear, DismissFind, Find, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
+    ScrollToBottom, ScrollToTop, SelectNextMatch, SelectPreviousMatch,
 };
 use crate::{
     GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
     ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidebar, ToggleTerminalDrawer,
-    shell, sidebar,
+    shell, sidebar, text_size,
 };
 
 const KEY_CONTEXT: &str = "ShortcutSheet";
@@ -140,9 +139,6 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("Scroll Line Down", &ScrollLineDown),
             entry("Scroll to Top", &ScrollToTop),
             entry("Scroll to Bottom", &ScrollToBottom),
-            entry("Increase Font Size", &IncreaseFontSize),
-            entry("Decrease Font Size", &DecreaseFontSize),
-            entry("Reset Font Size", &ResetFontSize),
         ]);
         groups.push(("Terminal", terminal));
     }
@@ -254,6 +250,9 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("Go To…", &GoTo),
             entry("Show Shortcuts", &ShowShortcuts),
             entry("Settings…", &OpenSettings),
+            entry("Increase Font Size", &text_size::IncreaseFontSize),
+            entry("Decrease Font Size", &text_size::DecreaseFontSize),
+            entry("Reset Font Size", &text_size::ResetFontSize),
             entry("Quit agentZ", &Quit),
         ]);
         groups.push(("General", general));

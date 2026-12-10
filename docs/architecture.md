@@ -452,7 +452,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   agent, a shell's folder, a terminal's agent CLI) keep updating under the user's own
   (`Thread::automatic_title`), which shows while set; clearing it shows the automatic one
   again, as with workspaces. While the thread's agent lists more than one account, the
-  agent's icon sits on a rounded square in the color of the thread's account, if it has one
+  agent's logo sits in white on a rounded square in the color of the thread's account (the
+  first account's too), if it has one; with one account, it shows in its own color (Agent
+  icons)
   (`AgentAccounts::thread_color`, `sidebar::thread_agent_icon`, `controls::AgentIcon`, as the
   accounts round's mock draws it): on the card and its details, in Go To, in Workspaces'
   panes, rows and agents list, and in the thread's composer. Meanwhile the details popover
@@ -526,8 +528,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `subthread-limit.json`, so tasks delegated while the app is closed keep to it. See
   Subthreads for what it limits.
 - **Agents use their own subagents** (`AppSettings::native_subagents`, t3code's
-  `nativeSubagents`, on by default; `agentz_server::server::native_subagents`): no Settings
-  row yet, as its design round is pending. Sent to every server as the subthread limit is
+  `nativeSubagents`, on by default; `agentz_server::server::native_subagents`): a switch in
+  Settings › Subthreads above Subthreads at once, with its description under it
+  (`design/composer-subthreads` topic 16 A). Sent to every server as the subthread limit is
   (`Request::SetNativeSubagents`, `Machines::sync_native_subagents`) and kept in
   `native-subagents.json`. See Subthreads for what agents are told.
 - **ACP v2** (`AppSettings::acp_v2`, Settings › General › Experimental, a switch, off by
@@ -731,11 +734,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and picker, the machine and Shared pickers among them, is framed in the theme's line color
   with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
   `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
-  (combining repositories, start at login, Experimental), Appearance (Zed's theme modes, a
-  picture behind the window, and Zed's Reduce motion), Notifications (sounds and system
-  notifications, see Attention states). Threads: Threads (order, sending, thinking, the
-  Working group, auto-archive, the composer's usage window, and Chats), Subthreads
-  (Subthreads at once, see Subthreads),
+  (combining repositories, start at login, Experimental), Appearance (Zed's theme modes, the
+  text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
+  system notifications, see Attention states), Permissions (macOS only, below). Threads:
+  Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
+  window, and Chats), Subthreads (Agents use their own subagents and Subthreads at once, see
+  Subthreads),
   Thread titles (its machine picker in the header, with Shared, below) and Artifacts.
   Agents: Agents, Usage, Skills, MCP Servers. Machines: Machines,
   Storage. Then Projects, a page per project (below). As in Zed's settings, a page is a `list` of its header and sections
@@ -1068,6 +1072,34 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   diff panel, the inspector's Changes, tool calls, tasks and the project's git aside; a count
   of `+0` or `−0` is muted (`diff_count_color`, as t3code's `GitActionsControl`). Light
   themes' darker diff pair is the theme's own: no colors are hard-coded.
+- **Text size** (`text_size.rs`, `AppSettings::text_size`; `design/composer-subthreads`
+  topic 17 A, Zed's Increase, Decrease and Reset UI Font Size): Cmd-+ (and Cmd-=) and Cmd--
+  step every text in the app by a pixel, from 10 to 24 (14 at first), and Cmd-0 puts it back;
+  Ctrl on Linux. They're bound in the shell's key context, so they work everywhere, in a
+  terminal too. A pill under the title bar says "Text size 15 px" for 1.5 s after the last
+  change (`text_size::render_pill`), and Settings › Appearance › Text has a stepper with
+  Reset to Default. The app's text is sized in rems, so the shell sets the window's rem from
+  it as it renders (`text_size::apply`: 16 px at 14, GPUI's default), and the theme's UI and
+  code font sizes, which menus, markdown and code read in pixels, follow (`AppThemeSettings`,
+  code 0.5 px under the text). Lengths given in pixels (the sidebar's width, the title bar)
+  stay. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
+  at 14, t3code's size): they have no size of their own.
+- **Permissions** (`settings_page/permissions.rs`, `agentz_server/src/mac_permissions.rs`,
+  `Request::MacPermissions`; `design/composer-subthreads` topic 15 A, t3code's
+  `SnapShotSetupDialog` rows and `MacPermission.ts`): Settings › Permissions, on macOS only,
+  lists Screen Recording and Accessibility with macOS's icons (t3code's, in
+  `assets/images/mac_*.svg`), what each lets agents do, and Granted or Open System Settings.
+  The page asks This Mac's server, not the app: agents' commands run in the server's
+  terminals and agents, which share its grants. macOS decides by the process tree's
+  responsible identity, and on the user's Mac the Screen Recording grant is recorded for the
+  app's bundle id (`dev.agentz.agentZ`, in the TCC database) and a command run in a server's
+  terminal gets exactly that one (Accessibility, denied there, is denied to it too), so the
+  server's own check is the one that matters whichever process started it
+  (`CGPreflightScreenCaptureAccess`, `AXIsProcessTrustedWithOptions`). Open System Settings
+  has the server ask macOS (`CGRequestScreenCaptureAccess`, or the Accessibility check with
+  its prompt), which adds it to the pane's list, and opens the pane
+  (`x-apple.systempreferences:…?Privacy_ScreenCapture` or `Privacy_Accessibility`), as
+  t3code does. The page reads them again when the window comes back to the front.
 - **A picture behind the window** (`window_background.rs`, `design/appearance`; as Warp's and
   iTerm2's background images, neither Zed nor t3code has one): Settings › Appearance › Window
   picks Solid or Picture, the picture (Choose…), Soften picture and how much shows through (a
@@ -2132,7 +2164,16 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
-- **Agent icons** (`agent_icons.rs`, `registry`): each server downloads the registry's icons,
+- **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the
+  agents agentZ knows show t3code's logos (`Icons.tsx`, MIT, noted in
+  `assets/icons/LICENSES`), bundled in `assets/icons/agents/`, in t3code's colors
+  (`ProviderInstanceIcon.tsx`): Claude Agent's in #d97757, Antigravity's in #5b87bf (its logo
+  is a picture, drawn as its shape), Codex's (OpenAI's mark) and Devin's in the text color
+  (`agent_logo`, `agent_logo_or`). Any other agent keeps its registry icon, in the color
+  its place gives it. A thread's icon is its agent's logo in its own color, or, while the
+  agent has more than one account, white on the account's square (Threads above);
+  places that show the agent rather than a thread (pickers, Settings › Agents, Usage and
+  Stats) show the logo in its color. Each server downloads the registry's icons,
   and its listings name each one by a SHA-256 of its SVG. Every machine reads the same
   registry, so the app keeps one cache for all of them. It fetches an icon once
   (`Request::AgentIcons`) from the first machine to list it, usually this Mac, and shows it
@@ -3277,8 +3318,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
 - **App** (`terminal_entity.rs`, `terminal_view.rs` with `terminal_view/input.rs`,
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):
-  Zed's element, key mappings (`agentz_protocol::terminal_keys`), IME, mouse, selection. Font
-  size with Cmd-+, Cmd-- and Cmd-0.
+  Zed's element, key mappings (`agentz_protocol::terminal_keys`), IME, mouse, selection. The
+  font size follows the app's text size (Text size, under Window, sidebar and settings).
 - **Find** (Zed's terminal search): Cmd-F opens a find bar above a scrolling terminal, seeded
   with the selection. The server searches the screen and history as plain text (smart case:
   lowercase ignores case), returning the 1,024 matches nearest the prompt and the total
