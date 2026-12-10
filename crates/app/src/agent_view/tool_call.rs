@@ -49,7 +49,7 @@ impl AgentView {
             if batch.start != index {
                 return div().into_any_element();
             }
-            return self.render_delegation_batch(batch, window, cx);
+            return self.render_delegation_batch(batch, cx);
         }
         // A publish's row is the artifact's card, or for a page it later republished a line
         // (design/artifacts, topics 1 and 2).

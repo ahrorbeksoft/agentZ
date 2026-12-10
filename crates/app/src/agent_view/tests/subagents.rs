@@ -173,9 +173,8 @@ fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
     assert!(cx.debug_bounds("subthread-card-1").is_none());
-    let open = cx.debug_bounds("tool-call-open-1").expect("Open");
-    cx.simulate_click(open.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
+    // Open opens it where a click opens subthreads, ⌘-click in the main view.
+    click_for_other_place("tool-call-open-1", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(12), ThreadId(12)]);
     let claude_row = cx.debug_bounds("tool-call-row-1").expect("Claude's row");
     // Its title, away from Open.

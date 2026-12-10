@@ -325,6 +325,9 @@ impl Shell {
                 AgentViewEvent::OpenDiffFile(path) => {
                     this.open_diff_file(key, path.clone(), window, cx)
                 }
+                AgentViewEvent::OpenDiffFileOf { thread, path } => {
+                    this.open_diff_file(*thread, path.clone(), window, cx)
+                }
                 AgentViewEvent::OpenChangesAgainstBase => {
                     this.open_diff_against_base(key, window, cx)
                 }

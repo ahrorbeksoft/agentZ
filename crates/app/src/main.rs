@@ -46,6 +46,7 @@ mod snooze;
 mod sound;
 mod spaces_view;
 mod stats_view;
+mod subthread_rows;
 mod terminal_drawer;
 mod terminal_element;
 mod terminal_entity;

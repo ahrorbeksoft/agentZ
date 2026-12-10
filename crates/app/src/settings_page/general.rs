@@ -110,11 +110,18 @@ impl SettingsPage {
         ]
     }
 
-    /// How subthreads run: how many at once.
-    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Where subthreads open, and how many run at once.
+    pub(super) fn render_subthreads(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         vec![render_section(
             "Subthreads",
-            vec![self.render_subthread_limit_row(cx)],
+            vec![
+                self.render_subthread_open_row(window, cx),
+                self.render_subthread_limit_row(cx),
+            ],
             cx,
         )]
     }

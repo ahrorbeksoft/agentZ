@@ -57,7 +57,12 @@ impl AgentView {
         // drawer, or where that leaves the conversation too narrow, floats over them
         // (`design/thread-panel`, topics 1 A and 5 A). A full-screen terminal hides it.
         let is_floating = !self.is_inspector_inline();
-        let panel = (!is_drawer_full_screen && self.shows_inspector())
+        // A subthread open beside it takes the panel's place, as t3code's side thread takes
+        // its right panel's (`design/composer-subthreads`, topic 6 C).
+        let side_thread = (!is_drawer_full_screen)
+            .then(|| self.render_side_thread(cx))
+            .flatten();
+        let panel = (!is_drawer_full_screen && side_thread.is_none() && self.shows_inspector())
             .then(|| {
                 let is_new_thread = shows_new_thread_screen && !self.is_fresh_fork(cx);
                 self.render_thread_panel(is_new_thread, is_floating, window, cx)
@@ -189,10 +194,11 @@ impl AgentView {
                         .children(self.render_snooze_notice(cx))
                         .children(self.render_activity_bar(window, cx))
                         .map(|this| {
-                            // A read-only subthread has no composer, and its conversation runs
-                            // to the bottom.
+                            // A read-only subthread has no composer: an agent's own subagent
+                            // says why in its place; the others' conversations run to the
+                            // bottom.
                             if is_read_only {
-                                this
+                                this.children(self.render_read_only_bar(cx))
                             } else if self.is_archived {
                                 this.child(self.render_archived_notice(cx))
                             } else if !self.client.read(cx).is_online() {
@@ -231,7 +237,8 @@ impl AgentView {
                     .min_h_0()
                     .w_full()
                     .child(thread)
-                    .children(docked_panel),
+                    .children(docked_panel)
+                    .children(side_thread),
             )
             .children(self.render_image_hover(cx))
             .children(self.render_image_viewer())
@@ -308,6 +315,7 @@ impl Render for AgentView {
             self.open_image_viewer(images, index, composer_image, window, cx);
         }
         self.remeasure_loaded_images(window, cx);
+        self.sync_side_thread_focus(window, cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer
