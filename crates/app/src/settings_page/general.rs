@@ -114,9 +114,38 @@ impl SettingsPage {
     pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![render_section(
             "Subthreads",
-            vec![self.render_subthread_limit_row(cx)],
+            vec![
+                self.render_native_subagents_row(cx),
+                self.render_subthread_limit_row(cx),
+            ],
             cx,
         )]
+    }
+
+    /// t3code's `nativeSubagents` (`design/composer-subthreads` topic 16), which every
+    /// machine's server keeps.
+    fn render_native_subagents_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().native_subagents;
+        let app_settings = self.app_settings.clone();
+        render_row_with_reset(
+            "Agents use their own subagents",
+            "On, an agent may use its own subagents (Claude's Agent, Codex's spawn_agent) for \
+             work it splits off by itself. Asking for a subthread, or for background work, \
+             always makes an agentZ subthread.",
+            div()
+                .debug_selector(|| "native-subagents".to_string())
+                .child(Switch::new("native-subagents", enabled.into()).on_click(
+                    move |state, _, cx| {
+                        let enabled = *state == ToggleState::Selected;
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.native_subagents = enabled, cx)
+                        })
+                    },
+                ))
+                .into_any_element(),
+            reset_app_setting!(self, cx, native_subagents),
+            cx,
+        )
     }
 
     /// t3code's Continue threads after restarts, which every machine's server keeps.

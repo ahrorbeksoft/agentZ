@@ -27,7 +27,7 @@ use chrono::Local;
 use gpui::{AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Window};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
@@ -106,10 +106,12 @@ impl StatsView {
                 agents.push(MenuItem {
                     item: agent.id().clone(),
                     name: agent.name().clone(),
-                    icon: Some(match agent_icon(agent.id(), cx) {
-                        Some(markup) => Icon::from_svg_markup(markup),
-                        None => Icon::new(IconName::Sparkle),
-                    }),
+                    icon: Some(agent_logo_or(
+                        agent.id(),
+                        IconName::Sparkle,
+                        Color::Muted,
+                        cx,
+                    )),
                     state: None,
                 });
             }

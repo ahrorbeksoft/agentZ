@@ -22,7 +22,6 @@ use gpui::{
 use theme::ActiveTheme as _;
 use util::ResultExt as _;
 
-use crate::app_settings::AppSettingsStore;
 use crate::terminal_entity::{Terminal, TerminalSize};
 use crate::terminal_mouse::TerminalBounds;
 use crate::terminal_view::TerminalView;
@@ -33,21 +32,9 @@ use overlays::{CursorKind, CursorLayout, character_at, match_rects, selection_re
 /// Zed's `terminal.line_height` "standard". Its default, "comfortable" (1.618), spaced lines
 /// further apart than the user wanted.
 const LINE_HEIGHT: f32 = 1.3;
-/// t3code's default terminal font size, smaller than the code font's.
-pub const DEFAULT_FONT_SIZE: f32 = 12.;
-/// t3code's bounds for the terminal font size.
-pub const MIN_FONT_SIZE: f32 = 8.;
-pub const MAX_FONT_SIZE: f32 = 20.;
-
-/// The terminals' font size: the user's, else the default.
+/// The terminals' font size, which follows the app's text size.
 pub fn font_size(cx: &App) -> Pixels {
-    let size = AppSettingsStore::global(cx)
-        .read(cx)
-        .settings()
-        .terminal_font_size
-        .unwrap_or(DEFAULT_FONT_SIZE)
-        .clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
-    px(size)
+    crate::text_size::terminal_font_size(cx)
 }
 
 /// How a terminal sits in its parent.

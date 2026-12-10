@@ -141,6 +141,7 @@ pub enum Response {
     Files(FileListing),
     SpacePane(PaneLocation),
     AgentIcons(Vec<AgentIcon>),
+    MacPermissions(crate::mac_permissions::MacPermissions),
     AgentSessions(AgentSessions),
     ThreadsImported(Vec<ThreadId>),
     CustomAgentSaved(AgentId),

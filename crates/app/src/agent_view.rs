@@ -78,7 +78,7 @@ use work_groups::is_work;
 
 use crate::mention_menu::{Mention, MentionKind, MentionMatch, MentionQuery};
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginDialog, LoginLayout};
 use crate::attachment_image::{ImageViewer, ViewedImage};
 use crate::confirm_dialog::ConfirmRequest;
@@ -833,25 +833,22 @@ impl AgentView {
         this
     }
 
-    fn agent_icon(&self, cx: &App) -> Icon {
-        let icon = self
-            .agent_id
-            .as_ref()
-            .and_then(|agent_id| agent_icon(agent_id, cx));
-        match icon {
-            Some(markup) => Icon::from_svg_markup(markup),
-            None => Icon::new(IconName::Terminal),
+    /// The agent's logo in its own color, or else in `color`.
+    fn agent_icon(&self, color: Color, cx: &App) -> Icon {
+        match &self.agent_id {
+            Some(agent_id) => agent_logo_or(agent_id, IconName::Terminal, color, cx),
+            None => Icon::new(IconName::Terminal).color(color),
         }
     }
 
-    /// The agent's icon along a conversation and in the composer: muted, on the thread's
-    /// account's color.
+    /// The agent's icon along a conversation and in the composer: its logo, or white on the
+    /// thread's account's color while its agent has more than one account.
     fn thread_agent_icon(&self, cx: &App) -> AgentIcon {
         let account_color = self.agent_id.as_ref().and_then(|agent_id| {
             let account = self.store.read(cx).thread(self.thread_id)?.account;
             self.account_icon_color(agent_id, account, cx)
         });
-        AgentIcon::new(self.agent_icon(cx).color(Color::Muted), account_color)
+        AgentIcon::new(self.agent_icon(Color::Muted, cx), account_color)
     }
 
     pub(crate) fn agent_name(&self, cx: &App) -> SharedString {

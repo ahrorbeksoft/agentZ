@@ -10,8 +10,7 @@ use gpui::{
 use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
 
-use crate::app_settings::AppSettingsStore;
-use crate::terminal_element::{self, GridLayout, HoveredLink, TerminalElement, TerminalMode};
+use crate::terminal_element::{GridLayout, HoveredLink, TerminalElement, TerminalMode};
 use crate::terminal_entity::Terminal;
 use crate::terminal_mouse::SelectionSide;
 
@@ -46,12 +45,6 @@ actions!(
         ScrollToTop,
         /// Scrolls back to the prompt.
         ScrollToBottom,
-        /// Makes every terminal's text bigger.
-        IncreaseFontSize,
-        /// Makes every terminal's text smaller.
-        DecreaseFontSize,
-        /// Puts every terminal's text back to its default size.
-        ResetFontSize,
         /// Finds text in the terminal and its history.
         Find,
         /// Shows the next match, toward the prompt.
@@ -120,11 +113,6 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("cmd-down", ScrollPageDown, context),
             KeyBinding::new("cmd-home", ScrollToTop, context),
             KeyBinding::new("cmd-end", ScrollToBottom, context),
-            // Zed's keys for the font size.
-            KeyBinding::new("cmd-=", IncreaseFontSize, context),
-            KeyBinding::new("cmd-+", IncreaseFontSize, context),
-            KeyBinding::new("cmd--", DecreaseFontSize, context),
-            KeyBinding::new("cmd-0", ResetFontSize, context),
             // Zed's buffer search keys.
             KeyBinding::new("cmd-f", Find, context),
             KeyBinding::new("cmd-f", Find, Some(FIND_KEY_CONTEXT)),
@@ -148,10 +136,6 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("ctrl-p", send_keystroke("ctrl-p"), context),
             KeyBinding::new("ctrl-q", send_keystroke("ctrl-q"), context),
             KeyBinding::new("ctrl-w", send_keystroke("ctrl-w"), context),
-            KeyBinding::new("ctrl-=", IncreaseFontSize, context),
-            KeyBinding::new("ctrl-+", IncreaseFontSize, context),
-            KeyBinding::new("ctrl--", DecreaseFontSize, context),
-            KeyBinding::new("ctrl-0", ResetFontSize, context),
             KeyBinding::new("ctrl-shift-f", Find, context),
             KeyBinding::new("ctrl-shift-f", Find, Some(FIND_KEY_CONTEXT)),
         ]);
@@ -328,9 +312,6 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::scroll_page_down))
             .on_action(cx.listener(Self::scroll_to_top))
             .on_action(cx.listener(Self::scroll_to_bottom))
-            .on_action(|_: &IncreaseFontSize, _, cx| change_font_size(Some(1.), cx))
-            .on_action(|_: &DecreaseFontSize, _, cx| change_font_size(Some(-1.), cx))
-            .on_action(|_: &ResetFontSize, _, cx| change_font_size(None, cx))
             .on_action(cx.listener(Self::select_all))
             .on_key_down(cx.listener(Self::key_down))
             .when_some(
@@ -360,21 +341,6 @@ impl Render for TerminalView {
             .children(find_bar)
             .child(screen)
     }
-}
-
-/// Steps every terminal's font size by a point, or back to the default, and redraws them.
-fn change_font_size(step: Option<f32>, cx: &mut App) {
-    let size = match step {
-        Some(step) => Some((f32::from(terminal_element::font_size(cx)) + step).clamp(
-            terminal_element::MIN_FONT_SIZE,
-            terminal_element::MAX_FONT_SIZE,
-        )),
-        None => None,
-    };
-    AppSettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(|settings| settings.terminal_font_size = size, cx)
-    });
-    cx.refresh_windows();
 }
 
 #[cfg(test)]

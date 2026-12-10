@@ -52,6 +52,7 @@ mod terminal_entity;
 mod terminal_mouse;
 mod terminal_thread_view;
 mod terminal_view;
+mod text_size;
 mod theme_colors;
 mod thread_entity;
 mod thread_find;
@@ -137,12 +138,12 @@ impl ThemeSettingsProvider for AppThemeSettings {
         &self.buffer_font
     }
 
-    fn ui_font_size(&self, _cx: &App) -> Pixels {
-        px(14.)
+    fn ui_font_size(&self, cx: &App) -> Pixels {
+        text_size::ui_font_size(cx)
     }
 
-    fn buffer_font_size(&self, _cx: &App) -> Pixels {
-        px(13.5)
+    fn buffer_font_size(&self, cx: &App) -> Pixels {
+        text_size::code_font_size(cx)
     }
 
     fn ui_density(&self, _cx: &App) -> UiDensity {
@@ -212,6 +213,7 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 /// Right.
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
+    text_size::bind_keys(context, cx);
     cx.bind_keys([
         KeyBinding::new(secondary!("q"), Quit, None),
         KeyBinding::new(secondary!("o"), OpenFolder, context),

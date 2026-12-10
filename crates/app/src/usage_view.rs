@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use ui::{WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo;
 use crate::app_settings::AppSettingsStore;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::spinner;
@@ -546,7 +546,7 @@ impl UsageView {
             .iter()
             .map(|agent| TimelineAgent {
                 name: agent.name.clone(),
-                icon: agent_icon(&agent.id, cx),
+                icon: agent_logo(&agent.id, cx),
                 accounts: agent
                     .accounts
                     .iter()

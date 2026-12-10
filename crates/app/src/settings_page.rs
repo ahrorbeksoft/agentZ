@@ -26,6 +26,7 @@ mod machines_page;
 mod mcp_servers;
 mod nav;
 mod notifications;
+mod permissions;
 mod project_page;
 mod rows;
 mod search;
@@ -147,6 +148,8 @@ enum Section {
     General,
     Appearance,
     Notifications,
+    /// macOS's Screen Recording and Accessibility, listed only on macOS.
+    Permissions,
     Threads,
     Subthreads,
     ThreadTitles,
@@ -219,6 +222,7 @@ pub struct SettingsPage {
     /// Why the picture picked couldn't be used.
     picture_error: Option<SharedString>,
     storage_page: storage::StoragePage,
+    permissions: permissions::PermissionsState,
     nav_scroll: ScrollHandle,
     /// The open section's rows, a list as Zed's settings pages are: laying out a page whole
     /// made each frame of a scroll slow (taffy measures every row again at each level of
@@ -329,6 +333,7 @@ impl SettingsPage {
             mcp_servers_page: mcp_servers::McpServersPage::List,
             mcp_server_error: None,
             storage_page: storage::StoragePage::default(),
+            permissions: permissions::PermissionsState::default(),
             nav_scroll: ScrollHandle::new(),
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
@@ -438,6 +443,9 @@ impl SettingsPage {
         self.mcp_servers_page = mcp_servers::McpServersPage::List;
         self.mcp_server_error = None;
         self.storage_page.error = None;
+        if section == Section::Permissions {
+            self.open_permissions(window, cx);
+        }
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));
@@ -501,6 +509,7 @@ impl SettingsPage {
                 headline("Notifications".into()),
                 self.render_notifications(window, cx),
             ),
+            Section::Permissions => (headline("Permissions".into()), self.render_permissions(cx)),
             Section::Threads => (headline("Threads".into()), self.render_threads(window, cx)),
             Section::Subthreads => (headline("Subthreads".into()), self.render_subthreads(cx)),
             Section::ThreadTitles => (

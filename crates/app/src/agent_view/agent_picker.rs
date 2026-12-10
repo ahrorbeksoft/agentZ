@@ -10,7 +10,7 @@ use gpui::{Anchor, AnyElement, App, Context, Entity, Pixels, Point, WeakEntity, 
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::server_client::ServerClient;
 use crate::settings_page::{
@@ -390,11 +390,7 @@ fn render_agent_picker_row(
         .w_full()
         .gap_1p5()
         .child(
-            agent_icon(&row.agent_id, cx)
-                .map(Icon::from_svg_markup)
-                .unwrap_or_else(|| Icon::new(IconName::Sparkle))
-                .size(IconSize::Small)
-                .color(Color::Muted),
+            agent_logo_or(&row.agent_id, IconName::Sparkle, Color::Muted, cx).size(IconSize::Small),
         )
         .child(
             h_flex()

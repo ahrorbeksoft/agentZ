@@ -15,7 +15,7 @@ use ui::prelude::*;
 use super::accounts::{UsageAccount, UsageAgent};
 use super::hover_card::AccountHoverCard;
 use super::{UsageView, UsageViewEvent};
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::render_entry_avatar;
 use crate::usage_limits::{
@@ -32,11 +32,7 @@ const WINDOW_MAX_WIDTH: Pixels = px(300.);
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
-    match agent_icon(agent, cx) {
-        Some(markup) => Icon::from_svg_markup(markup),
-        None => Icon::new(IconName::Sparkle),
-    }
-    .color(Color::Muted)
+    agent_logo_or(agent, IconName::Sparkle, Color::Muted, cx)
 }
 
 /// Each of the account's machines, its icon and name.

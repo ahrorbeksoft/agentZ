@@ -27,6 +27,7 @@ use crate::settings_page::{AccountDialog, SettingsPage};
 use crate::sidebar::{SIDEBAR_WIDTH, Sidebar, SidebarEvent, UndoThreadAction};
 use crate::spaces_view::{PaneKey, SpacesView, SpacesViewEvent};
 use crate::terminal_thread_view::TerminalThreadView;
+use crate::text_size;
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_background;
 use crate::window_decorations::{self, RoundedTopCorners as _};
@@ -552,6 +553,7 @@ impl Render for Shell {
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window.window_decorations();
         let picture = window_background::shown_picture(cx);
+        text_size::apply(window, cx);
 
         let shell = v_flex()
             .key_context(KEY_CONTEXT)
@@ -596,6 +598,9 @@ impl Render for Shell {
                 },
             )
             .on_action(cx.listener(Self::toggle_shortcuts))
+            .on_action(text_size::increase)
+            .on_action(text_size::decrease)
+            .on_action(text_size::reset)
             .on_action(cx.listener(Self::toggle_command_palette))
             .on_action(cx.listener(Self::toggle_go_to))
             .on_action(cx.listener(|this, _: &ShowAll, _, cx| {
@@ -781,7 +786,12 @@ impl Render for Shell {
                             ),
                     )
                 },
-            );
+            )
+            // Over everything, just under the title bar, for a moment after a change.
+            .children(text_size::render_pill(
+                title_bar::TITLE_BAR_HEIGHT + px(14.),
+                cx,
+            ));
         window_decorations::client_side_decorations(shell, window, cx)
     }
 }

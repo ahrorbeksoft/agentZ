@@ -1,4 +1,5 @@
-//! Settings › Appearance: the theme, reduced motion, and the window's background and picture.
+//! Settings › Appearance: the theme, the text size, reduced motion, and the window's
+//! background and picture.
 
 use gpui::{AnyElement, App, Context, PathPromptOptions, Window};
 use theme::{Appearance, ThemeRegistry};
@@ -11,6 +12,7 @@ use super::{SettingsPage, skills};
 use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::slider::Slider;
+use crate::text_size;
 use crate::window_background;
 
 impl SettingsPage {
@@ -125,7 +127,11 @@ impl SettingsPage {
             ],
             cx,
         );
-        let mut sections = vec![theme_section, self.render_window_section(window, cx)];
+        let mut sections = vec![
+            theme_section,
+            render_section("Text", vec![self.render_text_size_row(cx)], cx),
+            self.render_window_section(window, cx),
+        ];
         sections.extend(
             self.picture_error
                 .clone()
@@ -137,6 +143,65 @@ impl SettingsPage {
             cx,
         ));
         sections
+    }
+
+    /// The app's text size (`design/composer-subthreads` topic 17), a pixel a step as
+    /// Cmd-+ and Cmd-- change it.
+    fn render_text_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let size = text_size::text_size(cx);
+        let colors = cx.theme().colors().clone();
+        let step = |selector: &'static str, icon: IconName, step: f32, disabled: bool| {
+            div().debug_selector(move || selector.to_string()).child(
+                IconButton::new(selector, icon)
+                    .icon_size(IconSize::Small)
+                    .disabled(disabled)
+                    .on_click(move |_, _, cx| text_size::change(Some(step), cx)),
+            )
+        };
+        let stepper = h_flex()
+            .debug_selector(|| "text-size".to_string())
+            .h(px(28.))
+            .px_0p5()
+            .gap_1()
+            .rounded_md()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.editor_background)
+            .child(step(
+                "smaller-text",
+                IconName::Dash,
+                -1.,
+                size <= text_size::MIN_TEXT_SIZE,
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "text-size-value".to_string())
+                    .min_w(px(40.))
+                    .flex()
+                    .justify_center()
+                    .child(Label::new(format!("{size} px"))),
+            )
+            .child(step(
+                "larger-text",
+                IconName::Plus,
+                1.,
+                size >= text_size::MAX_TEXT_SIZE,
+            ));
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        render_row_with_reset(
+            "Text size",
+            format!(
+                "The size of every text in agentZ, code and terminals in step. {modifier}-+ \
+                 and {modifier}-- change it too, and {modifier}-0 resets it."
+            ),
+            stepper.into_any_element(),
+            reset_app_setting!(self, cx, text_size),
+            cx,
+        )
     }
 
     /// Zed's "Reduce Motion", in its words, as a switch.

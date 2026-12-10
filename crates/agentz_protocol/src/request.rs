@@ -108,6 +108,13 @@ pub enum Request {
     /// last one at once if there's one. Read only while some client subscribes.
     SubscribeMachineLoad,
     UnsubscribeMachineLoad,
+    /// Whether this Mac's server, and so every command its terminals and agents run, has
+    /// Screen Recording and Accessibility: [`Response::MacPermissions`]. With `ask`, it first
+    /// asks macOS for that one, which adds it to System Settings' list for that permission.
+    MacPermissions {
+        #[serde(default)]
+        ask: Option<crate::mac_permissions::MacPermission>,
+    },
     TerminalInput {
         terminal: TerminalKey,
         input: TerminalInput,

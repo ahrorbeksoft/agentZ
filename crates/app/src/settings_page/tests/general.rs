@@ -1,7 +1,8 @@
 //! Tests of the settings every machine gets: sounds and their volume, thread titles, auto
-//! archive, the subthread limit and ACP v2.
+//! archive, the subthread limit, agents' own subagents, ACP v2 and the text size.
 
 use super::*;
+use crate::text_size;
 
 #[gpui::test]
 fn picking_when_a_sound_plays_plays_it(cx: &mut TestAppContext) {
@@ -467,4 +468,77 @@ fn the_continue_after_restarts_switch_goes_to_every_machine(cx: &mut TestAppCont
     for client in [&local, &devbox] {
         assert_eq!(last_sent(client, cx), Some(false));
     }
+}
+
+/// Settings › Subthreads' "Agents use their own subagents" turns the setting off, which every
+/// server is given.
+#[gpui::test]
+fn the_native_subagents_switch_turns_them_off_on_every_machine(cx: &mut TestAppContext) {
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+        }
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Subthreads, window, cx)
+    });
+    cx.run_until_parked();
+    let enabled = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            page.app_settings.read(cx).settings().native_subagents
+        })
+    };
+    assert!(enabled(cx));
+    let switch = cx
+        .debug_bounds("native-subagents")
+        .expect("the switch is shown");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!enabled(cx));
+    for client in [&local, &devbox] {
+        let sent = client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .rev()
+                .find_map(|request| match request {
+                    Request::SetNativeSubagents(enabled) => Some(enabled),
+                    _ => None,
+                })
+        });
+        assert_eq!(sent, Some(false));
+    }
+}
+
+/// Settings › Appearance's Text size steps the app's text by a pixel within its bounds, and
+/// Reset puts it back.
+#[gpui::test]
+fn the_text_size_stepper_steps_and_resets(cx: &mut TestAppContext) {
+    machines_with_copies(cx);
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Appearance, window, cx)
+    });
+    cx.run_until_parked();
+    let size = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| text_size::text_size(cx));
+    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx.debug_bounds(selector).expect("the stepper is shown");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    assert!(cx.debug_bounds("reset-to-default-Text size").is_none());
+    click("larger-text", cx);
+    assert_eq!(size(cx), 15.);
+    click("smaller-text", cx);
+    click("smaller-text", cx);
+    assert_eq!(size(cx), 13.);
+    click("reset-to-default-Text size", cx);
+    assert_eq!(size(cx), text_size::DEFAULT_TEXT_SIZE);
+    for _ in 0..5 {
+        click("smaller-text", cx);
+    }
+    assert_eq!(size(cx), text_size::MIN_TEXT_SIZE);
 }

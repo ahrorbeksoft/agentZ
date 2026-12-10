@@ -235,6 +235,7 @@ dependencies = [
  "chrono",
  "clap",
  "collections",
+ "core-foundation",
  "env_logger",
  "futures",
  "globset",

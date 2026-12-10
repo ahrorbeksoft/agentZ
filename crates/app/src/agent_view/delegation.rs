@@ -11,7 +11,7 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use projects::{TaskEnd, ThreadId};
 use ui::{SpinnerLabel, Tooltip, prelude::*};
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo;
 use crate::project_info::workspace_icon;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
 
@@ -177,7 +177,7 @@ impl AgentView {
         let icon = thread
             .agent_id
             .as_ref()
-            .and_then(|agent_id| agent_icon(&AgentId::new(agent_id.clone()), cx));
+            .and_then(|agent_id| agent_logo(&AgentId::new(agent_id.clone()), cx));
         let workspace = store
             .thread_workspace(thread_id)
             .map(|workspace| (workspace.kind, workspace.branch.clone()));
@@ -301,11 +301,7 @@ impl AgentView {
                 this.toggle_subthread_preview(batch_start, thread_id, cx);
             }))
             .child(h_flex().w_4().flex_none().justify_center().child(status))
-            .children(icon.map(|icon| {
-                Icon::from_svg_markup(icon)
-                    .size(IconSize::Small)
-                    .color(Color::Muted)
-            }))
+            .children(icon.map(|logo| logo.icon(Color::Muted).size(IconSize::Small)))
             .child(
                 div()
                     .min_w_0()

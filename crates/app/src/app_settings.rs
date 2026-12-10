@@ -241,9 +241,10 @@ pub struct AppSettings {
     /// Combined projects named by their repository show it as `owner/repo`, as t3code does,
     /// rather than just `repo`.
     pub show_repository_owner: bool,
-    /// Terminals' font size, as Cmd-+ and Cmd-- in a terminal left it. `None` is the
-    /// default.
-    pub terminal_font_size: Option<f32>,
+    /// The size of the app's text in pixels, which Cmd-+ and Cmd-- step and Settings ›
+    /// Appearance sets (`text_size`): everything else, code and terminals included, keeps its
+    /// size relative to it.
+    pub text_size: f32,
     /// The sidebar was hidden with Cmd-B, in Agents and Workspaces alike.
     pub is_sidebar_hidden: bool,
     /// Tabs saved with Save Layout…, which open in any workspace on any machine.
@@ -278,8 +279,8 @@ pub struct AppSettings {
     pub continue_after_restarts: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves
     /// (t3code's `nativeSubagents`, on by default); off, every subagent is a subthread. A
-    /// subthread the user asks for is always one. Given to every machine's server. Its
-    /// Settings row waits on a design round.
+    /// subthread the user asks for is always one. Given to every machine's server; set in
+    /// Settings › Subthreads.
     pub native_subagents: bool,
     /// When a published artifact's page opens in the browser.
     pub artifact_auto_open: ArtifactAutoOpen,
@@ -347,7 +348,7 @@ impl Default for AppSettings {
             project_grouping_overrides: Default::default(),
             last_combined_grouping: ProjectGroupingMode::default(),
             show_repository_owner: true,
-            terminal_font_size: None,
+            text_size: crate::text_size::DEFAULT_TEXT_SIZE,
             is_sidebar_hidden: false,
             use_modifier_to_send: false,
             show_thinking: false,
@@ -465,6 +466,12 @@ pub fn init_for_test(cx: &mut App) {
 impl AppSettingsStore {
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalAppSettings>().0.clone()
+    }
+
+    /// The settings, once they're loaded.
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<GlobalAppSettings>()
+            .map(|global| global.0.clone())
     }
 
     pub fn settings(&self) -> &AppSettings {

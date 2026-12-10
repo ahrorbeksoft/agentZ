@@ -20,6 +20,7 @@ pub mod diff;
 pub mod editors;
 mod framing;
 pub mod layout;
+pub mod mac_permissions;
 mod machine;
 pub mod machine_load;
 pub mod mcp_servers;
