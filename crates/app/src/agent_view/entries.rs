@@ -2,12 +2,15 @@
 //! entries as they arrive and change, so the list only remeasures what changed.
 
 use std::borrow::Cow;
+use std::time::Duration;
 
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{Entry, TurnOutcome, trim_message_text, without_handoff};
+use collections::HashSet;
 use gpui::{App, Context};
 use markdown::{Markdown, MarkdownOptions};
 use ui::prelude::*;
+use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, message_pieces};
 use crate::terminal_element::TerminalMode;
@@ -15,12 +18,14 @@ use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
 use crate::tool_calls::ToolCallKind;
 
-use super::rendered_markdown::as_code_block;
+use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::tool_call::is_plan;
-use super::{AgentView, MarkdownKey, RAW_INPUT_PART, timeline};
+use super::{AgentView, MarkdownKey, PendingMarkdownAppend, RAW_INPUT_PART, timeline};
 
 /// The most lines of a command's terminal a tool call shows.
 const TOOL_TERMINAL_MAX_LINES: usize = 16;
+/// How long streaming chunks collect before markdown copies and reparses their growing text.
+pub(super) const MARKDOWN_APPEND_DELAY: Duration = Duration::from_millis(80);
 
 impl AgentView {
     /// Keeps a markdown entity per message so streamed text is appended instead of reparsed.
@@ -35,6 +40,8 @@ impl AgentView {
             self.opened_groups.clear();
             self.delegated_subthreads
                 .retain(|index, _| *index < entry_count);
+            self.markdown_keys_by_entry
+                .retain(|index, _| *index < entry_count);
         }
         let mut changed = Vec::new();
         for (index, revision) in revisions.iter().enumerate() {
@@ -47,13 +54,23 @@ impl AgentView {
             changed.push(index);
             self.sync_entry(index, &entry, cx);
         }
+        let live_markdowns: HashSet<MarkdownKey> = self
+            .markdown_keys_by_entry
+            .values()
+            .flatten()
+            .copied()
+            .collect();
+        self.markdowns.retain(|key, _| live_markdowns.contains(key));
+        self.markdown_subscriptions
+            .retain(|key, _| live_markdowns.contains(key));
+        self.pending_markdown_appends
+            .retain(|key, _| live_markdowns.contains(key));
         self.synced_revisions = revisions;
         self.drop_stale_edit(cx);
         if !changed.is_empty() {
             self.sync_delegated_summaries(cx);
         }
         self.lay_out_rows(&changed, cx);
-        self.sync_subagent_threads(cx);
     }
 
     /// Lays the conversation's rows out again, as the thread or what the user opened changed,
@@ -174,22 +191,29 @@ impl AgentView {
 
     fn sync_entry(&mut self, index: usize, entry: &Entry, cx: &mut Context<Self>) {
         {
+            let mut keys = Vec::new();
+            macro_rules! sync_markdown {
+                ($key:expr, $text:expr) => {{
+                    keys.push($key);
+                    self.sync_markdown($key, $text, cx);
+                }};
+            }
             self.delegated_subthreads.remove(&index);
             match entry {
                 // An agent may replay a continued thread's first message with what it brought.
                 // Its images show where they are in it, as the composer's chips.
                 Entry::UserMessage(text) => {
-                    self.sync_markdown((index, 0), trim_message_text(without_handoff(text)), cx);
+                    sync_markdown!((index, 0), trim_message_text(without_handoff(text)));
                 }
                 Entry::AgentMessage(text) => {
                     for (part, piece) in message_pieces(text).into_iter().enumerate() {
                         if let MessagePiece::Text(text) = piece {
-                            self.sync_markdown((index, part), text, cx);
+                            sync_markdown!((index, part), text);
                         }
                     }
                 }
                 Entry::AgentThought(text) => {
-                    self.sync_markdown((index, 0), text, cx);
+                    sync_markdown!((index, 0), text);
                 }
                 Entry::ToolCall(tool_call) => {
                     // A subagent's text is its report and a plan to approve is the plan, both
@@ -210,13 +234,15 @@ impl AgentView {
                     for (part, text) in tool_call.text.iter().enumerate() {
                         let text = if is_markdown {
                             Cow::Borrowed(text.as_str())
+                        } else if tool_call.is_running() {
+                            as_streaming_code_block(text)
                         } else {
                             as_code_block(text)
                         };
-                        self.sync_markdown((index, part + 1), &text, cx);
+                        sync_markdown!((index, part + 1), &text);
                     }
                     if let Some(raw_input) = &tool_call.raw_input {
-                        self.sync_markdown((index, RAW_INPUT_PART), raw_input, cx);
+                        sync_markdown!((index, RAW_INPUT_PART), raw_input);
                     }
                     for terminal_id in &tool_call.terminals {
                         if !self.tool_terminals.contains_key(terminal_id) {
@@ -242,13 +268,49 @@ impl AgentView {
                     }
                 }
                 Entry::Compaction(compaction) => {
-                    self.sync_markdown((index, 1), &compaction.summary, cx);
+                    sync_markdown!((index, 1), &compaction.summary);
                     if let Some(error) = &compaction.error {
-                        self.sync_markdown((index, 2), error, cx);
+                        sync_markdown!((index, 2), error);
                     }
                 }
                 Entry::Plan => {}
             }
+            self.markdown_keys_by_entry.insert(index, keys);
+        }
+    }
+
+    /// Coalesces streaming chunks into one append. `appended` is the whole suffix after the
+    /// markdown's flushed source, so a chunk that arrives while another waits replaces it.
+    fn defer_markdown_append(
+        &mut self,
+        key: MarkdownKey,
+        appended: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pending) = self.pending_markdown_appends.get_mut(&key) {
+            pending.text = appended;
+            return;
+        }
+        let flush = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MARKDOWN_APPEND_DELAY).await;
+            this.update(cx, |this, cx| this.flush_markdown_append(key, cx))
+                .log_err();
+        });
+        self.pending_markdown_appends.insert(
+            key,
+            PendingMarkdownAppend {
+                text: appended,
+                _flush: flush,
+            },
+        );
+    }
+
+    fn flush_markdown_append(&mut self, key: MarkdownKey, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_markdown_appends.remove(&key) else {
+            return;
+        };
+        if let Some(markdown) = self.markdowns.get(&key) {
+            markdown.update(cx, |markdown, cx| markdown.append(&pending.text, cx));
         }
     }
 
@@ -259,14 +321,18 @@ impl AgentView {
                 let appended = {
                     let source = markdown.read(cx).source();
                     if source == text {
+                        self.pending_markdown_appends.remove(&key);
                         return;
                     }
                     text.strip_prefix(source.as_ref()).map(str::to_string)
                 };
-                markdown.update(cx, |markdown, cx| match appended {
-                    Some(appended) => markdown.append(&appended, cx),
-                    None => markdown.replace(text.to_string(), cx),
-                });
+                match appended {
+                    Some(appended) => self.defer_markdown_append(key, appended, cx),
+                    None => {
+                        self.pending_markdown_appends.remove(&key);
+                        markdown.update(cx, |markdown, cx| markdown.replace(text.to_string(), cx));
+                    }
+                }
             }
             None => {
                 let markdown = cx.new(|cx| {
@@ -276,6 +342,9 @@ impl AgentView {
                         None,
                         MarkdownOptions {
                             render_mermaid_diagrams: true,
+                            // Folded turns, collapsed tool output and rows outside the
+                            // virtual list don't lay this out, so they don't parse.
+                            defer_parsing: true,
                             ..Default::default()
                         },
                         cx,
@@ -285,20 +354,18 @@ impl AgentView {
                 // there's any text to show. A row measured above the view keeps that height
                 // until it's drawn, and the conversation jumps as it scrolls into view.
                 let entry = key.0;
-                self._markdown_subscriptions.push(cx.observe(
-                    &markdown,
-                    move |this, markdown, cx| {
-                        this.remeasure_entry(entry);
-                        if this
-                            .find
-                            .as_ref()
-                            .is_some_and(|find| find.unparsed.contains(&key))
-                            && !markdown.read(cx).is_parsing()
-                        {
-                            this.schedule_find_rescan(cx);
-                        }
-                    },
-                ));
+                let subscription = cx.observe(&markdown, move |this, markdown, cx| {
+                    this.remeasure_entry(entry);
+                    if this
+                        .find
+                        .as_ref()
+                        .is_some_and(|find| find.unparsed.contains(&key))
+                        && !markdown.read(cx).is_parsing()
+                    {
+                        this.schedule_find_rescan(cx);
+                    }
+                });
+                self.markdown_subscriptions.insert(key, subscription);
                 self.markdowns.insert(key, markdown);
             }
         }
