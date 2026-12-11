@@ -132,14 +132,14 @@ impl ThreadListRow {
     }
 }
 
-fn sync_list_count(list: &ListState, count: usize) {
+fn sync_list_count(list: &ListState, count: usize, rem: Pixels) {
     let listed = list.item_count();
     if count != listed {
         let kept = count.min(listed);
         list.splice_with_size_hint(
             kept..listed,
             count - kept,
-            gpui::size(px(0.), CARD_HEIGHT + px(4.)),
+            gpui::size(px(0.), CARD_HEIGHT.to_pixels(rem) + px(4.)),
         );
     }
 }
@@ -167,7 +167,7 @@ impl Sidebar {
         }
         let rows = self.thread_list_rows(has_projects, cx);
         let row_keys: Vec<_> = rows.iter().map(ThreadListRow::key).collect();
-        sync_list_count(&self.thread_list, rows.len());
+        sync_list_count(&self.thread_list, rows.len(), window.rem_size());
         if row_keys != self.thread_list_row_keys {
             self.thread_list_row_keys = row_keys;
             self.shelf_spacing
@@ -243,12 +243,13 @@ impl Sidebar {
         // All-projects cards are fixed; scoped cards leave their project line out. The scoped
         // height is a close estimate only: the end row's feedback settles the exact spacing.
         let card_height = if self.machines.read(cx).scope(cx) == Scope::All {
-            CARD_HEIGHT + px(4.)
+            CARD_HEIGHT.to_pixels(rem) + px(4.)
         } else {
-            px(58.)
+            // 58 px at the default text size.
+            rem * 3.625
         };
         let row_height = |row: &ThreadListRow| match row {
-            ThreadListRow::Draft(..) => CARD_HEIGHT + px(4.),
+            ThreadListRow::Draft(..) => CARD_HEIGHT.to_pixels(rem) + px(4.),
             ThreadListRow::Card { .. } | ThreadListRow::DragCard { .. } => card_height,
             ThreadListRow::DraftDivider => px(1.) + rem * 0.75,
             ThreadListRow::Empty { .. } => px(32.),
@@ -268,7 +269,7 @@ impl Sidebar {
             } => px(60.),
             ThreadListRow::Slim { .. }
             | ThreadListRow::ArchivedRowPlaceholder
-            | ThreadListRow::ShowMoreArchived { .. } => ARCHIVED_ROW_HEIGHT,
+            | ThreadListRow::ShowMoreArchived { .. } => ARCHIVED_ROW_HEIGHT.to_pixels(rem),
             ThreadListRow::ShelfGap => rem * 0.5,
             ThreadListRow::ShelfSpacing | ThreadListRow::ListEnd { .. } => px(0.),
         };

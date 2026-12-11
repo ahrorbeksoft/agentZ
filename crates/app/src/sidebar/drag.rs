@@ -253,6 +253,7 @@ impl Sidebar {
         key: ThreadKey,
         pointer: Pixels,
         row_grab: Option<Pixels>,
+        rem: Pixels,
         cx: &mut Context<Self>,
     ) {
         let Some(thread) = self
@@ -340,7 +341,7 @@ impl Sidebar {
             // Its place among the cards opens once it leaves Archived.
             (DragSection::Archived, Some(grab)) => {
                 order.push(DragItem::Thread(key));
-                (ARCHIVED_ROW_HEIGHT, grab, px(0.))
+                (ARCHIVED_ROW_HEIGHT.to_pixels(rem), grab, px(0.))
             }
             (DragSection::Pinned | DragSection::Active, None) => {
                 let Some(card_bounds) = cards

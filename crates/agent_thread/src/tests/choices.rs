@@ -267,3 +267,28 @@ async fn a_turn_records_what_it_started_on_and_mid_turn_changes() {
     assert!(thread.thread.state.turn_model_changes.is_empty());
     assert!(thread.thread.state.turn_started_on.is_none());
 }
+
+/// A thread's first message, sent while its session opens, starts its turn before the session
+/// names its model; the turn is named by what it ran on, the thread's defaults, so its reply's
+/// footer names the model (a launched thread's or a subthread's only turn showed none).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_message_sent_while_connecting_names_its_turns_model() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread.update(|thread| {
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options: choose("opus", "high"),
+        })
+    });
+    assert_eq!(
+        reply_to(&mut thread, "settings").await,
+        "Settings: opus high"
+    );
+    let turn = thread.thread.state.finished_turns.last().expect("the turn");
+    assert_eq!(turn.model.as_deref(), Some("Opus"));
+    assert_eq!(turn.effort.as_deref(), Some("High"));
+    assert!(turn.model_changes.is_empty());
+}

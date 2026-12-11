@@ -53,7 +53,10 @@ use undo::UndoNotice;
 
 /// How often relative activity times ("5m") are re-rendered.
 const ACTIVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
-const CARD_HEIGHT: Pixels = px(78.);
+/// A card's height, and a slim row's below, in rems so they grow with Settings › Appearance ›
+/// Text size as the text in them does: 78 px and 36 px at the default size. In pixels, a
+/// larger text ran each card into the next.
+const CARD_HEIGHT: Rems = rems(4.875);
 /// t3code's Lineage shows a parent's first 6 related threads, then pages 12 at a time.
 pub(crate) const SUBTHREADS_INITIAL_COUNT: usize = 6;
 pub(crate) const SUBTHREADS_PAGE_COUNT: usize = 12;
@@ -61,7 +64,7 @@ pub(crate) const DETAILS_DELAY: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WIDTH: Pixels = px(290.);
 const RENAME_KEY_CONTEXT: &str = "SidebarRename";
 pub(crate) const SEARCH_KEY_CONTEXT: &str = "SidebarSearch";
-pub(crate) const ARCHIVED_ROW_HEIGHT: Pixels = px(36.);
+pub(crate) const ARCHIVED_ROW_HEIGHT: Rems = rems(2.25);
 /// t3code pages its settled shelf: recent history is the common lookup, the deep tail stays
 /// behind "Show more".
 const ARCHIVED_INITIAL_COUNT: usize = 10;

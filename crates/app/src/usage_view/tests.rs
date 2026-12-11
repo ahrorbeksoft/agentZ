@@ -271,6 +271,65 @@ fn the_strip_pools_an_agents_accounts(cx: &mut TestAppContext) {
     });
 }
 
+/// Tiles in a row are one height, each ending in its "most left" line: an agent with more
+/// windows than fit its tile's width made its tile alone taller, its line lower than the rest.
+#[gpui::test]
+fn the_strips_tiles_in_a_row_are_one_height(cx: &mut TestAppContext) {
+    let (_view, cx) = usage_sheet(cx);
+    cx.update(|_, cx| {
+        let mut wide = mock_listing();
+        wide.metadata.id = AgentId::new("wide");
+        wide.metadata.name = "Wide".into();
+        let mut account = account(1, None, "wide@example.com", 10., Duration::from_secs(60));
+        let status = &mut account.status.as_mut().expect("a read").status;
+        status.windows = ["Session", "Weekly", "Weekly · Opus", "Daily"]
+            .into_iter()
+            .map(|label| LimitWindow {
+                label: label.into(),
+                ..status.windows[0].clone()
+            })
+            .collect();
+        let local = crate::machines::Machines::local(cx);
+        local
+            .read(cx)
+            .registry()
+            .clone()
+            .update(cx, |registry, cx| {
+                registry.set_snapshot(
+                    RegistrySnapshot {
+                        agents: vec![mock_listing(), wide],
+                        is_fetching: false,
+                        fetch_error: None,
+                    },
+                    cx,
+                )
+            });
+        local.update(cx, |client, cx| {
+            let mut accounts = client.all_accounts().clone();
+            accounts.insert(
+                AgentId::new("wide"),
+                AgentAccounts {
+                    accounts: vec![account],
+                    last_id: 1,
+                    ..AgentAccounts::default()
+                },
+            );
+            client.set_accounts_for_test(accounts, cx);
+        });
+    });
+    // Two tiles side by side, too narrow for four figures in a line.
+    cx.simulate_resize(gpui::size(px(520.), px(2000.)));
+    cx.run_until_parked();
+    let mock = bounds(cx, "usage-tile-mock");
+    let wide = bounds(cx, "usage-tile-wide");
+    assert_eq!(mock.top(), wide.top(), "side by side");
+    assert_eq!(mock.size.height, wide.size.height);
+    assert_eq!(
+        bounds(cx, "usage-tile-mock-most").bottom(),
+        bounds(cx, "usage-tile-wide-most").bottom()
+    );
+}
+
 /// Hovering a row shows its hover card, with which machine read it and when.
 #[gpui::test]
 fn a_rows_hover_card_says_when_it_was_read(cx: &mut TestAppContext) {

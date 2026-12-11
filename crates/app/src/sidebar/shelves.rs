@@ -336,8 +336,9 @@ impl Sidebar {
                         let this = cx.entity().downgrade();
                         move |dragged, grab: gpui::Point<Pixels>, window, cx| {
                             let pointer = window.mouse_position().y;
+                            let rem = window.rem_size();
                             this.update(cx, |this, cx| {
-                                this.start_thread_drag(dragged.0, pointer, Some(grab.y), cx)
+                                this.start_thread_drag(dragged.0, pointer, Some(grab.y), rem, cx)
                             })
                             .ok();
                             cx.new(|_| *dragged)

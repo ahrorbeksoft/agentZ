@@ -305,6 +305,7 @@ impl AgentThread {
         // The prompt's turn ends the work, if the agent was working on its own.
         self.working_on_its_own = false;
         self.own_work_ending = false;
+        self.name_unnamed_turn();
         self.set_working(true);
         let Some(hook) = self.turn_hook.clone() else {
             let response = connection.send_request(request).block_task();
@@ -455,6 +456,21 @@ impl AgentThread {
         ModelChoice {
             model: self.view.model_name(),
             effort: self.view.effort_name(),
+        }
+    }
+
+    /// A message sent while the session opened started its turn before the session named its
+    /// model or had the thread's settings, so the turn would be named by nothing. It runs on
+    /// what the session has as its prompt goes, unless the user changed it in the meantime.
+    fn name_unnamed_turn(&mut self) {
+        let unnamed = self
+            .view
+            .state
+            .turn_started_on
+            .as_ref()
+            .is_some_and(|choice| choice.model.is_none() && choice.effort.is_none());
+        if unnamed && self.view.state.turn_model_changes.is_empty() {
+            self.view.state.turn_started_on = Some(self.current_model_choice());
         }
     }
 
