@@ -2,20 +2,15 @@
 //! keys and favorites, and the who-answers chip's model label.
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::agents::AgentId;
-use agentz_protocol::models::ModelPreferences;
-use gpui::{AnyElement, App, Context, Entity, Window};
-use projects::ThreadId;
+use gpui::{AnyElement, App, Context, Window};
 use ui::{
     ButtonLike, ContextMenu, IconPosition, PopoverMenu, Switch, ToggleState, Tooltip, prelude::*,
 };
 
 use crate::model_picker::{
-    current_choice_name, followed_preferences, is_fast_mode, is_hidden_option, is_model_setting,
-    model_and_effort, picker_models, select_choices,
+    current_choice_name, is_fast_mode, is_hidden_option, is_model_setting, model_and_effort,
+    select_choices,
 };
-use crate::project_store::ProjectStore;
-use crate::server_client::ServerClient;
 
 use super::composer::control_label;
 use super::{AgentView, CycleFavoriteModels, CycleModeSelector, ToggleModelSelector};
@@ -69,16 +64,6 @@ impl AgentView {
         });
     }
 
-    fn model_preferences(&self, cx: &App) -> ModelPreferences {
-        thread_model_preferences(
-            &self.client,
-            &self.store,
-            self.thread_id,
-            self.agent_id.as_ref(),
-            cx,
-        )
-    }
-
     /// Zed's ToggleModelSelector: the who-answers chip's menu opens, or closes.
     pub(super) fn toggle_model_selector(
         &mut self,
@@ -89,52 +74,26 @@ impl AgentView {
         self.model_menu.toggle(window, cx);
     }
 
-    /// The agent's favorite models the picker lists, in their order.
-    pub(super) fn favorite_models(&self, cx: &App) -> Vec<acp::SessionConfigValueId> {
-        let (model, _) = model_and_effort(self.thread.read(cx).config_options());
-        let Some(acp::SessionConfigKind::Select(select)) = model.map(|model| &model.kind) else {
-            return Vec::new();
-        };
-        picker_models(&select.options, &self.model_preferences(cx), None)
-            .into_iter()
-            .filter(|model| model.is_favorite)
-            .map(|model| model.value)
-            .collect()
+    /// How many global favorites resolve in this composer, for the chip's keys tooltip.
+    pub(super) fn favorite_models_count(&self, cx: &App) -> usize {
+        self.favorite_entries(super::agent_picker::PickerFor::SentThread, cx)
+            .len()
     }
 
-    /// Zed's CycleFavoriteModels: the next favorite after the thread's model, wrapping around,
-    /// or the first when it's on none.
+    /// Zed's CycleFavoriteModels, across agents: the next global favorite after the thread's
+    /// model, wrapping around, or the first when it's on none.
     pub(super) fn cycle_favorite_models(
         &mut self,
         _: &CycleFavoriteModels,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let favorites = self.favorite_models(cx);
-        let (model, _) = model_and_effort(self.thread.read(cx).config_options());
-        let Some((model, acp::SessionConfigKind::Select(select))) =
-            model.map(|model| (model, &model.kind))
-        else {
-            cx.propagate();
-            return;
+        let picker = if self.thread.read(cx).entries().is_empty() && !self.is_fresh_fork(cx) {
+            super::agent_picker::PickerFor::NewThread
+        } else {
+            super::agent_picker::PickerFor::SentThread
         };
-        if favorites.is_empty() {
-            cx.propagate();
-            return;
-        }
-        let next = favorites
-            .iter()
-            .position(|favorite| *favorite == select.current_value)
-            .map_or(0, |index| (index + 1) % favorites.len());
-        let config_id = model.id.clone();
-        let value = favorites[next].clone();
-        self.thread.update(cx, |thread, cx| {
-            thread.set_config_option(
-                config_id,
-                acp::SessionConfigOptionValue::value_id(value),
-                cx,
-            )
-        });
+        self.pick_favorite(picker, None, cx);
     }
 
     /// Zed's CycleModeSelector: the agent's next mode, wrapping around, from its mode setting
@@ -429,24 +388,6 @@ pub(super) fn model_chip_label(
         fast: switched_on.iter().any(|option| is_fast_mode(option)),
         rest: (!rest.is_empty()).then(|| format!("· {}", rest.join(" · ")).into()),
     }
-}
-
-/// The model choices the thread's account follows (`design/model-visibility`).
-pub(super) fn thread_model_preferences(
-    client: &Entity<ServerClient>,
-    store: &Entity<ProjectStore>,
-    thread_id: ThreadId,
-    agent_id: Option<&AgentId>,
-    cx: &App,
-) -> ModelPreferences {
-    let Some(agent_id) = agent_id else {
-        return ModelPreferences::default();
-    };
-    let account = store
-        .read(cx)
-        .thread(thread_id)
-        .and_then(|thread| thread.account);
-    followed_preferences(client.read(cx), agent_id, account, cx)
 }
 
 /// A setting's dropdown in the composer's footer, in the style of its other controls

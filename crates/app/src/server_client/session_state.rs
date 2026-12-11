@@ -566,6 +566,20 @@ fn agent_settings_changes(
             });
         }
     }
+    let last_config_ids: BTreeSet<&String> = previous
+        .last_config_options
+        .keys()
+        .chain(settings.last_config_options.keys())
+        .collect();
+    for config_id in last_config_ids {
+        let value = settings.last_config_options.get(config_id);
+        if value != previous.last_config_options.get(config_id) {
+            changes.push(AgentSettingsChange::SetLastConfigOption {
+                config_id: config_id.clone(),
+                value: value.cloned(),
+            });
+        }
+    }
     changes
 }
 

@@ -43,6 +43,7 @@ mod limit_notice;
 mod mentions;
 mod message_edits;
 mod messages;
+mod model_picker_targets;
 mod model_settings;
 mod new_thread;
 mod new_thread_choices;
@@ -170,6 +171,12 @@ gpui::actions!(
         ToggleRegex,
     ]
 );
+
+/// Picks the favorite model with this number, counting from 0 (⌘1–⌘9).
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = agent, no_json)]
+pub struct PickFavorite(pub usize);
+
 /// t3code's conversation column, 46rem.
 const MAX_CONTENT_WIDTH: Pixels = px(736.);
 /// Every header along the top of a view: the thread, terminal and diff toolbars, the
@@ -198,6 +205,15 @@ pub fn init(cx: &mut App) {
         // Zed's keys for its model selector and favorites: ⌥⌘/ (Ctrl-Alt-/ on Linux) and ⌥⇥.
         KeyBinding::new(secondary!("alt-/"), ToggleModelSelector, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-tab", CycleFavoriteModels, Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("1"), PickFavorite(0), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("2"), PickFavorite(1), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("3"), PickFavorite(2), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("4"), PickFavorite(3), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("5"), PickFavorite(4), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("6"), PickFavorite(5), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("7"), PickFavorite(6), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("8"), PickFavorite(7), Some(KEY_CONTEXT)),
+        KeyBinding::new(secondary!("9"), PickFavorite(8), Some(KEY_CONTEXT)),
         // Zed's key for its mode selector.
         KeyBinding::new("shift-tab", CycleModeSelector, Some(KEY_CONTEXT)),
         // Zed's key for pasting as it is, which t3code takes for a large paste typed in.
@@ -370,13 +386,6 @@ pub enum AgentViewEvent {
     Replaced {
         thread: ThreadKey,
         draft: ComposerDraft,
-    },
-    /// Manage Agents, from the new thread's agent picker: Settings › Agents.
-    OpenAgentSettings,
-    /// Manage Accounts…, from an agent's accounts in the agent picker: the agent's Account tab
-    /// on the thread's machine.
-    OpenAgentAccounts {
-        agent_id: AgentId,
     },
     /// Manage Models…, from the model picker: the agent's Models tab on the thread's machine.
     OpenAgentModels {

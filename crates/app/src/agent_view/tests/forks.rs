@@ -269,10 +269,12 @@ fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut Te
         .expect("the carried conversation");
     assert!(chip.bottom() <= composer.top());
     assert!(cx.debug_bounds("handoff-preview").is_none());
-    // The agent can change here as in any thread that exists (no Terminal starter).
+    // The agent can change here as in any thread that exists, through the same cascade.
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    cx.update(|_, cx| install_agents(&client, &[("mock", "Mock")], cx));
+    cx.run_until_parked();
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("manage-agents").is_some());
-    assert!(cx.debug_bounds("new-thread-terminal").is_none());
+    assert!(cx.debug_bounds("picker-target-mock-1").is_some());
     dismiss_menu(cx);
 
     cx.simulate_click(

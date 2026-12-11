@@ -401,21 +401,33 @@ fn a_removed_worktree_is_made_again_before_the_message(cx: &mut TestAppContext) 
     assert!(sent(&client, cx).contains(&Request::RetryWorkspaceSetup(ThreadId(1))));
 }
 
-/// With two accounts, the agent picker has the draft's agent's accounts in a submenu, and
-/// picking another makes the draft again on it. Another checkout keeps the account; another
-/// agent takes its own account for new threads.
+/// With two accounts, each is a cascade row of its own. Picking a model beside one makes the
+/// draft again on that account, carrying the model into its first session; another checkout
+/// keeps the account.
 #[gpui::test]
-fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
+fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppContext) {
     use agentz_protocol::accounts::{AccountStatus, AgentAccounts, LimitWindow, StatusRead};
     use std::cell::RefCell;
 
+    let model_options = || {
+        serde_json::from_value::<Vec<acp::SessionConfigOption>>(serde_json::json!([
+            {"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": "sonnet",
+             "options": [{"value": "sonnet", "name": "Sonnet 4.6"}]},
+        ]))
+        .expect("options")
+    };
     let (view, cx) = open(1, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
-    cx.update(|_, cx| install_agents(&client, &[("mock", "Mock")], cx));
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.config_options = model_options(), cx)
+    });
+    cx.update(|_, cx| install_agents(&client, &[("mock", "Mock"), ("other", "Other")], cx));
     cx.run_until_parked();
-    // With one account, its row has no submenu.
-    open_accounts("who-answers", "new-thread-agent-mock", cx);
-    assert!(cx.debug_bounds("new-thread-account-1").is_none());
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("picker-target-mock-1").is_some());
+    assert!(cx.debug_bounds("picker-target-mock-2").is_none());
     dismiss_menu(cx);
 
     let mock = AgentId::new("mock");
@@ -423,6 +435,7 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
     let personal = accounts.add();
     if let Some(account) = accounts.account_mut(personal) {
         account.logged_in = Some(true);
+        account.settings.known_config_options = model_options();
         account.status = Some(StatusRead {
             status: AccountStatus {
                 email: Some("alex@hey.com".into()),
@@ -442,9 +455,13 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
     if let Some(account) = accounts.account_mut(work) {
         account.choices.label = Some("Work".into());
         account.logged_in = Some(true);
+        account.settings.known_config_options = model_options();
+    }
+    let mut other_accounts = first_account(None);
+    if let Some(account) = other_accounts.account_mut(AccountId(1)) {
+        account.settings.known_config_options = model_options();
     }
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
-    let events: Rc<RefCell<Vec<AgentId>>> = Rc::default();
     client.update(cx, |client, cx| {
         let requests = requests.clone();
         client.answer_for_test(move |request| {
@@ -455,45 +472,45 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
                 _ => None,
             }
         });
-        client.set_accounts_for_test([(mock.clone(), accounts)].into(), cx);
-    });
-    cx.update(|_, cx| {
-        let events = events.clone();
-        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
-            if let AgentViewEvent::OpenAgentAccounts { agent_id } = event {
-                events.borrow_mut().push(agent_id.clone());
-            }
-        })
-        .detach();
+        client.set_accounts_for_test(
+            [
+                (mock.clone(), accounts),
+                (AgentId::new("other"), other_accounts),
+            ]
+            .into(),
+            cx,
+        );
     });
     cx.run_until_parked();
-    let click = |selector: &'static str, cx: &mut VisualTestContext| {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-    };
-    let created = |account: AccountChoice, workspace: WorkspaceChoice| Request::CreateThread {
+    let created = |account: AccountChoice,
+                   workspace: WorkspaceChoice,
+                   agent_id: AgentId,
+                   model: &str| Request::CreateThread {
         project_id: ProjectId(1),
-        agent_id: AgentId::new("mock"),
+        agent_id,
         workspace,
         account,
+        config_options: vec![("model".to_string(), model.to_string())],
     };
 
-    // In the order they were added.
-    open_accounts("who-answers", "new-thread-agent-mock", cx);
+    // In the order they were added, Personal first and Work second.
+    click_on("who-answers", cx);
     let on_personal = cx
-        .debug_bounds("new-thread-account-1")
+        .debug_bounds("picker-target-mock-1")
         .expect("the first account is offered");
     let on_work = cx
-        .debug_bounds("new-thread-account-2")
+        .debug_bounds("picker-target-mock-2")
         .expect("Work is offered");
     assert!(on_personal.top() < on_work.top());
-    click("new-thread-account-2", cx);
+    let work_row = on_work.center();
+    cx.simulate_mouse_move(work_row, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    click_selector_for_test("picker-model-1-sonnet", cx);
     assert!(requests.borrow().contains(&created(
         AccountChoice::Account(work),
-        WorkspaceChoice::Checkout
+        WorkspaceChoice::Checkout,
+        mock.clone(),
+        "sonnet",
     )));
 
     // A draft on Work only plans its new worktree, and stays on Work.
@@ -521,39 +538,53 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
         *requests.borrow(),
         vec![Request::PlanWorkspace {
             thread_id: ThreadId(1),
-            plan: Some(plan),
+            plan: Some(plan.clone()),
         }]
     );
-    // Another account makes the draft again with its plan.
+    // The server's next snapshot carries the plan, as the optimistic copy here already does.
+    on_work.threads[0].planned_workspace = Some(plan);
+
+    // Personal's model makes the draft again with its plan, on Personal.
     requests.borrow_mut().clear();
-    open_accounts("who-answers", "new-thread-agent-mock", cx);
-    click("new-thread-account-1", cx);
-    assert!(
-        requests
-            .borrow()
-            .contains(&created(AccountChoice::Account(personal), worktree.clone()))
-    );
-    // The draft it was made again from is deleted; this view stands for it again.
-    store.update(cx, |store, cx| store.set_snapshot(on_work.clone(), cx));
+    click_on("who-answers", cx);
+    let personal_row = cx
+        .debug_bounds("picker-target-mock-1")
+        .expect("Personal is offered")
+        .center();
+    cx.simulate_mouse_move(personal_row, None, gpui::Modifiers::none());
     cx.run_until_parked();
-    requests.borrow_mut().clear();
-    view.update(cx, |view, cx| {
-        view.change_new_thread_starter(Starter::Agent(AgentId::new("other")), cx)
-    });
-    cx.run_until_parked();
-    assert!(requests.borrow().iter().any(|request| matches!(
-        request,
-        Request::CreateThread {
-            account: AccountChoice::Default,
-            ..
-        }
+    click_selector_for_test("picker-model-0-sonnet", cx);
+    assert!(requests.borrow().contains(&created(
+        AccountChoice::Account(personal),
+        worktree.clone(),
+        mock.clone(),
+        "sonnet",
     )));
 
-    // Manage Accounts… opens the agent's accounts, and there's no Add Account… beside it.
+    // Another agent's account row picks that agent and account together.
     store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
     cx.run_until_parked();
-    open_accounts("who-answers", "new-thread-agent-mock", cx);
-    assert!(cx.debug_bounds("MENU_ITEM-Add Account…").is_none());
-    click("new-thread-account-manage", cx);
-    assert_eq!(*events.borrow(), vec![mock]);
+    requests.borrow_mut().clear();
+    click_on("who-answers", cx);
+    let other_row = cx
+        .debug_bounds("picker-target-other-1")
+        .expect("Other is offered")
+        .center();
+    cx.simulate_mouse_move(other_row, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    click_selector_for_test("picker-model-2-sonnet", cx);
+    assert!(requests.borrow().contains(&created(
+        AccountChoice::Account(AccountId(1)),
+        worktree,
+        AgentId::new("other"),
+        "sonnet",
+    )));
+}
+
+fn click_selector_for_test(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
 }

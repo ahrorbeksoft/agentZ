@@ -1,7 +1,7 @@
 //! Who answers, on one chip at the composer's footer's left (`design/composer-subthreads`,
 //! topic 1 A, from t3code's `ComposerModelEffort`): the agent's icon, its model and effort
-//! ("✻ Opus 5.5 · High ⌄"). Its menu is the model picker with the agents and their accounts
-//! at its top, until the model picker round (`design/model-picker/`) redoes it.
+//! ("✻ Opus 5.5 · High ⌄"). Its menu is the cascading model picker of
+//! `design/model-picker`: search and the global favorites, then every agent and account.
 
 use std::rc::Rc;
 
@@ -10,14 +10,14 @@ use gpui::{AnyElement, App, Context, Focusable, Window};
 use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::controls::AgentIcon;
-use crate::model_picker::{ModelPicker, model_and_effort};
+use crate::model_picker::{ModelPicker, ModelPickerInput, model_and_effort};
 use crate::settings_page::{account_entries, account_entry};
 
 use super::agent_picker::PickerFor;
 use super::composer::{ComposerStyle, control_label};
-use super::model_settings::{ModelChipLabel, model_chip_label, thread_model_preferences};
+use super::model_settings::{ModelChipLabel, model_chip_label};
 use super::{AgentView, AgentViewEvent, CycleFavoriteModels, ToggleModelSelector};
 
 impl AgentView {
@@ -25,7 +25,7 @@ impl AgentView {
     /// (`design/composer-subthreads`, topic 4 A), for a thread or a subthread agentZ delegated
     /// here (topic 9 A). The agent's own subagents, and a task that runs elsewhere or hasn't
     /// started, have no composer.
-    fn offers_agent_switch(&self, cx: &App) -> bool {
+    pub(super) fn offers_agent_switch(&self, cx: &App) -> bool {
         let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
             return false;
         };
@@ -60,17 +60,13 @@ impl AgentView {
         let Some((agent_id, account)) = self.shown_agent(cx) else {
             return self.thread_agent_icon(cx);
         };
-        let icon = agent_icon(&agent_id, cx)
-            .map(Icon::from_svg_markup)
-            .unwrap_or_else(|| Icon::new(IconName::Terminal))
-            .color(Color::Muted);
+        let icon = agent_logo_or(&agent_id, IconName::Terminal, Color::Muted, cx);
         AgentIcon::new(icon, self.account_icon_color(&agent_id, account, cx))
     }
 
-    /// The chip, and its menu: the agents (for a thread that can go on with another), then the
-    /// model, Manage Models…, the effort and the model's other settings. While another agent
-    /// waits for the turn to end, the chip shows it by name, and its menu has the agents
-    /// alone: its models come with its session.
+    /// The chip and the cascade it opens. While another agent waits for the turn to end, the
+    /// chip shows it by name; the cascade still offers every target, whose accounts remember
+    /// the models they last offered.
     pub(super) fn render_who_answers(
         &self,
         style: ComposerStyle,
@@ -81,7 +77,6 @@ impl AgentView {
         } else {
             PickerFor::NewThread
         };
-        let offers_agents = picker == PickerFor::NewThread || self.offers_agent_switch(cx);
         let next_agent = self.next_agent(cx);
         let thread = self.thread.read(cx);
         let options = thread.config_options();
@@ -104,60 +99,51 @@ impl AgentView {
         let disabled = picker == PickerFor::NewThread && self.replacing.is_some();
         let tooltip = self.who_answers_tooltip(next_agent.as_ref(), has_model, cx);
         let chip = self.render_who_answers_chip(label, disabled, cx);
-        let (thread, store, client, thread_id) = (
-            self.thread.clone(),
-            self.store.clone(),
-            self.client.clone(),
-            self.thread_id,
-        );
-        let agent_id = self.agent_id.clone();
-        let switches_agent = next_agent.is_some();
-        let agents = offers_agents.then(|| self.agent_choices_source(picker, cx));
+        // ⌥⌘/ opens the menu while this view is being updated, so everything the menu
+        // reads is gathered now; reading the view from the menu closure then would panic.
+        let targets = self.model_picker_targets(picker, cx);
+        let thread = self.thread.clone();
+        let client = self.client.clone();
         let view = cx.weak_entity();
         div()
             .debug_selector(|| "who-answers".into())
             .child(
                 PopoverMenu::new("who-answers")
                     .with_handle(self.model_menu.clone())
-                    // ⌥⌘/ opens it while the view is being updated, so the menu reads none of
-                    // the view.
                     .menu(move |window, cx| {
-                        let model_option = (!switches_agent)
-                            .then(|| {
-                                model_and_effort(thread.read(cx).config_options())
-                                    .0
-                                    .map(|model| model.id.clone())
-                            })
-                            .flatten();
-                        let agents = agents.as_ref().map(|source| source.build(cx));
-                        if model_option.is_none() && agents.is_none() {
+                        if targets.is_empty() {
                             return None;
                         }
-                        let preferences = thread_model_preferences(
-                            &client,
-                            &store,
-                            thread_id,
-                            agent_id.as_ref(),
-                            cx,
-                        );
-                        let manage_models = agent_id.clone().map(|agent_id| {
-                            let view = view.clone();
-                            Rc::new(move |_: &mut Window, cx: &mut App| {
-                                let agent_id = agent_id.clone();
-                                view.update(cx, |_, cx| {
-                                    cx.emit(AgentViewEvent::OpenAgentModels { agent_id })
-                                })
-                                .log_err();
-                            }) as Rc<dyn Fn(&mut Window, &mut App)>
-                        });
+                        let targets = targets.clone();
                         let thread = thread.clone();
+                        let client = client.clone();
+                        let view_for_pick = view.clone();
+                        let pick_model =
+                            Rc::new(move |target, choices, _: &mut Window, cx: &mut App| {
+                                view_for_pick
+                                    .update(cx, |view, cx| {
+                                        view.pick_model_target(picker, target, choices, cx)
+                                    })
+                                    .log_err();
+                            }) as crate::model_picker::PickModel;
+                        let view_for_manage = view.clone();
+                        let manage_models =
+                            Rc::new(move |agent_id, _: &mut Window, cx: &mut App| {
+                                view_for_manage
+                                    .update(cx, |_, cx| {
+                                        cx.emit(AgentViewEvent::OpenAgentModels { agent_id })
+                                    })
+                                    .log_err();
+                            }) as crate::model_picker::ManageModels;
                         Some(cx.new(|cx| {
                             ModelPicker::new(
                                 thread,
-                                model_option,
-                                preferences,
-                                manage_models,
-                                agents,
+                                client,
+                                ModelPickerInput {
+                                    targets,
+                                    pick_model,
+                                    manage_models,
+                                },
                                 window,
                                 cx,
                             )
@@ -251,7 +237,7 @@ impl AgentView {
         if next_agent.is_some() {
             title = format!("{title}, from your next message").into();
         }
-        let show_cycle_row = has_model && self.favorite_models(cx).len() > 1;
+        let show_cycle_row = has_model && self.favorite_models_count(cx) > 1;
         let focus = self.composer.focus_handle(cx);
         Tooltip::element(move |_, cx| {
             v_flex()

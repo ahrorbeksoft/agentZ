@@ -5,8 +5,6 @@
 use std::ops::Range;
 use std::time::SystemTime;
 
-use agentz_protocol::accounts::AccountId;
-use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::Entry;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request};
 use gpui::{AnyElement, App, Context, Entity, Subscription};
@@ -16,7 +14,6 @@ use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::{Machines, ThreadKey};
-use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
 
@@ -619,37 +616,5 @@ impl AgentView {
                 )
             })
             .into_any_element()
-    }
-}
-
-/// How many threads are working with the agent right now, on the account when one is given
-/// (`Some(None)` being the External one).
-pub(super) fn working_threads(
-    store: &ProjectStore,
-    agent_id: &AgentId,
-    account: Option<Option<AccountId>>,
-) -> usize {
-    store
-        .threads()
-        .iter()
-        .filter(|thread| thread.agent_id.as_deref() == Some(agent_id.0.as_str()))
-        .filter(|thread| account.is_none_or(|account| thread.account == account))
-        .filter(|thread| store.is_thread_working(thread.id))
-        .count()
-}
-
-/// The sidebar's working dot, after the name of an agent or account working in a thread.
-pub(super) fn render_working_dot(selector: String, cx: &App) -> Div {
-    div()
-        .debug_selector(move || selector)
-        .flex_none()
-        .child(crate::sidebar::render_status_dot(ThreadStatus::Working, cx))
-}
-
-pub(super) fn working_tooltip(threads: usize) -> String {
-    if threads == 1 {
-        "Working in 1 thread".to_string()
-    } else {
-        format!("Working in {threads} threads")
     }
 }

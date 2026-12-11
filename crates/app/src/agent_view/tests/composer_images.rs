@@ -389,7 +389,16 @@ fn changing_the_agent_keeps_the_composers_images_and_mentions(cx: &mut TestAppCo
     });
     requests.borrow_mut().clear();
     view.update(cx, |view, cx| {
-        view.change_new_thread_starter(Starter::Agent(AgentId::new("other")), cx)
+        let project = view.current_project(cx).expect("the draft has a project");
+        let workspace = view.current_workspace_choice(cx);
+        view.replace_new_thread_with_options(
+            project,
+            AgentId::new("other"),
+            workspace,
+            AccountChoice::Default,
+            Vec::new(),
+            cx,
+        )
     });
     cx.run_until_parked();
     let copied = |thread: u64| {

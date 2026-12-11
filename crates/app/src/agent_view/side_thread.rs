@@ -165,12 +165,6 @@ impl AgentView {
                 })
             }
             AgentViewEvent::Confirm(request) => cx.emit(AgentViewEvent::Confirm(request.clone())),
-            AgentViewEvent::OpenAgentSettings => cx.emit(AgentViewEvent::OpenAgentSettings),
-            AgentViewEvent::OpenAgentAccounts { agent_id } => {
-                cx.emit(AgentViewEvent::OpenAgentAccounts {
-                    agent_id: agent_id.clone(),
-                })
-            }
             AgentViewEvent::OpenAgentModels { agent_id } => {
                 cx.emit(AgentViewEvent::OpenAgentModels {
                     agent_id: agent_id.clone(),

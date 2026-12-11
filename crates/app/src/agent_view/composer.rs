@@ -51,6 +51,17 @@ impl AgentView {
         account: AccountChoice,
         cx: &mut Context<Self>,
     ) {
+        self.switch_agent_with_options(agent_id, account, Vec::new(), cx);
+    }
+
+    /// [`Self::switch_agent`], with the model and effort the new agent starts with.
+    pub(super) fn switch_agent_with_options(
+        &mut self,
+        agent_id: AgentId,
+        account: AccountChoice,
+        config_options: projects::ConfigValueChoices,
+        cx: &mut Context<Self>,
+    ) {
         if self.switching_agent.is_some() {
             return;
         }
@@ -63,7 +74,7 @@ impl AgentView {
             .unwrap_or_else(|| agent_id.0.clone());
         let thread_id = self.thread_id;
         let switched = self.store.update(cx, |store, cx| {
-            store.switch_agent(thread_id, agent_id, account, cx)
+            store.switch_agent_with_options(thread_id, agent_id, account, config_options, cx)
         });
         self.switching_agent = Some(cx.spawn(async move |this, cx| {
             let result = switched.await;
@@ -132,6 +143,7 @@ impl AgentView {
             .on_action(cx.listener(|this, _: &DecreaseEffort, _, cx| this.step_effort(false, cx)))
             .on_action(cx.listener(Self::toggle_model_selector))
             .on_action(cx.listener(Self::cycle_favorite_models))
+            .on_action(cx.listener(Self::pick_favorite_action))
             .on_action(cx.listener(Self::cycle_mode))
             .on_action(cx.listener(Self::paste_raw))
             // Only while there's a queue, so the command palette lists them only then.

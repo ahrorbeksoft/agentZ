@@ -184,7 +184,6 @@ fn init_for_test(cx: &mut App) {
     agent_icons::init(cx);
     text_input::init(cx);
     artifacts_list::init(cx);
-    agent_view::init(cx);
     thread_inspector::init(cx);
     agent_login::init(cx);
     elicitation_card::init(cx);
@@ -194,6 +193,7 @@ fn init_for_test(cx: &mut App) {
     branch_picker::init(cx);
     model_picker::init(cx);
     spaces_view::init(cx);
+    agent_view::init(cx);
     sheet_header::init(cx);
     stats_view::init(cx);
     bind_keys(cx);

@@ -343,10 +343,6 @@ impl Shell {
                     window,
                     cx,
                 ),
-                AgentViewEvent::OpenAgentSettings => this.open_agent_settings(window, cx),
-                AgentViewEvent::OpenAgentAccounts { agent_id } => {
-                    this.open_agent_accounts(key.machine, agent_id, window, cx)
-                }
                 AgentViewEvent::OpenAgentModels { agent_id } => {
                     this.open_agent_models(key.machine, agent_id, window, cx)
                 }

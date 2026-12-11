@@ -1,16 +1,18 @@
-//! Tests of the who-answers chip: the agents in its menu, a pick made mid-turn, and the
-//! subthread composer.
+//! Tests of the who-answers chip: the agent and account rows in its model picker, a pick
+//! made mid-turn, and the subthread composer.
 
 use super::*;
 
-/// While another agent waits for the running turn to end, the chip's menu offers the agents
-/// alone: the next agent's models aren't known until its session opens.
+/// While another agent waits for the running turn to end, the chip shows it. The picker still
+/// offers every agent and account as cascade rows; their models come from what their accounts
+/// last knew.
 #[gpui::test]
-fn a_mid_turn_agent_pick_shows_the_next_agent_and_only_agent_rows(cx: &mut TestAppContext) {
+fn a_mid_turn_agent_pick_shows_the_next_agent_and_the_cascade_rows(cx: &mut TestAppContext) {
     let mut snapshot = snapshot(None);
     snapshot.threads[1].next_agent = Some(projects::NextAgent {
         agent_id: "codex".into(),
-        account: None,
+        account: Some(AccountId(1)),
+        config_options: Vec::new(),
     });
     let (view, cx) = open_in(snapshot, 2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -40,13 +42,13 @@ fn a_mid_turn_agent_pick_shows_the_next_agent_and_only_agent_rows(cx: &mut TestA
     });
     assert_eq!(
         view.read_with(cx, |view, cx| view.shown_agent(cx)),
-        Some((AgentId::new("codex"), None))
+        Some((AgentId::new("codex"), Some(AccountId(1))))
     );
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("thread-agent-mock").is_some());
-    assert!(cx.debug_bounds("thread-agent-codex").is_some());
-    assert!(cx.debug_bounds("model-opus").is_none());
-    assert!(cx.debug_bounds("model-sonnet").is_none());
+    assert!(cx.debug_bounds("picker-target-mock-1").is_some());
+    assert!(cx.debug_bounds("picker-target-codex-1").is_some());
+    assert!(cx.debug_bounds("picker-models-0").is_none());
+    assert!(cx.debug_bounds("picker-model-0-opus").is_none());
 }
 
 /// A subthread delegated here can be messaged, and its composer says so

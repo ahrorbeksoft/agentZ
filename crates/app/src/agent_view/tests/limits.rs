@@ -518,17 +518,36 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     use agentz_protocol::thread::HandoffMark;
     use std::cell::RefCell;
 
+    let options = || {
+        serde_json::from_value::<Vec<acp::SessionConfigOption>>(serde_json::json!([
+            {"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": "sonnet",
+             "options": [{"value": "sonnet", "name": "Sonnet 4.6"}]},
+        ]))
+        .expect("options")
+    };
     let (view, cx) = open(2, false, cx);
     let mock = AgentId::new("mock");
     let mut accounts = first_account(None);
+    if let Some(account) = accounts.account_mut(AccountId(1)) {
+        account.settings.known_config_options = options();
+    }
     let work = accounts.add();
     if let Some(account) = accounts.account_mut(work) {
         account.choices.label = Some("Work".into());
         account.logged_in = Some(true);
+        account.settings.known_config_options = options();
     }
     let codex = AgentId::new("codex");
     let mut codex_accounts = first_account(None);
+    if let Some(account) = codex_accounts.account_mut(AccountId(1)) {
+        account.settings.known_config_options = options();
+    }
     let side = codex_accounts.add();
+    if let Some(account) = codex_accounts.account_mut(side) {
+        account.logged_in = Some(true);
+        account.settings.known_config_options = options();
+    }
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());
     cx.update(|_, cx| install_agents(&client, &[("mock", "Mock"), ("codex", "Codex")], cx));
@@ -560,6 +579,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         );
         thread.update_state_for_test(
             |state| {
+                state.config_options = options();
                 state.handoffs.push(HandoffMark {
                     entry: 2,
                     source: HandoffSource::Agent {
@@ -586,6 +606,13 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         cx.simulate_click(bounds.center(), gpui::Modifiers::none());
         cx.run_until_parked();
     };
+    let hover = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
     let switched = |requests: &RefCell<Vec<Request>>| {
         requests
             .borrow()
@@ -595,23 +622,32 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
                     thread_id,
                     agent_id,
                     account,
+                    ..
                 } => Some((*thread_id, agent_id.clone(), *account)),
                 _ => None,
             })
             .collect::<Vec<_>>()
     };
-    // The thread's own account changes nothing.
-    open_accounts("who-answers", "thread-agent-mock", cx);
-    click("thread-account-1", cx);
+    // The thread's own account changes no agent: the model pick goes to its session.
+    click("who-answers", cx);
+    hover("picker-target-mock-1", cx);
+    click("picker-model-0-sonnet", cx);
     assert!(switched(&requests).is_empty());
-    open_accounts("who-answers", "thread-agent-mock", cx);
-    click("thread-account-2", cx);
+    assert!(sent(&client, cx).iter().any(|request| matches!(
+        request,
+        Request::SetConfigOption { config_id, .. } if &*config_id.0 == "model"
+    )));
+
+    // Work is the second account row, and picking its model switches to Work with it.
+    click("who-answers", cx);
+    hover("picker-target-mock-2", cx);
+    click("picker-model-1-sonnet", cx);
     assert_eq!(
         switched(&requests),
         vec![(ThreadId(2), mock.clone(), AccountChoice::Account(work))]
     );
 
-    // The accounts keep their order, the thread's checked.
+    // The accounts keep their order in the first menu.
     let top = |selector: &'static str, cx: &mut VisualTestContext| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is shown"))
@@ -623,34 +659,30 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     on_work.threads[1].account = Some(work);
     store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
     cx.run_until_parked();
-    open_accounts("who-answers", "thread-agent-mock", cx);
-    assert!(top("thread-account-1", cx) < top("thread-account-2", cx));
+    click("who-answers", cx);
+    assert!(top("picker-target-mock-1", cx) < top("picker-target-mock-2", cx));
     dismiss_menu(cx);
-    assert!(cx.debug_bounds("thread-account-1").is_none());
+    assert!(cx.debug_bounds("picker-target-mock-1").is_none());
 
-    // Another agent's account goes on with that agent on it; its row, on its default.
-    open_accounts("who-answers", "thread-agent-codex", cx);
-    click("thread-account-2", cx);
-    open_accounts("who-answers", "thread-agent-codex", cx);
-    click("thread-agent-codex", cx);
+    // Another agent's account goes on with that agent on it.
+    click("who-answers", cx);
+    hover("picker-target-codex-2", cx);
+    click("picker-model-3-sonnet", cx);
     assert_eq!(
         switched(&requests),
-        vec![
-            (ThreadId(2), codex.clone(), AccountChoice::Account(side)),
-            (ThreadId(2), codex.clone(), AccountChoice::Default),
-        ]
+        vec![(ThreadId(2), codex.clone(), AccountChoice::Account(side))]
     );
 
-    // Also while the agent works: picking another agent schedules it for the next message.
+    // Also while the agent works: picking another agent's model schedules it for the next message.
     requests.borrow_mut().clear();
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
     cx.run_until_parked();
     click("who-answers", cx);
-    assert!(cx.debug_bounds("thread-agent-codex").is_some());
-    click("thread-agent-codex", cx);
+    hover("picker-target-codex-1", cx);
+    click("picker-model-2-sonnet", cx);
     assert_eq!(
         switched(&requests),
-        vec![(ThreadId(2), codex, AccountChoice::Default)]
+        vec![(ThreadId(2), codex, AccountChoice::Account(AccountId(1)))]
     );
 }
 

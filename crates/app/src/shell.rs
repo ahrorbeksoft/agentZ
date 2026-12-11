@@ -237,10 +237,6 @@ impl Shell {
                     SpacesViewEvent::SaveLayout { root, panes, name } => {
                         this.open_save_layout(root.clone(), panes.clone(), name.clone(), window, cx)
                     }
-                    SpacesViewEvent::OpenAgentSettings => this.open_agent_settings(window, cx),
-                    SpacesViewEvent::OpenAgentAccounts { machine, agent_id } => {
-                        this.open_agent_accounts(*machine, agent_id, window, cx)
-                    }
                     SpacesViewEvent::OpenAgentModels { machine, agent_id } => {
                         this.open_agent_models(*machine, agent_id, window, cx)
                     }

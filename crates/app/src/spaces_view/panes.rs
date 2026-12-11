@@ -155,15 +155,6 @@ impl SpacesView {
                         AgentViewEvent::Replaced { thread, .. } => {
                             cx.emit(SpacesViewEvent::OpenThread(*thread))
                         }
-                        AgentViewEvent::OpenAgentSettings => {
-                            cx.emit(SpacesViewEvent::OpenAgentSettings)
-                        }
-                        AgentViewEvent::OpenAgentAccounts { agent_id } => {
-                            cx.emit(SpacesViewEvent::OpenAgentAccounts {
-                                machine,
-                                agent_id: agent_id.clone(),
-                            })
-                        }
                         AgentViewEvent::OpenAgentModels { agent_id } => {
                             cx.emit(SpacesViewEvent::OpenAgentModels {
                                 machine,

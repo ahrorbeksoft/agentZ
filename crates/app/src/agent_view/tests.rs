@@ -56,7 +56,7 @@ use crate::attachment_image::image_chip;
 use crate::image_markup::{Mark, MarkupEvent};
 use crate::machines::{MachineId, Machines};
 use crate::mention_menu::{CopiedMention, MentionTarget};
-use crate::model_picker::{model_and_effort, select_choices};
+use crate::model_picker::select_choices;
 use crate::open_in_editor::Choices;
 use crate::thread_find::{FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY};
 use crate::{OpenInEditor, ToggleTerminalDrawer};
@@ -67,11 +67,9 @@ use super::handoffs::{model_switch_label, turn_model_label, turn_model_tooltip};
 use super::header::MIN_HEADER_TITLE_WIDTH;
 use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed_work_images};
 use super::limit_notice::limit_notice_text;
-use super::model_settings::{model_chip_label, select_choice_name};
-use super::new_thread_choices::Starter;
+use super::model_settings::select_choice_name;
 use super::permissions::chosen_words;
 use super::rendered_markdown::as_code_block;
-use super::subthreads::{working_threads, working_tooltip};
 use super::turn_rail::{turn_at, turn_preview};
 use super::work_groups::{
     format_work_duration, live_thought_line, shimmering_label, summarize_work, thought_patterns,
@@ -222,20 +220,6 @@ fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("{selector} is shown"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-}
-
-/// Opens the agent picker and hovers an agent's row, which opens its accounts beside it.
-/// The submenu is placed once the menu has measured its row, on the next mouse move.
-fn open_accounts(picker: &'static str, row: &'static str, cx: &mut VisualTestContext) {
-    click_on(picker, cx);
-    let bounds = cx
-        .debug_bounds(row)
-        .unwrap_or_else(|| panic!("{row} is shown"));
-    for nudge in [0., 1.] {
-        let position = bounds.center() + gpui::point(px(nudge), px(0.));
-        cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
-        cx.run_until_parked();
-    }
 }
 
 /// A click away from the menu, which closes it.

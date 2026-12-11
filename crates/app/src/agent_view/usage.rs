@@ -10,7 +10,7 @@ use gpui::{Anchor, AnyElement, App, Context, Window};
 use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::usage_limits::{LOW_PERCENT, LimitResetAction, UsagePopover, left_label, shown_window};
+use crate::usage_limits::{LOW_PERCENT, LimitResetAction, UsagePopover, shown_window};
 
 use super::AgentView;
 use super::composer::control_label;
@@ -249,17 +249,5 @@ impl AgentView {
                 )
                 .into_any_element(),
         )
-    }
-}
-
-/// What's left of an agent's account at the end of its row in the agent picker, in the account
-/// picker's words: yellow once it's low, red once it's used up.
-pub(super) fn usage_left_label(window: &LimitWindow, now: SystemTime) -> Label {
-    let left = window.left_percent();
-    let label = left_label(window, now).size(LabelSize::XSmall);
-    if left > 0 && left <= LOW_PERCENT {
-        label.color(Color::Warning)
-    } else {
-        label
     }
 }

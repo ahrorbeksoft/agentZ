@@ -224,13 +224,6 @@ pub enum SpacesViewEvent {
         panes: Vec<LayoutPane>,
         name: Option<String>,
     },
-    /// Manage Agents, from a new thread's agent picker.
-    OpenAgentSettings,
-    /// Manage Accounts…, from an agent's accounts in a thread's agent picker.
-    OpenAgentAccounts {
-        machine: MachineId,
-        agent_id: AgentId,
-    },
     /// Manage Models…, from a thread's model picker.
     OpenAgentModels {
         machine: MachineId,

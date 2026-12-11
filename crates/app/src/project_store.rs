@@ -9,7 +9,6 @@ use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentSession, AgentSessions};
-use agentz_protocol::terminal::TerminalCommand;
 use agentz_protocol::workspace::{
     ProjectGit, RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval,
 };
@@ -401,12 +400,27 @@ impl ProjectStore {
         account: AccountChoice,
         cx: &mut Context<Self>,
     ) -> Task<Result<ThreadId>> {
+        self.create_thread_with_options(project_id, agent_id, workspace, account, Vec::new(), cx)
+    }
+
+    /// [`Self::create_thread`], with the model and effort the thread's first session starts
+    /// with.
+    pub fn create_thread_with_options(
+        &mut self,
+        project_id: ProjectId,
+        agent_id: AgentId,
+        workspace: WorkspaceChoice,
+        account: AccountChoice,
+        config_options: projects::ConfigValueChoices,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<ThreadId>> {
         self.request(
             Request::CreateThread {
                 project_id,
                 agent_id,
                 workspace,
                 account,
+                config_options,
             },
             |response| match response {
                 Response::ThreadCreated(thread_id) => Some(thread_id),
@@ -426,12 +440,34 @@ impl ProjectStore {
         account: AccountChoice,
         cx: &mut Context<Self>,
     ) -> Task<Result<ThreadId>> {
+        self.create_workspaces_thread_with_options(
+            folder,
+            agent_id,
+            workspace,
+            account,
+            Vec::new(),
+            cx,
+        )
+    }
+
+    /// [`Self::create_workspaces_thread`], with the model and effort its first session starts
+    /// with.
+    pub fn create_workspaces_thread_with_options(
+        &mut self,
+        folder: PathBuf,
+        agent_id: AgentId,
+        workspace: WorkspaceChoice,
+        account: AccountChoice,
+        config_options: projects::ConfigValueChoices,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<ThreadId>> {
         self.request(
             Request::CreateWorkspacesThread {
                 folder,
                 agent_id,
                 workspace,
                 account,
+                config_options,
             },
             |response| match response {
                 Response::ThreadCreated(thread_id) => Some(thread_id),
@@ -441,13 +477,15 @@ impl ProjectStore {
         )
     }
 
-    /// The thread goes on with `agent_id` on `account`, between turns: its next message brings
-    /// what they haven't seen of it.
-    pub fn switch_agent(
+    /// The thread goes on with `agent_id` on `account` and the model and effort picked for
+    /// it. Between turns it switches now; during one they wait for its end with it. The next
+    /// message brings what they haven't seen of the thread.
+    pub fn switch_agent_with_options(
         &mut self,
         thread_id: ThreadId,
         agent_id: AgentId,
         account: AccountChoice,
+        config_options: projects::ConfigValueChoices,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         self.request(
@@ -455,6 +493,7 @@ impl ProjectStore {
                 thread_id,
                 agent_id,
                 account,
+                config_options,
             },
             |response| matches!(response, Response::Ok).then_some(()),
             cx,
@@ -542,28 +581,6 @@ impl ProjectStore {
         self.request(
             Request::MergeBack(thread_id),
             |response| matches!(response, Response::Ok).then_some(()),
-            cx,
-        )
-    }
-
-    /// A thread that runs a terminal: a login shell, or `command` in one.
-    pub fn create_terminal_thread(
-        &mut self,
-        project_id: ProjectId,
-        command: TerminalCommand,
-        workspace: WorkspaceChoice,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<ThreadId>> {
-        self.request(
-            Request::CreateTerminalThread {
-                project_id,
-                command,
-                workspace,
-            },
-            |response| match response {
-                Response::ThreadCreated(thread_id) => Some(thread_id),
-                _ => None,
-            },
             cx,
         )
     }
