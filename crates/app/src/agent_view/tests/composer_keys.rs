@@ -16,6 +16,7 @@ fn the_composers_keys_are_in_the_command_palette(cx: &mut TestAppContext) {
                 id: 3,
                 prompt: PromptPart::text("Then the docs"),
             }],
+            false,
             cx,
         )
     });
@@ -46,8 +47,8 @@ fn composer_text(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> String
     view.read_with(cx, |view, cx| view.composer.read(cx).plain_text())
 }
 
-/// Zed's `handle_message_editor_move_up`: Up in the empty composer edits the last queued
-/// message in place, before any sent prompt.
+/// Zed's `handle_message_editor_move_up`: Up in the empty composer takes the last queued
+/// message back into it to edit, before any sent prompt.
 #[gpui::test]
 fn up_in_an_empty_composer_edits_the_last_queued_message(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -67,6 +68,7 @@ fn up_in_an_empty_composer_edits_the_last_queued_message(cx: &mut TestAppContext
                     prompt: PromptPart::text("And the changelog"),
                 },
             ],
+            false,
             cx,
         );
     });
@@ -77,11 +79,10 @@ fn up_in_an_empty_composer_edits_the_last_queued_message(cx: &mut TestAppContext
     cx.simulate_keystrokes("up");
     cx.run_until_parked();
     assert_eq!(composer_text(&view, cx), "And the changelog");
-    assert!(cx.debug_bounds("cancel-queued-edit").is_some());
     assert!(
-        !sent(&client, cx)
+        sent(&client, cx)
             .iter()
-            .any(|request| matches!(request, Request::RemoveQueuedMessage { .. }))
+            .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 4, .. }))
     );
 }
 
@@ -264,8 +265,8 @@ fn a_large_paste_becomes_a_file(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&view, cx), "short");
 }
 
-/// Zed's queue keys act on the queue's next message as its buttons do: Steer (↑), Edit in
-/// place, and clearing the whole queue.
+/// Zed's queue keys act on the queue's next message as its buttons do: Send Now, Edit, and
+/// Clear All for the whole queue.
 #[gpui::test]
 fn zeds_queue_keys_send_edit_and_clear(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -285,6 +286,7 @@ fn zeds_queue_keys_send_edit_and_clear(cx: &mut TestAppContext) {
                     prompt: PromptPart::text("And the changelog"),
                 },
             ],
+            false,
             cx,
         );
     });
@@ -299,16 +301,15 @@ fn zeds_queue_keys_send_edit_and_clear(cx: &mut TestAppContext) {
     assert!(
         sent(&client, cx)
             .iter()
-            .any(|request| matches!(request, Request::SteerQueuedMessage { id: 3, .. }))
+            .any(|request| matches!(request, Request::SendQueuedMessageNow { id: 3, .. }))
     );
     cx.simulate_keystrokes(crate::platform_keys("cmd-ctrl-e", "ctrl-alt-e"));
     cx.run_until_parked();
     assert_eq!(composer_text(&view, cx), "Then the docs");
-    assert!(cx.debug_bounds("cancel-queued-edit").is_some());
     assert!(
-        !sent(&client, cx)
+        sent(&client, cx)
             .iter()
-            .any(|request| matches!(request, Request::RemoveQueuedMessage { .. }))
+            .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 3, .. }))
     );
     cx.simulate_keystrokes(crate::platform_keys(
         "cmd-alt-backspace",

@@ -145,8 +145,8 @@ impl Server {
         self.saved_transcripts.remove(&thread_id);
         self.load_transcript(thread_id);
         agent_thread.set_attachments(self.attachments_for_thread(thread_id));
-        let queued_messages = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages);
+        let (queued_messages, steering) = self.queues.state(thread_id);
+        agent_thread.set_queued_messages(queued_messages, steering);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread
     }

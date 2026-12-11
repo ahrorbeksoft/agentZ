@@ -114,6 +114,49 @@ async fn steers_a_message_into_a_v2_turn() {
     assert_eq!(thread.thread.steered_messages(), Vec::from_iter(steered));
 }
 
+/// Claude Agent's case on v2: a message steered while its command runs is taken in at once,
+/// the command goes on in the background, and the agent answers the message without waiting
+/// for the command.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("running".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| has_tool_call(thread, &running))
+        .await;
+
+    thread.update(|thread| {
+        thread.show_steering(QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("use tabs"),
+        });
+        thread.steer(1, "use tabs".into());
+    });
+    thread
+        .wait_up_to(Duration::from_secs(1), |thread| {
+            user_messages(thread) == ["running", "use tabs"]
+        })
+        .await;
+    assert!(thread.thread.state.steering_messages.is_empty());
+    assert!(thread.thread.after_turn.is_empty());
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: use tabs")
+        })
+        .await;
+    let tasks = &thread.thread.state.background_tasks;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].name.as_ref(), "sleep 60");
+    assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
+}
+
 /// `agy acp` 1.5 steers a running turn on ACP v1 with the next prompt: it answers the
 /// running prompt and carries the turn on under the new one. That's one turn, with the
 /// message shown where it was taken in.

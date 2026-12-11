@@ -1,5 +1,4 @@
-//! Switching a thread's agent or account (t3code's in-thread provider switch): at once
-//! between turns, or once the running turn ends when picked while it runs.
+//! Switching a thread's agent or account (t3code's in-thread provider switch) between turns.
 
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountChoice;
@@ -8,7 +7,7 @@ use agentz_protocol::thread::{
     ConnectionStatus, HandoffSource, PendingHandoff, ThreadAgent, handoff_budget, switch_handoff,
 };
 use anyhow::{Context as _, Result};
-use projects::{NextAgent, ThreadId};
+use projects::ThreadId;
 use util::ResultExt as _;
 
 use super::Server;
@@ -19,9 +18,7 @@ impl Server {
     /// The thread goes on with `agent_id` on `account` ([`Request::SwitchAgent`]): its agent
     /// stops, keeping the conversation, and the new one starts in the session it had in the
     /// thread, if it was there before, or a new one. Its next message brings what that session
-    /// hasn't seen ([`switch_handoff`]). While a turn runs, the turn goes on with the agent it
-    /// started on, and the switch waits for it to end ([`projects::Thread::next_agent`],
-    /// `design/composer-subthreads` topic 4 A).
+    /// hasn't seen ([`switch_handoff`]).
     pub(super) fn switch_agent(
         &mut self,
         thread_id: ThreadId,
@@ -34,23 +31,10 @@ impl Server {
             .context("no such thread")?
             .clone();
         anyhow::ensure!(thread.terminal.is_none(), "a terminal thread has no agent");
-        // A subthread agentZ delegated takes another agent as any thread does
-        // (`design/composer-subthreads`, topic 9 A); one that runs elsewhere or hasn't started
-        // has no agent here to switch.
-        if let Some(task) = &thread.task {
-            anyhow::ensure!(
-                !task.is_agents_own(),
-                "the agent's own subagent runs on its parent's agent"
-            );
-            anyhow::ensure!(
-                task.runs_on.is_none(),
-                "the task runs on another machine; switch it there"
-            );
-            anyhow::ensure!(
-                !task.is_queued(),
-                "the task hasn't started yet; switch it once it has"
-            );
-        }
+        anyhow::ensure!(
+            thread.task.is_none(),
+            "a task stays with the agent it was given to"
+        );
         anyhow::ensure!(
             self.custom_agents.contains_key(&agent_id)
                 || matches!(
@@ -73,23 +57,7 @@ impl Server {
             agent_id: current,
             account: thread.account,
         });
-        // The agent the turn runs on, picked again, takes no switch once it ends.
         if current.as_ref().is_some_and(|current| current.is(&to)) {
-            self.projects.set_next_agent(thread_id, None);
-            return Ok(());
-        }
-        if self
-            .threads
-            .get(&thread_id)
-            .is_some_and(|running| running.is_working())
-        {
-            self.projects.set_next_agent(
-                thread_id,
-                Some(NextAgent {
-                    agent_id: to.agent_id,
-                    account: to.account,
-                }),
-            );
             return Ok(());
         }
         let connection = ConnectionId::Thread(thread_id);
@@ -98,6 +66,10 @@ impl Server {
             self.update_thread(connection, |_| {})?;
         }
         let running = self.threads.get(&thread_id).context("no such thread")?;
+        anyhow::ensure!(
+            !running.is_working(),
+            "the thread is working; stop it or wait for it to finish first"
+        );
         anyhow::ensure!(
             !(*running.status() == ConnectionStatus::Connecting
                 && running.conversation_revision().is_none()
@@ -162,31 +134,5 @@ impl Server {
         continuations::save(&self.data_dir, thread_id, &handoffs).log_err();
         // Starts the new agent, which takes the handoff from its file.
         self.update_thread(connection, |_| {})
-    }
-
-    /// Makes the switches picked while turns ran, once each turn has ended
-    /// ([`projects::Thread::next_agent`]): the next message, a queued one too, goes to the new
-    /// agent with what it hasn't seen.
-    pub(super) fn switch_agents_after_turns(&mut self) {
-        let due: Vec<(ThreadId, NextAgent)> = self
-            .projects
-            .threads()
-            .iter()
-            .filter_map(|thread| Some((thread.id, thread.next_agent.clone()?)))
-            .filter(|(thread_id, _)| {
-                !self
-                    .threads
-                    .get(thread_id)
-                    .is_some_and(|running| running.is_working())
-            })
-            .collect();
-        for (thread_id, next) in due {
-            // Made once: a switch that fails leaves the thread with its agent.
-            self.projects.set_next_agent(thread_id, None);
-            let agent_id = AgentId::new(next.agent_id);
-            self.switch_agent(thread_id, agent_id, AccountChoice::of(next.account))
-                .context("switching the agent picked while the turn ran")
-                .log_err();
-        }
     }
 }

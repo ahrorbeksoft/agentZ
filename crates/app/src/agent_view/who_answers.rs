@@ -5,7 +5,6 @@
 
 use std::rc::Rc;
 
-use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
@@ -21,38 +20,16 @@ use super::model_settings::{ModelChipLabel, model_chip_label, thread_model_prefe
 use super::{AgentView, AgentViewEvent, CycleFavoriteModels, ToggleModelSelector};
 
 impl AgentView {
-    /// Whether the composer offers another agent or account for a sent thread: any time
-    /// (`design/composer-subthreads`, topic 4 A), for a thread or a subthread agentZ delegated
-    /// here (topic 9 A). The agent's own subagents, and a task that runs elsewhere or hasn't
-    /// started, have no composer.
-    fn offers_agent_switch(&self, cx: &App) -> bool {
+    /// Whether the composer can offer another agent or account for a sent thread once it's
+    /// idle. A task stays with the agent it was given to.
+    pub(super) fn can_switch_agents(&self, cx: &App) -> bool {
         let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
             return false;
         };
         thread.terminal.is_none()
+            && thread.task.is_none()
             && self.agent_id.is_some()
-            && thread.task.as_ref().is_none_or(|task| {
-                !task.is_agents_own() && task.runs_on.is_none() && !task.is_queued()
-            })
-    }
-
-    /// The agent the composer shows, picked while a turn runs, whose session hasn't started:
-    /// its id and name.
-    fn next_agent(&self, cx: &App) -> Option<(AgentId, SharedString)> {
-        let next = self
-            .store
-            .read(cx)
-            .thread(self.thread_id)?
-            .next_agent
-            .clone()?;
-        let agent_id = AgentId::new(next.agent_id);
-        let name = self
-            .registry
-            .read(cx)
-            .agent(&agent_id)
-            .map(|agent| agent.name().clone())
-            .unwrap_or_else(|| agent_id.0.clone());
-        Some((agent_id, name))
+            && self.switching_agent.is_none()
     }
 
     /// The icon of the agent the composer shows, on its account's color.
@@ -64,10 +41,9 @@ impl AgentView {
         AgentIcon::new(icon, self.account_icon_color(&agent_id, account, cx))
     }
 
-    /// The chip, and its menu: the agents (for a thread that can go on with another), then the
-    /// model, Manage Models…, the effort and the model's other settings. While another agent
-    /// waits for the turn to end, the chip shows it by name, and its menu has the agents
-    /// alone: its models come with its session.
+    /// The chip, and its menu: the agents when the thread can go on with another, then the
+    /// model, Manage Models…, the effort and the model's other settings. A subthread's menu
+    /// has no agents to switch to.
     pub(super) fn render_who_answers(
         &self,
         style: ComposerStyle,
@@ -78,20 +54,12 @@ impl AgentView {
         } else {
             PickerFor::NewThread
         };
-        let offers_agents = picker == PickerFor::NewThread || self.offers_agent_switch(cx);
-        let next_agent = self.next_agent(cx);
         let thread = self.thread.read(cx);
         let options = thread.config_options();
         let (model, effort) = model_and_effort(options);
-        let model = model.filter(|_| next_agent.is_none());
-        let label = match (&next_agent, model) {
-            (Some((_, name)), _) => ModelChipLabel {
-                model_name: name.clone(),
-                fast: false,
-                rest: None,
-            },
-            (None, Some(model)) => model_chip_label(model, effort, options),
-            (None, None) => ModelChipLabel {
+        let label = match model {
+            Some(model) => model_chip_label(model, effort, options),
+            None => ModelChipLabel {
                 model_name: self.agent_name(cx),
                 fast: false,
                 rest: None,
@@ -99,7 +67,7 @@ impl AgentView {
         };
         let has_model = model.is_some();
         let disabled = picker == PickerFor::NewThread && self.replacing.is_some();
-        let tooltip = self.who_answers_tooltip(next_agent.as_ref(), has_model, cx);
+        let tooltip = self.who_answers_tooltip(has_model, cx);
         let chip = self.render_who_answers_chip(label, disabled, cx);
         let (thread, store, client, thread_id) = (
             self.thread.clone(),
@@ -108,8 +76,9 @@ impl AgentView {
             self.thread_id,
         );
         let agent_id = self.agent_id.clone();
-        let switches_agent = next_agent.is_some();
-        let agents = offers_agents.then(|| self.agent_choices_source(picker, cx));
+        // The source reads the thread as the menu opens, so a turn started or ended since
+        // this render doesn't leave the agent rows stale.
+        let agents = self.agent_choices_source(picker, cx);
         let view = cx.weak_entity();
         div()
             .debug_selector(|| "who-answers".into())
@@ -119,14 +88,10 @@ impl AgentView {
                     // ⌥⌘/ opens it while the view is being updated, so the menu reads none of
                     // the view.
                     .menu(move |window, cx| {
-                        let model_option = (!switches_agent)
-                            .then(|| {
-                                model_and_effort(thread.read(cx).config_options())
-                                    .0
-                                    .map(|model| model.id.clone())
-                            })
-                            .flatten();
-                        let agents = agents.as_ref().map(|source| source.build(cx));
+                        let model_option = model_and_effort(thread.read(cx).config_options())
+                            .0
+                            .map(|model| model.id.clone());
+                        let agents = agents.build(cx);
                         if model_option.is_none() && agents.is_none() {
                             return None;
                         }
@@ -213,41 +178,29 @@ impl AgentView {
             )
     }
 
-    /// Who answers, by name ("Claude Agent · Personal" while it has two accounts or more, and
-    /// "from your next message" for one picked while a turn runs), then the keys, as Zed's
-    /// model selector names them (`design/model-visibility`, topic 12 A).
+    /// Who answers, by name ("Claude Agent · Personal" while it has two accounts or more),
+    /// then the keys, as Zed's model selector names them (`design/model-visibility`, topic 12 A).
     fn who_answers_tooltip(
         &self,
-        next_agent: Option<&(AgentId, SharedString)>,
         has_model: bool,
         cx: &Context<Self>,
     ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-        let (agent_name, agent_id, account) = match next_agent {
-            Some((agent_id, name)) => (
-                name.clone(),
-                Some(agent_id.clone()),
-                self.shown_agent(cx).and_then(|(_, account)| account),
-            ),
-            None => (
-                self.agent_name(cx),
-                self.agent_id.clone(),
-                self.store
-                    .read(cx)
-                    .thread(self.thread_id)
-                    .and_then(|thread| thread.account),
-            ),
-        };
+        let (agent_name, agent_id, account) = (
+            self.agent_name(cx),
+            self.agent_id.clone(),
+            self.store
+                .read(cx)
+                .thread(self.thread_id)
+                .and_then(|thread| thread.account),
+        );
         let account_name = agent_id.and_then(|agent_id| {
             let accounts = self.client.read(cx).accounts(&agent_id);
             (account_entries(&accounts).len() >= 2).then(|| account_entry(&accounts, account).name)
         });
-        let mut title: SharedString = match account_name {
+        let title: SharedString = match account_name {
             Some(account) => format!("{agent_name} · {account}").into(),
             None => agent_name,
         };
-        if next_agent.is_some() {
-            title = format!("{title}, from your next message").into();
-        }
         let show_cycle_row = has_model && self.favorite_models(cx).len() > 1;
         let focus = self.composer.focus_handle(cx);
         Tooltip::element(move |_, cx| {

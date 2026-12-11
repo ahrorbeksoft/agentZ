@@ -123,7 +123,6 @@ impl AgentView {
                 context
             })
             .on_action(cx.listener(Self::send))
-            .on_action(cx.listener(Self::queue_message_action))
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::select_next_command))
             .on_action(cx.listener(Self::accept_slash_command))
@@ -146,8 +145,6 @@ impl AgentView {
             // Before the composer moves its cursor: at its edges they recall prompts.
             .capture_action(cx.listener(Self::recall_previous_prompt))
             .capture_action(cx.listener(Self::recall_next_prompt))
-            // The send button says "Queue ⌘↵" while ⌘ is held.
-            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .w_full()
             .justify_center()
             .child(

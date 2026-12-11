@@ -154,18 +154,6 @@ pub struct Thread {
     /// The mentions in [`Thread::unsent_text`], in order, so they come back as chips.
     #[serde(default)]
     pub unsent_mentions: Vec<UnsentMention>,
-    /// The agent and account the thread goes on with once its turn ends, picked while the turn
-    /// ran (`design/composer-subthreads`, topic 4 A): the turn goes on with the agent it
-    /// started on, and the next message goes to this one.
-    #[serde(default)]
-    pub next_agent: Option<NextAgent>,
-}
-
-/// An agent on one of its accounts, for a thread to go on with ([`Thread::next_agent`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NextAgent {
-    pub agent_id: String,
-    pub account: Option<AccountId>,
 }
 
 /// The session an agent on one of its accounts had in a thread before the thread went on with

@@ -324,8 +324,8 @@ impl Server {
                     .and_then(|record| record.session_login.clone()),
             );
             thread.set_attachments(self.attachments_for_thread(thread_id));
-            let queued_messages = self.queues.state(thread_id);
-            thread.set_queued_messages(queued_messages);
+            let (queued_messages, steering) = self.queues.state(thread_id);
+            thread.set_queued_messages(queued_messages, steering);
             if let Some(token) = handed.token {
                 self.tool_sessions.insert(token, thread_id);
                 give_instructions(&mut thread, self.native_subagents);

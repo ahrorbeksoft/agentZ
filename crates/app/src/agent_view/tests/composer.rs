@@ -120,6 +120,9 @@ fn send_is_36_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.simulate_input("hello");
     cx.run_until_parked();
+    assert!(cx.debug_bounds("send-icon-send").is_some());
+    assert!(cx.debug_bounds("send-icon-queue").is_none());
+    assert!(cx.debug_bounds("ICON-Stop").is_none());
     let send_box = cx.debug_bounds("send-box").expect("Send's box");
     assert_eq!(send_box.size, gpui::size(px(36.), px(36.)));
     let send = cx.debug_bounds("send-message").expect("Send");
@@ -358,8 +361,8 @@ fn the_plus_menus_artifacts_lists_only_artifacts(cx: &mut TestAppContext) {
     assert_eq!(labels(cx), ["Plan notes"]);
 }
 
-/// A message typed while an agent that can't steer works goes to the queue the server keeps,
-/// and the queue shows it over the composer.
+/// A message typed while the agent works goes to the queue the server keeps, and the
+/// queue opens to show it, also after the user closed it.
 #[gpui::test]
 fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -369,6 +372,7 @@ fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppCont
         thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
         thread.set_working_for_test(true, cx);
     });
+    view.update(cx, |view, _| view.queue_expanded = false);
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.simulate_input("Then the docs");
@@ -388,6 +392,7 @@ fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppCont
                 id: 1,
                 prompt: PromptPart::text("Then the docs"),
             }],
+            false,
             cx,
         );
     });
@@ -395,15 +400,29 @@ fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppCont
     assert!(cx.debug_bounds("queued-messages").is_some());
 }
 
-/// Enter in the focused, empty composer steers the message next in the queue.
+/// Enter in the focused, empty composer steers the message next in the queue, once: a
+/// message already steering is left as it is.
 #[gpui::test]
 fn enter_in_an_empty_composer_steers_the_next_queued_message(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let client = view.read_with(cx, |view, _| view.client.clone());
-    let queue = |messages: Vec<QueuedMessage>, cx: &mut VisualTestContext| {
+    let queue = |steering: bool, cx: &mut VisualTestContext| {
         thread.update(cx, |thread, cx| {
-            thread.set_queued_messages_for_test(messages, cx);
+            thread.set_queued_messages_for_test(
+                vec![
+                    QueuedMessage {
+                        id: 3,
+                        prompt: PromptPart::text("Then the docs"),
+                    },
+                    QueuedMessage {
+                        id: 4,
+                        prompt: PromptPart::text("And the changelog"),
+                    },
+                ],
+                steering,
+                cx,
+            );
         })
     };
     let steers = |cx: &mut VisualTestContext| {
@@ -416,19 +435,7 @@ fn enter_in_an_empty_composer_steers_the_next_queued_message(cx: &mut TestAppCon
         thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
         thread.set_working_for_test(true, cx);
     });
-    queue(
-        vec![
-            QueuedMessage {
-                id: 3,
-                prompt: PromptPart::text("Then the docs"),
-            },
-            QueuedMessage {
-                id: 4,
-                prompt: PromptPart::text("And the changelog"),
-            },
-        ],
-        cx,
-    );
+    queue(false, cx);
     cx.run_until_parked();
 
     // Not while the composer isn't the focus, nor while it has text.
@@ -443,20 +450,10 @@ fn enter_in_an_empty_composer_steers_the_next_queued_message(cx: &mut TestAppCon
     cx.simulate_keystrokes("enter");
     assert_eq!(steers(cx), 1);
 
-    // Once moved into steering_messages with nothing left queued, Enter doesn't steer again.
-    queue(Vec::new(), cx);
-    thread.update(cx, |thread, cx| {
-        thread.set_steering_messages_for_test(
-            vec![QueuedMessage {
-                id: 3,
-                prompt: PromptPart::text("Then the docs"),
-            }],
-            cx,
-        );
-    });
+    queue(true, cx);
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
-    assert_eq!(steers(cx), 1);
+    assert_eq!(steers(cx), 1, "steering again would stop it");
 }
 
 /// A steered message the agent hasn't taken in yet stays in the queue, marked steering,
@@ -476,6 +473,7 @@ fn a_steered_message_stays_in_the_queue_until_the_agent_takes_it(cx: &mut TestAp
             cx,
         );
     });
+    view.update(cx, |view, _| view.queue_expanded = true);
     cx.run_until_parked();
     assert!(cx.debug_bounds("queued-messages").is_some());
     assert!(cx.debug_bounds("steering-message-0").is_some());
@@ -501,8 +499,8 @@ fn a_steered_message_stays_in_the_queue_until_the_agent_takes_it(cx: &mut TestAp
     assert!(cx.debug_bounds("queued-messages").is_none());
 }
 
-/// The queue shows what the server keeps. Editing a message keeps it in place in the queue
-/// and brings it back to the composer as it was, its mentions as chips.
+/// The queue shows what the server keeps. Editing a message takes it out of the queue and
+/// brings it back to the composer as it was, its mentions as chips.
 #[gpui::test]
 fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -524,8 +522,13 @@ fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
                 id: 7,
                 prompt: prompt.clone(),
             }],
+            false,
             cx,
         );
+    });
+    view.update(cx, |view, cx| {
+        view.queue_expanded = true;
+        cx.notify();
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("queued-image-0-0").is_some());
@@ -535,12 +538,10 @@ fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(
-        !sent(&client, cx)
+        sent(&client, cx)
             .iter()
-            .any(|request| matches!(request, Request::RemoveQueuedMessage { .. })),
-        "editing keeps the message in place in the queue"
+            .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 7, .. }))
     );
-    assert!(cx.debug_bounds("cancel-queued-edit").is_some());
     let (text, restored) = view.read_with(cx, |view, cx| {
         (
             view.composer.read(cx).plain_text(),
