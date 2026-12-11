@@ -425,6 +425,9 @@ pub struct AgentView {
     view_width: Pixels,
     /// Its height, which the new thread screen fits.
     view_height: Pixels,
+    /// The window's rem size when the view was last laid out, which the panel's width
+    /// follows.
+    rem_size: Pixels,
     turn_rail_hover: TurnRailHover,
     /// Where the turn rail's strips were last drawn, to find the turn under the mouse.
     turn_rail_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -752,6 +755,7 @@ impl AgentView {
             conversation_width: px(0.),
             view_width: px(0.),
             view_height: px(0.),
+            rem_size: px(16.),
             turn_rail_hover: TurnRailHover::default(),
             turn_rail_bounds: Rc::default(),
             synced_revisions: Vec::new(),

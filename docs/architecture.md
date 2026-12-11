@@ -1120,7 +1120,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   it as it renders (`text_size::apply`: 16 px at 14, GPUI's default), and the theme's UI and
   code font sizes, which menus, markdown and code read in pixels, follow (`AppThemeSettings`,
   code 0.5 px under the text). Lengths given in pixels (the sidebar's width, the title bar)
-  stay. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
+  stay, but the thread panel grows past its 280 px when larger text needs it. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
   at 14, t3code's size): they have no size of their own.
 - **Permissions** (`settings_page/permissions.rs`, `agentz_server/src/mac_permissions.rs`,
   `Request::MacPermissions`; `design/composer-subthreads` topic 15 A, t3code's
@@ -1316,7 +1316,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
-  (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
+  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more
+  (`thread_inspector::inspector_width`), so the foot's rows keep their text, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
@@ -1404,10 +1405,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
-  their label width, thin muted bars that turn amber or red only under pressure, values in
+  their label width (`METER_LABEL_WIDTH`, 3.5 rem), thin muted bars that turn amber or red only under pressure, values in
   the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
-  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 100 px), so
-  every bar in the foot ends at one place (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
+  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 6.25 rem: 100 px
+  at the default text size), so every bar in the foot ends at one place. The foot's rows are
+  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut,
+  and the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
   t3code's: the CPU count, the memory available, and the disk's free space with its
   warning and, with several disks or one that isn't the gauge's, each disk
   (`summarizeHostStorage`). The machine's server samples it (`agentz_server/src/machine_load.rs`,

@@ -420,10 +420,8 @@ fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext
     assert!(at_the_right(cx));
 }
 
-/// The foot's Context and usage bars line up: their labels, both ends of their tracks and
-/// their values.
-#[gpui::test]
-fn the_panels_meters_line_up(cx: &mut TestAppContext) {
+/// A thread with its panel's foot: Context, and its account's 5-hour window as its usage.
+fn open_with_meters(cx: &mut TestAppContext) -> (Entity<AgentView>, &mut VisualTestContext) {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
     let (view, cx) = open(2, false, cx);
@@ -460,7 +458,38 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
+    (view, cx)
+}
 
+/// Sends the panel's machine its first load sample.
+fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let feed = client
+        .read_with(cx, |client, _| client.machine_load_feed_for_test())
+        .expect("the panel follows its machine's load");
+    feed.update(cx, |feed, cx| {
+        feed.set_load_for_test(
+            agentz_protocol::machine_load::MachineLoad {
+                cpu_utilization: Some(0.05),
+                cpu_count: 8,
+                available_memory_bytes: 38 << 30,
+                total_memory_bytes: 62 << 30,
+                disk_free_bytes: Some(700 << 30),
+                disk_total_bytes: Some(1_536 << 30),
+                ..Default::default()
+            },
+            cx,
+        )
+    })
+    .expect("the feed");
+    cx.run_until_parked();
+}
+
+/// The foot's Context and usage bars line up: their labels, both ends of their tracks and
+/// their values.
+#[gpui::test]
+fn the_panels_meters_line_up(cx: &mut TestAppContext) {
+    let (view, cx) = open_with_meters(cx);
     let context = cx
         .debug_bounds("inspector-context-track")
         .expect("the context's track");
@@ -481,25 +510,7 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     // The machine's load, under the usage once its server sent a sample, its bars starting
     // with theirs.
     assert!(cx.debug_bounds("panel-machine-load").is_none());
-    let feed = client
-        .read_with(cx, |client, _| client.machine_load_feed_for_test())
-        .expect("the panel follows its machine's load");
-    feed.update(cx, |feed, cx| {
-        feed.set_load_for_test(
-            agentz_protocol::machine_load::MachineLoad {
-                cpu_utilization: Some(0.05),
-                cpu_count: 8,
-                available_memory_bytes: 38 << 30,
-                total_memory_bytes: 62 << 30,
-                disk_free_bytes: Some(700 << 30),
-                disk_total_bytes: Some(1_536 << 30),
-                ..Default::default()
-            },
-            cx,
-        )
-    })
-    .expect("the feed");
-    cx.run_until_parked();
+    sample_machine_load(&view, cx);
     let cpu = cx
         .debug_bounds("panel-machine-load-cpu-track")
         .expect("the CPU's track");
@@ -513,6 +524,77 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
     assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
     assert!(cpu.top() < disk.top());
+}
+
+/// At the largest text size the foot's rows keep their whole labels and values inside the
+/// panel, which grows with the text, and their bars take what's left.
+#[gpui::test]
+fn the_panels_meters_fit_their_text_at_the_largest_size(cx: &mut TestAppContext) {
+    let (view, cx) = open_with_meters(cx);
+    sample_machine_load(&view, cx);
+    let rows = [
+        "inspector-context",
+        "panel-usage",
+        "panel-machine-load-cpu",
+        "panel-machine-load-memory",
+        "panel-machine-load-disk",
+    ];
+    let widths = |cx: &mut VisualTestContext| {
+        rows.map(|row| {
+            let label = cx
+                .debug_bounds(format!("{row}-label").leak())
+                .unwrap_or_else(|| panic!("{row}'s label"));
+            let value = cx
+                .debug_bounds(format!("{row}-value").leak())
+                .unwrap_or_else(|| panic!("{row}'s value"));
+            (label.size.width, value.size.width)
+        })
+    };
+    let default_widths = widths(cx);
+    assert_eq!(
+        cx.debug_bounds("thread-inspector")
+            .expect("the panel")
+            .size
+            .width,
+        px(280.)
+    );
+
+    // 24 px text, the largest: the window's rem follows it (`text_size::apply`).
+    let scale = 24. / 14.;
+    cx.update(|window, _| {
+        window.set_rem_size(px(16. * scale));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("thread-inspector").expect("the panel");
+    assert_eq!(panel.size.width, px(280. * scale));
+    for (row, (label_width, value_width)) in rows.into_iter().zip(default_widths) {
+        let label = cx
+            .debug_bounds(format!("{row}-label").leak())
+            .expect("the label");
+        let track = cx
+            .debug_bounds(format!("{row}-track").leak())
+            .expect("the track");
+        let value = cx
+            .debug_bounds(format!("{row}-value").leak())
+            .expect("the value");
+        // Grown with the text, not cut.
+        assert!(
+            label.size.width >= label_width * scale - px(1.),
+            "{row}'s label: {label:?}"
+        );
+        assert!(
+            value.size.width >= value_width * scale - px(1.),
+            "{row}'s value: {value:?}"
+        );
+        assert!(label.right() <= track.left(), "{row}: {label:?} {track:?}");
+        assert!(track.size.width > px(0.), "{row}'s bar: {track:?}");
+        assert!(track.right() <= value.left(), "{row}: {track:?} {value:?}");
+        assert!(
+            value.right() <= panel.right(),
+            "{row}: {value:?} in {panel:?}"
+        );
+    }
 }
 
 /// The details card beside the conversation (t3code's): the machine and folder, the branch,
