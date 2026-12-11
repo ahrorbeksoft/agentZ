@@ -18,7 +18,7 @@ use super::super::{SettingsPage, render_row, render_row_with_note, render_sectio
 use super::{SIZE_WIDTH, format_size, long_ago, render_tag};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
-use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::{SettingsSelect as _, StepperButton, render_stepper};
 use crate::shared_settings::SharedSection;
 
 /// The last cleanup run's results shown; the rest are counted.
@@ -297,8 +297,6 @@ impl SettingsPage {
             let set = set.clone();
             move |cx: &mut App| set(rules.clone(), cx)
         };
-        let colors = cx.theme().colors().clone();
-
         let archived = rules.archived;
         let menu = {
             let set = set.clone();
@@ -339,40 +337,19 @@ impl SettingsPage {
                 });
                 h_flex()
                     .gap_2()
-                    .child(
-                        h_flex()
-                            .debug_selector(|| "cleanup-inactive-days".into())
-                            .h(px(28.))
-                            .px_0p5()
-                            .gap_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.editor_background)
-                            .child(
-                                div().debug_selector(|| "cleanup-fewer-days".into()).child(
-                                    IconButton::new("cleanup-fewer-days", IconName::Dash)
-                                        .icon_size(IconSize::Small)
-                                        .disabled(days <= 1)
-                                        .on_click(move |_, _, cx| fewer(cx)),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .min_w(px(16.))
-                                    .flex()
-                                    .justify_center()
-                                    .child(Label::new(days.to_string())),
-                            )
-                            .child(
-                                div().debug_selector(|| "cleanup-more-days".into()).child(
-                                    IconButton::new("cleanup-more-days", IconName::Plus)
-                                        .icon_size(IconSize::Small)
-                                        .disabled(days >= CleanupRules::MAX_INACTIVE_DAYS)
-                                        .on_click(move |_, _, cx| more(cx)),
-                                ),
-                            ),
-                    )
+                    .child(render_stepper(
+                        "cleanup-inactive-days",
+                        days.to_string(),
+                        StepperButton::new("cleanup-fewer-days", days <= 1, move |_, _, cx| {
+                            fewer(cx)
+                        }),
+                        StepperButton::new(
+                            "cleanup-more-days",
+                            days >= CleanupRules::MAX_INACTIVE_DAYS,
+                            move |_, _, cx| more(cx),
+                        ),
+                        cx,
+                    ))
                     .child(
                         Label::new("days")
                             .size(LabelSize::Small)

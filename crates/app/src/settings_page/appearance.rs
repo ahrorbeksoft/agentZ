@@ -7,7 +7,9 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
 use super::defaults::reset_app_setting;
-use super::rows::{render_row, render_row_with_reset, render_section};
+use super::rows::{
+    StepperButton, render_row, render_row_with_reset, render_section, render_stepper,
+};
 use super::{SettingsPage, skills};
 use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
 use crate::settings_page::rows::SettingsSelect as _;
@@ -149,44 +151,21 @@ impl SettingsPage {
     /// Cmd-+ and Cmd-- change it.
     fn render_text_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let size = text_size::text_size(cx);
-        let colors = cx.theme().colors().clone();
-        let step = |selector: &'static str, icon: IconName, step: f32, disabled: bool| {
-            div().debug_selector(move || selector.to_string()).child(
-                IconButton::new(selector, icon)
-                    .icon_size(IconSize::Small)
-                    .disabled(disabled)
-                    .on_click(move |_, _, cx| text_size::change(Some(step), cx)),
-            )
-        };
-        let stepper = h_flex()
-            .debug_selector(|| "text-size".to_string())
-            .h(px(28.))
-            .px_0p5()
-            .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
-            .child(step(
+        let stepper = render_stepper(
+            "text-size",
+            format!("{size} px"),
+            StepperButton::new(
                 "smaller-text",
-                IconName::Dash,
-                -1.,
                 size <= text_size::MIN_TEXT_SIZE,
-            ))
-            .child(
-                div()
-                    .debug_selector(|| "text-size-value".to_string())
-                    .min_w(px(40.))
-                    .flex()
-                    .justify_center()
-                    .child(Label::new(format!("{size} px"))),
-            )
-            .child(step(
+                move |_, _, cx| text_size::change(Some(-1.), cx),
+            ),
+            StepperButton::new(
                 "larger-text",
-                IconName::Plus,
-                1.,
                 size >= text_size::MAX_TEXT_SIZE,
-            ));
+                move |_, _, cx| text_size::change(Some(1.), cx),
+            ),
+            cx,
+        );
         let modifier = if cfg!(target_os = "macos") {
             "Cmd"
         } else {
@@ -198,7 +177,7 @@ impl SettingsPage {
                 "The size of every text in agentZ, code and terminals in step. {modifier}-+ \
                  and {modifier}-- change it too, and {modifier}-0 resets it."
             ),
-            stepper.into_any_element(),
+            stepper,
             reset_app_setting!(self, cx, text_size),
             cx,
         )
