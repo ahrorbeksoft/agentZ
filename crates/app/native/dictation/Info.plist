@@ -14,7 +14,5 @@
 	<string>@VERSION@</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>agentZ listens while you dictate a message, and turns what you say into text on this Mac.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>agentZ turns what you dictate into text on this Mac.</string>
 </dict>
 </plist>

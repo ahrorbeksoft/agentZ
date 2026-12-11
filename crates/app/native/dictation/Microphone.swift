@@ -2,52 +2,13 @@
 // its input-device choice (not a Bluetooth mic while there's another, since Bluetooth input
 // drops headphones to call quality, and not the built-in one with the lid closed), its
 // downmixing and resampling to 16 kHz mono, its restart with backoff when the device or format
-// changes, and its loudness and voiced-time measures. Its always-on ring and meters are left out.
+// changes, and its loudness for the waveform. Its always-on ring and meters are left out.
 import AVFoundation
 import CoreAudio
 import Foundation
 import IOKit
 
 enum Levels {
-  static let windowSamples = 480
-  static let voicedAboveFloor: Float = 8
-  static let voicedMinimumDBFS: Float = -60
-  /// Quieter than this all along, a recording is taken for silence (Dictator's threshold).
-  static let silenceThreshold: Float = -50
-
-  private static func windowDBFS(_ window: ArraySlice<Float>) -> Float {
-    let count = Double(window.count)
-    let mean = window.reduce(0) { $0 + Double($1) } / count
-    let variance = window.reduce(0) { $0 + (Double($1) - mean) * (Double($1) - mean) } / count
-    return Float(20 * log10(max(variance.squareRoot(), 1e-6)))
-  }
-
-  static func loudestWindowDBFS(_ samples: [Float]) -> Float {
-    var loudest: Float = -120
-    var start = 0
-    while start < samples.count {
-      let end = min(start + windowSamples, samples.count)
-      loudest = max(loudest, windowDBFS(samples[start..<end]))
-      start = end
-    }
-    return loudest
-  }
-
-  /// How long the speaker was heard: windows 8 dB over the recording's own noise floor.
-  static func voicedSeconds(_ samples: [Float]) -> Double {
-    var levels: [Float] = []
-    var start = 0
-    while start + windowSamples <= samples.count {
-      levels.append(windowDBFS(samples[start..<(start + windowSamples)]))
-      start += windowSamples
-    }
-    guard !levels.isEmpty else { return 0 }
-    let floor = levels.sorted()[levels.count / 5]
-    let threshold = max(floor + voicedAboveFloor, voicedMinimumDBFS)
-    let voiced = levels.filter { $0 >= threshold }.count
-    return Double(voiced * windowSamples) / AudioFormat.sampleRate
-  }
-
   /// From -50 dB (silence) to 0 dB, as 0 to 1, for the composer's waveform.
   static func level(_ samples: [Float]) -> Float {
     guard !samples.isEmpty else { return 0 }

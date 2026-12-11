@@ -1,29 +1,31 @@
 //! Tests of dictating into the composer, with a fake helper that speaks the real one's
-//! protocol: no test can hear a microphone.
+//! protocol and a fake recognizer: no test can hear a microphone or load a model.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::dictation::{self, PermissionStatus, Permissions, Support};
+use crate::dictation::models::{FakeRecognizer, set_recognizer_for_test};
+use crate::dictation::{self, PermissionStatus, Support};
 
 use super::*;
-use crate::dictation::session::{DictationPhase, DictationSession, LastLanguage};
+use crate::dictation::session::{DictationPhase, DictationSession};
 
-/// A helper that hears "hello", then on `stop` says the final words are "Hello world."; with
-/// `fail`, it finds no speech instead.
+/// A helper that records some audio, in which the fake recognizer hears "hello", and on `stop`
+/// the rest, after which it hears "Hello world."; with `fail`, its microphone fails instead.
 fn fake_helper(directory: &Path, fail: bool) -> PathBuf {
     let path = directory.join(if fail { "failing" } else { "hearing" });
     let ending = if fail {
-        r#"echo '{"event":"error","code":"no-speech","message":"agentZ didn'"'"'t hear any words."}'"#
+        r#"echo '{"event":"error","code":"microphone-failed","message":"The microphone stopped."}'"#
     } else {
-        r#"echo '{"event":"text","committed":"Hello world.","tentative":"","language":"en-US"}'
-echo '{"event":"done","text":"Hello world.","language":"en-US"}'"#
+        r#"echo '{"event":"audio","samples":"AAAAPwAAgL8="}'
+echo '{"event":"stopped"}'"#
     };
     let script = format!(
         r#"#!/bin/sh
-echo '{{"event":"recording","locale":"en-US"}}'
+echo '{{"event":"languages","languages":["en-US"]}}'
+echo '{{"event":"recording"}}'
 echo '{{"event":"level","level":0.5}}'
-echo '{{"event":"text","committed":"","tentative":"hello","language":"en-US"}}'
+echo '{{"event":"audio","samples":"AAAAPwAAgL8="}}'
 read command
 [ "$command" = "stop" ] || exit 0
 {ending}
@@ -90,17 +92,7 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     let helper = fake_helper(directory.path(), false);
     cx.update(|_, cx| dictation::set_support_for_test(Support::Available, Some(helper), cx));
 
-    // When macOS has refused a permission, the mic stays but is greyed, and the shortcut
-    // doesn't start. (Not yet asked is different: starting is what asks.)
-    cx.update(|_, cx| {
-        dictation::set_permissions_for_test(
-            Permissions {
-                speech: PermissionStatus::Denied,
-                microphone: PermissionStatus::Authorized,
-            },
-            cx,
-        )
-    });
+    // Until a language is downloaded, the mic is greyed and says where to pick one.
     cx.run_until_parked();
     assert!(cx.debug_bounds("dictation-blocked").is_some());
     tap_dictation(cx);
@@ -110,13 +102,22 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
             DictationSession::global(cx).read(cx).phase(),
             &DictationPhase::Idle
         );
-        dictation::set_permissions_for_test(
-            Permissions {
-                speech: PermissionStatus::Authorized,
-                microphone: PermissionStatus::Authorized,
-            },
-            cx,
-        )
+        set_recognizer_for_test(std::sync::Arc::new(FakeRecognizer), cx);
+    });
+
+    // When macOS has refused the microphone, the mic stays but is greyed, and the shortcut
+    // doesn't start. (Not yet asked is different: starting is what asks.)
+    cx.update(|_, cx| dictation::set_microphone_permission_for_test(PermissionStatus::Denied, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-blocked").is_some());
+    tap_dictation(cx);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            DictationSession::global(cx).read(cx).phase(),
+            &DictationPhase::Idle
+        );
+        dictation::set_microphone_permission_for_test(PermissionStatus::Authorized, cx)
     });
     cx.run_until_parked();
 
@@ -139,10 +140,7 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     assert!(cx.debug_bounds("dictation-listening").is_some());
     cx.update(|_, cx| {
         assert_eq!(DictationSession::global(cx).read(cx).level(), 0.5);
-        assert_eq!(
-            DictationSession::global(cx).read(cx).language(),
-            Some("en-US")
-        );
+        assert_eq!(DictationSession::global(cx).read(cx).language(), Some("en"));
     });
 
     // Stopping puts the final words in place of the partial ones.
@@ -159,14 +157,6 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         composer.read_with(cx, |composer, _| composer.dimmed_range()),
         None
     );
-    // The next dictation tries the language this one was in first.
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.try_global::<LastLanguage>()
-                .map(|language| language.0.clone()),
-            Some("en-US".to_string())
-        )
-    });
 
     // A dictation that fails takes its words back out and says why.
     let failing = fake_helper(directory.path(), true);
@@ -224,6 +214,7 @@ fn finishing_dictation_can_send_the_transcript(cx: &mut TestAppContext) {
             Some(fake_helper(directory.path(), false)),
             cx,
         );
+        set_recognizer_for_test(std::sync::Arc::new(FakeRecognizer), cx);
     });
 
     view.update(cx, |view, cx| view.start_dictation(cx));
@@ -263,6 +254,7 @@ fn dictation_cues_follow_their_setting(cx: &mut TestAppContext) {
             Some(fake_helper(directory.path(), false)),
             cx,
         );
+        set_recognizer_for_test(std::sync::Arc::new(FakeRecognizer), cx);
     });
 
     view.update(cx, |view, cx| view.start_dictation(cx));
@@ -298,7 +290,8 @@ fn holding_the_dictation_shortcut_finishes_on_release(cx: &mut TestAppContext) {
             Support::Available,
             Some(fake_helper(directory.path(), false)),
             cx,
-        )
+        );
+        set_recognizer_for_test(std::sync::Arc::new(FakeRecognizer), cx);
     });
 
     cx.simulate_keystrokes("cmd-shift-d");
@@ -336,7 +329,8 @@ fn external_dictation_has_no_draft_to_change(cx: &mut TestAppContext) {
             Support::Available,
             Some(fake_helper(directory.path(), false)),
             cx,
-        )
+        );
+        set_recognizer_for_test(std::sync::Arc::new(FakeRecognizer), cx);
     });
 
     cx.update(|_, cx| DictationSession::start_external(cx));

@@ -1,13 +1,15 @@
 //! Dictation's helper, `agentz-dictation` (`native/dictation`, built by `build.rs`): finding it
-//! beside the app, asking it once whether this Mac can transcribe, and running a dictation
-//! with it, whose JSON lines arrive as [`HelperEvent`]s. Only macOS has it; elsewhere the
-//! composer offers no microphone. The composer's side is `agent_view/dictation.rs`, and where
-//! the words go in the message is [`insertion`].
+//! beside the app, asking it once for the microphones and their permission, and running a
+//! dictation with it, whose JSON lines arrive as [`HelperEvent`]s. The helper only records;
+//! the app recognizes its audio with tinyasr (`speech`, with the packs in [`models`]). Only
+//! macOS has it; elsewhere the composer offers no microphone. The composer's side is
+//! `agent_view/dictation.rs`, and where the words go in the message is [`insertion`].
 
 #[cfg(target_os = "macos")]
 pub(crate) mod hotkey;
 mod hud;
 pub mod insertion;
+pub mod models;
 pub(crate) mod output;
 mod push_gesture;
 pub mod session;
@@ -41,11 +43,8 @@ const OUTPUT_AFTER_EXIT: Duration = Duration::from_millis(200);
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum HelperEvent {
-    Locales {
-        locales: Vec<String>,
-        /// The languages the automatic choice races, from the Mac's languages and keyboards.
-        #[serde(default)]
-        automatic: Vec<String>,
+    /// `available`'s answer.
+    Available {
         /// The audio inputs it can use.
         #[serde(default)]
         devices: Vec<InputDeviceInfo>,
@@ -53,34 +52,25 @@ pub enum HelperEvent {
         #[serde(default)]
         automatic_microphone: Option<String>,
         #[serde(default)]
-        speech: PermissionStatus,
-        #[serde(default)]
         microphone: PermissionStatus,
     },
-    /// The language's model is downloading, which only its first use needs.
-    Downloading {
-        locale: String,
+    /// The keyboard's languages, the current one first, which choose the pack and its
+    /// languages as Telegram's keyboard languages do.
+    Languages {
+        languages: Vec<String>,
     },
-    /// The microphone is on: what's said from now is transcribed.
-    Recording {
-        locale: String,
-    },
+    /// The microphone is on.
+    Recording,
     /// The microphone's loudness, from 0 to 1, about ten times a second.
     Level {
         level: f32,
     },
-    /// The words so far: those decided, and those still being heard.
-    Text {
-        committed: String,
-        tentative: String,
-        #[serde(default)]
-        language: Option<String>,
+    /// The microphone's next samples: 16 kHz mono 32-bit floats, little-endian, in base64.
+    Audio {
+        samples: String,
     },
-    Done {
-        text: String,
-        #[serde(default)]
-        language: Option<String>,
-    },
+    /// The microphone is off and every sample was sent.
+    Stopped,
     Error {
         code: ErrorCode,
         message: String,
@@ -96,14 +86,26 @@ impl HelperEvent {
     fn ends(&self) -> bool {
         matches!(
             self,
-            Self::Locales { .. } | Self::Done { .. } | Self::Error { .. }
+            Self::Available { .. } | Self::Stopped | Self::Error { .. }
         )
     }
 }
 
-/// Whether macOS lets the helper use Speech Recognition or the microphone. `NotDetermined`
-/// isn't a blocker: starting dictation is what asks. Only a refusal or restriction greys the
-/// mic before it is tried.
+/// An [`HelperEvent::Audio`]'s samples.
+pub fn decode_audio(samples: &str) -> Result<Vec<f32>> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(samples)
+        .context("reading the helper's audio")?;
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]))
+        .collect())
+}
+
+/// Whether macOS lets the helper use the microphone. `NotDetermined` isn't a blocker:
+/// starting dictation is what asks. Only a refusal or restriction greys the mic before it is
+/// tried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PermissionStatus {
@@ -129,23 +131,13 @@ pub struct InputDeviceInfo {
     pub name: String,
 }
 
-/// The helper's two privacy permissions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Permissions {
-    pub speech: PermissionStatus,
-    pub microphone: PermissionStatus,
-}
-
-/// What the helper can transcribe and hear through.
+/// What the helper can hear through.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inventory {
-    pub locales: Vec<String>,
-    /// The languages the automatic choice races, from the Mac's languages and keyboards.
-    pub automatic_languages: Vec<String>,
     pub microphones: Vec<InputDeviceInfo>,
     /// The input the automatic choice makes now.
     pub automatic_microphone: Option<String>,
-    pub permissions: Permissions,
+    pub microphone_permission: PermissionStatus,
 }
 
 /// Why a dictation failed: the helper's codes (Dictator's and t3code's failures), and the
@@ -155,12 +147,9 @@ pub struct Inventory {
 pub enum ErrorCode {
     MicrophoneBlocked,
     MicrophoneFailed,
-    SpeechBlocked,
-    LanguageUnsupported,
-    Unavailable,
+    /// No language's pack is downloaded.
     ModelMissing,
     NoSpeech,
-    TimedOut,
     /// Another composer has the microphone.
     AlreadyRecording,
     /// The helper didn't run, or stopped without a word.
@@ -178,12 +167,9 @@ impl ErrorCode {
         match self {
             Self::MicrophoneBlocked => "Mic blocked",
             Self::MicrophoneFailed => "Mic failed",
-            Self::SpeechBlocked => "Speech Recognition off",
-            Self::LanguageUnsupported => "Language unsupported",
-            Self::Unavailable => "Voice input unavailable",
-            Self::ModelMissing => "Model not downloaded",
+            Self::ModelMissing => "No language picked",
             Self::NoSpeech => "No speech heard",
-            Self::TimedOut | Self::Failed => "Transcription failed",
+            Self::Failed => "Transcription failed",
             Self::AlreadyRecording => "Already recording",
             Self::StartFailed => "Couldn’t start",
             Self::DraftChanged => "Draft changed",
@@ -191,51 +177,18 @@ impl ErrorCode {
     }
 }
 
-/// A language's name in the Mac's own language, for Settings' Automatic and its menu.
-pub fn language_name(identifier: &str) -> String {
-    let code = identifier
-        .split(['-', '_'])
-        .next()
-        .unwrap_or(identifier)
-        .to_string();
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_foundation::{NSLocale, NSString};
-        let code = NSString::from_str(&code);
-        if let Some(name) = NSLocale::currentLocale().localizedStringForLanguageCode(&code) {
-            return name.to_string();
-        }
-    }
-    code
-}
-
 /// What a dictation asks the helper for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListenOptions {
-    /// The languages to race, or empty for the Mac's automatic ones.
-    pub languages: Vec<String>,
-    /// The language the last dictation was in, which it tries first.
-    pub last_language: Option<String>,
     /// The input device's CoreAudio UID, or `None` for the automatic choice.
     pub microphone: Option<String>,
-    /// Words it should expect, as the project's name.
-    pub words: Vec<String>,
 }
 
 impl ListenOptions {
     pub fn arguments(&self) -> Vec<String> {
         let mut arguments = vec!["listen".to_string()];
-        for language in &self.languages {
-            arguments.extend(["--locale".to_string(), language.clone()]);
-        }
-        if let Some(language) = &self.last_language {
-            arguments.extend(["--last".to_string(), language.clone()]);
-        }
         if let Some(microphone) = &self.microphone {
             arguments.extend(["--microphone".to_string(), microphone.clone()]);
-        }
-        for word in &self.words {
-            arguments.extend(["--word".to_string(), word.clone()]);
         }
         arguments
     }
@@ -351,7 +304,8 @@ fn stopped_without_a_word(events: &UnboundedSender<HelperEvent>) {
         .ok();
 }
 
-/// Whether this Mac can dictate: the helper is there and has languages ([`probe`]).
+/// Whether this Mac can dictate: the helper is there and answers ([`probe`]). Whether a
+/// language is downloaded is [`models`]'.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Support {
     #[default]
@@ -373,15 +327,15 @@ pub fn support(cx: &App) -> Support {
         .map_or(Support::Unknown, |global| global.support)
 }
 
-/// What macOS already knows about the helper's permissions, without asking for either.
-pub fn permissions(cx: &App) -> Permissions {
+/// What macOS already knows about the helper's microphone permission, without asking.
+pub fn microphone_permission(cx: &App) -> PermissionStatus {
     cx.try_global::<DictationSupport>()
-        .map_or(Permissions::default(), |global| {
-            global.inventory.permissions
+        .map_or(PermissionStatus::Unknown, |global| {
+            global.inventory.microphone_permission
         })
 }
 
-/// The languages and microphones the helper last reported.
+/// The microphones the helper last reported.
 pub fn inventory(cx: &App) -> Inventory {
     cx.try_global::<DictationSupport>()
         .map_or_else(Inventory::default, |global| global.inventory.clone())
@@ -394,11 +348,10 @@ pub(crate) fn note_permission_error(code: ErrorCode, cx: &mut App) {
         return;
     };
     let mut inventory = global.inventory.clone();
-    match code {
-        ErrorCode::SpeechBlocked => inventory.permissions.speech = PermissionStatus::Denied,
-        ErrorCode::MicrophoneBlocked => inventory.permissions.microphone = PermissionStatus::Denied,
-        _ => return,
+    if code != ErrorCode::MicrophoneBlocked {
+        return;
     }
+    inventory.microphone_permission = PermissionStatus::Denied;
     cx.set_global(DictationSupport {
         support: global.support,
         helper: global.helper.clone(),
@@ -413,10 +366,11 @@ pub fn helper(cx: &App) -> Option<PathBuf> {
         .and_then(|global| global.helper.clone())
 }
 
-/// Asks the helper beside the app whether this Mac can transcribe, as t3code probes its Apple
+/// Asks the helper beside the app whether this Mac can record, as t3code probes its Apple
 /// Speech helper once, so the composer shows its microphone only where it works.
 pub fn init(cx: &mut App) {
     session::init(cx);
+    models::init(cx);
     cx.set_global(DictationSupport {
         support: Support::Unknown,
         helper: None,
@@ -444,8 +398,7 @@ pub fn init(cx: &mut App) {
         cx.spawn(async move |cx| {
             let probed = probe(&helper, executor).await;
             let support = match &probed {
-                Ok(inventory) if !inventory.locales.is_empty() => Support::Available,
-                Ok(_) => Support::Unavailable,
+                Ok(_) => Support::Available,
                 Err(error) => {
                     log::info!("dictation is unavailable: {error:#}");
                     Support::Unavailable
@@ -494,10 +447,10 @@ pub fn set_support_for_test(support: Support, helper: Option<PathBuf>, cx: &mut 
 }
 
 #[cfg(test)]
-pub fn set_permissions_for_test(permissions: Permissions, cx: &mut App) {
+pub fn set_microphone_permission_for_test(permission: PermissionStatus, cx: &mut App) {
     if let Some(global) = cx.try_global::<DictationSupport>() {
         let mut inventory = global.inventory.clone();
-        inventory.permissions = permissions;
+        inventory.microphone_permission = permission;
         cx.set_global(DictationSupport {
             support: global.support,
             helper: global.helper.clone(),
@@ -519,7 +472,7 @@ pub fn set_inventory_for_test(inventory: Inventory, cx: &mut App) {
     }
 }
 
-/// What the helper can transcribe and hear through.
+/// What the helper can hear through.
 pub async fn probe(helper: &Path, executor: gpui::BackgroundExecutor) -> Result<Inventory> {
     let (sender, mut events) = futures::channel::mpsc::unbounded();
     let timer = executor.clone();
@@ -531,19 +484,14 @@ pub async fn probe(helper: &Path, executor: gpui::BackgroundExecutor) -> Result<
     )?;
     executor.spawn(pump).detach();
     match events.next().await {
-        Some(HelperEvent::Locales {
-            locales,
-            automatic,
+        Some(HelperEvent::Available {
             devices,
             automatic_microphone,
-            speech,
             microphone,
         }) => Ok(Inventory {
-            locales,
-            automatic_languages: automatic,
             microphones: devices,
             automatic_microphone,
-            permissions: Permissions { speech, microphone },
+            microphone_permission: microphone,
         }),
         Some(HelperEvent::Error { message, .. }) => anyhow::bail!(message),
         other => anyhow::bail!("the helper answered {other:?}"),

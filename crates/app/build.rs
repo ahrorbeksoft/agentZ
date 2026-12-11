@@ -2,8 +2,9 @@
 
 //! Builds the dictation helper, `agentz-dictation`, beside the app's executable on macOS.
 //!
-//! The helper is Swift (`native/dictation`, from t3code's Apple Speech helper): Apple's speech
-//! transcriber has no C interface. It's compiled with `swiftc`, which the Command Line Tools
+//! The helper is Swift (`native/dictation`, from t3code's Apple Speech helper): it records the
+//! microphone, with its permission and device choice, which need AVFoundation; recognition is
+//! the app's own (`speech`). It's compiled with `swiftc`, which the Command Line Tools
 //! have, into the profile's folder (`target/debug`), where the app looks for it and
 //! `tooling/bundle-mac.sh` takes it from, with `Info.plist` embedded for its microphone grant.
 //! Without Swift or a macOS 26 SDK the app is built without it and offers no dictation, as
@@ -17,13 +18,11 @@ use std::{
     process::Command,
 };
 
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 4] = [
     "native/dictation/Dictation.swift",
     "native/dictation/Languages.swift",
     "native/dictation/Listen.swift",
     "native/dictation/Microphone.swift",
-    "native/dictation/MultiLocale.swift",
-    "native/dictation/Recognizer.swift",
 ];
 const PLIST: &str = "native/dictation/Info.plist";
 

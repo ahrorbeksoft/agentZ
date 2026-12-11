@@ -2,6 +2,9 @@
 //! it, so it keeps listening when the user opens another thread; the composer it started in is
 //! only its target, not its owner. t3code keeps the same separation (`voiceInputSession`): the
 //! busy target owns the shortcut until the dictation ends.
+//!
+//! The helper records; its audio goes to a `speech::Dictation` on a background task, never
+//! through the UI thread, and only the words heard come back here.
 
 use std::time::{Duration, Instant};
 
@@ -11,6 +14,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task, We
 use crate::agent_view::AgentView;
 use crate::app_settings::{AppSettingsStore, DictationFinish};
 use crate::dictation::insertion::{DraftChanged, Placement};
+use crate::dictation::models::{self, DictationModels, Recognition, Recognizer};
 use crate::dictation::{self, ErrorCode, HelperEvent, HelperInput, ListenOptions, MicrophoneClaim};
 use crate::machines::ThreadKey;
 use crate::sound::{self, Sound};
@@ -27,9 +31,8 @@ pub(crate) const LEVEL_HISTORY: usize = 24;
 pub enum DictationPhase {
     #[default]
     Idle,
-    /// Getting the microphone and the recognizers ready; `downloading` while a language's
-    /// model downloads, which only its first use needs.
-    Preparing { downloading: bool },
+    /// Getting the microphone ready.
+    Preparing,
     /// The microphone is on.
     Listening,
     /// Stopped; the final words are coming.
@@ -53,17 +56,18 @@ pub struct Heard {
     pub at: Duration,
 }
 
-/// The language the last dictation was in, which the next one tries first, as Dictator does.
-pub struct LastLanguage(pub String);
-
-impl Global for LastLanguage {}
+/// What reaches the session from a dictation: the helper's events, but its audio, and the
+/// recognizer's words.
+enum SessionEvent {
+    Helper(HelperEvent),
+    Speech(speech::Update),
+}
 
 /// What a composer prepared for starting dictation, read before the session's entity update so
 /// the view isn't read again while its own action is running.
 pub(crate) struct ThreadDictationStart {
     pub(crate) key: ThreadKey,
     pub(crate) placement: Placement,
-    pub(crate) words: Vec<String>,
 }
 
 /// The composer the words belong to. The view is weak here; the active session holds it
@@ -98,6 +102,8 @@ struct ActiveDictation {
     _view: Option<Entity<AgentView>>,
     _claim: MicrophoneClaim,
     _events: Task<()>,
+    /// Hands the helper's audio to the recognizer, which it keeps until it's dropped.
+    _recognition: Task<()>,
 }
 
 /// The one dictation in the app.
@@ -112,7 +118,7 @@ pub struct DictationSession {
     /// Recent loudness, oldest first, for the away pill's waveform.
     levels: Vec<f32>,
     heard: Option<Heard>,
-    /// The language the words are in: the first candidate's until the helper's race decides.
+    /// The language the words are in, as the recognizer last said.
     language: Option<String>,
     /// Send was pressed while dictating: send once the words are in.
     send_when_done: bool,
@@ -156,9 +162,7 @@ impl DictationSession {
     pub fn is_active(&self) -> bool {
         matches!(
             self.phase,
-            DictationPhase::Preparing { .. }
-                | DictationPhase::Listening
-                | DictationPhase::Finishing
+            DictationPhase::Preparing | DictationPhase::Listening | DictationPhase::Finishing
         )
     }
 
@@ -266,14 +270,14 @@ impl DictationSession {
             key: start.key,
             view: view.downgrade(),
         });
-        self.start(target, Some(view), Some(start.placement), start.words, cx);
+        self.start(target, Some(view), Some(start.placement), cx);
     }
 
     /// Starts listening for the app that has focus outside agentZ. The final words are typed
     /// there; while it listens, the floating HUD is the transcript.
     pub(crate) fn start_external(cx: &mut App) {
         Self::global(cx).update(cx, |session, cx| {
-            session.start(SessionTarget::External, None, None, Vec::new(), cx);
+            session.start(SessionTarget::External, None, None, cx);
         });
     }
 
@@ -282,7 +286,6 @@ impl DictationSession {
         target: SessionTarget,
         view: Option<Entity<AgentView>>,
         placement: Option<Placement>,
-        words: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         if self.active.is_some() {
@@ -292,6 +295,14 @@ impl DictationSession {
             return;
         }
         let Some(helper) = dictation::helper(cx) else {
+            return;
+        };
+        let Some(recognizer) = models::recognizer(cx) else {
+            self.fail(
+                ErrorCode::ModelMissing,
+                "Pick a language in Settings › Dictation.",
+                cx,
+            );
             return;
         };
         let Some(claim) = MicrophoneClaim::take() else {
@@ -304,14 +315,9 @@ impl DictationSession {
         };
         let settings = AppSettingsStore::global(cx).read(cx).settings();
         let options = ListenOptions {
-            languages: settings.dictation.languages.clone(),
-            last_language: cx
-                .try_global::<LastLanguage>()
-                .map(|language| language.0.clone()),
             microphone: settings.dictation.microphone.clone(),
-            words,
         };
-        let (sender, mut events) = futures::channel::mpsc::unbounded();
+        let (sender, helper_events) = futures::channel::mpsc::unbounded();
         let executor = cx.background_executor().clone();
         let started =
             dictation::run_helper(&helper, &options.arguments(), sender, move |duration| {
@@ -330,24 +336,31 @@ impl DictationSession {
             }
         };
         cx.background_spawn(pump).detach();
+        let (session_events, mut events) = futures::channel::mpsc::unbounded();
+        let recognition = cx.background_spawn(recognize(recognizer, helper_events, session_events));
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if this
-                    .update(cx, |this, cx| this.helper_event(event, cx))
+                    .update(cx, |this, cx| match event {
+                        SessionEvent::Helper(event) => this.helper_event(event, cx),
+                        SessionEvent::Speech(update) => this.speech_update(update, cx),
+                    })
                     .is_err()
                 {
                     return;
                 }
             }
         });
+        DictationModels::dictation_started(cx);
         self.target = Some(target);
-        self.phase = DictationPhase::Preparing { downloading: false };
+        self.phase = DictationPhase::Preparing;
         self.active = Some(ActiveDictation {
             input,
             placement,
             _view: view,
             _claim: claim,
             _events: events,
+            _recognition: recognition,
         });
         self.listening_since = None;
         self.level = 0.;
@@ -366,12 +379,7 @@ impl DictationSession {
             return;
         }
         match event {
-            HelperEvent::Locales { .. } => {}
-            HelperEvent::Downloading { .. } => {
-                self.phase = DictationPhase::Preparing { downloading: true };
-            }
-            HelperEvent::Recording { locale } => {
-                self.language = Some(locale);
+            HelperEvent::Recording => {
                 self.listening_since = Some(Instant::now());
                 // Stopped while it was starting: the helper has stopped already.
                 if self.phase != DictationPhase::Finishing {
@@ -386,21 +394,42 @@ impl DictationSession {
                     self.levels.remove(0);
                 }
             }
-            HelperEvent::Text {
+            HelperEvent::Error { code, message } => {
+                self.restore_dictated(cx);
+                dictation::note_permission_error(code, cx);
+                self.fail(code, message, cx);
+            }
+            // The recognition task takes these.
+            HelperEvent::Available { .. }
+            | HelperEvent::Languages { .. }
+            | HelperEvent::Audio { .. }
+            | HelperEvent::Stopped => {}
+        }
+        cx.notify();
+    }
+
+    fn speech_update(&mut self, update: speech::Update, cx: &mut Context<Self>) {
+        if self.active.is_none() {
+            return;
+        }
+        match update {
+            speech::Update::Text {
                 committed,
                 tentative,
                 language,
             } => {
-                if language.is_some() {
-                    self.language = language;
+                // Empty until it hears words.
+                if !language.is_empty() {
+                    self.language = Some(language);
                 }
                 self.hear(committed, tentative, false, cx);
             }
-            HelperEvent::Done { text, language } => {
-                if let Some(language) = &language {
-                    cx.set_global(LastLanguage(language.clone()));
-                    self.language = Some(language.clone());
-                }
+            speech::Update::Done { text, .. } if text.trim().is_empty() => {
+                self.restore_dictated(cx);
+                self.fail(ErrorCode::NoSpeech, "No speech was heard.", cx);
+            }
+            speech::Update::Done { text, language } => {
+                self.language = Some(language);
                 let external = matches!(&self.target, Some(SessionTarget::External));
                 let final_text = text.clone();
                 if self.hear(text, String::new(), true, cx) {
@@ -421,10 +450,13 @@ impl DictationSession {
                     }
                 }
             }
-            HelperEvent::Error { code, message } => {
+            speech::Update::Failed(message) => {
                 self.restore_dictated(cx);
-                dictation::note_permission_error(code, cx);
-                self.fail(code, message, cx);
+                // A model tinyasr rejected was deleted, to be downloaded again.
+                if let Some(models) = DictationModels::global(cx) {
+                    models.update(cx, |models, cx| models.look(cx));
+                }
+                self.fail(ErrorCode::Failed, message, cx);
             }
         }
         cx.notify();
@@ -548,7 +580,7 @@ impl DictationSession {
     fn finish_active(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.phase,
-            DictationPhase::Listening | DictationPhase::Preparing { .. }
+            DictationPhase::Listening | DictationPhase::Preparing
         ) {
             return;
         }
@@ -573,9 +605,7 @@ impl DictationSession {
         match self.phase {
             DictationPhase::Idle => return false,
             DictationPhase::Error { .. } => self.phase = DictationPhase::Idle,
-            DictationPhase::Preparing { .. }
-            | DictationPhase::Listening
-            | DictationPhase::Finishing => {
+            DictationPhase::Preparing | DictationPhase::Listening | DictationPhase::Finishing => {
                 self.restore_dictated(cx);
                 self.end(DictationPhase::Idle, cx);
             }
@@ -607,10 +637,11 @@ impl DictationSession {
     /// Lets go of the helper, which ends once its input closes, and of the microphone and the
     /// target view.
     fn end(&mut self, phase: DictationPhase, cx: &mut Context<Self>) {
-        if let Some(mut active) = self.active.take()
-            && let Some(cancel) = active.input.send("cancel")
-        {
-            cx.background_spawn(cancel).detach();
+        if let Some(mut active) = self.active.take() {
+            if let Some(cancel) = active.input.send("cancel") {
+                cx.background_spawn(cancel).detach();
+            }
+            DictationModels::dictation_ended(cx);
         }
         crate::dictation::hud::hide(cx);
         self.phase = phase;
@@ -622,4 +653,62 @@ impl DictationSession {
         self.send_when_done = false;
         cx.notify();
     }
+}
+
+/// Hands the helper's audio to `recognizer`, started once the helper names the keyboard's
+/// languages, and passes on its words and the helper's other events. It keeps the
+/// recognition until it's dropped, which cancels it.
+async fn recognize(
+    recognizer: std::sync::Arc<dyn Recognizer>,
+    mut helper: futures::channel::mpsc::UnboundedReceiver<HelperEvent>,
+    session: futures::channel::mpsc::UnboundedSender<SessionEvent>,
+) {
+    let mut recognizing: Option<Box<dyn Recognition>> = None;
+    // Audio that came before the languages did, which the helper never sends.
+    let mut early = Vec::new();
+    while let Some(event) = helper.next().await {
+        match event {
+            HelperEvent::Languages { languages } => {
+                let updates = session.clone();
+                let started = recognizer.start(
+                    &languages,
+                    Box::new(move |update| {
+                        updates.unbounded_send(SessionEvent::Speech(update)).ok();
+                    }),
+                );
+                match started {
+                    Ok(started) => {
+                        started.push(&early);
+                        early.clear();
+                        recognizing = Some(started);
+                    }
+                    Err(error) => {
+                        session
+                            .unbounded_send(SessionEvent::Speech(speech::Update::Failed(format!(
+                                "{error:#}"
+                            ))))
+                            .ok();
+                    }
+                }
+            }
+            HelperEvent::Audio { samples } => match dictation::decode_audio(&samples) {
+                Ok(samples) => match &recognizing {
+                    Some(recognizing) => recognizing.push(&samples),
+                    None => early.extend(samples),
+                },
+                Err(error) => log::warn!("{error:#}"),
+            },
+            HelperEvent::Stopped => {
+                if let Some(recognizing) = &recognizing {
+                    recognizing.stop();
+                }
+            }
+            event => {
+                session.unbounded_send(SessionEvent::Helper(event)).ok();
+            }
+        }
+    }
+    // The helper is done; the dictation's last words are still coming.
+    futures::future::pending::<()>().await;
+    drop(recognizing);
 }

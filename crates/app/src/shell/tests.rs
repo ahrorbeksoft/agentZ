@@ -305,11 +305,12 @@ fn a_dictation_keeps_its_thread_open(cx: &mut TestAppContext) {
     std::fs::write(
         &helper,
         r#"#!/bin/sh
-echo '{"event":"recording","locale":"en-US"}'
-echo '{"event":"text","committed":"","tentative":"hello","language":"en-US"}'
+echo '{"event":"languages","languages":["en-US"]}'
+echo '{"event":"recording"}'
+echo '{"event":"audio","samples":"AAAAPwAAgL8="}'
 read command
 [ "$command" = "stop" ] || exit 0
-echo '{"event":"done","text":"Hello world.","language":"en-US"}'
+echo '{"event":"stopped"}'
 "#,
     )
     .expect("writing the fake helper");
@@ -324,7 +325,11 @@ echo '{"event":"done","text":"Hello world.","language":"en-US"}'
             crate::dictation::Support::Available,
             Some(helper),
             cx,
-        )
+        );
+        crate::dictation::models::set_recognizer_for_test(
+            std::sync::Arc::new(crate::dictation::models::FakeRecognizer),
+            cx,
+        );
     });
     view.update(cx, |view, cx| view.start_dictation(cx));
     let until =

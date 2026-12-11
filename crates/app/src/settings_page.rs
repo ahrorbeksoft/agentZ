@@ -314,6 +314,10 @@ impl SettingsPage {
                 this.unwatch_storage(this.storage_page.watched, cx)
             }),
         );
+        // A language's download shows its progress on its row.
+        if let Some(models) = crate::dictation::models::DictationModels::global(cx) {
+            subscriptions.push(cx.observe(&models, |_, _, cx| cx.notify()));
+        }
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
             cx.subscribe(&agent_search, |this, _, _: &TextInputEvent, cx| {

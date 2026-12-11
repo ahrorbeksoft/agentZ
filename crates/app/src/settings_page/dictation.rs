@@ -1,6 +1,7 @@
 //! Settings › Dictation (`design/dictation`, topic 8 A): what finishing does, its sounds, the
-//! languages and microphone or their automatic choices, the push-to-talk key and mode, and the
-//! privacy permissions with Open System Settings.
+//! languages' model packs to download (`dictation::models`), the microphone or its automatic
+//! choice, the push-to-talk key and mode, and the privacy permissions with Open System
+//! Settings.
 
 use gpui::{AnyElement, App, Context, Keystroke, Window, px};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
@@ -8,15 +9,15 @@ use util::ResultExt as _;
 
 use super::SettingsPage;
 use super::defaults::reset_app_setting;
-use super::rows::{SettingsSelect as _, render_row, render_row_with_reset, render_section};
+use super::rows::{
+    SettingsSelect as _, render_row, render_row_with_note, render_row_with_reset, render_section,
+    render_section_with_note,
+};
 use crate::app_settings::{
     DictationFinish, DictationPushKey, DictationPushMode, DictationSettings,
 };
+use crate::dictation::models::{DictationModels, PackStatus};
 use crate::dictation::{self, Inventory, PermissionStatus};
-
-fn speech_settings_url() -> &'static str {
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
-}
 
 fn microphone_settings_url() -> &'static str {
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -48,47 +49,9 @@ fn keystroke_value(keystroke: &Keystroke) -> String {
     parts.join("-")
 }
 
-/// The language part of a locale, which is what the recognizer races: choosing English uses
-/// its supported regional model, rather than making the user choose one.
-fn language_code(identifier: &str) -> String {
-    identifier
-        .split(['-', '_'])
-        .next()
-        .unwrap_or(identifier)
-        .to_lowercase()
-}
-
-/// Each language once, however many regional locales the recognizer supports for it.
-fn language_choices(locales: &[String]) -> Vec<String> {
-    let mut choices = Vec::new();
-    for locale in locales {
-        let language = language_code(locale);
-        if !choices.contains(&language) {
-            choices.push(language);
-        }
-    }
-    choices
-}
-
-fn language_names(languages: &[String]) -> String {
-    languages
-        .iter()
-        .map(|language| dictation::language_name(language))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn languages_label(settings: &DictationSettings, inventory: &Inventory) -> SharedString {
-    if settings.languages.is_empty() {
-        let automatic = language_names(&inventory.automatic_languages);
-        if automatic.is_empty() {
-            "Automatic".into()
-        } else {
-            format!("Automatic: {automatic}").into()
-        }
-    } else {
-        language_names(&settings.languages).into()
-    }
+/// A download's size as Finder writes it.
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_000_000.)
 }
 
 fn microphone_name<'a>(inventory: &'a Inventory, uid: &str) -> Option<&'a str> {
@@ -227,7 +190,6 @@ impl SettingsPage {
     ) -> Vec<AnyElement> {
         let settings = self.app_settings.read(cx).settings().dictation.clone();
         let inventory = dictation::inventory(cx);
-        let permissions = inventory.permissions;
         vec![
             render_section(
                 "Voice input",
@@ -237,12 +199,15 @@ impl SettingsPage {
                 ],
                 cx,
             ),
+            render_section_with_note(
+                "Languages",
+                self.render_language_rows(&settings, cx),
+                "Speech is recognized on this Mac with Telegram's tinyasr models. Each language you pick downloads once; the first also brings 6.5 MB the models share. Turning one off removes it.",
+                cx,
+            ),
             render_section(
                 "Recognition",
-                vec![
-                    self.render_languages_row(&settings, &inventory, window, cx),
-                    self.render_microphone_row(&settings, &inventory, window, cx),
-                ],
+                vec![self.render_microphone_row(&settings, &inventory, window, cx)],
                 cx,
             ),
             render_section(
@@ -263,17 +228,11 @@ impl SettingsPage {
                 "Permissions",
                 vec![
                     render_row(
-                        "Speech Recognition",
-                        "Needed to transcribe what you say on this Mac.",
-                        permission_control("speech", permissions.speech, speech_settings_url()),
-                        cx,
-                    ),
-                    render_row(
                         "Microphone",
                         "Needed to hear you. macOS asks the first time voice input starts.",
                         permission_control(
                             "microphone",
-                            permissions.microphone,
+                            inventory.microphone_permission,
                             microphone_settings_url(),
                         ),
                         cx,
@@ -364,78 +323,73 @@ impl SettingsPage {
         )
     }
 
-    fn render_languages_row(
+    /// A row for each of tinyasr's packs, named by its languages, with a switch that
+    /// downloads it or removes it.
+    fn render_language_rows(
         &self,
         settings: &DictationSettings,
-        inventory: &Inventory,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let selected = settings.languages.clone();
-        let locales = language_choices(&inventory.locales);
-        let app_settings = self.app_settings.clone();
-        let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
-            let inventory_locales = locales.clone();
-            let app_settings_for_automatic = app_settings.clone();
-            menu = menu.toggleable_entry(
-                "Automatic",
-                selected.is_empty(),
-                IconPosition::End,
-                None,
-                move |_, cx| {
-                    app_settings_for_automatic.update(cx, |store, cx| {
-                        store.update(|settings| settings.dictation.languages.clear(), cx)
-                    })
-                },
-            );
-            if !inventory_locales.is_empty() {
-                menu = menu.separator();
-            }
-            for locale in &inventory_locales {
-                let locale = locale.clone();
-                let checked = selected.contains(&locale);
-                let selected = selected.clone();
-                let app_settings = app_settings.clone();
-                menu = menu.toggleable_entry(
-                    dictation::language_name(&locale),
-                    checked,
-                    IconPosition::End,
-                    None,
-                    move |_, cx| {
-                        let mut languages = selected.clone();
-                        if let Some(position) = languages.iter().position(|item| item == &locale) {
-                            languages.remove(position);
-                        } else {
-                            languages.push(locale.clone());
-                        }
-                        app_settings.update(cx, |store, cx| {
-                            store.update(
-                                |settings| settings.dictation.languages = languages.clone(),
-                                cx,
-                            )
-                        })
-                    },
-                );
-            }
-            menu
-        });
-        render_row_with_reset(
-            "Languages",
-            "Automatic races the languages of your Mac and keyboards, so you never pick one. Picking some races only those.",
-            div()
-                .debug_selector(|| "dictation-languages".to_string())
-                .child(
-                    DropdownMenu::new(
-                        "dictation-languages",
-                        languages_label(settings, inventory),
-                        menu,
+    ) -> Vec<AnyElement> {
+        let models = DictationModels::global(cx);
+        speech::PACKS
+            .iter()
+            .map(|pack| {
+                let status = models.as_ref().map_or(PackStatus::NotSelected, |models| {
+                    models.read(cx).status(pack)
+                });
+                let size = megabytes(pack.file.size);
+                let (note, description): (Option<(SharedString, Color)>, SharedString) =
+                    match &status {
+                        PackStatus::NotSelected => (None, size.into()),
+                        PackStatus::Ready => (None, format!("{size} · Downloaded").into()),
+                        PackStatus::Downloading { done, total } => (
+                            Some((
+                                format!("Downloading · {}%", done * 100 / (*total).max(1)).into(),
+                                Color::Accent,
+                            )),
+                            size.into(),
+                        ),
+                        PackStatus::Failed(message) => (
+                            Some(("Download failed".into(), Color::Error)),
+                            format!("{message}. Turn it off and on to try again.").into(),
+                        ),
+                    };
+                let note = note.map(|(text, color)| {
+                    Label::new(text)
+                        .size(LabelSize::Small)
+                        .color(color)
+                        .into_any_element()
+                });
+                let selected = settings.language_packs.iter().any(|id| id == pack.id);
+                let id = pack.id;
+                let app_settings = self.app_settings.clone();
+                let control = div()
+                    .debug_selector(move || format!("dictation-pack-{id}"))
+                    .child(
+                        Switch::new(
+                            SharedString::from(format!("dictation-pack-{id}")),
+                            selected.into(),
+                        )
+                        .on_click(move |state, _, cx| {
+                            let on = *state == ToggleState::Selected;
+                            app_settings.update(cx, |store, cx| {
+                                store.update(
+                                    |settings| {
+                                        let packs = &mut settings.dictation.language_packs;
+                                        packs.retain(|picked| picked != id);
+                                        if on {
+                                            packs.push(id.to_string());
+                                        }
+                                    },
+                                    cx,
+                                )
+                            })
+                        }),
                     )
-                    .settings_select(),
-                )
-                .into_any_element(),
-            reset_app_setting!(self, cx, dictation.languages),
-            cx,
-        )
+                    .into_any_element();
+                render_row_with_note(pack.title, note, description, control, cx)
+            })
+            .collect()
     }
 
     fn render_microphone_row(

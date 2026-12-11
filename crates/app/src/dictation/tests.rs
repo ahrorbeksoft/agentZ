@@ -3,7 +3,10 @@ use std::time::Duration;
 use futures::StreamExt as _;
 
 use super::insertion::{self, DraftChanged, Edit, Placement};
-use super::{ErrorCode, HelperEvent, InputDeviceInfo, ListenOptions, PermissionStatus, run_helper};
+use super::{
+    ErrorCode, HelperEvent, InputDeviceInfo, ListenOptions, PermissionStatus, decode_audio,
+    run_helper,
+};
 
 /// Makes `edit` in `text`, as the composer's input does.
 fn apply(text: &str, edit: &Edit) -> String {
@@ -37,56 +40,41 @@ fn dictate(text: &str, selection: std::ops::Range<usize>, transcripts: &[&str]) 
 fn parses_the_helpers_events() {
     assert_eq!(
         HelperEvent::parse(
-            r#"{"event":"locales","locales":["en-US"],"automatic":["en-US"],"devices":[{"uid":"built-in","name":"MacBook Pro Microphone"}],"automatic_microphone":"built-in","speech":"denied","microphone":"not-determined"}"#
+            r#"{"event":"available","devices":[{"uid":"built-in","name":"MacBook Pro Microphone"}],"automatic_microphone":"built-in","microphone":"not-determined"}"#
         )
         .ok(),
-        Some(HelperEvent::Locales {
-            locales: vec!["en-US".into()],
-            automatic: vec!["en-US".into()],
+        Some(HelperEvent::Available {
             devices: vec![InputDeviceInfo {
                 uid: "built-in".into(),
                 name: "MacBook Pro Microphone".into(),
             }],
             automatic_microphone: Some("built-in".into()),
-            speech: PermissionStatus::Denied,
             microphone: PermissionStatus::NotDetermined,
         })
     );
     assert_eq!(
-        HelperEvent::parse(r#"{"event":"recording","locale":"en-US"}"#).ok(),
-        Some(HelperEvent::Recording {
-            locale: "en-US".into()
+        HelperEvent::parse(r#"{"event":"languages","languages":["ru-RU","en-US"]}"#).ok(),
+        Some(HelperEvent::Languages {
+            languages: vec!["ru-RU".into(), "en-US".into()],
         })
     );
     assert_eq!(
-        HelperEvent::parse(
-            r#"{"event":"text","committed":"Hello there.","tentative":"how ar","language":"en-US"}"#
-        )
-        .ok(),
-        Some(HelperEvent::Text {
-            committed: "Hello there.".into(),
-            tentative: "how ar".into(),
-            language: Some("en-US".into()),
-        })
+        HelperEvent::parse(r#"{"event":"recording"}"#).ok(),
+        Some(HelperEvent::Recording)
     );
     assert_eq!(
         HelperEvent::parse(r#"{"event":"level","level":0.25}"#).ok(),
         Some(HelperEvent::Level { level: 0.25 })
     );
     assert_eq!(
-        HelperEvent::parse(
-            r#"{"event":"done","text":"Hello.","language":"de-DE","voiced_seconds":1.5}"#
-        )
-        .ok(),
-        Some(HelperEvent::Done {
-            text: "Hello.".into(),
-            language: Some("de-DE".into()),
-        })
+        HelperEvent::parse(r#"{"event":"stopped"}"#).ok(),
+        Some(HelperEvent::Stopped)
     );
     assert_eq!(
-        HelperEvent::parse(r#"{"code":"speech-blocked","event":"error","message":"Off."}"#).ok(),
+        HelperEvent::parse(r#"{"code":"microphone-blocked","event":"error","message":"Off."}"#)
+            .ok(),
         Some(HelperEvent::Error {
-            code: ErrorCode::SpeechBlocked,
+            code: ErrorCode::MicrophoneBlocked,
             message: "Off.".into(),
         })
     );
@@ -107,29 +95,20 @@ fn parses_the_helpers_events() {
 }
 
 #[test]
+fn reads_the_helpers_audio() {
+    // 0.5 and -1.0 as 32-bit little-endian floats.
+    let samples = "AAAAPwAAgL8=";
+    assert_eq!(decode_audio(samples).ok(), Some(vec![0.5, -1.0]));
+    assert!(decode_audio("not base64!").is_err());
+}
+
+#[test]
 fn asks_the_helper_to_listen() {
     let options = ListenOptions {
-        languages: vec!["en-US".into(), "ru-RU".into()],
-        last_language: Some("ru-RU".into()),
         microphone: Some("built-in".into()),
-        words: vec!["agentZ".into()],
     };
-    assert_eq!(
-        options.arguments(),
-        [
-            "listen",
-            "--locale",
-            "en-US",
-            "--locale",
-            "ru-RU",
-            "--last",
-            "ru-RU",
-            "--microphone",
-            "built-in",
-            "--word",
-            "agentZ"
-        ]
-    );
+    assert_eq!(options.arguments(), ["listen", "--microphone", "built-in"]);
+    assert_eq!(ListenOptions::default().arguments(), ["listen"]);
 }
 
 #[test]
@@ -309,14 +288,14 @@ fn follows_typing_elsewhere_and_stops_at_an_edit_of_its_words() {
 fn fake_helper(directory: &std::path::Path) -> std::path::PathBuf {
     let path = directory.join("agentz-dictation");
     let script = r#"#!/bin/sh
-echo '{"event":"recording","locale":"en-US"}'
+echo '{"event":"languages","languages":["en-US"]}'
+echo '{"event":"recording"}'
 echo '{"event":"level","level":0.5}'
-echo '{"event":"text","committed":"","tentative":"hello","language":"en-US"}'
 echo 'garbage'
 read command
 if [ "$command" = "stop" ]; then
-  echo '{"event":"text","committed":"Hello world.","tentative":"","language":"en-US"}'
-  echo '{"event":"done","text":"Hello world.","language":"en-US"}'
+  echo '{"event":"audio","samples":"AAAAPwAAgL8="}'
+  echo '{"event":"stopped"}'
 fi
 "#;
     std::fs::write(&path, script).expect("writing the fake helper");
@@ -357,15 +336,11 @@ fn runs_a_dictation_with_a_helper() {
         assert_eq!(
             seen,
             [
-                HelperEvent::Recording {
-                    locale: "en-US".into()
+                HelperEvent::Languages {
+                    languages: vec!["en-US".into()],
                 },
+                HelperEvent::Recording,
                 HelperEvent::Level { level: 0.5 },
-                HelperEvent::Text {
-                    committed: String::new(),
-                    tentative: "hello".into(),
-                    language: Some("en-US".into()),
-                },
             ]
         );
         input.send("stop").expect("its input").await;
@@ -375,11 +350,13 @@ fn runs_a_dictation_with_a_helper() {
             rest.push(event);
         }
         assert_eq!(
-            rest.last(),
-            Some(&HelperEvent::Done {
-                text: "Hello world.".into(),
-                language: Some("en-US".into()),
-            })
+            rest,
+            [
+                HelperEvent::Audio {
+                    samples: "AAAAPwAAgL8=".into(),
+                },
+                HelperEvent::Stopped,
+            ]
         );
         pumping.await;
     });
@@ -392,7 +369,7 @@ fn a_helper_that_stops_without_a_word_is_an_error() {
         std::path::Path::new("/bin/sh"),
         &[
             "-c".into(),
-            "echo '{\"event\":\"recording\",\"locale\":\"en\"}'; exit 6".into(),
+            "echo '{\"event\":\"recording\"}'; exit 6".into(),
         ],
         sender,
         sleep,
