@@ -567,12 +567,15 @@ impl AgentView {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .child(
-                        div().min_w_0().child(
-                            Label::new(self.parent_title(cx))
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .truncate(),
-                        ),
+                        div()
+                            .debug_selector(|| "thread-header-parent-label".into())
+                            .min_w_0()
+                            .child(
+                                Label::new(self.parent_title(cx))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
                     )
                     .tooltip(move |_, cx| {
                         Tooltip::for_action_in(
@@ -584,15 +587,26 @@ impl AgentView {
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx))),
             )
-            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
+            .child(
+                div()
+                    .debug_selector(|| "thread-header-crumb-slash".into())
+                    .child(Label::new("/").size(LabelSize::Small).color(Color::Muted)),
+            )
+            // As far from the "/" as the parent's title is, inside its hover padding.
             .child(
                 div()
                     .debug_selector(|| "thread-header-child-title".into())
                     .min_w(px(48.))
+                    .px_1()
                     .child(
-                        Label::new(self.title.clone())
-                            .size(LabelSize::Small)
-                            .truncate(),
+                        div()
+                            .debug_selector(|| "thread-header-child-title-label".into())
+                            .min_w_0()
+                            .child(
+                                Label::new(self.title.clone())
+                                    .size(LabelSize::Small)
+                                    .truncate(),
+                            ),
                     ),
             )
             .child(
