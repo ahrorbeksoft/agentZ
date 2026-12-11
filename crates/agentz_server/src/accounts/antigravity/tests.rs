@@ -33,11 +33,10 @@ fn limit(label: &str, used_percent: f64, resets_at: Option<SystemTime>) -> Limit
 }
 
 #[test]
-fn usage_reads_only_gemini_windows() {
+fn usage_reads_each_pools_windows() {
     let status = usage(USAGE.as_bytes()).expect("parse");
-    assert_eq!(status.pool, None);
-    assert!(status.other_pools.is_empty());
-    // Nothing used yet, so no reset until the first use.
+    assert_eq!(status.pool.as_deref(), Some("Gemini Models"));
+    // Nothing used of Gemini's 5-hour window yet, so no reset until the first use.
     assert_eq!(
         status.windows,
         [
@@ -45,21 +44,51 @@ fn usage_reads_only_gemini_windows() {
             limit("Weekly", 25.0, at("2026-12-14T09:30:00Z")),
         ]
     );
+    assert_eq!(
+        status.other_pools,
+        [LimitPool {
+            label: "Claude and GPT models".into(),
+            windows: vec![
+                limit("5-hour", 50.0, at("2026-12-08T11:02:03.123Z")),
+                limit(
+                    "Weekly",
+                    (1.0 - 0.944977) * 100.0,
+                    at("2026-12-14T05:30:00Z"),
+                ),
+            ],
+        }]
+    );
     assert_eq!(status.email, None);
     assert_eq!(status.plan, None);
+
+    // A read without the third-party group still reads Gemini's, with no pools to tell apart.
+    let mut gemini_only = json(USAGE);
+    gemini_only["command"]["data"]["groups"]
+        .as_array_mut()
+        .expect("groups")
+        .truncate(1);
+    let status = usage(gemini_only.to_string().as_bytes()).expect("parse");
+    assert_eq!(status.pool, None);
+    assert!(status.other_pools.is_empty());
 }
 
 #[test]
-fn non_gemini_and_disabled_quotas_are_ignored() {
+fn unknown_and_disabled_quota_groups_are_ignored() {
     let status = usage(USAGE_ARGON.as_bytes()).expect("parse");
-    assert_eq!(status.pool, None);
-    assert!(status.other_pools.is_empty());
+    assert_eq!(status.pool.as_deref(), Some("Gemini Models"));
     assert_eq!(
         status.windows,
         [
             limit("5-hour", 100.0, None),
             limit("Weekly", 50.0, at("2026-12-14T09:30:00Z")),
         ]
+    );
+    assert_eq!(
+        status.other_pools,
+        [LimitPool {
+            label: "Claude and GPT models".into(),
+            windows: vec![limit("Weekly", 0.0, None)],
+        }]
     );
 
     // With only Argon and no Gemini buckets, there are no Gemini quotas to read.
@@ -83,11 +112,20 @@ fn with_bucket(bucket: serde_json::Value) -> Vec<u8> {
 
 /// `USAGE` with Gemini's `gemini-weekly` replaced by `bucket`.
 fn replacing_gemini_weekly(bucket: serde_json::Value) -> Vec<u8> {
+    replacing_bucket(0, "gemini-weekly", bucket)
+}
+
+/// `USAGE` with the third-party `3p-weekly` replaced by `bucket`.
+fn replacing_third_party_weekly(bucket: serde_json::Value) -> Vec<u8> {
+    replacing_bucket(1, "3p-weekly", bucket)
+}
+
+fn replacing_bucket(group: usize, id: &str, bucket: serde_json::Value) -> Vec<u8> {
     let mut answer = json(USAGE);
-    let buckets = answer["command"]["data"]["groups"][0]["buckets"]
+    let buckets = answer["command"]["data"]["groups"][group]["buckets"]
         .as_array_mut()
         .expect("buckets");
-    buckets.retain(|b| b.get("id").and_then(|v| v.as_str()) != Some("gemini-weekly"));
+    buckets.retain(|b| b.get("id").and_then(|v| v.as_str()) != Some(id));
     buckets.push(bucket);
     answer.to_string().into_bytes()
 }
@@ -98,7 +136,6 @@ fn unknown_and_disabled_quotas_are_left_out_and_known_ones_checked() {
     for ignored in [
         r#"{"id": "future", "window": {}, "disabled": "unknown"}"#,
         r#"{"id": "gemini-argon-wtu-weekly", "window": "weekly", "remaining_fraction": 0.25}"#,
-        r#"{"id": "3p-5h", "window": "5h", "remaining_fraction": 0.5}"#,
     ] {
         assert_eq!(
             usage(&with_bucket(json(ignored))).expect(ignored),
@@ -156,6 +193,18 @@ fn unknown_and_disabled_quotas_are_left_out_and_known_ones_checked() {
         status.windows[1].resets_at,
         at("2028-02-29T01:02:03.123456Z")
     );
+
+    for invalid in [
+        json(r#"{"id": "3p-weekly", "window": "5h", "remaining_fraction": 1}"#),
+        json(r#"{"id": "3p-weekly", "window": "weekly", "remaining_fraction": true}"#),
+        json(r#"{"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1.01}"#),
+        json(r#"{"id": "3p-weekly", "window": "weekly"}"#),
+    ] {
+        assert!(
+            usage(&replacing_third_party_weekly(invalid.clone())).is_err(),
+            "{invalid}"
+        );
+    }
 
     let mut failed = json(USAGE);
     failed["status"] = "ERROR".into();

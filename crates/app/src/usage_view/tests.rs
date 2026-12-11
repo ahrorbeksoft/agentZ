@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{
-    Account, AccountChoices, AccountStatus, AccountSupport, AgentAccounts, LimitWindow,
+    Account, AccountChoices, AccountStatus, AccountSupport, AgentAccounts, LimitPool, LimitWindow,
     SettingsSource, StatusRead,
 };
 use agentz_protocol::agents::{
@@ -76,18 +76,40 @@ fn account(id: u64, label: Option<&str>, email: &str, used: f64, age: Duration) 
     }
 }
 
+fn with_third_party_pool(mut account: Account) -> Account {
+    let status = &mut account.status.as_mut().expect("a read").status;
+    status.pool = Some("Gemini Models".into());
+    status.other_pools = vec![LimitPool {
+        label: "Claude and GPT models".into(),
+        windows: vec![LimitWindow {
+            label: "5-hour".into(),
+            used_percent: 80.,
+            resets_at: Some(SystemTime::now() + Duration::from_secs(3600)),
+            length: Some(Duration::from_secs(5 * 3600)),
+        }],
+    }];
+    account
+}
+
 /// This Mac and devbox1 connected, proton still connecting: Dana's login is on all three,
 /// Sam's on This Mac only and Kim's on devbox1 only.
 fn usage_sheet(cx: &mut TestAppContext) -> (Entity<UsageView>, &mut VisualTestContext) {
     let minute = Duration::from_secs(60);
     cx.update(|cx| {
         crate::init_for_test(cx);
+        let dana = with_third_party_pool(account(
+            1,
+            Some("Work"),
+            "dana@example.com",
+            30.,
+            10 * minute,
+        ));
         let machines = [
             (
                 MachineId::Local,
                 "This Mac",
                 vec![
-                    account(1, Some("Work"), "dana@example.com", 30., 10 * minute),
+                    dana,
                     account(2, Some("Side"), "sam@example.com", 5., 10 * minute),
                 ],
             ),
@@ -95,7 +117,13 @@ fn usage_sheet(cx: &mut TestAppContext) -> (Entity<UsageView>, &mut VisualTestCo
                 MachineId::Remote(1),
                 "devbox1",
                 vec![
-                    account(1, Some("Devbox"), "Dana@example.com", 64., minute),
+                    with_third_party_pool(account(
+                        1,
+                        Some("Devbox"),
+                        "Dana@example.com",
+                        64.,
+                        minute,
+                    )),
                     account(2, None, "kim@example.com", 12., minute),
                 ],
             ),
@@ -187,6 +215,10 @@ fn a_login_on_several_machines_is_one_row(cx: &mut TestAppContext) {
     let window = bounds(cx, "usage-mock-local-1-window-0");
     assert!(dana.contains(&window.center()));
     assert!(window.contains(&bounds(cx, "limit-usage-mock-local-1-bar-0").center()));
+    // Its other pool is another window beside it, without changing which machine's read is newest.
+    let third_party = bounds(cx, "usage-mock-local-1-window-1");
+    assert!(dana.contains(&third_party.center()));
+    assert!(third_party.left() >= window.right());
 
     view.read_with(cx, |view, cx| {
         let agents = view.usage_agents(cx);

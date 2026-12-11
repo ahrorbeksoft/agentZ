@@ -20,6 +20,7 @@ use crate::machines::{MachineId, Machines};
 use crate::settings_page::render_entry_avatar;
 use crate::usage_limits::{
     Pace, format_countdown, format_resets_in, is_resetting, pace, render_bar,
+    windows_with_pool_labels,
 };
 
 /// Figures that may still change: a read under way, or one from a machine that can't be
@@ -132,6 +133,7 @@ impl UsageView {
         let is_dimmed =
             self.is_reading_account(&agent.id, account) || self.is_unreachable_account(account, cx);
         let machine = account.first_copy().machine;
+        let windows = windows_with_pool_labels(&account.newest_copy().read.status);
         let agent_id = agent.id.clone();
         let view = cx.weak_entity();
         let card = (agent.id.clone(), account.key.clone());
@@ -198,8 +200,7 @@ impl UsageView {
                     .gap_5()
                     .when(is_dimmed, |windows| windows.opacity(DIMMED_OPACITY))
                     .children(
-                        entry
-                            .windows
+                        windows
                             .iter()
                             .enumerate()
                             .map(|(index, window)| render_window(&key, index, window, now, cx)),

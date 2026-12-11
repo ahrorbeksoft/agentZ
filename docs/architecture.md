@@ -668,8 +668,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   · 78% Weekly · resets in 4d 23h"). Under the strip, a bordered group per agent (its logo,
   name, "3 accounts") with a row per account (`rows.rs`): the avatar, name (Rename's, else
   the email), plan and email, its machines' tags, then each window side by side (its name,
-  "38% left", a bar with the even-pace tick, `usage_limits::render_bar`, and "resets in 2h"
-  or, red with the flame, "runs out in 1h 42m"). A row's hover card (`hover_card.rs`, a
+  suffixed with its pool for an account with pools — "5-hour · Claude and GPT models" —
+  since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
+  `usage_limits::render_bar`, and "resets in 2h" or, red with the flame, "runs out in
+  1h 42m"). A row's hover card (`hover_card.rs`, a
   hoverable tooltip, so its buttons can be reached) has the account, its machines, "Read 2m
   ago on devbox1 at 14:05" from the newest of its machines' reads, whose windows it shows,
   then its limit resets with Use Reset (asking first in the shell's modal layer, then used on
@@ -2107,8 +2109,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   longer window is used up (then the one that resets last, since nothing works until it does),
   or the lowest of them all. It shows once the account has a
   read, and not while it's found logged out. A click opens that account's windows (avatar,
-  name, plan, the limit rows) with Usage ↗ for the agent's usage page, the card's limit resets
-  line, whose Use Reset closes it for the thread's question
+  name, plan, the limit rows; an account with pools has every pool's rows flattened in the
+  same way as the Usage sheet's) with Usage ↗ for the agent's usage page, the card's limit
+  resets line, whose Use Reset closes it for the thread's question
   (`usage_limits::LimitResetAction`), and a footer with when the account was read ("Read 2m
   ago") and Refresh (`Request::RefreshUsage`). It redraws every 5 seconds, so its countdowns
   move on. Escape or a click outside closes it without stopping the turn. A new thread shows the
@@ -2440,10 +2443,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (December 10, 2026): agentZ reads no other agent's stored login to copy or change it. It
   runs with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, the same `SSH_CONNECTION`, an `open`,
   `xdg-open` and `BROWSER` in the reader folder that do nothing, `NO_BROWSER`, and no
-  auto-update. Only Gemini's 5-hour and Weekly windows are read
-  (Argon and third-party Claude/GPT pools are ignored); the CLI gives the epoch for an unused
-  window's reset, read as none. An unknown or disabled quota is left out, and a known Gemini
-  quota it can't read fails the read, as in OpenUsage.
+  auto-update. Gemini's 5-hour and Weekly windows are the account's primary windows, and the
+  third-party Claude/GPT models' 5-hour and Weekly buckets (`3p-5h`, `3p-weekly`) are read as
+  another pool, labelled after their group in the CLI's answer; Argon's separate allowance is
+  ignored. The CLI gives the epoch for an unused window's reset, read as none. An unknown or
+  disabled quota is left out, and a known quota it can't read fails the read, as in
+  OpenUsage.
   A copy the CLI finds signed out reads nothing (it says nothing of the ACP server's login),
   and a CLI older than `usage` fails the read asking for 1.5.22. It gives no email or plan.
   Google asks that Antigravity's quota not be polled, so its description sets
