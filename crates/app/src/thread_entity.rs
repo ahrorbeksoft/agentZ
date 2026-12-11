@@ -326,11 +326,9 @@ impl AgentThread {
     pub(crate) fn set_queued_messages_for_test(
         &mut self,
         messages: Vec<agentz_protocol::thread::QueuedMessage>,
-        steering: bool,
         cx: &mut Context<Self>,
     ) {
         self.view.state.queued_messages = messages;
-        self.view.state.steering_queued = steering;
         cx.notify();
     }
 
@@ -560,6 +558,25 @@ impl AgentThread {
         )
     }
 
+    /// Puts an edited message in the queued one's place, which it keeps in the queue.
+    pub fn update_queued_message(
+        &mut self,
+        id: u64,
+        prompt: Vec<agentz_protocol::PromptPart>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request(
+            |connection| Request::UpdateQueuedMessage {
+                connection,
+                id,
+                prompt,
+            },
+            cx,
+        )
+    }
+
+    /// Sends the queued message into the turn, or, for an agent that can't take it there,
+    /// first, stopping the turn for it.
     pub fn steer_queued_message(&mut self, id: u64, cx: &mut Context<Self>) {
         self.request(
             |connection| Request::SteerQueuedMessage { connection, id },
@@ -567,9 +584,14 @@ impl AgentThread {
         )
     }
 
-    pub fn send_queued_message_now(&mut self, id: u64, cx: &mut Context<Self>) {
+    /// Sends the message into the turn the agent is working on.
+    pub fn steer_message(
+        &mut self,
+        prompt: Vec<agentz_protocol::PromptPart>,
+        cx: &mut Context<Self>,
+    ) {
         self.request(
-            |connection| Request::SendQueuedMessageNow { connection, id },
+            |connection| Request::SteerMessage { connection, prompt },
             cx,
         )
     }

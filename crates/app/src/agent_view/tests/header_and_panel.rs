@@ -392,7 +392,7 @@ fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext
             .unwrap_or_else(|| panic!("{selector} is shown"))
     };
     let footer = bounds_of("composer-footer", cx);
-    assert!(footer.contains(&bounds_of("thread-agent", cx).center()));
+    assert!(footer.contains(&bounds_of("who-answers", cx).center()));
     assert!(cx.debug_bounds("thread-account").is_none());
     // The machine is in the details card, not in a strip under the composer.
     assert!(cx.debug_bounds("composer-strip").is_none());
@@ -408,11 +408,11 @@ fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext
     };
 
     resize(720., cx);
-    let agent = bounds_of("thread-agent", cx).size.width;
+    let agent = bounds_of("who-answers", cx).size.width;
     assert!(!at_the_right(cx));
 
     resize(520., cx);
-    assert!(bounds_of("thread-agent", cx).size.width < agent);
+    assert!(bounds_of("who-answers", cx).size.width < agent);
     assert!(!at_the_right(cx));
 
     // Too narrow for one line, the controls wrap to a line of their own.

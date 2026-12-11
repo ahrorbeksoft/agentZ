@@ -91,6 +91,7 @@ mod tests {
                 agent: None,
                 model: Some("Sonnet".into()),
                 effort: None,
+                model_changes: Vec::new(),
                 outcome: agent_thread::TurnOutcome::Stopped,
                 ended_at: None,
             }],

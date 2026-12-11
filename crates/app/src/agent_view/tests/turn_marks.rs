@@ -15,6 +15,7 @@ fn ended_turn(range: Range<usize>, outcome: TurnOutcome) -> TurnTime {
         }),
         model: None,
         effort: None,
+        model_changes: Vec::new(),
         outcome,
         ended_at: None,
     }
@@ -114,4 +115,76 @@ fn an_agent_update_shows_a_divider_where_it_happened(cx: &mut TestAppContext) {
         .debug_bounds("conversation-row-4")
         .expect("the next message");
     assert!(reply.bottom() <= divider.top() && divider.bottom() <= next.top());
+}
+
+/// A model changed mid-turn draws its divider in the running turn, the working row names
+/// what the turn started on, and the finished reply's footer names both sides
+/// (`design/composer-subthreads`, topic 5 A).
+#[gpui::test]
+fn a_mid_turn_model_change_shows_its_divider_and_turn_models(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::{ModelChoice, TurnModelChange};
+
+    let choice = |model: &str, effort: &str| ModelChoice {
+        model: Some(model.into()),
+        effort: Some(effort.into()),
+    };
+    let change = |entry| TurnModelChange {
+        entry,
+        from: choice("Sonnet 5.5", "High"),
+        to: choice("Opus 5.5", "High"),
+    };
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Speed it up".into()),
+                work("npm run build", acp::ToolKind::Execute, None),
+            ],
+            cx,
+        );
+        thread.set_working_for_test(true, cx);
+        thread.update_state_for_test(
+            |state| {
+                state.turn_started_entries = 1;
+                state.turn_started_on = Some(choice("Sonnet 5.5", "High"));
+                state.turn_model_changes = vec![change(2)];
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("turn-model-change-2").is_some());
+    assert!(cx.debug_bounds("turn-head-model-1").is_some());
+
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Speed it up".into()),
+                Entry::AgentMessage("Done.".into()),
+            ],
+            cx,
+        );
+        thread.set_working_for_test(false, cx);
+        thread.update_state_for_test(
+            |state| {
+                state.turn_started_on = None;
+                state.turn_model_changes = Vec::new();
+                state.finished_turns = vec![TurnTime {
+                    entries_start: 1,
+                    entries_end: 2,
+                    duration: Duration::from_secs(3),
+                    agent: None,
+                    model: Some("Sonnet 5.5".into()),
+                    effort: Some("High".into()),
+                    model_changes: vec![change(1)],
+                    outcome: TurnOutcome::Completed,
+                    ended_at: None,
+                }];
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("reply-footer-model-1").is_some());
 }

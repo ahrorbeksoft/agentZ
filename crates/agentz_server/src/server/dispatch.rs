@@ -541,8 +541,9 @@ impl Server {
             }
             request @ (Request::QueueMessage { .. }
             | Request::RemoveQueuedMessage { .. }
+            | Request::UpdateQueuedMessage { .. }
             | Request::SteerQueuedMessage { .. }
-            | Request::SendQueuedMessageNow { .. }
+            | Request::SteerMessage { .. }
             | Request::ClearQueue(_)) => self.queue_request(request),
             Request::AddAttachment { .. }
             | Request::Attachment { .. }

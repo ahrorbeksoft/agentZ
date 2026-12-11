@@ -7,7 +7,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::PromptPart;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{PlanItem, QueuedMessage};
-use gpui::{AnyElement, App, Context, Focusable, ObjectFit, ScrollHandle, Window, img};
+use gpui::{AnyElement, App, Context, ObjectFit, ScrollHandle, Window, img};
 use ui::{CommonAnimationExt as _, Disclosure, ScrollAxes, Tooltip, prelude::*};
 
 use crate::attachment_image::ImagePreviewTooltip;
@@ -139,6 +139,10 @@ impl AgentView {
         )
     }
 
+    /// t3code's queue (`QueuedRunsControl`, `design/composer-subthreads` topic 3 A): "2 queued
+    /// messages", then a row each, its text and, on hover, Send into the Current Turn (↑),
+    /// Edit and ×. The one being edited in the composer says so, with Cancel. Messages sent
+    /// into the turn that the agent hasn't taken in yet come first, marked Steering….
     fn render_queue_section(
         &self,
         window: &mut Window,
@@ -146,49 +150,34 @@ impl AgentView {
     ) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let messages = thread.state.queued_messages.clone();
-        let is_steering = thread.state.steering_queued;
         // Sent into the turn already, so there's nothing left to do with them but wait.
         let steering_messages = thread.state.steering_messages.clone();
         if messages.is_empty() && steering_messages.is_empty() {
             return None;
         }
+        let steer_tooltip = if self.steers_from_composer(cx) {
+            "Send into the Current Turn"
+        } else if thread.is_working() {
+            "Stop the Turn and Send This Now"
+        } else {
+            "Send This Next"
+        };
+        let editing = self.editing_queued.as_ref().map(|editing| editing.id);
         let colors = cx.theme().colors();
         let count = steering_messages.len() + messages.len();
-        let expanded = self.queue_expanded;
         let title = if count == 1 {
-            "1 Queued Message".to_string()
+            "1 queued message".to_string()
         } else {
-            format!("{count} Queued Messages")
+            format!("{count} queued messages")
         };
         let summary = h_flex()
-            .p_1()
+            .debug_selector(|| "queue-summary".into())
+            .px_2()
+            .py_1()
             .w_full()
-            .gap_1()
-            .justify_between()
-            .when(expanded, |this| {
-                this.border_b_1().border_color(colors.border)
-            })
-            .child(
-                h_flex()
-                    .id("queue-summary")
-                    .gap_1()
-                    .cursor_pointer()
-                    .child(Disclosure::new("queue-disclosure", expanded))
-                    .child(Label::new(title).size(LabelSize::Small).color(Color::Muted))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.queue_expanded = !this.queue_expanded;
-                        cx.notify();
-                    })),
-            )
-            .when(!messages.is_empty(), |this| {
-                this.child(
-                    Button::new("clear-queue", "Clear All")
-                        .label_size(LabelSize::Small)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.thread.update(cx, |thread, cx| thread.clear_queue(cx));
-                        })),
-                )
-            });
+            .border_b_1()
+            .border_color(colors.border)
+            .child(Label::new(title).size(LabelSize::Small).color(Color::Muted));
 
         let message_images = |row: usize, message: &QueuedMessage| -> Vec<AnyElement> {
             let image_ids: Vec<AttachmentId> = message
@@ -203,45 +192,35 @@ impl AgentView {
                 .map(|image_index| self.render_queued_image(row, &image_ids, image_index, cx))
                 .collect()
         };
+        let first_line = |message: &QueuedMessage, cx: &App| {
+            markdown_text(&self.prompt_text(&message.prompt, cx))
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
         let mut rows = Vec::new();
         for (row, message) in steering_messages.iter().enumerate() {
-            let text = self.prompt_text(&message.prompt, cx);
+            let text = first_line(message, cx);
             let images = message_images(row, message);
             rows.push(
                 h_flex()
                     .id(("steering-message", row))
                     .debug_selector(move || format!("steering-message-{row}"))
                     .w_full()
-                    .p_1p5()
-                    .gap_1()
-                    .bg(colors.editor_background)
+                    .min_h(px(30.))
+                    .px_2()
+                    .py_1()
+                    .gap_1p5()
                     .when(row + 1 < count, |this| {
                         this.border_b_1().border_color(colors.border)
                     })
-                    .child(
-                        div()
-                            .id(("steering-message-dot", row))
-                            .child(
-                                Icon::new(IconName::Circle)
-                                    .size(IconSize::Small)
-                                    .color(Color::Accent),
-                            )
-                            .tooltip(Tooltip::text("Sent into the Turn")),
-                    )
                     .child(
                         h_flex()
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(
-                                div().min_w_0().truncate().text_xs().child(
-                                    markdown_text(&text)
-                                        .lines()
-                                        .next()
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                ),
-                            )
+                            .child(div().min_w_0().truncate().text_xs().child(text))
                             .children(images),
                     )
                     .child(
@@ -254,123 +233,125 @@ impl AgentView {
         }
         for (index, message) in messages.iter().enumerate() {
             let row = steering_messages.len() + index;
-            let is_next = index == 0;
             let id = message.id;
-            let text = self.prompt_text(&message.prompt, cx);
+            let is_editing = editing == Some(id);
+            let text = first_line(message, cx);
             let images = message_images(row, message);
-            rows.push(
+            let group = SharedString::from(format!("queued-message-{index}"));
+            let actions = if is_editing {
                 h_flex()
-                    .group("queue-entry")
-                    .w_full()
-                    .p_1p5()
                     .gap_1()
-                    .bg(colors.editor_background)
-                    .when(row + 1 < count, |this| {
-                        this.border_b_1().border_color(colors.border)
-                    })
+                    .child(
+                        Label::new("Editing in the composer")
+                            .size(LabelSize::Small)
+                            .color(Color::Accent),
+                    )
+                    .child(
+                        div().debug_selector(|| "cancel-queued-edit".into()).child(
+                            Button::new(("cancel-queued-edit", index), "Cancel")
+                                .label_size(LabelSize::Small)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_queued_edit(cx);
+                                })),
+                        ),
+                    )
+            } else {
+                h_flex()
+                    .visible_on_hover(group.clone())
+                    .gap_0p5()
                     .child(
                         div()
-                            .id(("queue-entry-dot", index))
+                            .debug_selector(move || format!("steer-queued-{index}"))
                             .child(
-                                Icon::new(IconName::Circle)
-                                    .size(IconSize::Small)
-                                    .color(if is_next { Color::Accent } else { Color::Muted }),
-                            )
-                            .tooltip(Tooltip::text(if is_next {
-                                "Next in Queue"
-                            } else {
-                                "In Queue"
-                            })),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                div().min_w_0().truncate().text_xs().child(
-                                    markdown_text(&text)
-                                        .lines()
-                                        .next()
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                ),
-                            )
-                            .children(images),
-                    )
-                    .child(
-                        h_flex()
-                            .when(!is_next, |this| this.visible_on_hover("queue-entry"))
-                            .gap_1()
-                            .min_w(rems_from_px(160_f32))
-                            .justify_end()
-                            .child(
-                                IconButton::new(("delete-queued", index), IconName::Trash)
+                                IconButton::new(("steer-queued", index), IconName::ArrowUp)
                                     .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Remove Message from Queue"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.thread.update(cx, |thread, cx| {
-                                            thread.remove_queued_message(id, cx)
-                                        });
-                                    })),
-                            )
-                            .child(
-                                IconButton::new(("edit-queued", index), IconName::Pencil)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Edit"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.edit_queued_message(id, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("steer-queued", index), "Steer")
-                                    .label_size(LabelSize::Small)
-                                    .style(ButtonStyle::Outlined)
-                                    .toggle_state(is_next && is_steering)
-                                    .selected_style(ButtonStyle::Tinted(ui::TintColor::Accent))
-                                    .tooltip(Tooltip::text(
-                                        "Send once the agent finishes the step it's on",
-                                    ))
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text(steer_tooltip))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.list_state.scroll_to_end();
                                         this.thread.update(cx, |thread, cx| {
                                             thread.steer_queued_message(id, cx)
                                         });
                                     })),
-                            )
+                            ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || format!("edit-queued-{index}"))
                             .child(
-                                Button::new(("send-queued-now", index), "Send Now")
-                                    .label_size(LabelSize::Small)
-                                    .when(is_next, |this| this.style(ButtonStyle::Outlined))
+                                IconButton::new(("edit-queued", index), IconName::Pencil)
+                                    .icon_size(IconSize::Small)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text("Edit in the Composer"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.edit_queued_message(id, window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || format!("delete-queued-{index}"))
+                            .child(
+                                IconButton::new(("delete-queued", index), IconName::Close)
+                                    .icon_size(IconSize::Small)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text("Remove from Queue"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.list_state.scroll_to_end();
                                         this.thread.update(cx, |thread, cx| {
-                                            thread.send_queued_message_now(id, cx)
+                                            thread.remove_queued_message(id, cx)
                                         });
                                     })),
                             ),
                     )
+            };
+            rows.push(
+                h_flex()
+                    .group(group)
+                    .debug_selector(move || format!("queued-message-{index}"))
+                    .w_full()
+                    .min_h(px(30.))
+                    .px_2()
+                    .py_0p5()
+                    .gap_1p5()
+                    .when(is_editing, |this| this.bg(colors.text_accent.opacity(0.08)))
+                    .when(row + 1 < count, |this| {
+                        this.border_b_1().border_color(colors.border)
+                    })
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .when(is_editing, |text| text.text_color(colors.text_accent))
+                                    .child(text),
+                            )
+                            .children(images),
+                    )
+                    .child(actions)
                     .into_any_element(),
             );
         }
         Some(
             v_flex()
                 .child(summary)
-                .when(expanded, |this| {
-                    this.child(with_scrollbar(
-                        v_flex()
-                            .id("queued-messages")
-                            .debug_selector(|| "queued-messages".into())
-                            .max_h_40()
-                            .overflow_y_scroll()
-                            .children(rows),
-                        div(),
-                        "queued-messages".into(),
-                        ScrollAxes::Vertical,
-                        window,
-                        cx,
-                    ))
-                })
+                .child(with_scrollbar(
+                    v_flex()
+                        .id("queued-messages")
+                        .debug_selector(|| "queued-messages".into())
+                        .max_h_40()
+                        .overflow_y_scroll()
+                        .children(rows),
+                    div(),
+                    "queued-messages".into(),
+                    ScrollAxes::Vertical,
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
@@ -425,7 +406,8 @@ impl AgentView {
             .map(|message| message.id)
     }
 
-    /// Zed's SendNextQueuedMessage: the queue's Send Now on its next message.
+    /// Zed's SendNextQueuedMessage: the queue's ↑ on its next message, into the turn, or for
+    /// an agent that can't take it there, now, stopping the turn.
     pub(super) fn send_next_queued_message(
         &mut self,
         _: &SendNextQueuedMessage,
@@ -435,7 +417,7 @@ impl AgentView {
         if let Some(id) = self.first_queued_message(cx) {
             self.list_state.scroll_to_end();
             self.thread
-                .update(cx, |thread, cx| thread.send_queued_message_now(id, cx));
+                .update(cx, |thread, cx| thread.steer_queued_message(id, cx));
         }
     }
 
@@ -451,7 +433,7 @@ impl AgentView {
         }
     }
 
-    /// Zed's ClearMessageQueue: the queue's Clear All.
+    /// Zed's ClearMessageQueue: every queued message goes.
     pub(super) fn clear_message_queue(
         &mut self,
         _: &ClearMessageQueue,
@@ -459,32 +441,6 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         self.thread.update(cx, |thread, cx| thread.clear_queue(cx));
-    }
-
-    /// Puts a queued message back in the composer, its mentions as chips again, and takes it
-    /// out of the queue.
-    pub(super) fn edit_queued_message(
-        &mut self,
-        id: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(message) = self
-            .thread
-            .read(cx)
-            .state
-            .queued_messages
-            .iter()
-            .find(|message| message.id == id)
-            .cloned()
-        else {
-            return;
-        };
-        self.thread
-            .update(cx, |thread, cx| thread.remove_queued_message(id, cx));
-        self.restore_prompt(&message.prompt, cx);
-        window.focus(&self.composer.focus_handle(cx), cx);
-        cx.notify();
     }
 
     /// The bar above the message editor: plan, edited files and queued messages. What the

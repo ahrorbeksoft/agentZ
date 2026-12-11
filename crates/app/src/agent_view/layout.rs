@@ -31,6 +31,9 @@ const COMPACT_HEADER_WIDTH: Pixels = px(480.);
 /// Narrower than this, the composer's agent shows only its icon (`design/thread-narrow`,
 /// topic 3B).
 const COMPACT_COMPOSER_WIDTH: Pixels = px(560.);
+/// Narrower than this, the composer's controls take their own line (`design/thread-narrow`,
+/// topic 3B), even where the redesigned footer is short enough to share one.
+const WRAPPED_COMPOSER_WIDTH: Pixels = px(400.);
 /// Narrower or shorter than this, the new thread screen shrinks its headline and gaps and
 /// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
@@ -269,6 +272,11 @@ impl AgentView {
         self.is_narrower_than(COMPACT_COMPOSER_WIDTH)
     }
 
+    /// Whether the composer's controls wrap onto their own line.
+    pub(super) fn wraps_composer_controls(&self) -> bool {
+        self.is_narrower_than(WRAPPED_COMPOSER_WIDTH)
+    }
+
     /// Whether this is a fork with no message of its own yet: its entries are still only the
     /// ones copied from its source. It opens on the new thread screen, the copied conversation
     /// a chip in the composer, until its first message.
@@ -308,6 +316,15 @@ struct ContentsLayout {
 impl Render for AgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_thinking(cx);
+        let placeholder = if self.is_subthread(cx) {
+            super::SUBTHREAD_PLACEHOLDER
+        } else {
+            super::COMPOSER_PLACEHOLDER
+        };
+        if self.composer.read(cx).placeholder() != placeholder {
+            self.composer
+                .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
+        }
         if let Some(position) = self.pending_composer_menu.take() {
             self.deploy_composer_menu(position, window, cx);
         }

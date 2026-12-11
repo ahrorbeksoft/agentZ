@@ -135,41 +135,6 @@ async fn retries_a_failed_message() {
     assert_eq!(user_messages, 2);
 }
 
-/// The thread's agent changes only between turns.
-#[tokio::test(flavor = "multi_thread")]
-async fn refuses_to_switch_a_working_threads_agent() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    let thread_id = client.create_thread(&server).await;
-    let connection = ConnectionId::Thread(thread_id);
-    client.subscribe_thread(connection).await;
-    client
-        .ok(Request::Prompt {
-            connection,
-            prompt: PromptPart::text("slow"),
-        })
-        .await;
-    client
-        .wait_until(|client| client.thread(connection).is_working())
-        .await;
-    let Response::AccountAdded(work) = client.ok(Request::AddAccount(AgentId::new("mock"))).await
-    else {
-        panic!("expected an account");
-    };
-    let error = client
-        .request(Request::SwitchAgent {
-            thread_id,
-            agent_id: AgentId::new("mock"),
-            account: AccountChoice::Account(work),
-        })
-        .await
-        .expect_err("a working thread keeps its agent");
-    assert!(error.message.contains("working"), "{}", error.message);
-}
-
 /// An archived thread's agent stops once nothing needs it and no client has the thread open,
 /// and opening the thread again starts it.
 #[tokio::test(flavor = "multi_thread")]

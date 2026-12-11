@@ -99,13 +99,13 @@ fn the_model_chip_searches_models_and_sets_effort(cx: &mut TestAppContext) {
                 _ => None,
             })
     };
-    // Fast mode, one of the model's settings, is in its menu too, not the footer.
+    // Model, effort and fast mode live in the who-answers chip, not render_session_settings.
     assert_eq!(
         view.update(cx, |view, cx| view.render_session_settings(cx).len()),
-        1
+        0
     );
 
-    click_on("session-model", cx);
+    click_on("who-answers", cx);
     assert!(cx.debug_bounds("model-picker").is_some());
     assert!(cx.debug_bounds("model-opus").is_some());
     assert!(cx.debug_bounds("model-haiku").is_some());
@@ -117,7 +117,7 @@ fn the_model_chip_searches_models_and_sets_effort(cx: &mut TestAppContext) {
     )));
     assert!(cx.debug_bounds("model-picker").is_some());
 
-    // The levels open beside the menu, one under another.
+    // The levels open to the right of the menu, one under another.
     assert!(cx.debug_bounds("effort-high").is_none());
     click_on("model-setting-effort", cx);
     let menu = cx
@@ -126,7 +126,7 @@ fn the_model_chip_searches_models_and_sets_effort(cx: &mut TestAppContext) {
     let levels = cx
         .debug_bounds("model-picker-levels")
         .expect("the levels open");
-    assert!(levels.right() <= menu.left());
+    assert!(levels.left() >= menu.right());
     assert!((levels.bottom() - menu.bottom()).abs() < px(1.));
     let medium = cx.debug_bounds("effort-medium").expect("Medium is offered");
     let high = cx.debug_bounds("effort-high").expect("High is offered");
@@ -135,7 +135,7 @@ fn the_model_chip_searches_models_and_sets_effort(cx: &mut TestAppContext) {
     assert_eq!(last_set("effort", cx).as_deref(), Some("high"));
     assert!(cx.debug_bounds("model-picker").is_none());
 
-    click_on("session-model", cx);
+    click_on("who-answers", cx);
     cx.simulate_input("opu");
     cx.run_until_parked();
     assert!(cx.debug_bounds("model-opus").is_some());
@@ -166,7 +166,7 @@ fn the_model_chip_searches_models_and_sets_effort(cx: &mut TestAppContext) {
         label(cx),
         ("Sonnet 4.6".into(), false, Some("· Medium".into()))
     );
-    assert!(cx.debug_bounds("session-model-fast").is_none());
+    assert!(cx.debug_bounds("who-answers-fast").is_none());
     let mut fast = options;
     fast[2] = acp::SessionConfigOption::boolean("fast", "Fast mode", true)
         .category(acp::SessionConfigOptionCategory::ModelConfig);
@@ -179,10 +179,10 @@ fn the_model_chip_searches_models_and_sets_effort(cx: &mut TestAppContext) {
         ("Sonnet 4.6".into(), true, Some("· Medium".into()))
     );
     let bolt = cx
-        .debug_bounds("session-model-fast")
+        .debug_bounds("who-answers-fast")
         .expect("the bolt is shown");
-    let chip = cx.debug_bounds("session-model").expect("the chip is shown");
-    assert!(bolt.left() - chip.left() < px(12.));
+    let chip = cx.debug_bounds("who-answers").expect("the chip is shown");
+    assert!(chip.contains(&bolt.center()) && bolt.left() < chip.center().x);
 }
 
 /// Sets the mock agent's Shared model choices, which a thread with no account of agentZ's
@@ -259,7 +259,7 @@ fn the_picker_lists_favorites_first_and_leaves_out_hidden_models(cx: &mut TestAp
     });
     cx.run_until_parked();
 
-    click_on("session-model", cx);
+    click_on("who-answers", cx);
     let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is shown"))
@@ -499,7 +499,7 @@ fn the_pickers_say_what_is_working_and_whats_left(cx: &mut TestAppContext) {
     assert_eq!(working_tooltip(1), "Working in 1 thread");
     assert_eq!(working_tooltip(2), "Working in 2 threads");
 
-    click_on("thread-agent", cx);
+    click_on("who-answers", cx);
     assert!(cx.debug_bounds("thread-agent-working-mock").is_some());
     assert!(cx.debug_bounds("thread-agent-working-codex").is_some());
     assert!(cx.debug_bounds("thread-agent-working-pi").is_none());
@@ -517,7 +517,7 @@ fn the_pickers_say_what_is_working_and_whats_left(cx: &mut TestAppContext) {
     assert!(dot.right() < left.left() && mock_row.contains(&left.center()));
     dismiss_menu(cx);
 
-    open_accounts("thread-agent", "thread-agent-mock", cx);
+    open_accounts("who-answers", "thread-agent-mock", cx);
     assert!(cx.debug_bounds("thread-account-working-2").is_some());
     assert!(cx.debug_bounds("thread-account-working-1").is_none());
     let right = |selector: &'static str, cx: &mut VisualTestContext| {

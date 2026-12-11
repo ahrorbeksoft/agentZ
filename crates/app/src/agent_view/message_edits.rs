@@ -204,6 +204,7 @@ impl AgentView {
                 .agent_updates
                 .get(*mark)
                 .is_some_and(|update| update.entry > edited),
+            Row::ModelChange(entry) => *entry > edited,
             Row::Head | Row::Thinking | Row::Tail => false,
         }
     }

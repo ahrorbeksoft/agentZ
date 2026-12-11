@@ -30,6 +30,8 @@ pub(super) enum Row {
     TurnEnd(usize),
     /// Where the agent was updated, by its mark in `agent_updates`: a divider.
     AgentUpdate(usize),
+    /// Where the user changed the model or effort mid-turn, before this entry: a divider.
+    ModelChange(usize),
     /// "Thinking" at the end of a running turn that has nothing else to show for now.
     Thinking,
     /// What follows the entries: requests waiting on the user and where the thread went on.
@@ -93,6 +95,8 @@ pub(super) struct Inputs<'a> {
     pub agent_updates: &'a [usize],
     /// The user messages sent into a turn while it ran, in order: they don't start a turn.
     pub steers: &'a [usize],
+    /// Where the user changed the model or effort while a turn ran, by entry, in order.
+    pub model_changes: &'a [usize],
 }
 
 pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
@@ -119,7 +123,11 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
         layout.own_row(turn_end);
         turn_start = turn_end + 1;
     }
-    let last_row = layout.rows.last();
+    let last_row = layout
+        .rows
+        .iter()
+        .rev()
+        .find(|row| !matches!(row, Row::ModelChange(_)));
     let is_live = matches!(last_row, Some(Row::Group(group)) if group.is_live);
     let is_writing = matches!(entries.last(), Some(Entry::AgentMessage(_)));
     if inputs.thinks && !is_live && !(inputs.is_working && is_writing) {
@@ -190,6 +198,9 @@ impl Layout<'_> {
                 self.itemize(segment_start, segment_end, false);
             }
             if let Some(steer) = next_steer {
+                if self.has_model_change(steer) {
+                    self.rows.push(Row::ModelChange(steer));
+                }
                 self.own_row(steer);
                 segment_start = steer + 1;
             }
@@ -249,11 +260,18 @@ impl Layout<'_> {
         self.inputs.steers.binary_search(&index).is_ok()
     }
 
+    fn has_model_change(&self, index: usize) -> bool {
+        self.inputs.model_changes.binary_search(&index).is_ok()
+    }
+
     /// Lays out `start..end` as t3code lists a turn: messages and cards as rows of their own,
     /// and each run of work between them as a group, or as its step's own row when it's one.
     fn itemize(&mut self, start: usize, end: usize, is_running: bool) {
         let mut index = start;
         while index < end {
+            if self.has_model_change(index) {
+                self.rows.push(Row::ModelChange(index));
+            }
             if !self.is_step(index) {
                 if self.is_marker(index) {
                     self.entry_rows[index] = self.rows.len() - 1;
@@ -266,7 +284,10 @@ impl Layout<'_> {
             let mut last_step = index;
             let mut steps = 0;
             let mut run_end = index;
-            while run_end < end && (self.is_step(run_end) || self.is_marker(run_end)) {
+            while run_end < end
+                && (self.is_step(run_end) || self.is_marker(run_end))
+                && (run_end == index || !self.has_model_change(run_end))
+            {
                 if self.is_step(run_end) {
                     last_step = run_end;
                     steps += 1;
@@ -282,9 +303,10 @@ impl Layout<'_> {
                     &entries[last_step],
                     Entry::ToolCall(tool_call) if tool_call.answer.is_some()
                 );
+            let change_at_end = self.has_model_change(end);
             let is_live = is_running
                 && run_end == end
-                && ((self.inputs.thinks && !single_answered)
+                && ((self.inputs.thinks && !single_answered && !change_at_end)
                     || matches!(entries[last_step], Entry::AgentThought(_))
                     || entries[index..run_end].iter().any(|entry| {
                         matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running())
@@ -303,6 +325,9 @@ impl Layout<'_> {
                 *entry_row = row;
             }
             index = run_end;
+        }
+        if is_running && self.has_model_change(end) {
+            self.rows.push(Row::ModelChange(end));
         }
     }
 

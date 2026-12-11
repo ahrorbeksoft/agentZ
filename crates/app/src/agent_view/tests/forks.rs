@@ -66,6 +66,7 @@ fn two_turns() -> (Vec<Entry>, Vec<TurnTime>) {
         agent: None,
         model: None,
         effort: None,
+        model_changes: Vec::new(),
         outcome: agentz_protocol::thread::TurnOutcome::Completed,
         ended_at: None,
     };
@@ -268,9 +269,11 @@ fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut Te
         .expect("the carried conversation");
     assert!(chip.bottom() <= composer.top());
     assert!(cx.debug_bounds("handoff-preview").is_none());
-    // The agent can change here as in any thread that exists.
-    assert!(cx.debug_bounds("thread-agent").is_some());
-    assert!(cx.debug_bounds("new-thread-agent").is_none());
+    // The agent can change here as in any thread that exists (no Terminal starter).
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("manage-agents").is_some());
+    assert!(cx.debug_bounds("new-thread-terminal").is_none());
+    dismiss_menu(cx);
 
     cx.simulate_click(
         gpui::point(chip.left() + px(12.), chip.center().y),

@@ -82,6 +82,7 @@ impl AgentView {
             .map(|update| update.entry)
             .collect();
         let steers = thread.steered_messages();
+        let model_changes = thread.model_change_entries();
         let timeline = timeline::lay_out(&timeline::Inputs {
             entries: thread.entries(),
             is_working: thread.is_working(),
@@ -93,6 +94,7 @@ impl AgentView {
             turn_ends: &turn_ends,
             agent_updates: &agent_updates,
             steers: &steers,
+            model_changes: &model_changes,
         });
         self.laid_out_thinking = self.thinks(cx);
         let old = std::mem::replace(&mut self.rows, timeline.rows);

@@ -75,6 +75,8 @@ impl AgentThread {
         };
         self.reopened_turn = Some(last.clone());
         self.view.state.turn_started_entries = last.entries_start;
+        self.view.state.turn_started_on = Some(last.started_on());
+        self.view.state.turn_model_changes = last.model_changes;
         // The turn's time is the time it worked, not the pause.
         self.view.state.turn_started_at = SystemTime::now().checked_sub(last.duration);
         self.conversation_revision += 1;

@@ -3,6 +3,7 @@
 mod account_requests;
 mod acp_v2;
 mod agent_commands;
+mod agent_switches;
 mod agent_threads;
 mod agent_updates;
 mod agent_upkeep;

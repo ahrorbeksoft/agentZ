@@ -57,6 +57,7 @@ mod logins;
 mod machine_load;
 mod machines;
 mod message_edits;
+mod mid_turn;
 mod orchestration_instructions;
 mod pasture_cleanup;
 mod project_details;

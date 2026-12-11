@@ -798,9 +798,8 @@ impl AgentThread {
     }
 
     /// The thread's queue, which its owner keeps, for clients to see.
-    pub fn set_queued_messages(&mut self, messages: Vec<QueuedMessage>, steering: bool) {
+    pub fn set_queued_messages(&mut self, messages: Vec<QueuedMessage>) {
         self.view.state.queued_messages = messages;
-        self.view.state.steering_queued = steering;
     }
 
     /// The thread's new worktree or pasture being made, which its owner does, for clients to

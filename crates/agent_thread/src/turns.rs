@@ -7,7 +7,8 @@ use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{
-    ConnectionStatus, Entry, FailedMessage, HandoffMark, TurnOutcome, TurnTime,
+    ConnectionStatus, Entry, FailedMessage, HandoffMark, ModelChoice, TurnOutcome, TurnTime,
+    note_model_change,
 };
 
 use crate::message_parts::{MessagePart, message_markdown, message_title, trim_message};
@@ -387,9 +388,19 @@ impl AgentThread {
                 self.conversation_revision += 1;
             }
             self.view.state.turn_started_at = None;
+            self.view.state.turn_started_on = None;
+            self.view.state.turn_model_changes.clear();
             return;
         }
         self.reopened_turn = None;
+        // Named by what it started on (`design/composer-subthreads`, topic 5 A); a turn from
+        // before that was kept is named by what it has now.
+        let started_on = self
+            .view
+            .state
+            .turn_started_on
+            .take()
+            .unwrap_or_else(|| self.current_model_choice());
         if !working
             && let Some(duration) = self
                 .view
@@ -406,13 +417,16 @@ impl AgentThread {
                 entries_end: self.view.entries.len(),
                 duration,
                 agent: self.agent.clone(),
-                model: self.view.model_name(),
-                effort: self.view.effort_name(),
+                model: started_on.model,
+                effort: started_on.effort,
+                model_changes: std::mem::take(&mut self.view.state.turn_model_changes),
                 outcome,
                 ended_at: Some(SystemTime::now()),
             });
             self.conversation_revision += 1;
         }
+        self.view.state.turn_model_changes.clear();
+        self.view.state.turn_started_on = working.then(|| self.current_model_choice());
         if working {
             self.view.state.turn_started_entries = self.view.entries.len();
         }
@@ -420,5 +434,29 @@ impl AgentThread {
         if !self.is_quiet_work() {
             self.emit(AgentThreadEvent::WorkingChanged(working));
         }
+    }
+
+    /// The model and effort the session has chosen now.
+    pub(crate) fn current_model_choice(&self) -> ModelChoice {
+        ModelChoice {
+            model: self.view.model_name(),
+            effort: self.view.effort_name(),
+        }
+    }
+
+    /// Notes the user's change of the model or effort from `before` while a turn runs, where
+    /// the conversation is now, for its divider in the turn.
+    pub(crate) fn note_turn_model_change(&mut self, before: ModelChoice) {
+        if !self.is_working() || self.is_quiet_work() {
+            return;
+        }
+        let after = self.current_model_choice();
+        let entry = self.view.entries.len();
+        note_model_change(
+            &mut self.view.state.turn_model_changes,
+            entry,
+            before,
+            after,
+        );
     }
 }

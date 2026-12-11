@@ -188,6 +188,23 @@ fn a_model_switch_names_what_changed() {
         model_switch_label(&choice("Opus 5.5", "High"), &choice("Opus 5.5", "High")),
         None
     );
+
+    assert_eq!(
+        turn_model_label(&choice("Sonnet 5.5", "High"), &choice("Sonnet 5.5", "High")),
+        Some("Sonnet 5.5 · High".into())
+    );
+    assert_eq!(
+        turn_model_label(&choice("Sonnet 5.5", "High"), &choice("Opus 5.5", "High")),
+        Some("Sonnet 5.5 → Opus 5.5".into())
+    );
+    assert_eq!(
+        turn_model_label(&choice("Sonnet 5.5", "High"), &choice("Sonnet 5.5", "Low")),
+        Some("Sonnet 5.5 · High → Low".into())
+    );
+    assert_eq!(
+        turn_model_tooltip(&choice("Sonnet 5.5", "High"), &choice("Opus 5.5", "Low")),
+        Some("Started on Sonnet 5.5 · High · switched to Opus 5.5 · Low".into())
+    );
 }
 
 #[test]
