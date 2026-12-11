@@ -516,13 +516,26 @@ async fn workspaces_git_is_read_once_per_folder_and_only_while_shown() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
-    // Wait for any refresh already in flight (from the server's timer) before counting.
+    // Wait for any refresh already in flight (from the server's timer) before counting,
+    // then for the reads pane events spawned one by one: the command count stays still once
+    // they're done.
     while server
         .handle
         .on_server(|server| server.is_reading_spaces_git())
         .await
     {
         tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    let mut last = crate::git::commands_in(&folder);
+    loop {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let now = crate::git::commands_in(&folder);
+        if now == last {
+            break;
+        }
+        assert!(Instant::now() < deadline, "spaces git reads didn't settle");
+        last = now;
     }
     let before = crate::git::commands_in(&folder);
     for _ in 0..12 {

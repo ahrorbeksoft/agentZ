@@ -170,6 +170,10 @@ async fn projects_show_their_favicon() {
     std::fs::create_dir_all(folder.join("public")).expect("a folder");
     std::fs::write(folder.join("public/favicon.svg"), "<svg/>").expect("written");
     let expected = folder.join("public/favicon.svg");
+    server
+        .handle
+        .on_server(|server| server.refresh_favicons())
+        .await;
     client
         .wait_until(|client| favicon(client).as_ref() == Some(&expected))
         .await;

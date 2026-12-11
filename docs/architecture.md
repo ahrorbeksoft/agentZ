@@ -414,6 +414,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`), on session subscribe, when a
   project changes and every 60 seconds while an app is subscribed: its well-known files in
   order, then the icon an `index.html` or a root route declares, inside the project's folder.
+  Folder scans and image reads run off the server's state task, so they can't stall it.
   The app shows this Mac's from disk and fetches another machine's from its server
   (`Request::ProjectFavicon`), with the monogram while it loads or when there's none.
   Settings' Project Icon row chooses one as t3code's `ProjectIconPickerDialog` and

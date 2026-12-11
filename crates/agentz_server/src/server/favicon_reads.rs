@@ -22,7 +22,7 @@ const IMAGE_EXTENSIONS: [&str; 7] = ["gif", "ico", "jpeg", "jpg", "png", "svg", 
 impl Server {
     /// Finds every project's icon file: the one chosen while it's there, else one in its
     /// folder.
-    pub(super) fn refresh_favicons(&mut self) {
+    pub(crate) fn refresh_favicons(&mut self) {
         if self.reading_favicons {
             return;
         }
