@@ -23,7 +23,9 @@ impl AgentThread {
             config_id.clone(),
             value.clone(),
         ));
+        let before = self.current_model_choice();
         self.send_config_option(config_id, value);
+        self.note_turn_model_change(before);
         self.end_choices_run();
     }
 

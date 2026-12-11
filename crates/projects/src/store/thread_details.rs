@@ -151,10 +151,22 @@ impl ProjectStore {
             .and_then(|session| session.session_login.clone());
         thread.agent_id = Some(agent_id);
         thread.account = account;
+        thread.next_agent = None;
         // Filled in once the agent's session opens.
         thread.model = None;
         self.changed();
         returning
+    }
+
+    /// Sets or drops the agent and account the thread goes on with once its turn ends.
+    pub fn set_next_agent(&mut self, id: ThreadId, next_agent: Option<crate::NextAgent>) {
+        let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) else {
+            return;
+        };
+        if thread.next_agent != next_agent {
+            thread.next_agent = next_agent;
+            self.changed();
+        }
     }
 
     pub fn set_session_login(&mut self, id: ThreadId, login: LoginIdentity) {

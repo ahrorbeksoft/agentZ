@@ -212,3 +212,58 @@ async fn keeps_the_context_usage_with_the_transcript() {
         Some(usage)
     );
 }
+
+/// A turn is named by the model and effort it started on, and the user's changes while it
+/// runs go into its record (`design/composer-subthreads`, topic 5 A).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_records_what_it_started_on_and_mid_turn_changes() {
+    use agentz_protocol::thread::{ModelChoice, TurnModelChange};
+
+    let choice = |model: &str, effort: &str| ModelChoice {
+        model: Some(model.into()),
+        effort: Some(effort.into()),
+    };
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("permission".into()));
+    let tool_call_id = acp::ToolCallId::new("call-2");
+    thread
+        .wait_until(|thread| thread.permission_request(&tool_call_id).is_some())
+        .await;
+    assert_eq!(
+        thread.thread.state.turn_started_on,
+        Some(choice("Sonnet", "Medium"))
+    );
+
+    let entry = thread.thread.entries().len();
+    for (config_id, value) in choose("opus", "high") {
+        thread.update(|thread| thread.set_config_option(config_id, value));
+    }
+    let change = TurnModelChange {
+        entry,
+        from: choice("Sonnet", "Medium"),
+        to: choice("Opus", "High"),
+    };
+    assert_eq!(
+        thread.thread.state.turn_model_changes,
+        std::slice::from_ref(&change)
+    );
+
+    thread.update(|thread| {
+        thread.respond_to_permission(&tool_call_id, acp::PermissionOptionId::new("allow"))
+    });
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.state.finished_turns.len() == 1)
+        .await;
+    let turn = thread.thread.state.finished_turns.last().expect("the turn");
+    assert_eq!(turn.model.as_deref(), Some("Sonnet"));
+    assert_eq!(turn.effort.as_deref(), Some("Medium"));
+    assert_eq!(turn.model_changes, [change]);
+    assert!(thread.thread.state.turn_model_changes.is_empty());
+    assert!(thread.thread.state.turn_started_on.is_none());
+}

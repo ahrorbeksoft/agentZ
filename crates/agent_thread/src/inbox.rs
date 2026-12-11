@@ -264,7 +264,10 @@ impl AgentThread {
                 }
                 Err(error) => {
                     log::error!("failed to change an agent setting: {error:?}");
+                    // The change the turn's divider shows didn't happen.
+                    let before = self.current_model_choice();
                     self.view.state.config_options = previous;
+                    self.note_turn_model_change(before);
                     if self.synthesizes_yolo {
                         self.synthetic_yolo = previous_synthetic_yolo;
                         if let Some(mode) = chosen_mode(&self.view.state.config_options) {

@@ -161,6 +161,7 @@ fn turn(entries: std::ops::Range<usize>, agent: &ThreadAgent, outcome: TurnOutco
         agent: Some(agent.clone()),
         model: None,
         effort: None,
+        model_changes: Vec::new(),
         outcome,
         ended_at: None,
     }
@@ -361,6 +362,7 @@ fn model_switches_show_between_turns_of_the_same_agent() {
     let with = |entries: std::ops::Range<usize>, model: &str, effort: &str| TurnTime {
         model: Some(model.into()),
         effort: Some(effort.into()),
+        model_changes: Vec::new(),
         ..turn(entries, &claude, TurnOutcome::Completed)
     };
     let mut view = ThreadView::default();

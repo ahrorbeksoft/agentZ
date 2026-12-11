@@ -6,12 +6,11 @@ use std::time::{Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountChoice, AccountId};
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use agentz_protocol::thread::{
-    ConnectionStatus, ContextUsage, Entry, FailedMessage, HandoffSource, PendingHandoff,
-    ThreadAgent, ThreadState, ThreadView, fork_handoff, handoff_budget, merge_handoff,
-    session_handoff, subchat_handoff, switch_handoff,
+    ContextUsage, Entry, FailedMessage, PendingHandoff, ThreadState, ThreadView, fork_handoff,
+    handoff_budget, merge_handoff, session_handoff, subchat_handoff,
 };
 use agentz_protocol::workspace::{RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
@@ -815,127 +814,6 @@ impl Server {
         })?;
         continuations::save(&self.data_dir, source, &handoffs).log_err();
         Ok(())
-    }
-
-    /// The thread goes on with `agent_id` on `account` ([`Request::SwitchAgent`]): its agent
-    /// stops, keeping the conversation, and the new one starts in the session it had in the
-    /// thread, if it was there before, or a new one. Its next message brings what that session
-    /// hasn't seen ([`switch_handoff`]).
-    pub(super) fn switch_agent(
-        &mut self,
-        thread_id: ThreadId,
-        agent_id: AgentId,
-        account: AccountChoice,
-    ) -> Result<()> {
-        let thread = self
-            .projects
-            .thread(thread_id)
-            .context("no such thread")?
-            .clone();
-        anyhow::ensure!(thread.terminal.is_none(), "a terminal thread has no agent");
-        anyhow::ensure!(
-            thread.task.is_none(),
-            "a task stays with the agent it was given to"
-        );
-        anyhow::ensure!(
-            self.custom_agents.contains_key(&agent_id)
-                || matches!(
-                    self.registry.install_state(&agent_id),
-                    InstallState::Installed { .. }
-                ),
-            "{} isn't installed",
-            self.agent_name(&agent_id)
-        );
-        // Its conversation goes on only on an account agentZ keeps.
-        let account = self.choose_account(&agent_id, account)?;
-        self.runs_on(&agent_id, account)?;
-        let to = ThreadAgent {
-            agent_id: agent_id.0.to_string(),
-            name: self.agent_name(&agent_id).to_string(),
-            account,
-        };
-        let current = thread.agent_id.clone().map(|current| ThreadAgent {
-            name: self.agent_name(&AgentId::new(current.clone())).to_string(),
-            agent_id: current,
-            account: thread.account,
-        });
-        if current.as_ref().is_some_and(|current| current.is(&to)) {
-            return Ok(());
-        }
-        let connection = ConnectionId::Thread(thread_id);
-        // Its conversation is what the new agent is told.
-        if !self.threads.contains_key(&thread_id) {
-            self.update_thread(connection, |_| {})?;
-        }
-        let running = self.threads.get(&thread_id).context("no such thread")?;
-        anyhow::ensure!(
-            !running.is_working(),
-            "the thread is working; stop it or wait for it to finish first"
-        );
-        anyhow::ensure!(
-            !(*running.status() == ConnectionStatus::Connecting
-                && running.conversation_revision().is_none()
-                && thread.session_id.is_some()),
-            "the thread is still loading its conversation"
-        );
-        let pending = running.state.pending_handoffs.clone();
-        let tells_everything = pending
-            .iter()
-            .any(|handoff| handoff.source.tells_everything());
-        // A session that was still to be told what it missed has seen only what it saw then,
-        // and one whose whole conversation was still to go has seen none of it.
-        let seen = if tells_everything {
-            0
-        } else {
-            pending
-                .iter()
-                .find_map(|handoff| match handoff.source {
-                    HandoffSource::Agent { since, .. } => Some(since),
-                    _ => None,
-                })
-                .unwrap_or(running.entries.len())
-        };
-        let returning =
-            self.projects
-                .switch_thread_agent(thread_id, to.agent_id.clone(), to.account, seen);
-        // The other conversations still go: forks merged back, and a whole conversation this
-        // thread hasn't started on yet, which tells the new agent everything.
-        let mut handoffs: Vec<PendingHandoff> = pending
-            .into_iter()
-            .filter(|handoff| !matches!(handoff.source, HandoffSource::Agent { .. }))
-            .collect();
-        if !tells_everything {
-            // From the agent that answered last, which isn't the current one when it was
-            // switched to and never answered.
-            let from = running
-                .state
-                .finished_turns
-                .iter()
-                .rev()
-                .find_map(|turn| turn.agent.clone())
-                .or(current)
-                .unwrap_or_else(|| ThreadAgent {
-                    name: running.agent_name().to_string(),
-                    ..ThreadAgent::default()
-                });
-            let since = returning.as_ref().map_or(0, |session| session.seen);
-            // Another account of the same agent likely runs the same model, whose window is
-            // known; another agent's isn't until its session says.
-            let window = (from.agent_id == to.agent_id)
-                .then(|| new_session_window(running.state.usage))
-                .flatten();
-            let budget = handoff_budget(window, 0);
-            handoffs.splice(
-                0..0,
-                switch_handoff(running, thread_id, &thread.title, from, to, since, budget),
-            );
-        }
-        self.stop_agent(thread_id);
-        self.tool_sessions
-            .retain(|_, session_thread| *session_thread != thread_id);
-        continuations::save(&self.data_dir, thread_id, &handoffs).log_err();
-        // Starts the new agent, which takes the handoff from its file.
-        self.update_thread(connection, |_| {})
     }
 
     pub(super) fn project_path(&self, project_id: ProjectId) -> Result<PathBuf> {

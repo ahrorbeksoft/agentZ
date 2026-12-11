@@ -153,8 +153,8 @@ impl Server {
             self.saved_transcripts.insert(thread_id, revision);
         }
         agent_thread.set_attachments(Attachments::for_thread(&self.data_dir, thread_id));
-        let (queued_messages, steering) = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages, steering);
+        let queued_messages = self.queues.state(thread_id);
+        agent_thread.set_queued_messages(queued_messages);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread
     }

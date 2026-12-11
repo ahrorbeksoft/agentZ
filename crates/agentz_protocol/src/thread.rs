@@ -29,7 +29,7 @@ pub use login::{
     logs_in_through_terminal, terminal_login_command,
 };
 pub use message_text::{trim_message_start, trim_message_text};
-pub use model_switch::{ModelChoice, ModelSwitch};
+pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -170,6 +170,15 @@ pub struct ThreadState {
     /// them were sent into it ([`ThreadView::steered_messages`]).
     #[serde(default)]
     pub turn_started_entries: usize,
+    /// The model and effort the turn in progress started on, which it's named by while it
+    /// runs and once it ends (`design/composer-subthreads`, topic 5 A).
+    #[serde(default)]
+    pub turn_started_on: Option<ModelChoice>,
+    /// The user's changes of the model or effort while the turn in progress runs, in order:
+    /// a divider where each was made. They go with its record once it ends
+    /// ([`TurnTime::model_changes`]).
+    #[serde(default)]
+    pub turn_model_changes: Vec<TurnModelChange>,
     /// How long each turn that ended here took, by where its entries ended (t3code's turn
     /// time under the answer). Turns replayed from history have none.
     #[serde(default)]
@@ -208,10 +217,6 @@ pub struct ThreadState {
     /// across restarts of the app and of itself.
     #[serde(default)]
     pub queued_messages: Vec<QueuedMessage>,
-    /// The first queued message steers: the turn ends once the agent's current step is done,
-    /// and it goes then.
-    #[serde(default)]
-    pub steering_queued: bool,
     /// Queued messages sent into the agent's turn that it hasn't taken in yet, oldest first.
     /// The queue shows them as steering until they show in the thread.
     #[serde(default)]
@@ -245,12 +250,16 @@ pub struct TurnTime {
     /// Who answered it. Missing on turns from before it was recorded.
     #[serde(default)]
     pub agent: Option<ThreadAgent>,
-    /// The model it was answered with, as the agent names it.
+    /// The model it started on, as the agent names it.
     #[serde(default)]
     pub model: Option<String>,
-    /// The reasoning effort it was answered with, for agents that have the setting.
+    /// The reasoning effort it started on, for agents that have the setting.
     #[serde(default)]
     pub effort: Option<String>,
+    /// The user's changes of the model or effort while it ran, in order: `model` and `effort`
+    /// are what it started on, and the last change's `to` what it ended on.
+    #[serde(default)]
+    pub model_changes: Vec<TurnModelChange>,
     #[serde(default)]
     pub outcome: TurnOutcome,
     /// When it ended, for how long it went on after a message sent into it. Missing on turns

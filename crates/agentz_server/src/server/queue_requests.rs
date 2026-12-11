@@ -5,10 +5,9 @@
 use std::io::Write as _;
 use std::path::PathBuf;
 
-use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, QueuedMessage};
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{ConnectionStatus, Entry};
+use agentz_protocol::thread::ConnectionStatus;
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashMap;
@@ -21,8 +20,6 @@ use super::Server;
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Queue {
     messages: Vec<QueuedMessage>,
-    /// The first message steers ([`agentz_protocol::thread::ThreadState::steering_queued`]).
-    steering: bool,
 }
 
 /// The threads' queues.
@@ -91,10 +88,10 @@ impl Queues {
         id
     }
 
-    /// The queue's messages and whether the first steers, for the thread's clients.
-    pub(super) fn state(&self, thread_id: ThreadId) -> (Vec<QueuedMessage>, bool) {
+    /// The queue's messages, for the thread's clients.
+    pub(super) fn state(&self, thread_id: ThreadId) -> Vec<QueuedMessage> {
         self.queue(thread_id)
-            .map(|queue| (queue.messages.clone(), queue.steering))
+            .map(|queue| queue.messages.clone())
             .unwrap_or_default()
     }
 
@@ -127,62 +124,43 @@ impl Server {
         match request {
             Request::QueueMessage { connection, prompt } => {
                 let thread_id = self.queue_thread(connection)?;
-                anyhow::ensure!(
-                    prompt.iter().any(|part| match part {
-                        PromptPart::Text(text) => !text.trim().is_empty(),
-                        _ => true,
-                    }),
-                    "the message is empty"
-                );
-                // The agent sends the queue once it's running, and the queue may be all it has
-                // to do.
-                if !self.threads.contains_key(&thread_id) {
-                    self.update_thread(connection, |_| ())?;
-                }
-                let id = self.queues.next_id;
-                self.queues.next_id += 1;
-                self.queues
-                    .queues
-                    .entry(thread_id)
-                    .or_default()
-                    .messages
-                    .push(QueuedMessage { id, prompt });
-                self.queue_changed(thread_id);
+                self.queue_message(connection, thread_id, prompt)?;
             }
             Request::RemoveQueuedMessage { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
                 let (queue, index) = self.queued_message(thread_id, id)?;
                 queue.messages.remove(index);
-                if index == 0 {
-                    queue.steering = false;
-                }
+                self.queue_changed(thread_id);
+            }
+            Request::UpdateQueuedMessage {
+                connection,
+                id,
+                prompt,
+            } => {
+                let thread_id = self.queue_thread(connection)?;
+                ensure_not_empty(&prompt)?;
+                let (queue, index) = self.queued_message(thread_id, id)?;
+                queue.messages[index].prompt = prompt;
                 self.queue_changed(thread_id);
             }
             Request::SteerQueuedMessage { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
                 self.steer_queued_message(thread_id, id)?;
             }
-            Request::SendQueuedMessageNow { connection, id } => {
+            Request::SteerMessage { connection, prompt } => {
                 let thread_id = self.queue_thread(connection)?;
-                let (queue, index) = self.queued_message(thread_id, id)?;
-                let message = queue.messages.remove(index);
-                queue.messages.insert(0, message);
-                queue.steering = false;
-                self.queue_changed(thread_id);
-                // Once the turn has ended, the queue sends it.
-                if self
-                    .threads
-                    .get(&thread_id)
-                    .is_some_and(|thread| thread.is_working())
-                {
-                    self.update_thread(connection, AgentThread::cancel)?;
+                if self.takes_steering(thread_id) {
+                    ensure_not_empty(&prompt)?;
+                    let id = self.queues.alloc_id();
+                    self.prompt(connection, prompt, Some(id))?;
+                } else {
+                    self.queue_message(connection, thread_id, prompt)?;
                 }
             }
             Request::ClearQueue(connection) => {
                 let thread_id = self.queue_thread(connection)?;
                 if let Some(queue) = self.queues.queues.get_mut(&thread_id) {
                     queue.messages.clear();
-                    queue.steering = false;
                 }
                 self.queue_changed(thread_id);
             }
@@ -249,21 +227,46 @@ impl Server {
         Ok((queue, index))
     }
 
-    /// Zed's Steer: an agent that takes messages into its turn gets the message at once. For
-    /// any other, the message goes first, to go once the agent's current step is done.
-    /// Steering the steering message again stops it.
-    fn steer_queued_message(&mut self, thread_id: ThreadId, id: u64) -> Result<()> {
-        let takes_steering = self.threads.get(&thread_id).is_some_and(|thread| {
+    /// Adds a message to the end of the thread's queue.
+    fn queue_message(
+        &mut self,
+        connection: ConnectionId,
+        thread_id: ThreadId,
+        prompt: Vec<PromptPart>,
+    ) -> Result<()> {
+        ensure_not_empty(&prompt)?;
+        // The agent sends the queue once it's running, and the queue may be all it has to do.
+        if !self.threads.contains_key(&thread_id) {
+            self.update_thread(connection, |_| ())?;
+        }
+        let id = self.queues.alloc_id();
+        self.queues
+            .queues
+            .entry(thread_id)
+            .or_default()
+            .messages
+            .push(QueuedMessage { id, prompt });
+        self.queue_changed(thread_id);
+        Ok(())
+    }
+
+    /// Whether the thread's agent takes a message into the turn it's working on now.
+    fn takes_steering(&self, thread_id: ThreadId) -> bool {
+        self.threads.get(&thread_id).is_some_and(|thread| {
             thread.state.supports_steering
                 && thread.is_working()
                 && *thread.status() == ConnectionStatus::Ready
-        });
+        })
+    }
+
+    /// t3code's "Send into the current turn": an agent that takes messages into its turn gets
+    /// the message at once. For any other, it goes first and the turn stops for it, as Send Now
+    /// did (`design/composer-subthreads`, topic 3 A).
+    fn steer_queued_message(&mut self, thread_id: ThreadId, id: u64) -> Result<()> {
+        let takes_steering = self.takes_steering(thread_id);
         let (queue, index) = self.queued_message(thread_id, id)?;
+        let message = queue.messages.remove(index);
         if takes_steering {
-            let message = queue.messages.remove(index);
-            if index == 0 {
-                queue.steering = false;
-            }
             self.queue_changed(thread_id);
             self.prompt(
                 ConnectionId::Thread(thread_id),
@@ -272,60 +275,22 @@ impl Server {
             )?;
             return Ok(());
         }
-        if index == 0 && queue.steering {
-            queue.steering = false;
-        } else {
-            let message = queue.messages.remove(index);
-            queue.messages.insert(0, message);
-            queue.steering = true;
-        }
+        queue.messages.insert(0, message);
         self.queue_changed(thread_id);
-        self.steer_if_due(thread_id);
+        // Once the turn has ended, the queue sends it.
+        if self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.is_working())
+        {
+            self.update_thread(ConnectionId::Thread(thread_id), AgentThread::cancel)?;
+        }
         Ok(())
     }
 
-    /// For an agent that can't take a message into its turn, a steering message ends the turn
-    /// at the next step: once no tool call is running (one waiting for approval is between
-    /// steps). The queue then sends it, as at any turn's end.
-    fn steer_if_due(&mut self, thread_id: ThreadId) {
-        if !self
-            .queues
-            .queue(thread_id)
-            .is_some_and(|queue| queue.steering)
-        {
-            return;
-        }
-        let Some(thread) = self.threads.get(&thread_id) else {
-            return;
-        };
-        if !thread.is_working() {
-            return;
-        }
-        let entries = thread.entries();
-        let turn_start = entries
-            .iter()
-            .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
-            .unwrap_or(0);
-        let is_running = entries[turn_start..].iter().any(|entry| {
-            matches!(entry, Entry::ToolCall(tool_call)
-                if tool_call.status == acp::ToolCallStatus::InProgress)
-        });
-        if is_running && thread.state.permission_requests.is_empty() {
-            return;
-        }
-        if let Some(queue) = self.queues.queues.get_mut(&thread_id) {
-            queue.steering = false;
-        }
-        self.queue_changed(thread_id);
-        self.update_thread(ConnectionId::Thread(thread_id), AgentThread::cancel)
-            .log_err();
-    }
-
-    /// Sends the first queued message of each thread whose agent is free, and ends the turns
-    /// that steering messages wait on.
+    /// Sends the first queued message of each thread whose agent is free.
     pub(super) fn send_queued_messages(&mut self) {
         for thread_id in self.queues.threads() {
-            self.steer_if_due(thread_id);
             let Some(thread) = self.threads.get(&thread_id) else {
                 continue;
             };
@@ -336,7 +301,13 @@ impl Server {
                 .projects
                 .thread(thread_id)
                 .is_some_and(|thread| thread.archived_at.is_some());
+            // The agent picked while the turn ran takes the next message.
+            let switches_agent = self
+                .projects
+                .thread(thread_id)
+                .is_some_and(|thread| thread.next_agent.is_some());
             if is_archived
+                || switches_agent
                 || thread.is_paused()
                 || thread.is_working()
                 || *thread.status() != ConnectionStatus::Ready
@@ -354,7 +325,6 @@ impl Server {
                 continue;
             }
             let message = queue.messages.remove(0);
-            queue.steering = false;
             self.queue_changed(thread_id);
             self.prompt(ConnectionId::Thread(thread_id), message.prompt, None)
                 .log_err();
@@ -386,10 +356,21 @@ impl Server {
 
     /// Puts the queue in the thread's state, which its clients get.
     pub(super) fn show_queue(&mut self, thread_id: ThreadId) {
-        let (messages, steering) = self.queues.state(thread_id);
+        let messages = self.queues.state(thread_id);
         if let Some(thread) = self.threads.get_mut(&thread_id) {
-            thread.set_queued_messages(messages, steering);
+            thread.set_queued_messages(messages);
             self.thread_changed(ConnectionId::Thread(thread_id));
         }
     }
+}
+
+fn ensure_not_empty(prompt: &[PromptPart]) -> Result<()> {
+    anyhow::ensure!(
+        prompt.iter().any(|part| match part {
+            PromptPart::Text(text) => !text.trim().is_empty(),
+            _ => true,
+        }),
+        "the message is empty"
+    );
+    Ok(())
 }

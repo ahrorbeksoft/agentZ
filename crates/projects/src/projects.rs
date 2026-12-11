@@ -19,8 +19,8 @@ pub use snapshot::{
 };
 pub use task::{QueuedStart, RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome};
 pub use thread::{
-    AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, TerminalCommand,
-    Thread, UnsentMention,
+    AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,
+    TerminalCommand, Thread, UnsentMention,
 };
 
 use std::collections::BTreeMap;

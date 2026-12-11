@@ -77,8 +77,8 @@ async fn queued_messages_outlive_the_app_and_the_server() {
         .await;
 }
 
-/// Steering, for an agent that can't take a message into its turn: the message goes first and
-/// the turn ends at the next step, here at once, as its only step waits for an answer.
+/// Sending a queued message into the turn, for an agent that can't take one: it goes first and
+/// the turn stops for it, as Send Now did (`design/composer-subthreads`, topic 3 A).
 #[tokio::test(flavor = "multi_thread")]
 async fn steering_a_queued_message_ends_the_turn_for_it() {
     let Some(server) = TestServer::start() else {
@@ -109,7 +109,6 @@ async fn steering_a_queued_message_ends_the_turn_for_it() {
         })
         .await;
     assert!(client.queued_texts(thread_id).is_empty());
-    assert!(!client.thread(connection).state.steering_queued);
 }
 
 /// A steered message the agent doesn't take in yet shows as steering, out of the queue, until

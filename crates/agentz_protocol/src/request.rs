@@ -267,22 +267,30 @@ pub enum Request {
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
     },
-    /// Takes a message out of the queue, unsent: to delete it, or to edit it.
+    /// Takes a message out of the queue, unsent.
     RemoveQueuedMessage {
         connection: ConnectionId,
         id: u64,
     },
-    /// Zed's Steer: an agent that takes messages into its turn gets this one at once; for any
-    /// other, it goes first and the turn ends once the agent's current step is done
-    /// ([`thread::ThreadState::steering_queued`]). Steering the steering message again stops it.
+    /// Puts an edited message in a queued one's place, keeping its place in the queue
+    /// (t3code's queued run edit). Fails once it has gone.
+    UpdateQueuedMessage {
+        connection: ConnectionId,
+        id: u64,
+        prompt: Vec<PromptPart>,
+    },
+    /// t3code's "Send into the current turn": an agent that takes messages into its turn gets
+    /// this one at once; for any other, it goes first and the turn stops for it.
     SteerQueuedMessage {
         connection: ConnectionId,
         id: u64,
     },
-    /// Puts the message first and sends it as soon as possible, stopping the agent's turn.
-    SendQueuedMessageNow {
+    /// A message sent into the turn the agent is working on, for an agent that takes messages
+    /// into its turn (the composer's Steer, `design/composer-subthreads` topic 2 B). One that
+    /// can't, or that has ended its turn meanwhile, gets it as a queued message.
+    SteerMessage {
         connection: ConnectionId,
-        id: u64,
+        prompt: Vec<PromptPart>,
     },
     ClearQueue(ConnectionId),
     /// Keeps an image for the thread's messages: [`Response::Attachment`] with its id.
@@ -461,10 +469,12 @@ pub enum Request {
     /// Merges a fork back into the thread it was forked from: what happened in the fork since
     /// waits there for its next message ([`thread::merge_handoff`]).
     MergeBack(ThreadId),
-    /// The thread goes on with another agent, or another account of its agent, between turns.
-    /// An agent and account it was with before goes back to its session; otherwise a new
-    /// session starts. Either way the next message brings what that session hasn't seen
-    /// ([`thread::switch_handoff`]).
+    /// The thread goes on with another agent, or another account of its agent. An agent and
+    /// account it was with before goes back to its session; otherwise a new session starts.
+    /// Either way the next message brings what that session hasn't seen
+    /// ([`thread::switch_handoff`]). Asked while a turn runs, the turn goes on with the agent
+    /// it started on, and the switch is made as it ends ([`projects::Thread::next_agent`]);
+    /// asking for the agent it runs on then drops it.
     SwitchAgent {
         thread_id: ThreadId,
         agent_id: AgentId,
