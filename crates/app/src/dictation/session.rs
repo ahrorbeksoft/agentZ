@@ -286,11 +286,9 @@ impl DictationSession {
         cx: &mut Context<Self>,
     ) {
         if self.active.is_some() {
-            self.fail(
-                ErrorCode::AlreadyRecording,
-                "Another voice recording is already active.",
-                cx,
-            );
+            // The caller that sees a busy session finishes it instead; reaching this guard
+            // must never end the recording already under way.
+            log::info!("ignored a second dictation while one was already active");
             return;
         }
         let Some(helper) = dictation::helper(cx) else {

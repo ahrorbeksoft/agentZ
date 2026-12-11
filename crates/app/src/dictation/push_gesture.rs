@@ -51,6 +51,7 @@ impl PushGesture {
 
     pub(crate) fn down(&mut self, at: u64) -> Option<PushAction> {
         if self.double_tap {
+            self.expire(at);
             return match self.state {
                 PushState::Idle { .. } => {
                     self.state = PushState::FirstTapPressed;
@@ -208,5 +209,16 @@ mod tests {
         let mut gesture = PushGesture::new(DictationPushMode::DoubleTap, false);
         assert_eq!(gesture.down(0), Some(PushAction::Start));
         assert_eq!(gesture.up(400), Some(PushAction::Finish));
+    }
+
+    #[test]
+    fn a_slow_press_after_one_tap_is_a_new_first_tap() {
+        let mut gesture = PushGesture::new(DictationPushMode::DoubleTap, true);
+        assert_eq!(gesture.down(0), None);
+        assert_eq!(gesture.up(80), None);
+        assert_eq!(gesture.down(500), None);
+        assert_eq!(gesture.up(580), None);
+        assert_eq!(gesture.down(700), None);
+        assert_eq!(gesture.up(780), Some(PushAction::Start));
     }
 }

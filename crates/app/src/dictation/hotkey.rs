@@ -1,5 +1,5 @@
 //! The optional push-to-talk key. A Core Graphics event tap sees it while another app has
-//! focus and consumes it there, as Dictator's `DictationEventTap` does. The tap is installed
+//! focus and consumes its key events there, as Dictator's `DictationEventTap` does. The tap is installed
 //! only when macOS already says agentZ is Accessibility-trusted; checking is read-only, so it
 //! never opens the system permission prompt.
 
@@ -307,8 +307,10 @@ fn install_tap(
     let started = Instant::now();
     let port = Arc::new(Mutex::new(None::<CFMachPort>));
     let tap_port = port.clone();
+    // Dictator's active key tap is in the annotated session rather than at the HID point: it
+    // still hears the user in other apps, while staying at the layer Accessibility covers.
     let tap = CGEventTap::new(
-        CGEventTapLocation::HID,
+        CGEventTapLocation::AnnotatedSession,
         CGEventTapPlacement::HeadInsertEventTap,
         CGEventTapOptions::Default,
         vec![
@@ -340,10 +342,12 @@ fn install_tap(
             {
                 log::info!("dictation's push-to-talk action had nowhere to go: {error}");
             }
-            if consume {
+            if consume && !matches!(event_type, CGEventType::FlagsChanged) {
                 // core-graphics 0.24 turns a callback's None back into the original event
                 // instead of the null the C API uses to consume it. A Null event is what the
                 // system itself passes down for no key, so changing the copy consumes it too.
+                // Dictator doesn't swallow flags changes: a modifier alone types nothing, and
+                // the focused app should still see the keyboard as it is.
                 let consumed = event.clone();
                 consumed.set_type(CGEventType::Null);
                 Some(consumed)
