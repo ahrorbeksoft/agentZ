@@ -424,20 +424,20 @@ impl ModelPicker {
         self.clearing_search = false;
     }
 
-    fn select_next(&mut self, _: &menu::SelectNext, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_selection(true, window, cx);
+    fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(true, cx);
     }
 
     fn select_previous(
         &mut self,
         _: &menu::SelectPrevious,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.move_selection(false, window, cx);
+        self.move_selection(false, cx);
     }
 
-    fn move_selection(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_selection(&mut self, down: bool, cx: &mut Context<Self>) {
         if let Some(count) = self.open_choice_count(cx) {
             if let Some(selected) = self.open_choice_selected_mut() {
                 *selected = if down {
@@ -479,50 +479,8 @@ impl ModelPicker {
         } else {
             self.selected_index.checked_sub(1).unwrap_or(count - 1)
         };
-        match rows.get(self.selected_index).copied() {
-            Some(PickerRow::Target(target)) => {
-                self.preview_target_models(target, window, cx);
-            }
-            Some(PickerRow::Favorite(_)) => {
-                self.close_models_for_favorite(window, cx);
-            }
-            None => {}
-        }
         self.scroll_selected_row_into_view(cx);
         cx.notify();
-    }
-
-    fn preview_target_models(
-        &mut self,
-        target: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.models.map(|open| open.target) != Some(target) {
-            self.clear_search(cx);
-            self.setting = None;
-            if self.models_for_target(target, cx).is_empty() {
-                self.models = None;
-                window.focus(&self.focus_handle, cx);
-            } else {
-                self.models = Some(OpenModels {
-                    target,
-                    selected: None,
-                });
-                window.focus(&self.search.focus_handle(cx), cx);
-            }
-        }
-    }
-
-    pub(super) fn close_models_for_favorite(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.clear_search(cx);
-        self.models = None;
-        self.setting = None;
-        window.focus(&self.focus_handle, cx);
     }
 
     /// The open setting submenu's choices count once → selected one.
@@ -729,20 +687,17 @@ impl ModelPicker {
             self.open_setting_for_keys(open.target, open.id, cx);
             return;
         }
-        if let Some(models) = self.models {
-            if models.selected.is_none() {
-                let selected = self.current_model_index(models.target, cx).unwrap_or(0);
-                if let Some(models) = &mut self.models {
-                    models.selected = Some(selected);
-                }
-            } else if let Some(ModelsMenuRow::Setting(index)) =
-                self.models_menu_row(models.target, models.selected.unwrap_or_default(), cx)
-                && let Some(setting) = self.target_settings(models.target, cx).get(index).cloned()
+        if let Some(OpenModels {
+            target,
+            selected: Some(selected),
+        }) = self.models
+        {
+            if let Some(ModelsMenuRow::Setting(index)) = self.models_menu_row(target, selected, cx)
+                && let Some(setting) = self.target_settings(target, cx).get(index).cloned()
                 && matches!(setting.kind, data::SettingKind::Levels { .. })
             {
-                self.open_setting_for_keys(models.target, setting.id, cx);
+                self.open_setting_for_keys(target, setting.id, cx);
             }
-            cx.notify();
             return;
         }
         let rows = self.rows(cx);
@@ -785,7 +740,7 @@ impl ModelPicker {
         cx.notify();
     }
 
-    pub(super) fn open_models_on_hover(
+    pub(super) fn select_target(
         &mut self,
         target: usize,
         window: &mut Window,
@@ -808,23 +763,6 @@ impl ModelPicker {
             .rows(cx)
             .iter()
             .position(|row| *row == PickerRow::Target(target))
-        {
-            self.selected_index = row;
-        }
-        cx.notify();
-    }
-
-    pub(super) fn hover_favorite(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_models_for_favorite(window, cx);
-        if let Some(row) = self
-            .rows(cx)
-            .iter()
-            .position(|row| *row == PickerRow::Favorite(index))
         {
             self.selected_index = row;
         }

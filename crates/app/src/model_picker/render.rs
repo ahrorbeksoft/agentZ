@@ -317,11 +317,6 @@ impl ModelPicker {
                     })
                     .child(self.star_button(target_index, model.clone(), true, false, cx)),
             )
-            .on_hover(cx.listener(move |this, hovered, window, cx| {
-                if *hovered {
-                    this.hover_favorite(index, window, cx);
-                }
-            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.choose_model(target_index, model.clone(), window, cx)
             }));
@@ -395,38 +390,32 @@ impl ModelPicker {
             (false, true) => Some(working_tooltip(working).into()),
             (false, false) => None,
         };
-        let row =
-            ListItem::new(("model-picker-target", index))
-                .inset(true)
-                .height(rems(ROW_HEIGHT))
-                .spacing(ListItemSpacing::Dense)
-                .toggle_state(is_selected || is_open)
-                .start_slot(self.target_icon(&target, cx))
-                .child(
-                    h_flex()
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            div().min_w_0().child(
-                                Label::new(row_label)
-                                    .when(used_up, |label| label.color(Color::Placeholder))
-                                    .truncate(),
-                            ),
-                        )
-                        .when(working > 0, |name| {
-                            name.child(render_working_dot(working_selector, cx).ml_0p5())
-                        }),
-                )
-                .end_slot(h_flex().gap_1p5().children(usage).child(chevron()))
-                .when_some(tooltip, |row, tooltip| row.tooltip(Tooltip::text(tooltip)))
-                .on_hover(cx.listener(move |this, hovered, window, cx| {
-                    if *hovered {
-                        this.open_models_on_hover(index, window, cx);
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_models_on_hover(index, window, cx)
-                }));
+        let row = ListItem::new(("model-picker-target", index))
+            .inset(true)
+            .height(rems(ROW_HEIGHT))
+            .spacing(ListItemSpacing::Dense)
+            .toggle_state(is_selected || is_open)
+            .start_slot(self.target_icon(&target, cx))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div().min_w_0().child(
+                            Label::new(row_label)
+                                .when(used_up, |label| label.color(Color::Placeholder))
+                                .truncate(),
+                        ),
+                    )
+                    .when(working > 0, |name| {
+                        name.child(render_working_dot(working_selector, cx).ml_0p5())
+                    }),
+            )
+            .end_slot(h_flex().gap_1p5().children(usage).child(chevron()))
+            .when_some(tooltip, |row, tooltip| row.tooltip(Tooltip::text(tooltip)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.select_target(index, window, cx)),
+            );
         let selector = format!("picker-target-{}-{account_selector}", target.agent_id.0);
         div()
             .relative()

@@ -293,9 +293,17 @@ fn hovering_opens_models_effort_and_settings_in_a_cascade(cx: &mut TestAppContex
         )],
         cx,
     );
+    // Drifting the pointer across another agent or a favorite never drops the open models menu;
+    // clicking another agent switches to its models.
+    hover("picker-target-codex-1", cx);
+    assert!(cx.debug_bounds("picker-models-0").is_some());
+    assert!(cx.debug_bounds("picker-models-1").is_none());
     hover("picker-favorite-0", cx);
+    assert!(cx.debug_bounds("picker-models-0").is_some());
+
+    click_selector("picker-target-codex-1", cx);
+    assert!(cx.debug_bounds("picker-models-1").is_some());
     assert!(cx.debug_bounds("picker-models-0").is_none());
-    assert!(cx.debug_bounds("picker-setting-menu").is_none());
 }
 
 /// A switch in another target's menu is written to that account's last choices, since the
@@ -307,7 +315,7 @@ fn another_targets_switch_becomes_its_accounts_last_choice(cx: &mut TestAppConte
     offer_models(&view, mock_models("sonnet", true), cx);
 
     click_on("who-answers", cx);
-    hover("picker-target-codex-1", cx);
+    click_selector("picker-target-codex-1", cx);
     click_selector("picker-setting-1-ultracode", cx);
 
     assert!(sent(&client, cx).iter().any(|request| matches!(
@@ -404,7 +412,7 @@ fn search_filters_the_open_targets_models_menu(cx: &mut TestAppContext) {
     let requests = record_switch_requests(&client, cx);
 
     click_on("who-answers", cx);
-    hover("picker-target-codex-1", cx);
+    click_selector("picker-target-codex-1", cx);
     cx.simulate_input("cafe");
     cx.run_until_parked();
     assert!(cx.debug_bounds("picker-target-mock-1").is_some());
