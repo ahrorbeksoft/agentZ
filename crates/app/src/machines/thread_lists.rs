@@ -11,7 +11,8 @@ use projects::{ProjectId, Thread, ThreadId, ThreadOrder, ThreadSection, order_ke
 use crate::app_settings::AppSettingsStore;
 use crate::project_store::ThreadStatus;
 
-use super::{MachineId, Machines, ProjectGroup, Scope, ThreadKey};
+use super::project_groups::CachedProjectGroups;
+use super::{MachineId, Machines, ProjectGroup, ProjectKey, Scope, ThreadKey};
 
 impl Machines {
     /// The scope, or all projects when its project is gone, or chats are while they're off. A
@@ -23,15 +24,12 @@ impl Machines {
             Scope::Chats => return Scope::All,
             Scope::Group(key) => key,
         };
-        let groups = self.project_groups(cx);
-        groups
-            .iter()
-            .find(|group| &group.key == key)
+        let cached = self.cached_project_groups(cx);
+        cached
+            .group(key)
             .or_else(|| {
                 let project = key.project()?;
-                groups
-                    .iter()
-                    .find(|group| group.contains(project.machine, project.project))
+                cached.group_of(project.machine, project.project)
             })
             .map_or(Scope::All, |group| Scope::Group(group.key.clone()))
     }
@@ -99,6 +97,51 @@ impl Machines {
             .collect();
         artifacts.sort_by_key(|(_, artifact)| std::cmp::Reverse(artifact.published_at()));
         artifacts
+    }
+
+    /// How many artifacts the Artifacts button shows for the picked scope, or `None` while no
+    /// online machine has published anything. Avoids cloning and sorting artifacts just to count.
+    pub fn scoped_artifact_count(&self, cx: &App) -> Option<usize> {
+        let mut total = 0;
+        for client in &self.clients {
+            let client = client.read(cx);
+            if client.is_online() {
+                total += client.artifacts().artifacts.len();
+            }
+        }
+        if total == 0 {
+            return None;
+        }
+        let scope = self.scope(cx);
+        if scope == Scope::All {
+            return Some(total);
+        }
+        let cached = self.cached_project_groups(cx);
+        let group = match &scope {
+            Scope::Group(key) => Some(cached.group(key)?),
+            Scope::Chats | Scope::All => None,
+        };
+        let mut count = 0;
+        for client in &self.clients {
+            let client = client.read(cx);
+            if !client.is_online() {
+                continue;
+            }
+            let machine = client.machine();
+            for artifact in &client.artifacts().artifacts {
+                let included = match (&scope, group) {
+                    (Scope::Chats, _) => artifact.is_from_chat(),
+                    (Scope::Group(_), Some(group)) => artifact
+                        .project_id
+                        .is_some_and(|project| group.contains(machine, project)),
+                    _ => false,
+                };
+                if included {
+                    count += 1;
+                }
+            }
+        }
+        Some(count)
     }
 
     /// The artifacts the Artifacts button counts and lists for the picked scope: the picked
@@ -213,14 +256,14 @@ impl Machines {
     /// their first message.
     pub fn active_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
-        let groups = self.groups_in(&scope, cx);
+        let cached = self.cached_project_groups(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.is_draft
                 && !thread.in_workspaces()
                 && !self.is_shell(machine, thread, cx)
-                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
         });
         let order = self.thread_order(cx);
         threads.sort_by(|(a_machine, a), (b_machine, b)| {
@@ -315,14 +358,14 @@ impl Machines {
     /// sidebar lists them above the threads, as t3code does.
     pub fn typed_drafts(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
-        let groups = self.groups_in(&scope, cx);
+        let cached = self.cached_project_groups(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.is_draft
                 && thread.unsent_text.is_some()
                 && thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.in_workspaces()
-                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| std::cmp::Reverse((thread.created_at, thread.id)));
         threads
@@ -332,13 +375,13 @@ impl Machines {
     /// section: under a project, those whose folder is in it.
     pub fn workspaces_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
-        let groups = self.groups_in(&scope, cx);
+        let cached = self.cached_project_groups(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.in_workspaces()
                 && thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.is_draft
-                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| {
             std::cmp::Reverse(thread.last_activity_at.or(thread.created_at))
@@ -350,13 +393,13 @@ impl Machines {
     /// first, for the sidebar's Shells shelf.
     pub fn shell_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
-        let groups = self.groups_in(&scope, cx);
+        let cached = self.cached_project_groups(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.in_workspaces()
                 && self.is_shell(machine, thread, cx)
-                && self.is_thread_visible(&scope, &groups, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| {
             std::cmp::Reverse(thread.last_activity_at.or(thread.created_at))
@@ -391,7 +434,7 @@ impl Machines {
     fn is_thread_visible(
         &self,
         scope: &Scope,
-        groups: &[ProjectGroup],
+        cached: &CachedProjectGroups,
         machine: MachineId,
         thread: &Thread,
         cx: &App,
@@ -400,9 +443,16 @@ impl Machines {
             return Self::shows_chats(scope, cx);
         }
         match self.thread_project(machine, thread, cx) {
-            Some(project_id) => groups
-                .iter()
-                .any(|group| group.contains(machine, project_id)),
+            Some(project_id) => match scope {
+                Scope::All => cached.by_project.contains_key(&ProjectKey {
+                    machine,
+                    project: project_id,
+                }),
+                Scope::Chats => false,
+                Scope::Group(key) => cached
+                    .group(key)
+                    .is_some_and(|group| group.contains(machine, project_id)),
+            },
             None => *scope == Scope::All,
         }
     }
@@ -441,7 +491,7 @@ impl Machines {
         cx: &App,
     ) -> (usize, Vec<(MachineId, Thread)>) {
         let scope = self.scope(cx);
-        let groups = self.groups_in(&scope, cx);
+        let cached = self.cached_project_groups(cx);
         let shows_chats = Self::shows_chats(&scope, cx);
         let mut threads: Vec<(MachineId, &Thread)> = Vec::new();
         for client in &self.clients {
@@ -460,9 +510,16 @@ impl Machines {
                             && if thread.is_chat() {
                                 shows_chats
                             } else {
-                                groups
-                                    .iter()
-                                    .any(|group| group.contains(machine, thread.project_id))
+                                match &scope {
+                                    Scope::All => cached.by_project.contains_key(&ProjectKey {
+                                        machine,
+                                        project: thread.project_id,
+                                    }),
+                                    Scope::Chats => false,
+                                    Scope::Group(key) => cached.group(key).is_some_and(|group| {
+                                        group.contains(machine, thread.project_id)
+                                    }),
+                                }
                             }
                     })
                     .map(|thread| (machine, thread)),

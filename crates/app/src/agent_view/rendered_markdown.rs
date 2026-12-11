@@ -261,6 +261,23 @@ pub(super) fn as_code_block(text: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{fence}\n{text}\n{fence}"))
 }
 
+/// A tool's output while it still streams, fenced like [`as_code_block`] but left open: ending
+/// the document closes the fence, so it shows the same, and the next chunk appends after what
+/// was already parsed instead of moving the closing fence. The closed form replaces it when
+/// the call ends.
+pub(super) fn as_streaming_code_block(text: &str) -> Cow<'_, str> {
+    if text.trim().is_empty() || is_code_block(text) {
+        return Cow::Borrowed(text);
+    }
+    let longest_run = text
+        .split(|character: char| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(longest_run.max(2) + 1);
+    Cow::Owned(format!("{fence}\n{text}"))
+}
+
 /// Whether the text is a single fenced code block: its first line opens one, and the first line
 /// to close it is its last.
 fn is_code_block(text: &str) -> bool {

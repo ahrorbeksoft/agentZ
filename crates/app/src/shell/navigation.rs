@@ -235,6 +235,17 @@ impl Shell {
         self.sync_diff_panel(cx);
     }
 
+    /// Hides the terminal threads kept open but not shown, so their terminals stop streaming
+    /// frames until shown again. `covered` is whether the thread's area is out of view.
+    pub(super) fn sync_hidden_terminal_threads(&self, covered: bool, cx: &mut App) {
+        for (thread_id, open_thread) in &self.open_threads {
+            if let ThreadView::Terminal(view) = &open_thread.view {
+                let hidden = covered || self.active_thread != Some(*thread_id);
+                view.update(cx, |view, cx| view.set_hidden(hidden, cx));
+            }
+        }
+    }
+
     /// Whether the user can see the thread right now, as Zed's `agent_status_visible` decides.
     pub(super) fn is_thread_visible(
         &self,

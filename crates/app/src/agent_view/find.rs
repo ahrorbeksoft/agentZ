@@ -194,13 +194,75 @@ impl AgentView {
     /// What find looks through, in the order it shows from the top: each message, each tool
     /// call's line and the plan it proposes, then the plan section's steps. With the markdowns
     /// not parsed yet, whose hidden parts aren't known.
-    fn find_sources(&self, cx: &App) -> (Vec<Searched>, HashSet<MarkdownKey>) {
+    fn find_sources(&self, cx: &mut Context<Self>) -> (Vec<Searched>, HashSet<MarkdownKey>) {
+        enum Source {
+            Markdown(MarkdownKey, bool),
+            Text(Searched),
+        }
+
+        let mut sources = Vec::new();
+        let thread = self.thread.read(cx);
+        for (index, entry) in thread.entries().iter().enumerate() {
+            match entry {
+                Entry::UserMessage(_) if thread.is_task_notice(index) => {}
+                Entry::UserMessage(_) => sources.push(Source::Markdown((index, 0), true)),
+                Entry::AgentMessage(text) => {
+                    for (part, piece) in message_pieces(text).into_iter().enumerate() {
+                        if let MessagePiece::Text(_) = piece {
+                            sources.push(Source::Markdown((index, part), false));
+                        }
+                    }
+                }
+                Entry::ToolCall(tool_call) => {
+                    if let Some(line) = self.tool_call_line_of(index, tool_call, cx) {
+                        sources.extend(line_pieces(&line).into_iter().enumerate().map(
+                            |(piece, text)| {
+                                Source::Text(Searched {
+                                    target: FindTarget::Title {
+                                        entry: index,
+                                        piece,
+                                    },
+                                    text: text.into(),
+                                    hidden: Vec::new(),
+                                })
+                            },
+                        ));
+                    }
+                    if is_plan(tool_call) {
+                        for part in 0..tool_call.text.len() {
+                            sources.push(Source::Markdown((index, part + 1), false));
+                        }
+                    }
+                }
+                Entry::AgentThought(_) | Entry::Compaction(_) | Entry::Plan => {}
+            }
+        }
+        sources.extend(thread.plan().iter().enumerate().map(|(index, item)| {
+            Source::Text(Searched {
+                target: FindTarget::PlanItem(index),
+                text: item.content.clone().into(),
+                hidden: Vec::new(),
+            })
+        }));
+
         let mut searched = Vec::new();
         let mut unparsed = HashSet::default();
-        let mut add_markdown = |key: MarkdownKey, searched: &mut Vec<Searched>, images: bool| {
-            let Some(markdown) = self.markdowns.get(&key) else {
-                return;
+        for source in sources {
+            let (key, images) = match source {
+                Source::Text(text) => {
+                    searched.push(text);
+                    continue;
+                }
+                Source::Markdown(key, images) => (key, images),
             };
+            let Some(markdown) = self.markdowns.get(&key) else {
+                continue;
+            };
+            // A collapsed or off-screen message may not have needed parsing until find asked
+            // for its source. It parses in the background now and find is rescanned for it.
+            if markdown.read(cx).options().defer_parsing {
+                markdown.update(cx, |markdown, cx| markdown.ensure_parsed(cx));
+            }
             let markdown = markdown.read(cx);
             // What of it doesn't show is known once it's parsed.
             if markdown.is_parsing() {
@@ -216,52 +278,7 @@ impl AgentView {
                 text: markdown.source().clone(),
                 hidden: merge_ranges(hidden),
             });
-        };
-        let thread = self.thread.read(cx);
-        for (index, entry) in thread.entries().iter().enumerate() {
-            match entry {
-                Entry::UserMessage(_) if thread.is_task_notice(index) => {}
-                Entry::UserMessage(_) => add_markdown((index, 0), &mut searched, true),
-                Entry::AgentMessage(text) => {
-                    for (part, piece) in message_pieces(text).into_iter().enumerate() {
-                        if let MessagePiece::Text(_) = piece {
-                            add_markdown((index, part), &mut searched, false);
-                        }
-                    }
-                }
-                Entry::ToolCall(tool_call) => {
-                    if let Some(line) = self.tool_call_line_of(index, tool_call, cx) {
-                        searched.extend(line_pieces(&line).into_iter().enumerate().map(
-                            |(piece, text)| Searched {
-                                target: FindTarget::Title {
-                                    entry: index,
-                                    piece,
-                                },
-                                text: text.into(),
-                                hidden: Vec::new(),
-                            },
-                        ));
-                    }
-                    if is_plan(tool_call) {
-                        for part in 0..tool_call.text.len() {
-                            add_markdown((index, part + 1), &mut searched, false);
-                        }
-                    }
-                }
-                Entry::AgentThought(_) | Entry::Compaction(_) | Entry::Plan => {}
-            }
         }
-        searched.extend(
-            thread
-                .plan()
-                .iter()
-                .enumerate()
-                .map(|(index, item)| Searched {
-                    target: FindTarget::PlanItem(index),
-                    text: item.content.clone().into(),
-                    hidden: Vec::new(),
-                }),
-        );
         (searched, unparsed)
     }
 

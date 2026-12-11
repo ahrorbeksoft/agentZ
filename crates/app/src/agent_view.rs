@@ -322,6 +322,14 @@ pub fn init(cx: &mut App) {
 
 /// Identifies one rendered piece of markdown: an entry, and which part of it.
 type MarkdownKey = (usize, usize);
+
+/// Streamed markdown waiting to be appended. Its text is the whole suffix after the markdown's
+/// flushed source, not one chunk, so later chunks replace it instead of duplicating it.
+struct PendingMarkdownAppend {
+    text: String,
+    _flush: Task<()>,
+}
+
 /// Where an image is in its entry's row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ImagePlace {
@@ -435,8 +443,17 @@ pub struct AgentView {
     /// The entries' revisions the rows and markdowns were last synced with.
     synced_revisions: Vec<u64>,
     markdowns: HashMap<MarkdownKey, Entity<Markdown>>,
-    /// Each markdown's row is measured again when it changes, as when it's parsed.
-    _markdown_subscriptions: Vec<Subscription>,
+    /// Each markdown's row is measured again when it changes, as when it's parsed. Keyed
+    /// like the markdowns so both are pruned together when entries go.
+    markdown_subscriptions: HashMap<MarkdownKey, Subscription>,
+    /// Streaming chunks awaiting the next markdown append, coalesced so a long reply doesn't
+    /// copy and reparse its whole text for every chunk.
+    pending_markdown_appends: HashMap<MarkdownKey, PendingMarkdownAppend>,
+    /// The markdown keys each synced entry made, so pruning them doesn't scan unchanged entries.
+    markdown_keys_by_entry: HashMap<usize, Vec<MarkdownKey>>,
+    /// Diff line counts found when each tool call last changed, so a collapsed edit doesn't
+    /// split its files' lines again on every frame.
+    tool_diff_stats: HashMap<acp::ToolCallId, (usize, usize)>,
     /// Tool calls the user opened or closed, relative to their default (those with images
     /// open, others closed).
     toggled_tool_calls: HashSet<acp::ToolCallId>,
@@ -751,7 +768,10 @@ impl AgentView {
             turn_rail_bounds: Rc::default(),
             synced_revisions: Vec::new(),
             markdowns: HashMap::default(),
-            _markdown_subscriptions: Vec::new(),
+            markdown_subscriptions: HashMap::default(),
+            pending_markdown_appends: HashMap::default(),
+            markdown_keys_by_entry: HashMap::default(),
+            tool_diff_stats: HashMap::default(),
             toggled_tool_calls: HashSet::default(),
             loading_images: Rc::default(),
             expanded_tool_inputs: HashSet::default(),

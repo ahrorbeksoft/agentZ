@@ -601,6 +601,7 @@ impl SpacesView {
     pub fn set_visible(&mut self, is_visible: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_visible = is_visible;
         self.mark_visible_seen(window, cx);
+        self.sync_hidden_terminals(cx);
         cx.notify();
     }
 
@@ -741,6 +742,8 @@ impl Render for SpacesView {
         }
         let main_background = cx.theme().colors().editor_background;
         let main = self.render_main(window, cx);
+        // Drawn with what it draws, as switching tabs and workspaces happens in many places.
+        self.sync_hidden_terminals(cx);
         let is_sidebar_hidden = crate::app_settings::is_sidebar_hidden(cx);
         // Only what applies is handled, so the command palette lists only that.
         let has_tab = self.visible_tab(cx).is_some();

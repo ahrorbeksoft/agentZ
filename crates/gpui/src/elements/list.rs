@@ -486,6 +486,18 @@ impl ListState {
         self.splice_focusable(old_range, (0..count).map(|_| None))
     }
 
+    /// [`Self::splice`], with an estimated height for the new items until they are measured.
+    /// Long virtual lists need one for their scrollbar and scroll targets to reach rows that
+    /// have never been drawn.
+    pub fn splice_with_size_hint(
+        &self,
+        old_range: Range<usize>,
+        count: usize,
+        size_hint: Size<Pixels>,
+    ) {
+        self.splice_focusable_with_size_hint(old_range, (0..count).map(|_| None), Some(size_hint));
+    }
+
     /// Register with the list state that the items in `old_range` have been replaced
     /// by new items. As opposed to [`Self::splice`], this method allows an iterator of optional focus handles
     /// to be supplied to properly integrate with items in the list that can be focused. If a focused item
@@ -495,13 +507,22 @@ impl ListState {
         old_range: Range<usize>,
         focus_handles: impl IntoIterator<Item = Option<FocusHandle>>,
     ) {
+        self.splice_focusable_with_size_hint(old_range, focus_handles, None);
+    }
+
+    fn splice_focusable_with_size_hint(
+        &self,
+        old_range: Range<usize>,
+        focus_handles: impl IntoIterator<Item = Option<FocusHandle>>,
+        size_hint: Option<Size<Pixels>>,
+    ) {
         let state = &mut *self.0.borrow_mut();
 
         let mut spliced_count = 0;
         let replacements = focus_handles.into_iter().map(|focus_handle| {
             spliced_count += 1;
             ListItem::Unmeasured {
-                size_hint: None,
+                size_hint,
                 focus_handle,
             }
         });
@@ -715,7 +736,7 @@ impl ListState {
         if let Some(&ListItem::Measured { size, .. }) = cursor.item()
             && cursor.start().count == ix
         {
-            let top = bounds.top() + cursor.start().height - scroll_top;
+            let top = bounds.top() + padding.top + cursor.start().height - scroll_top;
             return Some(Bounds::from_corners(
                 point(bounds.left() + padding.left, top),
                 point(bounds.right() - padding.right, top + size.height),
@@ -841,7 +862,8 @@ impl StateInner {
         let height = self
             .scrollbar_drag_start_height
             .unwrap_or_else(|| self.items.summary().height);
-        (height - bounds.size.height).max(px(0.))
+        let padding = self.last_padding.unwrap_or_default();
+        (height + padding.top + padding.bottom - bounds.size.height).max(px(0.))
     }
 
     fn visible_range(
@@ -3792,6 +3814,8 @@ mod test {
                 .pl(px(6.))
                 .border_r_8()
                 .pr(px(22.))
+                .pt(px(5.))
+                .pb(px(7.))
                 .w_full()
                 .h_full()
             }
@@ -3811,11 +3835,13 @@ mod test {
             assert_eq!(bounds.origin.x, px(10.));
             assert_eq!(bounds.size.width, px(60.));
         }
-        assert_eq!(state.max_offset_for_scrollbar().y, px(200.));
+        assert_eq!(state.max_offset_for_scrollbar().y, px(212.));
 
         let reported_bounds = state.bounds_for_item(0).expect("item 0 should be measured");
         assert_eq!(reported_bounds.origin.x, px(10.));
         assert_eq!(reported_bounds.size.width, px(60.));
+        assert_eq!(reported_bounds.origin.y, px(5.));
+        assert_eq!(reported_bounds.origin.y, painted_bounds[0].origin.y);
     }
 
     fn draw_list(

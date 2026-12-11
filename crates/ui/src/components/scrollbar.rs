@@ -1197,6 +1197,10 @@ impl ScrollbarPrepaintState {
         previous: Option<&Self>,
         reveal_policy: ScrollbarRevealPolicy,
     ) -> bool {
+        // Nothing scrolls, so nothing is revealed and no autohide timer needs to run.
+        if self.thumbs.is_empty() {
+            return false;
+        }
         let Some(previous) = previous else {
             return true;
         };

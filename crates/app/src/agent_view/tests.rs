@@ -16,6 +16,7 @@ mod formatting;
 mod header_and_panel;
 mod limits;
 mod machines;
+mod markdown_lifecycle;
 mod message_edits;
 mod models;
 mod new_thread;
@@ -70,7 +71,7 @@ use super::limit_notice::limit_notice_text;
 use super::model_settings::{model_chip_label, select_choice_name};
 use super::new_thread_choices::Starter;
 use super::permissions::chosen_words;
-use super::rendered_markdown::as_code_block;
+use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::subthreads::{working_threads, working_tooltip};
 use super::turn_rail::{turn_at, turn_preview};
 use super::work_groups::{

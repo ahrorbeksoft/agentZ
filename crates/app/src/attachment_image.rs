@@ -22,6 +22,7 @@ use projects::ThreadId;
 use text_input::{CHIP_IMAGE_PREVIEW_SIZE, FittedImage, secondary};
 use ui::{CommonAnimationExt as _, prelude::*};
 
+use crate::image_assets::{ImageAssetKey, note_image_asset};
 use crate::image_markup::MARKUP_TEXT_KEY_CONTEXT;
 use crate::machines::{MachineId, Machines};
 
@@ -130,7 +131,10 @@ fn image_source(request: AttachmentRequest) -> ImageSource {
     ImageSource::Custom(Arc::new(move |window, cx| {
         let result = window.use_asset::<AttachmentLoader>(&request, cx)?;
         match result {
-            Ok(image) => Some(Ok(image)),
+            Ok(image) => {
+                note_image_asset(ImageAssetKey::Attachment(request.clone()), &image, cx);
+                Some(Ok(image))
+            }
             Err(failure) => {
                 // Asked for while the machine was offline: asked for again once it's back.
                 if failure.while_offline && is_online(request.machine, cx) {
@@ -147,7 +151,11 @@ fn image_source(request: AttachmentRequest) -> ImageSource {
 pub(crate) fn web_image(uri: String) -> ImageSource {
     let resource = Resource::Uri(SharedUri::from(uri));
     ImageSource::Custom(Arc::new(move |window, cx| {
-        window.use_asset::<ImgResourceLoader>(&resource, cx)
+        let result = window.use_asset::<ImgResourceLoader>(&resource, cx)?;
+        if let Ok(image) = &result {
+            note_image_asset(ImageAssetKey::Web(resource.clone()), image, cx);
+        }
+        Some(result)
     }))
 }
 
@@ -332,7 +340,7 @@ pub(crate) fn image_chip(url: &str) -> Option<markdown::LinkChip> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct AttachmentRequest {
+pub(crate) struct AttachmentRequest {
     machine: MachineId,
     thread_id: ThreadId,
     image: RequestedImage,
@@ -364,7 +372,7 @@ pub(crate) struct LoadFailure {
 
 /// Fetches an image from its thread's server ([`Request::Attachment`], [`Request::ImageFile`])
 /// and decodes it.
-enum AttachmentLoader {}
+pub(crate) enum AttachmentLoader {}
 
 impl Asset for AttachmentLoader {
     type Source = AttachmentRequest;

@@ -1,9 +1,11 @@
 //! The search box at the top of the sidebar and its results, which take the place of the
 //! thread list while there's a query (t3code's sidebar search).
 
+use std::ops::Range;
+use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{AnyElement, App, Context, Focusable as _, Window};
+use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
 use projects::Thread;
 use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
@@ -22,17 +24,28 @@ impl Sidebar {
 
     /// t3code's search results: every matching thread, active, then shells, then Workspaces
     /// threads, then archived, in one list.
-    fn search_results(&self, cx: &App) -> Vec<(MachineId, Thread)> {
+    fn search_results(&self, cx: &App) -> Rc<Vec<(MachineId, Thread)>> {
         let query = self.search_query(cx);
+        if let Some((revision, cached_query, results)) = &*self.search_results_cache.borrow()
+            && *revision == self.threads_data_revision
+            && *cached_query == query
+        {
+            return results.clone();
+        }
         let machines = self.machines.read(cx);
-        machines
-            .active_threads(cx)
-            .into_iter()
-            .chain(machines.shell_threads(cx))
-            .chain(machines.workspaces_threads(cx))
-            .chain(machines.archived_threads(cx))
-            .filter(|(_, thread)| matches_query(thread, &query))
-            .collect()
+        let results: Rc<Vec<(MachineId, Thread)>> = Rc::new(
+            machines
+                .active_threads(cx)
+                .into_iter()
+                .chain(machines.shell_threads(cx))
+                .chain(machines.workspaces_threads(cx))
+                .chain(machines.archived_threads(cx))
+                .filter(|(_, thread)| matches_query(thread, &query))
+                .collect(),
+        );
+        *self.search_results_cache.borrow_mut() =
+            Some((self.threads_data_revision, query, results.clone()));
+        results
     }
 
     fn move_search_highlight(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -45,7 +58,8 @@ impl Sidebar {
         } else {
             self.search_index.checked_sub(1).unwrap_or(count - 1)
         };
-        self.search_scroll.scroll_to_item(self.search_index);
+        self.search_scroll
+            .scroll_to_item(self.search_index, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -110,15 +124,15 @@ impl Sidebar {
                 this.move_search_highlight(false, cx)
             }))
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
-                let result = this.search_results(cx).into_iter().nth(this.search_index);
-                if let Some((machine, thread)) = result {
-                    this.open_search_result(
-                        ThreadKey {
-                            machine,
+                let result =
+                    this.search_results(cx)
+                        .get(this.search_index)
+                        .map(|(machine, thread)| ThreadKey {
+                            machine: *machine,
                             thread: thread.id,
-                        },
-                        cx,
-                    );
+                        });
+                if let Some(thread) = result {
+                    this.open_search_result(thread, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
@@ -173,7 +187,8 @@ impl Sidebar {
         };
         let project = self.row_project(machine, &thread, cx);
         let icon = self.render_row_icon(machine, &thread, project.as_ref(), cx);
-        let details = self.thread_details(machine, &thread, project.as_ref(), cx);
+        let details = (self.details_thread == Some(thread_id))
+            .then(|| self.thread_details(machine, &thread, project.as_ref(), cx));
         let is_highlighted = index == self.search_index;
         let is_active = self.active_thread == Some(thread_id);
         let time = thread
@@ -243,7 +258,7 @@ impl Sidebar {
                         cx.listener(move |this, _, _, cx| this.open_search_result(thread_id, cx)),
                     ),
             )
-            .when(self.details_thread == Some(thread_id), |row| {
+            .when_some(details, |row, details| {
                 row.child(render_details_popover(details, cx))
             })
             .into_any_element()
@@ -255,36 +270,47 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let results = self.search_results(cx);
-        let rows: Vec<AnyElement> = results
-            .into_iter()
-            .enumerate()
-            .map(|(index, (machine, thread))| self.render_search_result(index, machine, thread, cx))
-            .collect();
+        let rows = if results.is_empty() {
+            div()
+                .size_full()
+                .child(
+                    h_flex().justify_center().py_6().child(
+                        Label::new("No threads found")
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
+                )
+                .into_any_element()
+        } else {
+            let render_rows = cx.processor({
+                let results = results.clone();
+                move |this, range: Range<usize>, _, cx| {
+                    range
+                        .filter_map(|index| {
+                            let (machine, thread) = results.get(index)?.clone();
+                            Some(
+                                v_flex()
+                                    .child(this.render_search_result(index, machine, thread, cx))
+                                    .child(div().h_px())
+                                    .into_any_element(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                }
+            });
+            uniform_list("sidebar-search-results", results.len(), render_rows)
+                .size_full()
+                .px_1()
+                .pt_1()
+                .pb_2()
+                .track_scroll(&self.search_scroll)
+                .into_any_element()
+        };
         div()
             .id("sidebar-search-results-scroll")
             .flex_1()
             .min_h_0()
-            .child(
-                v_flex()
-                    .id("sidebar-search-results")
-                    .size_full()
-                    .px_1()
-                    .pt_1()
-                    .pb_2()
-                    .gap_px()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.search_scroll)
-                    .when(rows.is_empty(), |list| {
-                        list.child(
-                            h_flex().justify_center().py_6().child(
-                                Label::new("No threads found")
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
-                        )
-                    })
-                    .children(rows),
-            )
+            .child(rows)
             .vertical_scrollbar_for(&self.search_scroll, window, cx)
             .into_any_element()
     }

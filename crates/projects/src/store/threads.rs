@@ -161,11 +161,7 @@ impl ProjectStore {
 
     /// The thread's subthreads, newest first.
     pub fn subthreads(&self, parent: ThreadId) -> Vec<&Thread> {
-        let mut threads: Vec<&Thread> = self
-            .threads
-            .iter()
-            .filter(|thread| thread.parent() == Some(parent))
-            .collect();
+        let mut threads: Vec<&Thread> = self.children(parent).collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.id));
         threads
     }
@@ -173,15 +169,18 @@ impl ProjectStore {
     /// The thread itself, its subthreads, theirs, and so on.
     pub fn thread_and_subthreads(&self, id: ThreadId) -> Vec<ThreadId> {
         let mut ids = vec![id];
+        // Most threads have none, and this is asked for each sidebar card on every frame.
+        if !self.has_children(id) {
+            return ids;
+        }
         let mut index = 0;
         while let Some(&parent) = ids.get(index) {
-            ids.extend(
-                self.threads
-                    .iter()
-                    .filter(|thread| thread.parent() == Some(parent))
-                    .map(|thread| thread.id),
-            );
+            ids.extend(self.children(parent).map(|thread| thread.id));
             index += 1;
+            // Bounded, in case a broken state file has a cycle.
+            if index > self.threads.len() {
+                break;
+            }
         }
         ids
     }
@@ -218,10 +217,6 @@ impl ProjectStore {
     /// Every thread, archived or not, in no particular order.
     pub fn threads(&self) -> &[Thread] {
         &self.threads
-    }
-
-    pub fn thread(&self, id: ThreadId) -> Option<&Thread> {
-        self.threads.iter().find(|thread| thread.id == id)
     }
 
     /// Every thread of the visible projects, archived or not, most recent activity first.

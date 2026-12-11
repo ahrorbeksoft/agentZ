@@ -121,6 +121,11 @@ impl TerminalThreadView {
         });
     }
 
+    /// Its owner shows or hides it: its terminal stops streaming while it's hidden.
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.view.update(cx, |view, cx| view.set_hidden(hidden, cx));
+    }
+
     pub fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
         if self.title != title {
             self.title = title;

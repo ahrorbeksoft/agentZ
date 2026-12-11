@@ -219,6 +219,44 @@ fn the_search_and_a_rename_follow_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(height, one_line);
 }
 
+/// Long lists don't paint rows outside the view: scrolling to the middle leaves the first
+/// card out of the element tree, and the same is true of the results replacing the list.
+#[gpui::test]
+fn long_thread_and_search_lists_draw_only_rows_in_view(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        (1..=30).map(|id| thread(id, false, None)).collect(),
+        cx,
+    );
+    // With no activity times the cards are newest first: 30 at the top, 6 at row 24.
+    assert!(cx.debug_bounds("thread-card-30").is_some());
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.thread_list.scroll_to_reveal_item(24);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-card-30").is_none());
+    assert!(cx.debug_bounds("thread-card-6").is_some());
+
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("Thread", cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search_scroll
+            .scroll_to_item_strict(24, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-result-30").is_none());
+    assert!(cx.debug_bounds("search-result-6").is_some());
+}
+
 /// The search ignores accents, as t3code's `foldSearchText`: "tim" finds "Tìm kiếm".
 #[gpui::test]
 fn the_search_ignores_accents(cx: &mut TestAppContext) {

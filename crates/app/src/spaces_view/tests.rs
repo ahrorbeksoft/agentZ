@@ -9,6 +9,7 @@ use gpui::TestAppContext;
 use super::*;
 use crate::server_client::ServerClient;
 
+mod hidden_terminals;
 mod pane_drag;
 mod panes;
 mod sidebar;

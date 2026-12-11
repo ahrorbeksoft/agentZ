@@ -762,14 +762,33 @@ impl ServerClient {
     }
 }
 
-/// The request's variant, for logs.
+/// The request's variant, for logs. Every terminal keystroke is sent as a request, so this
+/// stops formatting at the end of the variant's name rather than formatting the whole
+/// request (a prompt, a pasted image) to throw it away.
 fn request_name(request: &Request) -> String {
-    let debug = format!("{request:?}");
-    debug
-        .split(|character: char| !character.is_alphanumeric())
-        .next()
-        .unwrap_or_default()
-        .to_string()
+    let mut name = VariantName(String::new());
+    match std::fmt::write(&mut name, format_args!("{request:?}")) {
+        // A unit variant is its name alone; any other stops with an error after its name.
+        Ok(()) | Err(std::fmt::Error) => name.0,
+    }
+}
+
+/// Takes what's written up to the first character that can't be in a name.
+struct VariantName(String);
+
+impl std::fmt::Write for VariantName {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        match text.find(|character: char| !character.is_alphanumeric()) {
+            Some(end) => {
+                self.0.push_str(&text[..end]);
+                Err(std::fmt::Error)
+            }
+            None => {
+                self.0.push_str(text);
+                Ok(())
+            }
+        }
+    }
 }
 
 #[cfg(test)]
