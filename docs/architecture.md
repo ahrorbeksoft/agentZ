@@ -1437,12 +1437,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   its model and effort ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model),
   then the agent's mode and other session settings. The chip's menu starts with the agents
   and their accounts (`model_picker/agent_choices.rs`), then the model, Manage Models…, the
-  effort and the model's other settings. The agent rows are there only between turns, and a
-  subthread's menu has none: it stays with the agent it was given to. While the session
-  starts, "Loading options…" stands where its choices go. The footer's right leaves the
-  mic's place (built apart in `agent_view/dictation.rs`), then Send. A thread's machine, branch and context are in its
-  panel (t3code's compact composer, the user's screenshots of December 8, 2026; on the new
-  thread screen its pickers, see Thread panel), so its composer is the card alone; in a
+  effort and the model's other settings. The agent rows are there only between turns; a
+  subthread agentZ delegated can switch as any thread can. While the session starts,
+  "Loading options…" stands where its choices go. The footer's right
+  leaves the mic's place (built apart in `agent_view/dictation.rs`), then Send. A thread's
+  machine, branch and context are in its panel (t3code's compact composer, the user's
+  screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
+  its composer is the card alone; in a
   workspace pane, which has no panel, the strip under the card (`render_composer_strip`) says
   where the thread works and carries the context ring and usage gauge the footer no longer
   has, and on its new thread screen has the checkout and machine pickers at the left and the
@@ -2001,8 +2002,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   since it left for one coming back, nothing when that's nothing. The message gets t3code's
   "Context handoff" divider over it, from → to with their icons (by account when it's the
   same agent), from `ThreadState::handoffs`. Each finished turn records who answered it, with
-  which model and effort, and how it ended (`TurnTime`), so the handoff names them. A task
-  keeps the agent it was given to.
+  which model and effort, and how it ended (`TurnTime`), so the handoff names them. A
+  subthread agentZ delegated can switch too; the agent's own subagents run on their parent's
+  agent, and a queued task or one running elsewhere has no agent here to switch.
 - **Forking** (`Request::{ForkThread, MergeBack}`, `Server::{fork_thread, merge_back}` in
   `server/workspace_requests.rs`, `agentz_protocol::thread::{fork_handoff, merge_handoff}`,
   `Thread::forked_from`, `agent_view/forks.rs`'s `render_fork_dividers`, `render_fork_source_pill`

@@ -31,10 +31,10 @@ fn install_model_choice(thread: &Entity<AgentThread>, cx: &mut VisualTestContext
     });
 }
 
-/// A subthread stays with the agent it was delegated to: its composer's chip still opens the
-/// model choices, but doesn't list another agent to switch to.
+/// A subthread agentZ delegated can go on with another agent, as any thread can
+/// (`design/composer-subthreads`, topic 9 A): its chip lists the agents beside its models.
 #[gpui::test]
-fn a_subthreads_chip_doesnt_offer_other_agents(cx: &mut TestAppContext) {
+fn a_subthreads_chip_offers_other_agents(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
     install_mock_and_codex(&view, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
@@ -42,9 +42,9 @@ fn a_subthreads_chip_doesnt_offer_other_agents(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("thread-agent-mock").is_none());
-    assert!(cx.debug_bounds("thread-agent-codex").is_none());
-    assert!(cx.debug_bounds("manage-agents").is_none());
+    assert!(cx.debug_bounds("thread-agent-mock").is_some());
+    assert!(cx.debug_bounds("thread-agent-codex").is_some());
+    assert!(cx.debug_bounds("manage-agents").is_some());
     assert!(cx.debug_bounds("model-opus").is_some());
 }
 

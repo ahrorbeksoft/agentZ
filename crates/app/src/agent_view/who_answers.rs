@@ -21,15 +21,18 @@ use super::{AgentView, AgentViewEvent, CycleFavoriteModels, ToggleModelSelector}
 
 impl AgentView {
     /// Whether the composer can offer another agent or account for a sent thread once it's
-    /// idle. A task stays with the agent it was given to.
+    /// idle. A subthread agentZ delegated here can switch as any thread can; the agent's own
+    /// subagent, a queued task and one running elsewhere have no agent here to switch.
     pub(super) fn can_switch_agents(&self, cx: &App) -> bool {
         let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
             return false;
         };
         thread.terminal.is_none()
-            && thread.task.is_none()
             && self.agent_id.is_some()
             && self.switching_agent.is_none()
+            && thread.task.as_ref().is_none_or(|task| {
+                !task.is_agents_own() && task.runs_on.is_none() && !task.is_queued()
+            })
     }
 
     /// The icon of the agent the composer shows, on its account's color.
@@ -42,8 +45,7 @@ impl AgentView {
     }
 
     /// The chip, and its menu: the agents when the thread can go on with another, then the
-    /// model, Manage Models…, the effort and the model's other settings. A subthread's menu
-    /// has no agents to switch to.
+    /// model, Manage Models…, the effort and the model's other settings.
     pub(super) fn render_who_answers(
         &self,
         style: ComposerStyle,

@@ -31,10 +31,22 @@ impl Server {
             .context("no such thread")?
             .clone();
         anyhow::ensure!(thread.terminal.is_none(), "a terminal thread has no agent");
-        anyhow::ensure!(
-            thread.task.is_none(),
-            "a task stays with the agent it was given to"
-        );
+        // A subthread agentZ delegated takes another agent as any thread does; one that runs
+        // elsewhere or hasn't started has no agent here to switch.
+        if let Some(task) = &thread.task {
+            anyhow::ensure!(
+                !task.is_agents_own(),
+                "the agent's own subagent runs on its parent's agent"
+            );
+            anyhow::ensure!(
+                task.runs_on.is_none(),
+                "the task runs on another machine; switch it there"
+            );
+            anyhow::ensure!(
+                !task.is_queued(),
+                "the task hasn't started yet; switch it once it has"
+            );
+        }
         anyhow::ensure!(
             self.custom_agents.contains_key(&agent_id)
                 || matches!(
