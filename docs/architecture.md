@@ -1545,7 +1545,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `server/prompt_requests.rs`; Zed's mentions
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and
   Threads: the thread folder's files and folders (`Request::ListFiles`, gitignored ones left
-  out, fuzzy-matched in the app) and the project's other threads. A pick becomes a chip, an
+  out, fuzzy-matched in the app) and the project's other threads. This menu and the slash
+  menu are drawn over everything around the composer (deferred, taking the mouse), no wider
+  than the composer and at most about Zed's dozen rows tall, scrolling to the selected row
+  (`MenuScroll`). A pick becomes a chip, an
   outlined box with the kind's icon and the name in the code font, which the cursor steps over
   and Backspace removes whole; hovering shows its path. Zed's + button (Add Context) types @
   narrowed to Files & Directories, Threads or Artifacts, or picks images. Pasting an image, or pasting or

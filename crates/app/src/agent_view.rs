@@ -526,6 +526,7 @@ pub struct AgentView {
     mention_kind: MentionKind,
     mention_matches: Vec<MentionMatch>,
     mention_index: usize,
+    mention_menu_scroll: crate::mention_menu::MenuScroll,
     /// The `@` whose menu the user closed.
     mention_dismissed_at: Option<usize>,
     /// The thread folder's files, for @, once asked for.
@@ -535,6 +536,7 @@ pub struct AgentView {
     files_changed: bool,
     _files_load: Task<()>,
     command_menu_index: usize,
+    command_menu_scroll: crate::mention_menu::MenuScroll,
     /// The composer text for which the user dismissed the slash-command menu.
     command_menu_dismissed_for: Option<SharedString>,
     /// The sent prompt Up put in the composer, and the draft it replaced.
@@ -706,6 +708,7 @@ impl AgentView {
                 TextInputEvent::Changed => {
                     // A removed chip's mention is kept, for undo to bring the chip back with it.
                     this.command_menu_index = 0;
+                    this.command_menu_scroll.reset();
                     this.save_unsent_text(cx);
                     cx.notify();
                 }
@@ -810,12 +813,14 @@ impl AgentView {
             mention_kind: MentionKind::Any,
             mention_matches: Vec::new(),
             mention_index: 0,
+            mention_menu_scroll: Default::default(),
             mention_dismissed_at: None,
             files: None,
             files_loading: false,
             files_changed: false,
             _files_load: Task::ready(()),
             command_menu_index: 0,
+            command_menu_scroll: Default::default(),
             command_menu_dismissed_for: None,
             prompt_history: None,
             subthread_changes: HashMap::default(),

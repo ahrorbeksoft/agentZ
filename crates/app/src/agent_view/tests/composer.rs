@@ -648,3 +648,54 @@ fn a_draft_keeps_its_chips(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(saves(cx).len(), save_count, "nothing new to save");
 }
+
+/// The slash-command menu above the composer, with many commands: at most about Zed's dozen
+/// rows tall, scrolling, and no wider than the composer in a narrow pane; moving the
+/// selection past its end scrolls to it.
+#[gpui::test]
+fn a_long_command_menu_scrolls_within_the_window(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.available_commands = (0..30)
+                    .map(|index| {
+                        acp::AvailableCommand::new(
+                            format!("command-{index}"),
+                            "Does something useful",
+                        )
+                    })
+                    .collect();
+            },
+            cx,
+        )
+    });
+    cx.simulate_resize(gpui::size(px(320.), px(700.)));
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("/");
+    cx.run_until_parked();
+    let menu = cx
+        .debug_bounds("slash-command-menu")
+        .expect("the command menu");
+    let composer = cx.debug_bounds("composer").expect("the composer");
+    let rem = cx.update(|window, _| window.rem_size());
+    assert!(menu.size.height <= rem * 18. + px(1.), "{menu:?}");
+    assert!(menu.top() >= px(0.), "{menu:?}");
+    assert!(menu.right() <= composer.right(), "{menu:?} in {composer:?}");
+    assert!(menu.bottom() <= composer.top(), "above the composer");
+    let offset = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.command_menu_scroll.offset().y)
+    };
+    assert_eq!(offset(cx), px(0.));
+
+    // Up from the first goes round to the last, which scrolls into view.
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    assert!(offset(cx) < px(0.), "the menu scrolled to its last row");
+    // Typing narrows the list, which opens again at its top.
+    cx.simulate_input("command-1");
+    cx.run_until_parked();
+    assert_eq!(offset(cx), px(0.));
+}

@@ -19,8 +19,8 @@ use crate::image_markup::{marked_image, notes, notes_text};
 use crate::machines::{MachineId, Machines};
 use crate::mention_menu::{
     Mention, MentionKind, MentionTarget, MentionableArtifact, MentionableProject,
-    MentionableThread, artifact_reference, find_mentions, mention_query, render_mention_menu,
-    target_icon,
+    MentionableThread, artifact_reference, find_mentions, mention_query,
+    render_composer_menu_frame, render_mention_menu, target_icon,
 };
 use crate::project_switcher::compact_path;
 
@@ -145,6 +145,7 @@ impl AgentView {
                 != query.as_ref().map(|query| &query.query)
         {
             self.mention_index = 0;
+            self.mention_menu_scroll.reset();
         }
         // A chat's folder is made with its first message and filled by its agent, so each @
         // lists it again.
@@ -661,12 +662,16 @@ impl AgentView {
     }
 
     pub(super) fn render_mention_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.mention_query.as_ref()?;
+        if self.mention_query.is_none() {
+            self.mention_menu_scroll.reset();
+            return None;
+        }
         let this = cx.entity().downgrade();
         Some(render_mention_menu(
             &self.mention_matches,
             self.mention_index,
             self.files_loading,
+            &self.mention_menu_scroll,
             move |index, _, cx| {
                 this.update(cx, |this, cx| this.accept_mention(index, cx))
                     .ok();
@@ -678,6 +683,7 @@ impl AgentView {
     pub(super) fn render_command_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let commands = self.matching_commands(cx);
         if commands.is_empty() {
+            self.command_menu_scroll.reset();
             return None;
         }
         let selected = self.command_menu_index.min(commands.len() - 1);
@@ -718,17 +724,16 @@ impl AgentView {
                     .on_click(cx.listener(move |this, _, _, cx| this.accept_command(&name, cx))),
             );
         }
-        Some(
-            v_flex()
-                .absolute()
-                .bottom_full()
-                .left_0()
-                .mb_1()
-                .w(rems(26.))
-                .p_1()
-                .elevation_2(cx)
-                .children(items)
-                .into_any_element(),
-        )
+        let items = items
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
+        Some(render_composer_menu_frame(
+            "slash-command-menu",
+            items,
+            Some(selected),
+            &self.command_menu_scroll,
+            cx,
+        ))
     }
 }
