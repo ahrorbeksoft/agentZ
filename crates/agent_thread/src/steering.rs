@@ -9,7 +9,7 @@ use agentz_protocol::thread::{ConnectionStatus, Entry, QueuedMessage, TurnOutcom
 
 use crate::acp_v2::STEERED_PROMPT_META;
 use crate::message_parts::{MessagePart, message_markdown, trim_message};
-use crate::{AfterTurn, AgentThread, MessageKind, SteeredPrompt, error_message};
+use crate::{AfterTurn, AgentThread, MessageKind, SteeredPrompt, TaskNotice, error_message};
 
 impl AgentThread {
     pub fn steer(&mut self, id: u64, text: String) {
@@ -19,6 +19,24 @@ impl AgentThread {
     /// Steers a message an agent wrote into the running turn, marked as coming from it.
     pub fn steer_from(&mut self, id: u64, text: String, from: projects::ThreadCreator) {
         self.steer_message_from(id, vec![MessagePart::Text(text)], Some(from));
+    }
+
+    /// Tells the agent its delegated tasks ended, in its running turn. The notice is marked as
+    /// one once the agent takes it in, as one that starts a turn is; one the agent doesn't take
+    /// in goes once the turn ends, as [`Self::send_task_notice`] sends it.
+    pub fn steer_task_notice(
+        &mut self,
+        id: u64,
+        text: String,
+        from: projects::ThreadCreator,
+        tasks: Vec<projects::ThreadId>,
+    ) {
+        self.steer_message_with_notice(
+            id,
+            vec![MessagePart::Text(text)],
+            None,
+            Some(TaskNotice { from, tasks }),
+        );
     }
 
     /// Shows a queued message sent into the turn as steering
@@ -59,6 +77,16 @@ impl AgentThread {
         parts: Vec<MessagePart>,
         from: Option<projects::ThreadCreator>,
     ) {
+        self.steer_message_with_notice(id, parts, from, None);
+    }
+
+    fn steer_message_with_notice(
+        &mut self,
+        id: u64,
+        parts: Vec<MessagePart>,
+        from: Option<projects::ThreadCreator>,
+        notice: Option<TaskNotice>,
+    ) {
         let parts = trim_message(parts);
         if parts.is_empty() || self.runs_in_parent {
             self.steering_ended(id);
@@ -68,10 +96,12 @@ impl AgentThread {
             self.steering_ended(id);
             let index = self.view.entries.len();
             self.send_message(parts);
-            if let Some(from) = from
-                && self.view.entries.len() > index
-            {
-                self.view.state.prompts_from_agents.push((index, from));
+            if self.view.entries.len() > index {
+                if let Some(notice) = notice {
+                    self.mark_task_notice(index, notice);
+                } else if let Some(from) = from {
+                    self.view.state.prompts_from_agents.push((index, from));
+                }
             }
             return;
         }
@@ -85,7 +115,7 @@ impl AgentThread {
                 parts,
                 steering: Some(id),
                 from,
-                notice: None,
+                notice,
             });
             return;
         };
@@ -108,6 +138,7 @@ impl AgentThread {
             steering: id,
             parts,
             from,
+            notice,
             taken: false,
         });
         self.spawn(async move {
@@ -139,6 +170,7 @@ impl AgentThread {
         let message = message_markdown(&prompt.parts);
         let steering = prompt.steering;
         let from = prompt.from;
+        let notice = prompt.notice.take();
         self.steering_ended(steering);
         let entry_index = self.view.entries.len();
         self.view
@@ -146,7 +178,9 @@ impl AgentThread {
             .sent_times
             .push((entry_index, SystemTime::now()));
         self.push_entry(Entry::UserMessage(message));
-        if let Some(from) = from {
+        if let Some(notice) = notice {
+            self.mark_task_notice(entry_index, notice);
+        } else if let Some(from) = from {
             self.view
                 .state
                 .prompts_from_agents
@@ -254,7 +288,7 @@ impl AgentThread {
             parts: prompt.parts,
             steering: Some(prompt.steering),
             from: prompt.from,
-            notice: None,
+            notice: prompt.notice,
         });
         if !was_working {
             return;

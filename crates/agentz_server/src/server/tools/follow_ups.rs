@@ -5,7 +5,8 @@
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::ConnectionId;
+use agent_thread::QueuedMessage;
+use agentz_protocol::{ConnectionId, PromptPart};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread::ConnectionStatus;
@@ -19,7 +20,8 @@ use super::{
 };
 
 impl Server {
-    /// Sends agents' queued messages to threads whose turn has ended.
+    /// Sends agents' queued messages to threads whose turn has ended, and task results into
+    /// running turns their agents take messages into.
     pub(in crate::server) fn send_follow_ups(&mut self) {
         // A question answered, dismissed or ended with its task since needs no word.
         let stale: Vec<(ThreadId, u64)> = self
@@ -61,19 +63,34 @@ impl Server {
             if thread.is_paused() {
                 continue;
             }
-            // Messages and tasks' results wait for the turn to end.
+            // Tasks' results go into a running turn when the agent takes messages into it, so
+            // it goes on with them; other messages, and results to any other agent, wait for
+            // the turn to end.
+            let steers = self.can_steer_task_notice(thread_id);
             match thread.status() {
                 ConnectionStatus::Failed(_) => {
                     self.follow_ups.remove(&thread_id);
                     continue;
                 }
                 ConnectionStatus::Ready if !thread.is_working() && !thread.waits_for_resend() => {}
+                ConnectionStatus::Ready if steers => {}
                 _ => continue,
             }
             let Some(queue) = self.follow_ups.get_mut(&thread_id) else {
                 continue;
             };
-            let Some(follow_up) = queue.pop_front() else {
+            let follow_up = if steers {
+                if !queue.iter().any(|follow_up| follow_up.task.is_some()) {
+                    continue;
+                }
+                queue
+                    .iter()
+                    .position(|follow_up| follow_up.task.is_some())
+                    .and_then(|position| queue.remove(position))
+            } else {
+                queue.pop_front()
+            };
+            let Some(follow_up) = follow_up else {
                 continue;
             };
             let (text, from, ended_tasks) = match follow_up.task {
@@ -99,10 +116,17 @@ impl Server {
                 continue;
             };
             // The tasks count as told once the agent has the notice
-            // (`AgentThreadEvent::TaskNoticeSent`), not while it waits in the thread: a restart
-            // then would lose it.
+            // (`AgentThreadEvent::TaskNoticeSent`), not while it waits in the thread or in
+            // the turn: a restart then would lose it.
             if ended_tasks.is_empty() {
                 thread.send_from(text, from);
+            } else if steers {
+                let id = self.queues.alloc_id();
+                thread.show_steering(QueuedMessage {
+                    id,
+                    prompt: PromptPart::text(text.clone()),
+                });
+                thread.steer_task_notice(id, text, from, ended_tasks);
             } else {
                 thread.send_task_notice(text, from, ended_tasks);
             }
