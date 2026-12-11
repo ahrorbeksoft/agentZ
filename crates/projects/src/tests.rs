@@ -468,6 +468,24 @@ fn saves_after_changes_pause() {
 }
 
 #[test]
+fn save_now_writes_without_waiting_for_debounce() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("urgent.json");
+    let saver = Saver::new(path.clone(), "urgent-saver-test");
+    saver.save_now(42u32);
+    // Landing only after `flush` or SAVE_DEBOUNCE would prove nothing, so the write has half
+    // the debounce to appear by itself.
+    let deadline = std::time::Instant::now() + SAVE_DEBOUNCE / 2;
+    while std::time::Instant::now() < deadline {
+        if read_state::<u32>(&path).expect("readable") == Some(42) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("save_now waited for the debounce");
+}
+
+#[test]
 fn threads_work_in_workspaces() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut store = ProjectStore::load(None).expect("loads");
@@ -867,4 +885,61 @@ fn imported_sessions_become_threads_in_their_folder() {
         store.thread(archived).and_then(|thread| thread.account),
         Some(AccountId(1))
     );
+}
+
+/// What the server reports about running threads and folders (branches, statuses, terminals'
+/// programs) changes the store's revision for clients, but isn't saved, so it never writes
+/// the state file again.
+#[test]
+fn runtime_changes_do_not_write_the_state() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    use crate::GitHead;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state_path = dir.path().join("state.json");
+    let folder = dir.path().join("project");
+    std::fs::create_dir_all(&folder).expect("create the project");
+    let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    let project = store.add_project(folder.clone());
+    let thread = store
+        .add_thread(project, "Fix login bug", None)
+        .expect("a thread");
+    store.flush_saves();
+    let written =
+        |path: &std::path::Path| std::fs::metadata(path).expect("the state is written").ino();
+    let mut file = written(&state_path);
+    let saved_revision = store.saved_revision();
+
+    let mut writes = 0;
+    for tick in 0..20 {
+        let revision = store.revision();
+        store.set_git_head(
+            folder.clone(),
+            GitHead {
+                branch: format!("branch-{tick}"),
+                worktree: None,
+            },
+        );
+        store.set_thread_blocked(thread, tick % 2 == 0);
+        store.set_thread_awaiting_input(thread, tick % 2 == 0);
+        store.set_terminal_command(thread, Some(format!("cargo test {tick}")));
+        store.set_terminal_agent(thread, (tick % 2 == 0).then(|| "claude".to_string()));
+        assert!(store.revision() > revision, "clients hear of it");
+        store.flush_saves();
+        if written(&state_path) != file {
+            writes += 1;
+            file = written(&state_path);
+        }
+    }
+    assert_eq!(
+        writes, 0,
+        "state.json was written {writes} times for 20 runtime ticks"
+    );
+    assert_eq!(store.saved_revision(), saved_revision);
+
+    store.rename_thread(thread, "Fix the login bug".into());
+    assert!(store.saved_revision() > saved_revision);
+    store.flush_saves();
+    assert_ne!(written(&state_path), file, "a saved change is written");
 }

@@ -105,13 +105,19 @@ impl Server {
             .get(&thread_id)
             .map(|thread| title_messages(thread.entries()));
         let data_dir = self.data_dir.clone();
+        let transcript_saver = self.transcript_saver.handle();
         let search_path = self.title_generation_path.clone();
         self.spawn_then(
             async move {
                 let messages = match loaded {
                     Some(messages) => messages,
                     None => {
-                        let read = move || transcripts::load(&data_dir, thread_id);
+                        let read = move || {
+                            if let Some(saver) = transcript_saver {
+                                saver.flush_thread(thread_id);
+                            }
+                            transcripts::load(&data_dir, thread_id)
+                        };
                         tokio::task::spawn_blocking(read)
                             .await
                             .context("reading the transcript")??

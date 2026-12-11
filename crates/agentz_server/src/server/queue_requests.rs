@@ -2,7 +2,6 @@
 //! sent one at a time as each turn ends. The server keeps them, so they outlive the app, and
 //! saves them in `queues.json` in the data directory, so they outlive the server too.
 
-use std::io::Write as _;
 use std::path::PathBuf;
 
 use agent_thread::{AgentThread, QueuedMessage};
@@ -11,7 +10,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashMap;
-use projects::ThreadId;
+use projects::{Saver, ThreadId};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -24,7 +23,7 @@ struct Queue {
 
 /// The threads' queues.
 pub(super) struct Queues {
-    path: PathBuf,
+    saver: Option<Saver<Vec<(ThreadId, Queue)>>>,
     queues: HashMap<ThreadId, Queue>,
     next_id: u64,
 }
@@ -49,27 +48,37 @@ impl Queues {
             .max()
             .unwrap_or(0);
         Self {
-            path,
+            saver: Some(Saver::new(path, "queues-saver")),
             queues: queues.into_iter().collect(),
             next_id,
         }
     }
 
-    fn save(&self) -> Result<()> {
-        let mut queues: Vec<(&ThreadId, &Queue)> = self
+    fn save(&self) {
+        let mut queues: Vec<(ThreadId, Queue)> = self
             .queues
             .iter()
             .filter(|(_, queue)| !queue.messages.is_empty())
+            .map(|(thread_id, queue)| (*thread_id, queue.clone()))
             .collect();
-        queues.sort_by_key(|(thread_id, _)| **thread_id);
-        let json = serde_json::to_vec(&queues).context("encoding the queues")?;
-        let directory = self.path.parent().context("no folder")?;
-        std::fs::create_dir_all(directory)
-            .with_context(|| format!("creating {}", directory.display()))?;
-        // Written beside it first, so a crash doesn't leave half the queues.
-        projects::write_durably(&self.path, &self.path.with_extension("json.tmp"), |file| {
-            file.write_all(&json)
-        })
+        queues.sort_by_key(|(thread_id, _)| *thread_id);
+        if let Some(saver) = &self.saver {
+            saver.save(queues);
+        }
+    }
+
+    /// Writes every queued change now, for the server taking over to read them all.
+    pub(super) fn flush_saves(&self) {
+        if let Some(saver) = &self.saver {
+            saver.flush();
+        }
+    }
+
+    /// Stops writing, dropping what's pending: another server owns the file now.
+    pub(super) fn stop_saving(&mut self) {
+        if let Some(saver) = self.saver.take() {
+            saver.discard();
+        }
     }
 
     fn queue(&self, thread_id: ThreadId) -> Option<&Queue> {
@@ -108,13 +117,13 @@ impl Queues {
         let before = self.queues.len();
         self.queues.retain(|thread_id, _| keep(*thread_id));
         if self.queues.len() != before {
-            self.save().log_err();
+            self.save();
         }
     }
 
     pub(super) fn remove(&mut self, thread_id: ThreadId) {
         if self.queues.remove(&thread_id).is_some() {
-            self.save().log_err();
+            self.save();
         }
     }
 }
@@ -350,7 +359,7 @@ impl Server {
         {
             self.queues.queues.remove(&thread_id);
         }
-        self.queues.save().log_err();
+        self.queues.save();
         self.show_queue(thread_id);
     }
 

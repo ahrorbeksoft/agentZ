@@ -9,8 +9,6 @@ use collections::HashSet;
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::transcripts;
-
 use super::Server;
 
 /// How long a draft with nothing typed may go unwatched, once the user leaves it, before it's
@@ -138,7 +136,9 @@ impl Server {
         };
         // An edit of the first message leaves no entries, only what it replaced.
         if !(transcript.entries.is_empty() && transcript.edits.is_empty())
-            && transcripts::save(&self.data_dir, thread_id, transcript)
+            && self
+                .transcript_saver
+                .save(thread_id, transcript)
                 .log_err()
                 .is_none()
         {

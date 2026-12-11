@@ -26,13 +26,22 @@ use super::native_subagents::give_instructions;
 use super::{Input, Server};
 
 impl Server {
+    /// A thread's attachments, writing through the server's writer when they're kept.
+    pub(super) fn attachments_for_thread(&self, thread_id: ThreadId) -> Attachments {
+        let attachments = Attachments::for_thread(&self.data_dir, thread_id);
+        match self.attachment_writer.handle() {
+            Some(writer) => attachments.with_writer(writer),
+            None => attachments,
+        }
+    }
+
     pub(super) fn delete_attachments(&self, threads: Vec<ThreadId>) {
         if threads.is_empty() {
             return;
         }
         let attachments: Vec<Attachments> = threads
             .into_iter()
-            .map(|thread_id| Attachments::for_thread(&self.data_dir, thread_id))
+            .map(|thread_id| self.attachments_for_thread(thread_id))
             .collect();
         self.runtime.spawn_blocking(move || {
             for attachments in attachments {
@@ -130,11 +139,11 @@ impl Server {
                 .clone()
                 .map(|agent_id| self.agent_name(&AgentId::new(agent_id)))
                 .unwrap_or_else(|| "Agent".into());
-            let agent_thread = self.restored_subagent_thread(thread_id, agent_name, cwd, running);
+            let mut agent_thread =
+                self.restored_subagent_thread(thread_id, agent_name, cwd, running);
+            agent_thread.expect_transcript();
             self.saved_transcripts.remove(&thread_id);
-            if let Some(revision) = agent_thread.conversation_revision() {
-                self.saved_transcripts.insert(thread_id, revision);
-            }
+            self.load_transcript(thread_id);
             return Ok(agent_thread);
         }
         if thread.terminal.is_some() {
@@ -248,17 +257,8 @@ impl Server {
         if let Some(handoffs) = continuations::load(&self.data_dir, thread_id).log_err() {
             agent_thread.set_handoffs(handoffs);
         }
-        if let Some(transcript) = transcripts::load(&self.data_dir, thread_id)
-            .log_err()
-            .flatten()
-        {
-            agent_thread.restore_transcript(transcript);
-        }
-        self.end_subagent_cards(thread_id, &mut agent_thread);
+        agent_thread.expect_transcript();
         self.saved_transcripts.remove(&thread_id);
-        if let Some(revision) = agent_thread.conversation_revision() {
-            self.saved_transcripts.insert(thread_id, revision);
-        }
         mcp_servers.extend(mcp_servers::for_session(
             &self.mcp_servers,
             &session_account,
@@ -268,15 +268,65 @@ impl Server {
             give_instructions(&mut agent_thread, self.native_subagents);
         }
         agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
-        agent_thread.set_attachments(Attachments::for_thread(&self.data_dir, thread_id));
+        agent_thread.set_attachments(self.attachments_for_thread(thread_id));
         let queued_messages = self.queues.state(thread_id);
         agent_thread.set_queued_messages(queued_messages);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread.set_defaults(self.account_settings(&agent_id, account).session_defaults());
         self.set_login_methods(&mut agent_thread, &agent_id, account);
+        self.load_transcript(thread_id);
         let connection = ConnectionId::Thread(thread_id);
         self.forward(inbox, move |message| Input::Thread(connection, message));
         Ok(agent_thread)
+    }
+
+    /// Reads the transcript the server kept for a thread off the event loop, after any write of
+    /// it still queued, and puts it in the thread. Until then the session waits to open: an
+    /// agent's replay added first would be replaced by what the read then returned.
+    pub(super) fn load_transcript(&self, thread_id: ThreadId) {
+        let data_dir = self.data_dir.clone();
+        let saver = self.transcript_saver.handle();
+        self.spawn_then(
+            async move {
+                let read = tokio::task::spawn_blocking(move || {
+                    if let Some(saver) = saver {
+                        saver.flush_thread(thread_id);
+                    }
+                    transcripts::load(&data_dir, thread_id).log_err().flatten()
+                })
+                .await;
+                match read {
+                    Ok(transcript) => transcript,
+                    Err(error) => {
+                        log::error!("failed to read a transcript: {error}");
+                        None
+                    }
+                }
+            },
+            move |server, transcript| {
+                let connection = ConnectionId::Thread(thread_id);
+                // Ended subagents' cards go over what was kept: added before it, the restore
+                // would replace them.
+                let cards = server.ended_subagent_cards(thread_id);
+                let revision_and_file_current = {
+                    let Some(thread) = server.threads.get_mut(&thread_id) else {
+                        return;
+                    };
+                    let file_is_current =
+                        transcript.is_some() && thread.entries.is_empty() && cards.is_empty();
+                    thread.transcript_loaded(transcript);
+                    for (subthread, end, report) in cards {
+                        thread.end_subagent_card(subthread, end, report);
+                    }
+                    (thread.conversation_revision(), file_is_current)
+                };
+                server.saved_transcripts.remove(&thread_id);
+                if let (Some(revision), true) = revision_and_file_current {
+                    server.saved_transcripts.insert(thread_id, revision);
+                }
+                server.thread_changed(connection);
+            },
+        );
     }
 
     /// Runs the `terminal/*` requests of a thread's agent.
@@ -314,7 +364,7 @@ impl Server {
             self.branches_to_name.remove(thread_id);
             self.drop_workspace_setup(*thread_id);
             continuations::remove(&self.data_dir, *thread_id).log_err();
-            transcripts::remove(&self.data_dir, *thread_id).log_err();
+            self.transcript_saver.remove(*thread_id);
             self.saved_transcripts.remove(thread_id);
             self.queues.remove(*thread_id);
         }

@@ -56,6 +56,7 @@ impl ProjectStore {
             drawer_commands: BTreeMap::new(),
             local_servers: BTreeMap::new(),
             revision: 0,
+            saved_revision: 0,
             saver: state_path.map(|path| Saver::new(path, "projects-saver")),
         };
         let highest_id = this
@@ -83,6 +84,13 @@ impl ProjectStore {
     /// Goes up by at least one with every change.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Goes up by at least one with every change to what's saved: the projects, threads and
+    /// workspaces, not what the server reports about them as they run (git heads, statuses,
+    /// terminals' programs, …).
+    pub fn saved_revision(&self) -> u64 {
+        self.saved_revision
     }
 
     pub fn projects(&self) -> &[Project] {
@@ -434,8 +442,16 @@ impl ProjectStore {
         id
     }
 
+    /// What's shown changed, but nothing that's saved: clients hear of it, and the state file
+    /// isn't written again with the same contents.
+    fn runtime_changed(&mut self) {
+        self.revision += 1;
+    }
+
+    /// What's saved changed: clients hear of it, and the state file is written.
     fn changed(&mut self) {
         self.revision += 1;
+        self.saved_revision += 1;
         let Some(saver) = &self.saver else {
             return;
         };

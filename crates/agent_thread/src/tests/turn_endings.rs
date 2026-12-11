@@ -115,3 +115,45 @@ async fn keeps_where_the_agent_was_updated() {
     reopened.update(|thread| thread.restore_transcript(transcript));
     assert_eq!(reopened.thread.state.agent_updates, [update]);
 }
+
+/// What the user or server adds while the transcript read is in flight goes after what the
+/// read returns, with its entry indexes moved, instead of being replaced by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_load_keeps_what_was_added_while_reading() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread.update(|thread| {
+        thread.expect_transcript();
+        thread.mark_agent_updated("mock", "Mock", "2.0.0");
+        assert!(thread.state.agent_updates.is_empty());
+        thread.send("new".into());
+        thread.transcript_loaded(Some(Transcript {
+            entries: vec![Entry::UserMessage("old".into())],
+            sent_times: vec![(0, std::time::SystemTime::UNIX_EPOCH)],
+            ..Transcript::default()
+        }));
+    });
+
+    assert_eq!(user_messages(&thread.thread), ["old", "new"]);
+    assert_eq!(
+        thread
+            .thread
+            .state
+            .sent_times
+            .iter()
+            .map(|(entry, _)| *entry)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(
+        thread.thread.state.agent_updates,
+        [AgentUpdate {
+            entry: 2,
+            agent_id: "mock".into(),
+            name: "Mock".into(),
+            version: "2.0.0".into(),
+        }]
+    );
+}

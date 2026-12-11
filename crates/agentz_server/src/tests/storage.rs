@@ -56,6 +56,11 @@ async fn storage_is_measured_and_freed() {
         panic!("expected a session snapshot");
     };
     assert!(!session.storage.measured);
+    // Nothing is measured until Settings › Storage shows this machine.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    client.ok(Request::WatchStorage(false)).await;
+    assert!(client.storage().is_none_or(|storage| !storage.measured));
+    client.ok(Request::WatchStorage(true)).await;
     client
         .wait_until(|client| client.storage().is_some_and(|storage| storage.measured))
         .await;

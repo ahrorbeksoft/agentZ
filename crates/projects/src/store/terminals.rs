@@ -21,7 +21,7 @@ impl ProjectStore {
             None => self.terminal_agents.remove(&id).is_some(),
         };
         if changed {
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -40,7 +40,7 @@ impl ProjectStore {
             None => self.terminal_commands.remove(&id).is_some(),
         };
         if changed {
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -61,7 +61,7 @@ impl ProjectStore {
             None => self.drawer_commands.remove(&(id, number)).is_some(),
         };
         if changed {
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -79,7 +79,7 @@ impl ProjectStore {
             .collect();
         if servers != self.local_servers {
             self.local_servers = servers;
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -103,7 +103,7 @@ impl ProjectStore {
             None => self.terminal_folders.remove(&id).is_some(),
         };
         if changed {
-            self.changed();
+            self.runtime_changed();
         }
     }
 }

@@ -63,9 +63,6 @@ pub(crate) async fn serve(
                         break;
                     }
                 }
-                ClientMessage::Unknown(message) => {
-                    log::warn!("client {client} sent an unknown message: {message}")
-                }
             }
         }
         anyhow::Ok(())

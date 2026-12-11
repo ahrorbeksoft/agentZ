@@ -33,7 +33,7 @@ mod unprompted_work;
 mod updates;
 mod wire;
 
-pub use attachments::Attachments;
+pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
 pub use instructions::DeliveredInstructions;
 pub use message_parts::MessagePart;
@@ -478,6 +478,11 @@ pub struct AgentThread {
     /// opened. What the agent replays as the session loads again is dropped then, as t3code
     /// drops it.
     has_conversation: bool,
+    /// The server is reading what it kept of the conversation, which the session waits for:
+    /// opened sooner, the agent's replay would add to entries the read then replaces.
+    transcript_pending: bool,
+    /// Updates marked while the transcript read was in flight, applied where its entries end.
+    pending_agent_updates: Vec<AgentUpdate>,
     /// The session is loading, and what the agent replays is dropped.
     dropping_replay: bool,
     /// Counts changes to what [`Self::transcript`] gives, so the server saves it only when it
@@ -752,6 +757,8 @@ impl AgentThread {
             pausing: None,
             pending_session: None,
             has_conversation: false,
+            transcript_pending: false,
+            pending_agent_updates: Vec::new(),
             dropping_replay: false,
             conversation_revision: 0,
             working_on_its_own: false,

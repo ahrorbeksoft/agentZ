@@ -27,7 +27,7 @@ fn document(title: &str, source: &str) -> Publish {
 fn a_file_name_has_no_path_and_no_line_breaks() {
     assert_eq!(file_name("../notes/a.png").expect("a name"), "a.png");
     let temp = tempfile::tempdir().expect("temp dir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let mut publish = document("Report", "See the file.");
     publish.content = Content::Document {
         source: "See the file.".into(),
@@ -85,7 +85,7 @@ fn design(id: Option<ArtifactId>, variants: &[(&str, &str, &[u8])]) -> Publish {
 #[test]
 fn publishing_keeps_every_version() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, version) = store
         .publish(document("Notes", "# Notes\n\nThe first lines.\n\n## More"))
         .expect("publish");
@@ -108,7 +108,7 @@ fn publishing_keeps_every_version() {
     assert_eq!(store.read_source(&id, 2).expect("v2"), "two");
 
     // A restart loads it.
-    let store = ArtifactStore::load(temp.path());
+    let store = ArtifactStore::load_for_test(temp.path());
     let artifact = store.get(&id).expect("artifact after reload");
     assert_eq!(artifact.title, "Notes");
     assert_eq!(artifact.thread_id, Some(ThreadId(1)));
@@ -118,7 +118,7 @@ fn publishing_keeps_every_version() {
 #[test]
 fn files_come_back_and_names_are_safe() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
         .publish(Publish {
             content: Content::Document {
@@ -135,7 +135,7 @@ fn files_come_back_and_names_are_safe() {
 #[test]
 fn deleting_removes_the_folder() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store.publish(document("Notes", "one")).expect("publish");
     store.delete(&id).expect("delete");
     assert!(store.get(&id).is_none());
@@ -145,7 +145,7 @@ fn deleting_removes_the_folder() {
 #[test]
 fn search_finds_words_inside() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (notes, _) = store
         .publish(document(
             "Notes",

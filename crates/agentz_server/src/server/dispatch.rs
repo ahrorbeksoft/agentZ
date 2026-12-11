@@ -36,6 +36,11 @@ impl Server {
         // A newer server took the threads, and keeps their transcripts now.
         if !self.handed_off.load(std::sync::atomic::Ordering::Acquire) {
             self.save_transcripts();
+            self.transcript_saver.flush();
+            self.attachment_writer.flush();
+            self.accounts.flush_saves();
+            self.queues.flush_saves();
+            self.artifacts.flush_writes();
             self.restarts.flush();
         }
         log::info!("shutting down");
@@ -68,6 +73,7 @@ impl Server {
                     Client {
                         outgoing,
                         subscribed_to_session: false,
+                        watches_storage: false,
                         threads: HashMap::default(),
                         terminals: HashMap::default(),
                         machine_load: false,
@@ -208,6 +214,11 @@ impl Server {
                 id,
                 request: request @ (Request::UsageStats(_) | Request::SetModelPrice { .. }),
             } => self.usage_stats_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::ReplacedEntries { thread_id, made_at },
+            } => self.replaced_entries(client, id, thread_id, made_at),
             Input::Respond { client, id, result } => {
                 self.send(client, ServerMessage::Response { id, result })
             }
@@ -315,6 +326,9 @@ impl Server {
                 // An app opened: what wasn't read lately is read now, then every 5 minutes.
                 if first {
                     self.refresh_usage();
+                    // Read only while an app shows them, so they're read now.
+                    self.refresh_favicons();
+                    self.refresh_spaces_git();
                 }
                 self.refresh_storage();
                 Ok(Response::Session(SessionSnapshot {
@@ -502,9 +516,6 @@ impl Server {
             } => Ok(Response::ThreadCreated(
                 self.fork_subchat(thread_id, prompt, draft)?,
             )),
-            Request::ReplacedEntries { thread_id, made_at } => {
-                self.replaced_entries(thread_id, made_at)
-            }
             Request::MergeBack(thread_id) => {
                 self.merge_back(thread_id)?;
                 Ok(Response::Ok)
@@ -728,9 +739,6 @@ impl Server {
                         .context("there's no such account")?;
                 }
                 match change {
-                    AgentSettingsChange::Unknown(change) => {
-                        Err(anyhow!("unsupported agent settings change: {change}"))
-                    }
                     // An account's own, never Shared's.
                     change @ (AgentSettingsChange::SetLoginMethod(_)
                     | AgentSettingsChange::SetModels(_)) => {
@@ -910,7 +918,14 @@ impl Server {
             Request::MacPermissions { ask } => {
                 crate::mac_permissions::read(ask).map(Response::MacPermissions)
             }
-            Request::Unknown(request) => Err(anyhow!("unsupported request: {request}")),
+            Request::WatchStorage(watches) => {
+                self.client(client)?.watches_storage = watches;
+                self.refresh_storage();
+                Ok(Response::Ok)
+            }
+            Request::ReplacedEntries { .. } => Err(anyhow!(
+                "replaced entries are read before requests are handled"
+            )),
         }
     }
 

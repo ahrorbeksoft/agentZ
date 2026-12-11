@@ -80,11 +80,3 @@ pub(crate) fn load_theme(data_dir: &Path) -> agentz_protocol::artifacts::PageThe
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
-
-pub(crate) fn save_theme(
-    data_dir: &Path,
-    theme: &agentz_protocol::artifacts::PageTheme,
-) -> Result<()> {
-    let bytes = serde_json::to_vec(theme).context("encoding the pages theme")?;
-    write(&data_dir.join("artifacts"), "theme.json", &bytes)
-}

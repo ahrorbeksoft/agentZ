@@ -223,12 +223,19 @@ async fn external_is_read_only_while_named_and_never_counts_an_account_twice() {
     // Switched off, its history leaves the cache with the next scan.
     let off_again = client.usage_stats(query(&[], true)).await;
     assert_eq!(calls_of(&off_again, &UsageAccount::External), 0);
-    client
-        .wait_until(|_| {
-            std::fs::read_to_string(server.data_dir.path().join("usage-history.json"))
+    // The scan's answer comes before its cache write lands, and no event follows the write.
+    let written = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if std::fs::read_to_string(server.data_dir.path().join("usage-history.json"))
                 .is_ok_and(|cache| !cache.contains("External"))
-        })
-        .await;
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(written.is_ok(), "the scan cache still counts the own home");
 }
 
 /// Copies every transcript under `from` into `to`, keeping their names.

@@ -277,6 +277,7 @@ impl SettingsPage {
                 {
                     this.agents_machine = MachineId::Local;
                 }
+                this.sync_storage_watch(cx);
                 cx.notify();
             }),
             cx.observe(&app_settings, |this, _, cx| {
@@ -301,6 +302,12 @@ impl SettingsPage {
                 }
             }),
         ];
+        // The server stops measuring once nothing shows its storage.
+        subscriptions.push(
+            cx.on_release(|this: &mut Self, cx| {
+                this.unwatch_storage(this.storage_page.watched, cx)
+            }),
+        );
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
             cx.subscribe(&agent_search, |this, _, _: &TextInputEvent, cx| {
@@ -447,6 +454,7 @@ impl SettingsPage {
         if section == Section::Permissions {
             self.open_permissions(window, cx);
         }
+        self.sync_storage_watch(cx);
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));

@@ -100,6 +100,9 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
         checkouts.push(storage);
     }
 
+    // Downloaded once per version, so a version measured before keeps its size.
+    let node_sizes: Option<NodeStorage> =
+        previous.as_ref().and_then(|previous| previous.node.clone());
     type Sizes = (HashMap<PathBuf, (u64, u64)>, HashMap<AgentId, u64>);
     let (checkout_sizes, agent_sizes): Sizes = match &previous {
         Some(previous) => (
@@ -154,7 +157,7 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             checkouts,
             agents,
             registry_cache: registry_cache.iter().map(|path| disk_usage(path)).sum(),
-            node: downloaded_node(&node_dir),
+            node: downloaded_node(&node_dir, node_sizes),
             server_log: std::fs::metadata(&server_log)
                 .map(|metadata| metadata.len())
                 .unwrap_or_default(),
@@ -225,16 +228,21 @@ fn left_checkouts(data_dir: &Path, known: &[PathBuf]) -> Vec<(PathBuf, Workspace
     left
 }
 
-/// Node.js downloaded into `<dir>/<version>/`.
-fn downloaded_node(dir: &Path) -> Option<NodeStorage> {
+/// Node.js downloaded into `<dir>/<version>/`, its size walked again only for a version the
+/// last measurement didn't see.
+fn downloaded_node(dir: &Path, previous: Option<NodeStorage>) -> Option<NodeStorage> {
     let version = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .find(|name| name.starts_with('v'))?;
+    let bytes = match previous {
+        Some(previous) if previous.version == version => previous.bytes,
+        _ => disk_usage(dir),
+    };
     Some(NodeStorage {
         version,
-        bytes: disk_usage(dir),
+        bytes,
         in_use: false,
     })
 }

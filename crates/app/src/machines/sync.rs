@@ -91,6 +91,7 @@ impl Machines {
         self.sync_continue_after_restarts(cx);
         self.sync_native_subagents(cx);
         self.sync_shared_settings(cx);
+        self.sync_page_theme(cx);
     }
 
     /// Gives each machine that follows Shared its thread titles, cleanup rules, skills and MCP

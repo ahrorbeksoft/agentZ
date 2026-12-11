@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use agentz_protocol::artifacts::{Artifact, ArtifactId, PageTheme};
 use collections::HashMap;
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity};
 use projects::{ProjectId, Thread, ThreadId, ThreadOrder, ThreadSection, order_key, project_at};
 
 use crate::app_settings::AppSettingsStore;
@@ -63,10 +63,19 @@ impl Machines {
             .workspaces_expanded()
     }
 
-    /// The app's theme for every machine's pages server.
-    pub fn push_page_theme(&self, theme: PageTheme, cx: &App) {
+    /// The app's theme for every machine's pages server, now and as each connects.
+    pub fn set_page_theme(&mut self, theme: PageTheme, cx: &mut Context<Self>) {
+        self.page_theme = Some(theme);
+        self.sync_page_theme(cx);
+    }
+
+    /// Gives each server the app's theme, when it's changed or the server has connected since.
+    pub(super) fn sync_page_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(theme) = &self.page_theme else {
+            return;
+        };
         for client in &self.clients {
-            client.read(cx).set_page_theme(theme.clone(), cx);
+            client.update(cx, |client, cx| client.set_page_theme(theme, cx));
         }
     }
 

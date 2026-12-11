@@ -10,6 +10,7 @@ use projects::{TerminalFolder, ThreadId};
 
 use crate::checkpoints::Checkpoints;
 use crate::server::{Input, Server};
+use crate::spaces::FolderGit;
 
 /// A checkpoint of a terminal thread's folder, and what to do on the server once it's taken.
 pub(super) struct CheckpointJob {
@@ -83,27 +84,34 @@ impl Server {
     ) {
         let lookup = path.clone();
         self.spawn_then(
-            async move { crate::spaces::space_git(&lookup).await },
-            move |server, git| {
-                let is_current = server
-                    .terminals
-                    .running
-                    .get(&TerminalKey::Thread(thread_id))
-                    .is_some_and(|running| running.folder.as_ref() == Some(&path));
-                if is_current {
-                    server.projects.set_terminal_folder(
-                        thread_id,
-                        Some(TerminalFolder {
-                            display_path: Some(home_relative(&path)),
-                            path,
-                            is_repository: git.is_some(),
-                            repository: git.as_ref().and_then(|git| git.repository.clone()),
-                            branch: git.and_then(|git| git.branch),
-                        }),
-                    );
-                }
-            },
+            async move { crate::spaces::folder_git(&lookup).await },
+            move |server, git| server.set_terminal_folder_git(thread_id, path, git),
         );
+    }
+
+    pub(in crate::server) fn set_terminal_folder_git(
+        &mut self,
+        thread_id: ThreadId,
+        path: PathBuf,
+        git: Option<FolderGit>,
+    ) {
+        let is_current = self
+            .terminals
+            .running
+            .get(&TerminalKey::Thread(thread_id))
+            .is_some_and(|running| running.folder.as_ref() == Some(&path));
+        if is_current {
+            self.projects.set_terminal_folder(
+                thread_id,
+                Some(TerminalFolder {
+                    display_path: Some(home_relative(&path)),
+                    path,
+                    is_repository: git.is_some(),
+                    repository: git.as_ref().and_then(|git| git.repository.clone()),
+                    branch: git.and_then(|git| git.branch),
+                }),
+            );
+        }
     }
 }
 

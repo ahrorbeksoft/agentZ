@@ -401,7 +401,15 @@ impl Server {
 
     /// The app's theme, for the pages this server serves (`Request::SetPageTheme`).
     pub(super) fn set_page_theme(&mut self, theme: agentz_protocol::artifacts::PageTheme) {
-        crate::artifacts::save_theme(&self.data_dir, &theme).log_err();
+        // It's written durably, so the same theme again (another app, a reconnect) isn't.
+        if self
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.theme() == theme)
+        {
+            return;
+        }
+        self.artifacts.save_theme(&theme).log_err();
         if let Some(pages) = &self.pages {
             pages.set_theme(theme);
         }

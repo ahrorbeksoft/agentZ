@@ -1,6 +1,7 @@
-//! Keeps [`Storage`] current for Settings › Storage (design/storage) while an app is open:
-//! measured as threads change, at most every few seconds, and walked through again every few
-//! minutes, since agents and builds fill worktrees without a word to the server.
+//! Keeps [`Storage`] current for Settings › Storage (design/storage) while an app shows it
+//! (`Request::WatchStorage`): measured as it opens and as threads change, at most every few
+//! seconds, and walked through again every few minutes, since agents and builds fill
+//! worktrees without a word to the server.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -29,7 +30,8 @@ pub(super) struct StorageReads {
     reading: bool,
     /// A measurement waits for [`MEASURE_INTERVAL`] to pass.
     scheduled: bool,
-    /// The projects' revision as of the last measurement.
+    /// The projects' saved revision as of the last measurement: what the server reports about
+    /// running threads (branches, statuses) changes nothing on disk.
     measured_revision: Option<u64>,
     measured_at: Option<Instant>,
     fully_measured_at: Option<Instant>,
@@ -41,13 +43,13 @@ impl Server {
     /// Measures what changed since the last measurement, or everything when that's due.
     pub(super) fn refresh_storage(&mut self) {
         let reads = &self.storage_reads;
-        if reads.reading || reads.scheduled || !self.has_session_subscribers() {
+        if reads.reading || reads.scheduled || !self.has_storage_watchers() {
             return;
         }
         let full = reads
             .fully_measured_at
             .is_none_or(|at| at.elapsed() >= FULL_MEASURE_INTERVAL);
-        let revision = self.projects.revision();
+        let revision = self.projects.saved_revision();
         if !full && !reads.agents_due && reads.measured_revision == Some(revision) {
             return;
         }
@@ -153,13 +155,19 @@ impl Server {
                 let mut previous = self.storage.clone();
                 if self.storage_reads.agents_due {
                     previous.agents.clear();
+                    previous.node = None;
                 }
                 previous
             }),
         }
     }
 
-    fn has_session_subscribers(&self) -> bool {
+    /// Whether a client shows Settings › Storage: only then is anything measured.
+    fn has_storage_watchers(&self) -> bool {
+        self.clients.values().any(|client| client.watches_storage)
+    }
+
+    pub(crate) fn has_session_subscribers(&self) -> bool {
         self.clients
             .values()
             .any(|client| client.subscribed_to_session)

@@ -209,9 +209,11 @@ async fn conversations_outlive_the_server() {
     };
     let mut client = server.connect().await;
     client.subscribe_thread(connection).await;
-    assert_eq!(client.thread(connection).entries, entries);
     client
-        .wait_until(|client| client.thread(connection).status() == &ConnectionStatus::Ready)
+        .wait_until(|client| {
+            client.thread(connection).entries == entries
+                && client.thread(connection).status() == &ConnectionStatus::Ready
+        })
         .await;
     assert_eq!(
         client.thread(connection).session_restore(),

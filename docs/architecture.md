@@ -87,8 +87,11 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   snapshot, then as changes (`Event::Projects`, `ProjectsSnapshot::update_to` and `apply`):
   only the threads that changed, with every thread's id in order, so a parent with hundreds
   of subthreads doesn't send them all, prompts and results, with each change.
-- Every enum ends in `#[serde(untagged)] Unknown(serde_json::Value)`, so newer variants don't
-  break older clients.
+- The envelope and hot payload enums (`ClientKind`, `ClientMessage`, `ServerMessage`,
+  `Request`, `Response`, `Event`, `TerminalInput` and `AgentSettingsChange`) have no `Unknown`
+  fallbacks: they forced serde to buffer every frame as a generic document before decoding it.
+  Frames are written as one buffer (length and body), and a frame a peer doesn't know is a
+  protocol error, since the app and its servers update together.
 
 ## Crates
 
@@ -284,9 +287,15 @@ Both sides replace a file as herdr saves its state (`projects::write_durably`): 
 it, synced to disk, renamed into place, then the folder synced, so a crash or power loss leaves
 the old file or the whole new one. Only its owner can read it (0600): agents' settings and MCP
 servers keep API keys. Writes from background tasks go in the order they were asked for
-(`projects::OrderedWrites`), so an older one never lands over a newer. A `state.json` that's
+(`projects::OrderedWrites`), so an older one never lands over a newer. The server's own steady
+writes (threads, spaces, queues, accounts, transcripts, artifacts and attachments) go on
+saver threads too, so their `fsync`s don't stall its one state task; they're flushed when it
+exits or hands off, and a handoff then stops them before the new server owns the files. A `state.json` that's
 there but can't be read stops the server from starting, since an empty store would take every
-thread for deleted and remove its files.
+thread for deleted and remove its files. `state.json` is written only when what it keeps
+changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
+threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
+local servers: `runtime_changed`), which clients still hear of through `revision`.
 
 ## Features
 
@@ -407,9 +416,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
   projects (`ProjectStore::git_head`), so remote machines' cards show theirs too. It finds its
-  projects' favicons the same way, as t3code's server does (`favicons.rs`,
-  `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`): its well-known files in
+  projects' favicons as t3code's server does (`favicons.rs`,
+  `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`), on session subscribe, when a
+  project changes and every 60 seconds while an app is subscribed: its well-known files in
   order, then the icon an `index.html` or a root route declares, inside the project's folder.
+  Folder scans and image reads run off the server's state task, so they can't stall it.
   The app shows this Mac's from disk and fetches another machine's from its server
   (`Request::ProjectFavicon`), with the monogram while it loads or when there's none.
   Settings' Project Icon row chooses one as t3code's `ProjectIconPickerDialog` and
@@ -1010,9 +1021,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
   (`Request::ClearStorage`). Only the cleanup rules (below) delete anything on their own. With
   more than one machine, a machine picker with Shared (above) sits in the header. The server
-  measures as `du` does, on a blocking thread (`storage::measure`), only while an app is
-  subscribed: threads again at most every 5 seconds after they change, worktrees, pastures and
-  agents every 5 minutes or when an agent is installed or removed, and sends it in the session
+  measures as `du` does, on a blocking thread (`storage::measure`), only while Settings ›
+  Storage shows the machine (`Request::WatchStorage`): threads again at most every 5 seconds
+  after their saved state changes, worktrees, pastures and
+  agents every 5 minutes or when an agent is installed or removed (reusing downloaded Node.js's
+  size for the same version between full checks), and sends it in the session
   snapshot and `Event::Storage`. Worktrees and pastures left in `worktrees/` and `pastures/` by
   a removed project are listed too; without `force`, the server won't remove a left pasture with
   commits on no remote, as it won't a project's.
@@ -1210,17 +1223,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
   each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
-  its agent stops, and before the server exits or hands off. A thread starts from it, and while
+  its agent stops, and before the server exits or hands off. Saves are serialized when they're
+  due and written by one saver thread in each thread's order; opening a thread waits for any
+  queued write of it and reads it off the server's task, and the session doesn't open until
+  that read lands, so replayed messages can't be added underneath it. While
   its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
   (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
   `session/fork`. What the agent sends the session goes through the connection's handlers, in
   one order with the wire's markers.
-  Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save encodes the thread's
-  own entries straight into the file (`TranscriptRef`), without copying the conversation or
-  holding its JSON in memory: with a copy of a long conversation every 2 seconds, the server
-  held many times its size, and grew to gigabytes over a day of work.
+  Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save reads
+  the thread's entries as one borrowed view (`TranscriptRef`), without cloning the conversation;
+  its JSON is one contiguous buffer for the saver thread to write.
 - **Session settings** (`agent_thread/src/choices.rs`, `AgentThread::{apply_choices,
   remember_choices}`, `Transcript::{choices, usage}`; Zed's `apply_default_config_options`):
   each session a thread opens gets the thread's own settings (model, effort, mode, …) as it
@@ -2837,7 +2852,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   project's (the default; a chat's lists the chats') or all, on every machine the app
   reaches, each with its machine and a design's state.
 - **Kept by each machine's server** (`agentz_server::artifacts`, `ArtifactStore`): in
-  `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. A design's
+  `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. Writes go to
+  one artifact writer in order (a version's source and files before its metadata), reads wait
+  for what it has queued, and the server flushes it when it exits or hands off. A design's
   card state (`DesignState`: topics, variants, decided, submitted, the one-topic pick) rides
   along. Deleting the thread keeps its artifacts ("from a deleted thread"); Delete… removes
   one with every version (`Request::DeleteArtifact`).
@@ -2896,8 +2913,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   the same way, and the home page lists every machine's.
 - **The theme** (`Shell::push_page_theme`, `page_theme`): the app's colors and fonts as CSS
   variables (`--background`, `--text`, `--accent`, `--selected`, `--success`, …), sent to
-  every machine's server as the theme changes (`Request::SetPageTheme`) and given to pages as
-  they load and live. With a picture behind the window, agentZ's own pages show it too (the
+  every machine's server as the theme changes and as the server connects
+  (`Request::SetPageTheme`, `Machines::sync_page_theme`; once a connection until it changes,
+  since the server writes it to disk) and given to pages as they load and live. With a picture behind the window, agentZ's own pages show it too (the
   server serves the copy the theme names at `/background/<name>`, with the token, so never to
   what an agent made) under the window's see-through colors; text on a fill, covers over
   thumbnails (`--solid-background`) and menus (`--elevated`) take the solid theme's
@@ -3598,8 +3616,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   each with whether the agent waits for it, `BackgroundTask::holds_turn`), whether it waits
   on a permission, a question or a login, and whether the user or the task's parent asked it
   to stop (`stop_requested`: Stop, `agentz_thread_interrupt`, `task_cancel`). With agents'
-  queued messages (`follow_ups`) it goes in `unfinished-work.json`, flushed as a turn starts
-  (a crash saves nothing at that moment) and debounced otherwise. The next server
+  queued messages (`follow_ups`) it goes in `unfinished-work.json`, written without the usual
+  debounce as a turn starts (a crash saves nothing at that moment), debounced otherwise, and
+  flushed when the server exits or hands off. The next server
   (`plan_continuations`) leaves the threads whose agents it took over live as they are, and
   continues the rest once it runs the machine (`continue_after_restart`: at once, or after a
   handoff once the server before let go, `ServerHandle::taken_over`): it starts the agent,
@@ -3661,15 +3680,19 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 herdr's model (`concepts.mdx`, `src/layout.rs`, `src/workspace/`). Called *spaces* in code,
 since a thread's workspace is its checkout.
 
-- **Server** (`spaces.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
+- **Server** (`spaces.rs`, `spaces/folder_git.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
   with tabs of split-pane trees (`agentz_protocol::layout`, herdr's `TileLayout` with its tests).
   Saved in `spaces.json` and restored after a restart: terminals as new shells in their folders
   (after a handoff, the same ones), or with the agent CLIs that ran there resumed (Terminals ›
   Resuming agents after a restart), threads reattached. A workspace is where most of its tabs are: each tab by its top-left pane's
   folder (a shell's foreground process, as terminal threads are followed; a thread pane's
   terminal folder or checkout), a tie going to the earliest tab. That folder, not the one it was
-  opened in, names it unless renamed, and its branch and ahead/behind are looked up every
-  5 seconds and whenever a pane `cd`s or tabs change (`Space::current`, not saved).
+  opened in, names it unless renamed, and its branch and ahead/behind are looked up (`space_git`,
+  with `GIT_OPTIONAL_LOCKS=0`) when a client subscribes, every 5 seconds while an app is
+  subscribed (one batched pass at a time, each folder read once across workspaces and terminal
+  threads; terminal threads in their own folders read only repository and branch via
+  `folder_git`), and whenever a pane moves the workspace to another folder or tabs change
+  (`Space::current`, not saved).
 - **App** (`spaces_view.rs`; its sidebar in `spaces_view/sidebar.rs`, `spaces_view/space_row.rs`,
   `spaces_view/space_details.rs` and `spaces_view/agents.rs`; tabs in `spaces_view/tabs.rs`;
   panes in `spaces_view/panes.rs`; dragging in `spaces_view/tab_drag.rs`,

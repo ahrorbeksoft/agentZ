@@ -40,9 +40,6 @@ pub enum ClientKind {
     Cli,
     /// `agentz-server mcp-bridge`, started by an agent.
     Mcp,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,13 +76,7 @@ pub enum ConnectionId {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
-    Request {
-        id: u64,
-        request: Request,
-    },
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
+    Request { id: u64, request: Request },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,9 +86,6 @@ pub enum ServerMessage {
         result: std::result::Result<Response, ErrorResponse>,
     },
     Event(Event),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,9 +160,6 @@ pub enum Response {
     BuildOutputCleaned(u64),
     /// [`Request::UsageStats`]'s answer.
     UsageStats(UsageStats),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -247,9 +232,6 @@ pub enum Event {
         machine: Option<String>,
         thread_id: ThreadId,
     },
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[cfg(test)]
@@ -258,22 +240,15 @@ mod tests {
     use crate::thread::Entry;
 
     #[test]
-    fn unknown_variants_fall_back() {
-        let message: ClientMessage =
-            serde_json::from_str(r#"{"Request":{"id":1,"request":{"FromTheFuture":{"x":1}}}}"#)
-                .expect("decodes");
-        assert!(matches!(
-            message,
-            ClientMessage::Request {
-                id: 1,
-                request: Request::Unknown(_)
-            }
-        ));
-        let message: ServerMessage =
-            serde_json::from_str(r#"{"Event":{"Novel":[1]}}"#).expect("decodes");
-        assert!(matches!(message, ServerMessage::Event(Event::Unknown(_))));
-        let kind: ClientKind = serde_json::from_str(r#""Telepathy""#).expect("decodes");
-        assert!(matches!(kind, ClientKind::Unknown(_)));
+    fn unknown_variants_are_refused() {
+        assert!(
+            serde_json::from_str::<ClientMessage>(
+                r#"{"Request":{"id":1,"request":{"FromTheFuture":{"x":1}}}}"#
+            )
+            .is_err()
+        );
+        assert!(serde_json::from_str::<ServerMessage>(r#"{"Event":{"Novel":[1]}}"#).is_err());
+        assert!(serde_json::from_str::<ClientKind>(r#""Telepathy""#).is_err());
     }
 
     #[test]
