@@ -65,7 +65,11 @@ impl AgentView {
             .px_2()
             .gap_1p5()
             .bg(Self::tool_card_header_bg(cx))
-            .child(Label::new(title).size(title_size))
+            .child(
+                div()
+                    .debug_selector(move || format!("subthread-batch-{start}-title"))
+                    .child(Label::new(title).size(title_size)),
+            )
             .children(
                 [(running, "running"), (queued, "queued")]
                     .into_iter()
@@ -76,8 +80,9 @@ impl AgentView {
                                 format!("subthread-batch-{start}-{count}-{state}")
                             })
                             .child(
+                                // The title's size, so the two sit on one baseline.
                                 Label::new(format!("· {count} {state}"))
-                                    .size(LabelSize::Small)
+                                    .size(title_size)
                                     .color(Color::Muted),
                             )
                     }),

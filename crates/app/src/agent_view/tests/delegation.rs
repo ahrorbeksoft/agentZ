@@ -127,6 +127,36 @@ fn a_subthread_rows_model_sits_on_its_titles_baseline(cx: &mut TestAppContext) {
     }
 }
 
+/// The card's header "· 1 running" sits on its title's baseline, as its rows' models do.
+#[gpui::test]
+fn a_delegation_headers_counts_sit_on_its_titles_baseline(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Delegate it".into()),
+                mcp_call(
+                    "agentz___delegate_tasks",
+                    r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
+                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
+                            {"taskId": 11, "childThreadId": 11}]}"#,
+                ),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let title = cx
+        .debug_bounds("subthread-batch-1-title")
+        .expect("the title");
+    let running = cx
+        .debug_bounds("subthread-batch-1-1-running")
+        .expect("the running count");
+    assert_eq!(running.top(), title.top());
+    assert_eq!(running.size.height, title.size.height);
+}
+
 /// Thread 2's subthreads 10 (running) and 11 (done), and copies of 10 for each of `more`.
 fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnapshot {
     let mut snapshot = subthreads_snapshot(&[10]);
