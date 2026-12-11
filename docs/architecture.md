@@ -1642,25 +1642,28 @@ the focused app with Unicode key events rather than replacing the clipboard.
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
   before the model, and the side panel's footer stays one line while the buttons
   keep their size. The chip's menu is the cascading model picker of `design/model-picker/`
-  (topics 1 C, 2 A to 8 C): its first menu is search, focused as it opens, then the global
-  favorites and every installed agent, each account of one with several as its own row.
-  The row carries the agent's mark (white on the account's color there) and the account's
-  usage at its right, red under 10% left or its reset date once used up. Hovering a row opens the
-  target's models beside it, macOS-menu style; hovering a model or favorite opens the
-  effort beside those, and clicking the model alone keeps its current effort. The target's
-  models are the ones its account shows (`model_picker::{followed_preferences,
-  picker_models}`, `design/model-visibility`, topics 2, 3 and 10), in its groups and the
-  user's order: hidden ones are gone, even from search, but the one in use stays dimmed and
-  tagged Hidden until another is picked. The models menu ends with the target's other
-  model settings: Speed (the agent's Fast boolean as Standard / ⚡ Fast), other on/off
-  settings as switch rows, choices in submenus, and Manage Models… last
-  (`AgentViewEvent::OpenAgentModels`). A setting of the thread's target changes its
-  session; another target has no session, so it is written to the account's last choices
-  (`AgentSettingsChange::SetLastConfigOption`), which its next session starts from.
-  Typing turns the first menu into one flat cross-agent list of matching models, each with
-  its target's mark and name; matching stays fuzzy and accent-insensitive
-  (`search_folding::fuzzy_match`). ↑, ↓ and Enter pick; → opens a submenu, ← closes it, and
-  Escape closes one menu at a time. Favorites are global now
+  and `design/model-picker-2/`: its first menu lists the global favorites and every installed
+  agent, each account of one with several as its own row named by its account only (the colored
+  badge carries the agent's logo, and hovering shows the full agent and account in a tooltip),
+  with the account's usage at its right, red under 10% left or its reset date once used up.
+  Opening the picker opens the current target's models menu beside it right away with its
+  pinned search field focused; hovering or arrowing to another target switches the models menu
+  to that target and clears the search. The models menu adapts in width between 220 px and
+  280 px (`min_w`/`max_w`), truncating long names with a tooltip, and scrolls only the model
+  rows (`max_h` ~8 rows) while keeping search pinned at top and the bottom settings pinned
+  below: `Effort` as a select row opening its choices beside it, `Fast mode` and other on/off
+  settings as plain switch rows (no leading bolt icon), any other select settings in submenus,
+  and `Manage Models…` last (`AgentViewEvent::OpenAgentModels`). The target's models are the
+  ones its account shows (`model_picker::{followed_preferences, picker_models}`,
+  `design/model-visibility`, topics 2, 3 and 10), in its groups and the user's order: hidden
+  ones are gone, even from search, but the one in use stays dimmed and tagged Hidden until
+  another is picked. A setting of the thread's target changes its session (and closes the
+  picker for Effort/select choices); another target has no session, so it is written to the
+  account's last choices (`AgentSettingsChange::SetLastConfigOption`), which its next session
+  starts from. Typing in the models menu filters the open target's models fuzzily and
+  accent-insensitively (`search_folding::fuzzy_match`), highlighting matched letters; ↑, ↓ and
+  Enter pick; → enters the models menu or opens a select setting's submenu, ← steps back, and
+  Escape closes an open submenu, clears search, or dismisses the picker. Favorites are global now
   (`AppSettings::favorite_models`, topic 6 A), one ordered list of agent, model and
   the account of an agent with several; the old per-agent ones join it as settings load. A model row's star
   is amber on favorites and appears under the pointer otherwise; in Favorites the filled
@@ -1878,7 +1881,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
   naming its first words), Start a Subchat, and Read Aloud (`read_aloud`: the system's voice,
   `say` on macOS and `spd-say` on Linux, until it ends or is clicked again), then the time the
-  turn ended. Both times come from the server (`ThreadState::sent_times` by entry, `finished_turns`
+  turn ended (hovering the timestamp shows the turn's model and effort in a tooltip; neither
+  running turn headers nor reply footers print the model inline, `design/model-picker-2` topic 6 A). Both times come from the server (`ThreadState::sent_times` by entry, `finished_turns`
   by each turn's entries, with who answered it), so they survive reopening the thread;
   messages and turns an agent replays from history have none, and turns from before agents
   were recorded have no Agent or Account.

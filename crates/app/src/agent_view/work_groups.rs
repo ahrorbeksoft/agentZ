@@ -8,7 +8,7 @@ use agentz_protocol::thread::{ConnectionStatus, Entry, ToolCall, TurnOutcome};
 use collections::HashSet;
 use gpui::{Animation, AnimationExt as _, AnyElement, App, ClickEvent, Context, Hsla, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
-use ui::{LOOPING_ANIMATION_FPS, Tooltip, prelude::*};
+use ui::{LOOPING_ANIMATION_FPS, prelude::*};
 use util::ResultExt as _;
 
 use crate::animated_height::animated_height;
@@ -16,7 +16,6 @@ use crate::tool_calls::{self, OwnTool, ToolCallKind};
 
 use super::AgentView;
 use super::format::{day_aware_time, one_line};
-use super::handoffs::{format_model_choice, turn_model_tooltip};
 use super::timeline::{Group, HeadKind, TurnHead};
 use super::tool_call::{did_fail, tool_call_icon};
 
@@ -123,37 +122,8 @@ impl AgentView {
             .text_size(rems_from_px(13_f32))
             .text_color(colors.text_muted)
             .child(div().min_w_0().truncate().child(label));
-        let running_model = head
-            .is_running
-            .then(|| {
-                let (started, ended) = thread.turn_models(start)?;
-                let label = format_model_choice(&started)?;
-                let tooltip = turn_model_tooltip(&started, &ended);
-                Some((label, tooltip))
-            })
-            .flatten();
         let line = if head.is_running {
-            line.when_some(running_model, |line, (model, tooltip)| {
-                line.child(
-                    div()
-                        .id(("turn-head-model", start))
-                        .debug_selector(move || format!("turn-head-model-{start}"))
-                        .ml_auto()
-                        .flex_none()
-                        .child(Label::new(model).size(LabelSize::Small).color(Color::Muted))
-                        .when_some(tooltip, |this, tooltip| {
-                            let tooltip = SharedString::from(tooltip);
-                            this.tooltip(Tooltip::element(move |_, _| {
-                                div()
-                                    .debug_selector(move || {
-                                        format!("turn-head-model-tooltip-{start}")
-                                    })
-                                    .child(tooltip.clone())
-                                    .into_any_element()
-                            }))
-                        }),
-                )
-            })
+            line
         } else {
             line.cursor_pointer()
                 .hover(|style| style.text_color(colors.text))

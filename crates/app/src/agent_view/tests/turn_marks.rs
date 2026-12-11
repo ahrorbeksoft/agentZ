@@ -117,11 +117,11 @@ fn an_agent_update_shows_a_divider_where_it_happened(cx: &mut TestAppContext) {
     assert!(reply.bottom() <= divider.top() && divider.bottom() <= next.top());
 }
 
-/// A model changed mid-turn draws its divider in the running turn, the working row names
-/// what the turn started on, and the finished reply's footer names both sides
-/// (`design/composer-subthreads`, topic 5 A).
+/// A model changed mid-turn draws its divider in the running turn, while neither the working
+/// header nor the finished reply's footer renders a visible model label; the model shows only
+/// in the reply timestamp's hover tooltip (`design/model-picker-2`, topic 6 A).
 #[gpui::test]
-fn a_mid_turn_model_change_shows_its_divider_and_turn_models(cx: &mut TestAppContext) {
+fn a_mid_turn_model_change_shows_its_divider_and_hides_turn_model_labels(cx: &mut TestAppContext) {
     use agentz_protocol::thread::{ModelChoice, TurnModelChange};
 
     let choice = |model: &str, effort: &str| ModelChoice {
@@ -155,7 +155,7 @@ fn a_mid_turn_model_change_shows_its_divider_and_turn_models(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("turn-model-change-2").is_some());
-    assert!(cx.debug_bounds("turn-head-model-1").is_some());
+    assert!(cx.debug_bounds("turn-head-model-1").is_none());
 
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(
@@ -186,7 +186,7 @@ fn a_mid_turn_model_change_shows_its_divider_and_turn_models(cx: &mut TestAppCon
         );
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("reply-footer-model-1").is_some());
+    assert!(cx.debug_bounds("reply-footer-model-1").is_none());
 }
 
 /// A tool call after the reply comes before the reply's footer, which ends the turn, as in

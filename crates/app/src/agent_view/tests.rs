@@ -67,7 +67,7 @@ use crate::{OpenInEditor, ToggleTerminalDrawer};
 
 use super::drafts::UNSENT_TEXT_SAVE_DELAY;
 use super::format::{day_aware_time, format_duration};
-use super::handoffs::{model_switch_label, turn_model_label, turn_model_tooltip};
+use super::handoffs::{model_switch_label, turn_model_tooltip};
 use super::header::MIN_HEADER_TITLE_WIDTH;
 use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed_work_images};
 use super::limit_notice::limit_notice_text;
