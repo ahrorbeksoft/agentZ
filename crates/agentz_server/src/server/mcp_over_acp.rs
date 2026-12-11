@@ -109,6 +109,8 @@ impl Server {
                 subscribed_to_session: false,
                 watches_storage: false,
                 threads: Default::default(),
+                unwatched: Default::default(),
+                catching_up: Default::default(),
                 terminals: Default::default(),
                 machine_load: false,
             },

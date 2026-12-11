@@ -11,7 +11,7 @@ use agentz_protocol::{
     SessionSnapshot,
 };
 use anyhow::{Context as _, Result, anyhow};
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 
@@ -75,6 +75,8 @@ impl Server {
                         subscribed_to_session: false,
                         watches_storage: false,
                         threads: HashMap::default(),
+                        unwatched: HashSet::default(),
+                        catching_up: HashSet::default(),
                         terminals: HashMap::default(),
                         machine_load: false,
                     },
@@ -363,17 +365,23 @@ impl Server {
             Request::SubscribeThread(connection) => {
                 self.client(client)?;
                 let view = self.update_thread(connection, |thread| ThreadView::clone(thread))?;
-                self.client(client)?
-                    .threads
-                    .insert(connection, view.clone());
+                let subscriber = self.client(client)?;
+                subscriber.threads.insert(connection, view.clone());
+                subscriber.unwatched.remove(&connection);
+                subscriber.catching_up.remove(&connection);
                 self.sweep_drafts();
                 Ok(Response::Thread(view))
             }
             Request::UnsubscribeThread(connection) => {
-                self.client(client)?.threads.remove(&connection);
+                let subscriber = self.client(client)?;
+                subscriber.threads.remove(&connection);
+                subscriber.unwatched.remove(&connection);
+                subscriber.catching_up.remove(&connection);
                 self.sweep_drafts();
                 Ok(Response::Ok)
             }
+            Request::UnwatchThread(connection) => self.unwatch_thread(client, connection),
+            Request::WatchThread(connection) => self.watch_thread(client, connection),
 
             Request::AddProject { path } => {
                 // Typed on another machine, so it may not exist here.

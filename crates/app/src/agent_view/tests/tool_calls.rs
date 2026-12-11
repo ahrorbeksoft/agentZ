@@ -409,6 +409,12 @@ fn a_read_file_is_one_code_block() {
         "````\n```\na\n```\nText\n```\nb\n```\n````"
     );
     assert_eq!(as_code_block(""), "");
+    // The fence outgrows the longest run, wherever it is, and a run ending the text.
+    assert_eq!(
+        as_code_block("a ` b ```` c ``"),
+        "`````\na ` b ```` c ``\n`````"
+    );
+    assert_eq!(as_code_block("x ``````"), "```````\nx ``````\n```````");
 }
 
 /// While output streams, its fence stays open at the end, so the next chunk is a suffix of the

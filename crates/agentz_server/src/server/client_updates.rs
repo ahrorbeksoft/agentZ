@@ -165,6 +165,17 @@ impl Server {
                 let Some(sent) = client.threads.get_mut(&connection) else {
                     continue;
                 };
+                // A copy kept while the agent stopped is compared whole once the restarted
+                // thread has read its transcript: before, the thread has no entries yet.
+                let changed_from = if client.catching_up.contains(&connection) {
+                    if view.is_transcript_pending() {
+                        continue;
+                    }
+                    client.catching_up.remove(&connection);
+                    0
+                } else {
+                    changed_from
+                };
                 if let Some(update) = view.changes_since_from(sent, changed_from) {
                     sent.apply(update.clone());
                     send_to(

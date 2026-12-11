@@ -238,12 +238,7 @@ pub(super) fn as_code_block(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     // Longer than any run of backticks in the text, so none of its lines closes the block.
-    let longest_run = text
-        .split(|character: char| character != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let fence = "`".repeat(longest_run.max(2) + 1);
+    let fence = "`".repeat(longest_backtick_run(text).max(2) + 1);
     let text = text.strip_suffix('\n').unwrap_or(text);
     Cow::Owned(format!("{fence}\n{text}\n{fence}"))
 }
@@ -256,19 +251,36 @@ pub(super) fn as_streaming_code_block(text: &str) -> Cow<'_, str> {
     if text.trim().is_empty() || is_code_block(text) {
         return Cow::Borrowed(text);
     }
-    let longest_run = text
-        .split(|character: char| character != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let fence = "`".repeat(longest_run.max(2) + 1);
+    let fence = "`".repeat(longest_backtick_run(text).max(2) + 1);
     Cow::Owned(format!("{fence}\n{text}"))
 }
 
 /// Whether the text is a single fenced code block: its first line opens one, and the first line
 /// to close it is its last.
+/// The longest run of backticks in `text`. A long thread's tool outputs add up to megabytes,
+/// all fenced as its view opens, so this jumps from backtick to backtick rather than looking
+/// at every character.
+fn longest_backtick_run(text: &str) -> usize {
+    let mut longest = 0;
+    let mut run_start = 0;
+    let mut run_end = usize::MAX;
+    for (index, _) in text.match_indices('`') {
+        if index != run_end {
+            run_start = index;
+        }
+        run_end = index + 1;
+        longest = longest.max(run_end - run_start);
+    }
+    longest
+}
+
 fn is_code_block(text: &str) -> bool {
-    let lines: Vec<&str> = text.trim().lines().collect();
+    let text = text.trim();
+    // Most output doesn't open a fence: it's answered without going through its lines.
+    if !text.starts_with("```") {
+        return false;
+    }
+    let lines: Vec<&str> = text.lines().collect();
     let [opening, body @ .., closing] = lines.as_slice() else {
         return false;
     };

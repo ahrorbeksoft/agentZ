@@ -109,6 +109,15 @@ impl TerminalDrawer {
             .find(|terminal| terminal.number == number)
     }
 
+    /// Its thread's view is kept hidden, or shown again: hidden terminals stop streaming.
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        for terminal in &self.terminals {
+            terminal
+                .view
+                .update(cx, |view, cx| view.set_hidden(hidden, cx));
+        }
+    }
+
     pub fn set_full_screen(&mut self, is_full_screen: bool, cx: &mut Context<Self>) {
         if self.is_full_screen != is_full_screen {
             self.is_full_screen = is_full_screen;

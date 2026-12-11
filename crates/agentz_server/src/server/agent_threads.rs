@@ -101,6 +101,7 @@ impl Server {
                 if !self.threads.contains_key(&thread_id) {
                     let thread = self.start_thread(thread_id)?;
                     self.threads.insert(thread_id, thread);
+                    self.catch_up_subscribers(connection);
                 }
                 self.threads.get_mut(&thread_id).context("no such thread")?
             }

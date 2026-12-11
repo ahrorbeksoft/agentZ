@@ -43,6 +43,9 @@ mod draft_tests;
 mod drafts;
 #[cfg(test)]
 mod go_to_tests;
+mod kept_threads;
+#[cfg(test)]
+mod kept_threads_tests;
 #[cfg(test)]
 mod modal_tests;
 mod modals;
@@ -189,6 +192,8 @@ pub struct Shell {
     /// What had focus as a sheet opened, which gets it back as it closes.
     sheet_previous_focus: Option<FocusHandle>,
     open_threads: HashMap<ThreadKey, OpenThread>,
+    /// The threads opened, most recent last, whose views are kept (`kept_threads.rs`).
+    recent_threads: Vec<ThreadKey>,
     active_thread: Option<ThreadKey>,
     /// The active thread's project, kept for after the thread is deleted.
     active_project: Option<ProjectKey>,
@@ -254,14 +259,14 @@ impl Shell {
                 window,
                 |this, session, _, cx| {
                     let session = session.read(cx);
-                    // Once the microphone is off, a hidden target is only a retained view.
-                    // Close it as leaving the thread ordinarily does, so its draft is saved
-                    // and the server doesn't treat the thread as open in this window.
+                    // Once the microphone is off, a hidden target is only a kept view, as
+                    // leaving the thread ordinarily leaves it: it may be closed with the
+                    // others kept past their number.
                     if !session.is_active()
                         && let Some(target) = session.target_key()
                         && this.active_thread != Some(target)
                     {
-                        this.open_threads.remove(&target);
+                        this.trim_kept_threads(cx);
                     }
                     cx.notify();
                 },
@@ -463,6 +468,7 @@ impl Shell {
             usage_sheet: None,
             sheet_previous_focus: None,
             open_threads: HashMap::default(),
+            recent_threads: Vec::new(),
             active_thread: None,
             active_project: None,
             pending_draft: Some(DraftLanding::Latest),

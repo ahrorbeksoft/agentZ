@@ -134,6 +134,7 @@ impl AgentView {
                                     // history) loads, not the empty-thread prompt.
                                     this.child(
                                         v_flex()
+                                            .debug_selector(|| "thread-loading".into())
                                             .flex_1()
                                             .w_full()
                                             .items_center()
@@ -343,12 +344,16 @@ impl Render for AgentView {
         let is_drawer_full_screen =
             self.drawer_full_screen && self.is_drawer_open && self.drawer.is_some();
         // A thread that never had a session has no history to load, so it shows the new
-        // thread screen while its agent starts too.
+        // thread screen while its agent starts too, and so does a draft (but a fork's), which
+        // has had nothing sent: one made in another's place, with another agent, takes its
+        // place at once rather than showing "Loading…" until its agent answers.
         let is_never_opened = self
             .store
             .read(cx)
             .thread(self.thread_id)
-            .is_some_and(|thread| thread.session_id.is_none());
+            .is_some_and(|thread| {
+                thread.session_id.is_none() || (thread.is_draft && thread.forked_from.is_none())
+            });
         let is_new_thread = !has_rows
             && self.thread.read(cx).state.queued_messages.is_empty()
             && (!is_connecting || is_never_opened)

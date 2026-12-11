@@ -26,6 +26,15 @@ pub struct AgentThread {
     queued_updates: Option<Vec<ThreadUpdate>>,
     /// Kept to unsubscribe on drop, when there's no context to look it up.
     server: Option<agentz_client::Connection>,
+    /// The views showing the thread, and those kept hidden to show it again at once
+    /// ([`Self::set_view_kept`]).
+    shown_views: usize,
+    kept_views: usize,
+    /// The server was told the thread is only kept here (`Request::UnwatchThread`).
+    is_unwatched: bool,
+    /// The server lost the subscription while the thread was only kept (it restarted, or the
+    /// connection dropped): showing it again subscribes anew.
+    needs_subscription: bool,
     _subscribe: Task<()>,
 }
 
@@ -66,6 +75,10 @@ impl AgentThread {
             next_revision: 0,
             queued_updates: None,
             server: None,
+            shown_views: 0,
+            kept_views: 0,
+            is_unwatched: false,
+            needs_subscription: false,
             _subscribe: Task::ready(()),
         }
     }
@@ -167,9 +180,20 @@ impl AgentThread {
             let response = response.await;
             this.update(cx, |this, cx| match response {
                 Ok(Response::Thread(view)) => {
-                    this.view = view;
-                    this.entry_revisions.clear();
-                    this.note_changed(0..this.view.entries.len());
+                    // Subscribing again (the server came back, or a kept thread is shown
+                    // again), the entries that didn't change keep their revisions, so views
+                    // don't build them again.
+                    let previous = std::mem::replace(&mut this.view, view);
+                    this.entry_revisions.truncate(this.view.entries.len());
+                    let changed: Vec<usize> = (0..this.view.entries.len())
+                        .filter(|index| {
+                            *index >= this.entry_revisions.len()
+                                || previous.entries.get(*index) != this.view.entries.get(*index)
+                        })
+                        .collect();
+                    for index in changed {
+                        this.note_changed(index..index + 1);
+                    }
                     for update in this.queued_updates.take().unwrap_or_default() {
                         this.apply(update);
                     }
@@ -190,6 +214,9 @@ impl AgentThread {
 
     pub(crate) fn reconnected(&mut self, cx: &mut Context<Self>) {
         match self.connection {
+            // A thread only kept here waits to be shown: subscribing would count it as open,
+            // keeping its agent running.
+            Some(ConnectionId::Thread(_)) if self.is_unwatched => self.needs_subscription = true,
             Some(ConnectionId::Thread(_)) => self.subscribe(cx),
             Some(ConnectionId::LoginSession(_)) => self.closed(cx),
             None => {}
@@ -233,6 +260,64 @@ impl AgentThread {
                 self.entry_revisions.push(self.next_revision);
             }
         }
+    }
+
+    /// A view of the thread opened, shown or kept hidden.
+    pub(crate) fn add_view(&mut self, kept: bool, cx: &mut Context<Self>) {
+        *self.views_mut(kept) += 1;
+        self.sync_watching(cx);
+    }
+
+    pub(crate) fn remove_view(&mut self, kept: bool, cx: &mut Context<Self>) {
+        let views = self.views_mut(kept);
+        *views = views.saturating_sub(1);
+        self.sync_watching(cx);
+    }
+
+    /// A view stops showing the thread but is kept, to show it again at once, or is shown
+    /// again. While only kept views have it, the server doesn't count it as open: its agent
+    /// stops once idle, and an empty draft is removed. Its changes still come.
+    pub(crate) fn set_view_kept(&mut self, kept: bool, cx: &mut Context<Self>) {
+        let views = self.views_mut(!kept);
+        *views = views.saturating_sub(1);
+        *self.views_mut(kept) += 1;
+        self.sync_watching(cx);
+    }
+
+    fn views_mut(&mut self, kept: bool) -> &mut usize {
+        if kept {
+            &mut self.kept_views
+        } else {
+            &mut self.shown_views
+        }
+    }
+
+    /// Tells the server whether the thread is open here. Held without any view ever (a
+    /// subthread's row), it counts as open, as it always has. Once only kept, it's open again
+    /// only when a view shows it: the last kept view closing mustn't start a stopped agent
+    /// just before the subscription ends.
+    fn sync_watching(&mut self, cx: &mut Context<Self>) {
+        let Some(connection @ ConnectionId::Thread(_)) = self.connection else {
+            return;
+        };
+        let unwatched = self.shown_views == 0 && (self.kept_views > 0 || self.is_unwatched);
+        if unwatched == self.is_unwatched {
+            return;
+        }
+        self.is_unwatched = unwatched;
+        if self.needs_subscription {
+            if !unwatched {
+                self.needs_subscription = false;
+                self.subscribe(cx);
+            }
+            return;
+        }
+        let request = if unwatched {
+            Request::UnwatchThread(connection)
+        } else {
+            Request::WatchThread(connection)
+        };
+        self.client.read(cx).send(request, cx);
     }
 
     /// Each entry's revision: a view has an entry as it is when it has its revision.

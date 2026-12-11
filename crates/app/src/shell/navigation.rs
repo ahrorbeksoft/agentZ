@@ -11,7 +11,6 @@ use super::attention::notification_tag;
 use super::{MainView, OpenThread, OverlayKind, Shell, ThreadView};
 use crate::agent_view::{AgentView, AgentViewEvent};
 use crate::app_settings::AppSettingsStore;
-use crate::dictation::session::DictationSession;
 use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
@@ -219,19 +218,15 @@ impl Shell {
             };
             self.open_threads.insert(thread_id, open_thread);
         }
-        // Leaving a thread closes its view, saving what's typed: the server runs its agent
-        // without one, sends its queued messages, and stops it once no window has had the
-        // thread open for a while. A draft, a new thread before its first message, is removed
-        // then, unless something is typed. A thread dictating stays open: its view is the
-        // session's target, and returning to it must return to the same composer.
-        let dictation = DictationSession::global(cx);
-        let dictation = dictation.read(cx);
-        self.open_threads.retain(|key, open_thread| {
-            *key == thread_id
-                || matches!(open_thread.view, ThreadView::Terminal(_))
-                || (dictation.is_active() && dictation.is_target(*key))
-        });
+        // Leaving a thread keeps its view hidden, saving what's typed, so going back is
+        // instant; the oldest kept views close. Either way the server no longer counts the
+        // thread as open: it runs its agent without a view, sends its queued messages, and
+        // stops it once no window has had the thread open for a while. A draft, a new thread
+        // before its first message, is removed then, unless something is typed. A thread
+        // dictating keeps its view however many were left since: its view is the session's
+        // target, and returning to it must return to the same composer.
         self.active_thread = Some(thread_id);
+        self.keep_recent_threads(thread_id, cx);
         self.active_project = self.project_of(thread_id, cx);
         self.pending_draft = None;
         self.sidebar.update(cx, |sidebar, cx| {

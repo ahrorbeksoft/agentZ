@@ -258,6 +258,19 @@ impl AgentView {
         self.replace_new_thread_with_options(project, agent_id, workspace, account, Vec::new(), cx);
     }
 
+    /// Picks another agent for the new thread, as its picker does.
+    #[cfg(test)]
+    pub(crate) fn change_new_thread_agent_for_test(
+        &mut self,
+        agent_id: AgentId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = self.current_project(cx) {
+            let workspace = self.current_workspace_choice(cx);
+            self.replace_new_thread(project, agent_id, workspace, AccountChoice::Default, cx);
+        }
+    }
+
     /// [`Self::replace_new_thread`], with the model and effort picked for the agent's first
     /// session.
     pub(super) fn replace_new_thread_with_options(
@@ -319,7 +332,14 @@ impl AgentView {
                 this.replacing = None;
                 match created {
                     Ok((thread, copied)) => {
-                        let draft = this.carried_draft(project.machine, &copied, cx);
+                        let mut draft = this.carried_draft(project.machine, &copied, cx);
+                        // A Workspaces draft keeps its folder, so its repository too.
+                        let same_project = this.current_project(cx) == Some(project);
+                        draft.screen = Some(super::drafts::NewThreadScreen {
+                            git: this.draft_git.clone().filter(|_| same_project),
+                            is_inspector_open: this.is_inspector_open,
+                            is_inspector_floating: this.is_inspector_floating,
+                        });
                         cx.emit(AgentViewEvent::Replaced {
                             thread: ThreadKey {
                                 machine: project.machine,
