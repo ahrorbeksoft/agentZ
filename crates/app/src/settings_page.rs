@@ -21,7 +21,6 @@ mod appearance;
 mod artifacts;
 mod custom_agent;
 mod defaults;
-mod dictation;
 mod general;
 mod machines_page;
 mod mcp_servers;
@@ -154,7 +153,6 @@ enum Section {
     Notifications,
     /// macOS's Screen Recording and Accessibility, listed only on macOS.
     Permissions,
-    Dictation,
     Threads,
     Subthreads,
     ThreadTitles,
@@ -204,8 +202,6 @@ pub struct SettingsPage {
     lists_shared: bool,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
-    /// The next keystroke becomes Dictation's custom push-to-talk key.
-    dictation_key_capture: bool,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -314,10 +310,6 @@ impl SettingsPage {
                 this.unwatch_storage(this.storage_page.watched, cx)
             }),
         );
-        // A language's download shows its progress on its row.
-        if let Some(models) = crate::dictation::models::DictationModels::global(cx) {
-            subscriptions.push(cx.observe(&models, |_, _, cx| cx.notify()));
-        }
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
             cx.subscribe(&agent_search, |this, _, _: &TextInputEvent, cx| {
@@ -336,7 +328,6 @@ impl SettingsPage {
             titles_scope: sharing::MachineScope::Shared,
             lists_shared: true,
             storage_shared: false,
-            dictation_key_capture: false,
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -465,10 +456,6 @@ impl SettingsPage {
         if section == Section::Permissions {
             self.open_permissions(window, cx);
         }
-        self.dictation_key_capture = false;
-        if section == Section::Dictation {
-            self.probe_dictation(cx);
-        }
         self.sync_storage_watch(cx);
         if section == Section::Agents {
             self.registry(cx)
@@ -534,10 +521,6 @@ impl SettingsPage {
                 self.render_notifications(window, cx),
             ),
             Section::Permissions => (headline("Permissions".into()), self.render_permissions(cx)),
-            Section::Dictation => (
-                headline("Dictation".into()),
-                self.render_dictation(window, cx),
-            ),
             Section::Threads => (headline("Threads".into()), self.render_threads(window, cx)),
             Section::Subthreads => (
                 headline("Subthreads".into()),
@@ -692,9 +675,6 @@ impl Render for SettingsPage {
             }))
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
-            }))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                this.capture_dictation_key(event, cx)
             }))
             .relative()
             .size_full()

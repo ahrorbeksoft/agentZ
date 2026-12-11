@@ -223,8 +223,6 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    /// The guess an owner such as dictation is still replacing, drawn dimmed.
-    dimmed_range: Option<Range<usize>>,
     layout: Option<TextLayout>,
     is_selecting: bool,
     select_mode: SelectMode,

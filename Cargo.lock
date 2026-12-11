@@ -435,8 +435,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "collections",
- "core-foundation",
- "core-graphics",
  "dirs",
  "env_logger",
  "futures",
@@ -466,7 +464,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "smol",
- "speech",
  "strum",
  "tempfile",
  "text_input",
@@ -7729,25 +7726,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "speech"
-version = "0.4.3"
-dependencies = [
- "anyhow",
- "async-compression",
- "async-fs",
- "futures",
- "http_client",
- "log",
- "parking_lot",
- "serde_json",
- "sha2 0.10.9",
- "smol",
- "tempfile",
- "tinyasr",
- "tinylid",
-]
-
-[[package]]
 name = "spin"
 version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8403,14 +8381,6 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
-
-[[package]]
-name = "tinyasr"
-version = "0.1.0"
-
-[[package]]
-name = "tinylid"
-version = "0.1.0"
 
 [[package]]
 name = "tinystr"

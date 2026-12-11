@@ -35,7 +35,6 @@ use crate::sound::{self, Sound};
 mod account_settings;
 mod accounts;
 mod agents;
-mod dictation;
 mod general;
 mod permissions;
 mod project_page;

@@ -222,9 +222,7 @@ impl Shell {
         // instant; the oldest kept views close. Either way the server no longer counts the
         // thread as open: it runs its agent without a view, sends its queued messages, and
         // stops it once no window has had the thread open for a while. A draft, a new thread
-        // before its first message, is removed then, unless something is typed. A thread
-        // dictating keeps its view however many were left since: its view is the session's
-        // target, and returning to it must return to the same composer.
+        // before its first message, is removed then, unless something is typed.
         self.active_thread = Some(thread_id);
         self.keep_recent_threads(thread_id, cx);
         self.active_project = self.project_of(thread_id, cx);

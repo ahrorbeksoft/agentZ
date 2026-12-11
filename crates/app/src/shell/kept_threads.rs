@@ -9,7 +9,6 @@
 use gpui::Context;
 
 use super::{Shell, ThreadView};
-use crate::dictation::session::DictationSession;
 use crate::machines::ThreadKey;
 
 /// How many threads besides the open one keep their views. Each holds its conversation and
@@ -18,8 +17,7 @@ pub(super) const KEPT_THREADS: usize = 8;
 
 impl Shell {
     /// Shows `active`, keeps the threads opened before it, most recent first, up to
-    /// [`KEPT_THREADS`], and closes the rest. Terminal threads stay open, and so does the
-    /// thread a dictation types into: its view is the session's target.
+    /// [`KEPT_THREADS`], and closes the rest. Terminal threads stay open.
     pub(super) fn keep_recent_threads(&mut self, active: ThreadKey, cx: &mut Context<Self>) {
         self.recent_threads.retain(|key| *key != active);
         self.recent_threads.push(active);
@@ -32,11 +30,6 @@ impl Shell {
         let open_threads = &self.open_threads;
         self.recent_threads
             .retain(|key| open_threads.contains_key(key));
-        let dictation = DictationSession::global(cx).read(cx);
-        let dictation_target = dictation
-            .is_active()
-            .then(|| dictation.target_key())
-            .flatten();
         let active = self.active_thread;
         let kept: Vec<ThreadKey> = self
             .recent_threads
@@ -49,7 +42,6 @@ impl Shell {
         self.open_threads.retain(|key, open_thread| {
             Some(*key) == active
                 || matches!(open_thread.view, ThreadView::Terminal(_))
-                || Some(*key) == dictation_target
                 || kept.contains(key)
         });
         let open_threads = &self.open_threads;

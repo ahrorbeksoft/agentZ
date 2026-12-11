@@ -55,8 +55,6 @@ scheduler.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smol.workspace = true
-# Dictation's recognition: Telegram's tinyasr and tinylid, run in the app.
-speech.workspace = true
 strum.workspace = true
 text_input.workspace = true
 theme.workspace = true
@@ -73,8 +71,6 @@ util.workspace = true
 gpui = { workspace = true, features = ["wayland", "x11"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation.workspace = true
-core-graphics.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSSound"] }
 objc2-foundation.workspace = true
