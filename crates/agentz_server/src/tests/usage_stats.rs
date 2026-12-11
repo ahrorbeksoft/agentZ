@@ -287,6 +287,22 @@ fn codex_rollout(session: &str, time: &str, input: u64, cached: u64, output: u64
     .collect()
 }
 
+/// An Antigravity step-only database with one usage of `input` tokens (small enough for
+/// the one-byte protobuf varints the test uses).
+fn antigravity_step_db(path: &Path, input: u8) {
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+    let connection = rusqlite::Connection::open(path).expect("the database");
+    connection
+        .execute_batch("CREATE TABLE steps (idx INTEGER, metadata BLOB)")
+        .expect("the steps table");
+    connection
+        .execute(
+            "INSERT INTO steps VALUES (?, ?)",
+            rusqlite::params![0, vec![74, 2, 16, input]],
+        )
+        .expect("a step row");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn external_reads_homes_of_agents_agentz_does_not_run_and_codexs_archive() {
     let Some(command) = mock_agent() else {
@@ -388,6 +404,52 @@ async fn external_reads_homes_of_agents_agentz_does_not_run_and_codexs_archive()
                 && source.status == SourceStatus::Read
         }),
         "missing Grok source: {:?}",
+        stats.sources
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn external_reads_t3codes_antigravity_profiles() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let own_home = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with_description(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        history_description(own_home.path()),
+    ) else {
+        return;
+    };
+    // T3 Code's isolated Antigravity profiles are outside the CLI's shared home too.
+    let profile = server
+        .data_dir
+        .path()
+        .join(".t3/userdata/providers/antigravity/profile-one");
+    antigravity_step_db(
+        &profile.join("antigravity-acp/conversations/session.db"),
+        20,
+    );
+
+    let mut client = server.connect().await;
+    let stats = client.usage_stats(query(&["mock"], true)).await;
+    let calls = stats
+        .buckets
+        .iter()
+        .filter(|bucket| bucket.agent == AgentId::new("antigravity-acp"))
+        .filter(|bucket| bucket.account == UsageAccount::External)
+        .map(|bucket| bucket.calls)
+        .sum::<u64>();
+    assert_eq!(calls, 1);
+    assert!(
+        stats.sources.iter().any(|source| {
+            source.agent == AgentId::new("antigravity-acp")
+                && source.account == UsageAccount::External
+                && source.folder == profile.join("antigravity-acp")
+                && source.status == SourceStatus::Read
+        }),
+        "missing T3 Antigravity profile source: {:?}",
         stats.sources
     );
 }

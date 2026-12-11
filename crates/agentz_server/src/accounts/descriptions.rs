@@ -101,6 +101,8 @@ pub enum HistoryFormat {
     Grok,
     /// Devin's `sessions.db`, an SQLite database.
     Devin,
+    /// Antigravity's conversation databases, protobuf metadata in SQLite.
+    Antigravity,
 }
 
 /// A login method that reads its key from the agent's environment rather than from

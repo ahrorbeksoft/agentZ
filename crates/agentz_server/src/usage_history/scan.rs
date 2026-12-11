@@ -13,7 +13,7 @@ use agentz_protocol::usage_stats::{ScanProgress, SourceStatus, UsageAccount, Usa
 
 use super::files::{self, FileIdentity, Found, device_and_inode};
 use super::scan_cache::{CachedFile, ScanCache};
-use super::{RETENTION_DAYS, claude, codex, devin, grok};
+use super::{RETENTION_DAYS, antigravity, claude, codex, devin, grok};
 use crate::accounts::HistoryFormat;
 
 /// Files changed this long before the retention cutoff are read too: a record's day depends
@@ -219,6 +219,7 @@ pub(crate) fn scan(
                 let accepts: &dyn Fn(&str) -> bool = match format {
                     HistoryFormat::Codex => &codex::accepts,
                     HistoryFormat::Grok => &grok::accepts,
+                    HistoryFormat::Antigravity => &antigravity::accepts,
                     _ => &claude::accepts,
                 };
                 files::walk(
@@ -227,6 +228,7 @@ pub(crate) fn scan(
                     &skip,
                     source.title_runs,
                     accepts,
+                    format != HistoryFormat::Antigravity,
                 )
             }
         };
@@ -242,9 +244,15 @@ pub(crate) fn scan(
                 .get(&found.path)
                 .filter(|file| file.agent == source.agent && file.account == source.account)
                 .cloned();
-            let unchanged = previous_file.as_ref().is_some_and(|file| {
-                file.identity == found.identity && source.format != HistoryFormat::Devin
-            });
+            let unchanged = previous_file
+                .as_ref()
+                .is_some_and(|file| match source.format {
+                    HistoryFormat::Devin => false,
+                    HistoryFormat::Antigravity => {
+                        file.database_fingerprint == antigravity::fingerprint(&found.path)
+                    }
+                    _ => file.identity == found.identity,
+                });
             if !unchanged {
                 match read_file(source, &found, previous_file.as_deref()) {
                     Ok(file) => {
@@ -310,6 +318,13 @@ pub(super) fn read_file(
     previous: Option<&CachedFile>,
 ) -> anyhow::Result<CachedFile> {
     let path = &found.path;
+    if source.format == HistoryFormat::Antigravity {
+        let mut file = CachedFile::new(source.agent.clone(), source.account.clone(), source.format);
+        file.add(antigravity::read(path)?);
+        file.identity = found.identity;
+        file.database_fingerprint = antigravity::fingerprint(path);
+        return Ok(file);
+    }
     if source.format == HistoryFormat::Devin {
         let mut file = match previous {
             Some(previous) if previous.identity.same_file(&found.identity) => previous.clone(),
@@ -347,7 +362,7 @@ pub(super) fn read_file(
                 grok::parse_line(line, cwd.as_deref(), &mut parsed)
             })?
         }
-        HistoryFormat::ClaudeCode | HistoryFormat::Devin => {
+        HistoryFormat::ClaudeCode | HistoryFormat::Devin | HistoryFormat::Antigravity => {
             let session = session_of(path);
             files::read_lines(path, file.resume.offset, claude::MARKERS, |line| {
                 claude::parse_line(line, &session, &mut parsed)

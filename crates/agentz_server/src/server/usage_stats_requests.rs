@@ -4,6 +4,7 @@
 //! ([`crate::usage_history`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -285,6 +286,40 @@ impl Server {
         });
     }
 
+    /// T3 Code's Antigravity provider profiles. Antigravity keeps each profile's usage in
+    /// the profile rather than the shared `~/.gemini`, so the CLI's own home alone misses
+    /// work done there; removed profiles stay on disk and still count, as t3code counts them.
+    fn t3_antigravity_profiles(&self) -> Vec<PathBuf> {
+        let t3_home = match &self.agent_cli_home {
+            Some(home) => home.join(".t3"),
+            None => std::env::var_os("T3CODE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| util::paths::home_dir().join(".t3")),
+        };
+        let profiles = t3_home.join("userdata/providers/antigravity");
+        let entries: Vec<PathBuf> = match std::fs::read_dir(profiles) {
+            Ok(entries) => entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let mut result = Vec::new();
+        for profile in entries {
+            for root in [
+                profile.join("antigravity-acp"),
+                profile.join("usage-home/.gemini"),
+            ] {
+                if root.is_dir() {
+                    result.push(root);
+                }
+            }
+        }
+        result.sort();
+        result
+    }
+
     /// Every account's history, then the title runs in an own home, then the own homes
     /// External names; and the accounts of agents whose history isn't read, to say so.
     fn usage_scan_plan(&self, external: &BTreeSet<AgentId>) -> ScanPlan {
@@ -373,6 +408,19 @@ impl Server {
                         },
                     },
                 );
+            }
+            if agent_id.0.as_str() == "antigravity-acp"
+                && reads_external_history(external, &agent_id)
+            {
+                for profile in self.t3_antigravity_profiles() {
+                    own_homes.push(SourcePlan {
+                        agent: agent_id.clone(),
+                        account: UsageAccount::External,
+                        format: history.format,
+                        folder: profile,
+                        title_runs: TitleRuns::All,
+                    });
+                }
             }
         }
         accounts_first.extend(titles);

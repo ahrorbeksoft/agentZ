@@ -142,8 +142,11 @@ pub(super) fn description() -> AgentDescription {
             reader: None,
         }),
         usage_page: None,
-        // Its conversations are protobuf in SQLite, not read yet (design/usage-stats/plan.md).
-        history: None,
+        history: Some(super::HistoryFiles {
+            format: super::HistoryFormat::Antigravity,
+            folder: ".gemini".into(),
+            title_runs: false,
+        }),
     }
 }
 

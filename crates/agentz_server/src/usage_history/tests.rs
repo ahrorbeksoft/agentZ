@@ -19,6 +19,7 @@ use super::{AnswerPlan, ScanCache, ScanPlan, SourcePlan, TitleRuns, parse_time};
 use crate::accounts::HistoryFormat;
 
 mod answers;
+mod antigravity;
 mod parsers;
 mod pricing;
 mod scans;

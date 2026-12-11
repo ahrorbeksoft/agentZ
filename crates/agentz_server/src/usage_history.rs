@@ -11,6 +11,7 @@
 //!   `pricing` with the prices `price_list` keeps.
 
 mod aggregate;
+mod antigravity;
 mod claude;
 mod codex;
 mod devin;
