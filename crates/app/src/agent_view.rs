@@ -618,6 +618,8 @@ pub struct AgentView {
     limit_notice_dismissed: bool,
     /// Error callouts the user closed, by their text, until the view itself is gone.
     dismissed_errors: HashSet<SharedString>,
+    /// The error callout opened to its full text, by its text.
+    expanded_error: Option<SharedString>,
     /// The project's repository, for the new thread screen's checkout picker. Asked for the
     /// first time that screen shows.
     draft_git: Option<ProjectGit>,
@@ -868,6 +870,7 @@ impl AgentView {
             using_limit_reset: None,
             limit_notice_dismissed: false,
             dismissed_errors: HashSet::default(),
+            expanded_error: None,
             draft_git: None,
             _draft_git_load: None,
             replacing: None,

@@ -1847,6 +1847,19 @@ the focused app with Unicode key events rather than replacing the clipboard.
   place. The retried reply starts a message of its own. A message that would
   go to a session without the conversation fails too, with Resend with Context (see Lost
   conversations).
+- **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
+  `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
+  `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
+  couldn't start, its turn failed, a switch or attachment didn't work) is a red callout over
+  the composer with Copy, which copies the whole text, and Dismiss, which hides it for this
+  view until the error changes. An error carrying a JSON payload with `error.message`
+  (Anthropic's, OpenAI's, Google's APIs) shows that message with its HTTP status, from the
+  payload's `code` or the words before it: "Overloaded · 529" for "API Error: 529 {…}" and its
+  stack trace (t3code's `getThreadErrorBannerMessage`). Text shown as its message, with line
+  breaks, or longer than 180 characters is cut at three lines with an ellipsis, with "Show
+  full error" under it, which opens the whole text (scrolling past 8 rem in the callout, as
+  before) and becomes "Show less" (`AgentView::expanded_error`, by the error's text, so a new
+  error comes in cut).
 - **Work after a turn** (`AgentThread::{agent_state_reported, start_own_work, end_own_work}`):
   on ACP v2 the agent says when it works (`state_update`): what it starts with no prompt (going
   on once a background task ended) is work of its own until its `idle`, with its reply as a new

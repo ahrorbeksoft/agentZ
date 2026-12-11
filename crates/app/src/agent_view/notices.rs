@@ -20,6 +20,10 @@ use crate::snooze;
 
 use super::{AgentView, AgentViewEvent};
 
+mod error_text;
+
+use error_text::{ERROR_LINES, can_expand, json_error_message};
+
 impl AgentView {
     /// Zed's notice for agents that continue a session without showing its earlier messages.
     /// Takes the composer's place while the thread is archived, like t3code's notice for a
@@ -463,16 +467,92 @@ impl AgentView {
                         .icon_size(IconSize::Small)
                         .icon_color(Color::Muted)
                         .tooltip(Tooltip::text("Dismiss"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.dismissed_errors.insert(key.clone());
-                            cx.notify();
-                        })),
+                        .on_click({
+                            let key = key.clone();
+                            cx.listener(move |this, _, _, cx| {
+                                this.dismissed_errors.insert(key.clone());
+                                cx.notify();
+                            })
+                        }),
                 ),
             );
         let callout = match description {
-            Some(description) => callout.description(description),
+            Some(description) => {
+                let expanded = self.expanded_error.as_ref() == Some(&key);
+                callout
+                    .scrollable_description(false)
+                    .description_slot(self.render_error_text(description, key, expanded, cx))
+            }
             None => callout,
         };
         Some(div().px_2().pb_2().child(callout).into_any_element())
+    }
+
+    /// An error's text, as t3code's error banner shows it: a JSON error by its message
+    /// ("Overloaded · 529"), and text with line breaks or longer than three lines cut at three,
+    /// with "Show full error", which opens the rest ("Show less" closes it). Opened, a long
+    /// error scrolls in the callout's box, as it did whole.
+    fn render_error_text(
+        &self,
+        text: SharedString,
+        key: SharedString,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown: SharedString = json_error_message(&text).map_or(text.clone(), Into::into);
+        let expandable = can_expand(&text, &shown);
+        let text_color = cx.theme().colors().text_muted;
+        let body = if expanded {
+            div()
+                .id("error-text")
+                .max_h_32()
+                .overflow_y_scroll()
+                .child(text)
+        } else {
+            div()
+                .id("error-text")
+                .when(expandable, |this| {
+                    this.line_clamp(ERROR_LINES).text_ellipsis()
+                })
+                .child(shown)
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .child(
+                body.debug_selector(|| "error-text".into())
+                    .w_full()
+                    .text_color(text_color),
+            )
+            .when(expandable, |this| {
+                this.child(
+                    div()
+                        .mt_1()
+                        .debug_selector(|| "toggle-full-error".into())
+                        .child(
+                            Button::new(
+                                "toggle-full-error",
+                                if expanded {
+                                    "Show less"
+                                } else {
+                                    "Show full error"
+                                },
+                            )
+                            .style(ButtonStyle::Transparent)
+                            .label_size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.expanded_error = (this.expanded_error.as_ref()
+                                        != Some(&key))
+                                    .then(|| key.clone());
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 }
