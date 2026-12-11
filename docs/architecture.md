@@ -423,7 +423,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   its first copy's, This Mac's (`Machines::shared_icon_project`), so a thread there doesn't
   show a letter tile for an image only This Mac has.
 - **Thread cards** (`sidebar/thread_card.rs`, `sidebar/details.rs`, `sidebar/thread_menu.rs`,
-  `sidebar/search.rs`, t3code): title, agent and machine icons (the machine's only
+  `sidebar/search.rs`, t3code): the thread and search lists are virtualized with GPUI's
+  `list`, and the project groups their rows come from are cached by the store's revision. A
+  card has title, agent and machine icons (the machine's only
   mark on a card, Disconnected while it's offline; draft rows name it), the thread's own
   branch with a worktree or pasture marker, its subthreads' count by a people icon (accent
   while one runs; the details say "3 subthreads, 1 running") that folds their rows (see
@@ -1098,7 +1100,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
   GPUI's `list` (a head row, the entries, a tail row) in Zed's tail-follow mode, so only the rows
   in view are drawn, also while typing or as the cursor blinks. The app keeps a revision per
-  entry, and the view redoes only the changed entries' markdown and row heights. The server
+  entry, and the view redoes only the changed entries' markdown and row heights. Markdown is
+  created with its parsing deferred until laid out or searched, streaming chunks collect for
+  80 ms before one append copies and reparses the growing text, and markdown entities and their
+  observers are pruned with the entries that made them. The server
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
   and sends streamed text as what was appended (`ThreadUpdate::appended`), not the whole message
   each chunk.
@@ -1766,7 +1771,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `ExpandedImageDialog`): every image in a thread is kept by its server, so every client sees
   it. Clients fetch one by id (`Request::Attachment`), as a 640-pixel PNG thumbnail (made once
   and kept) or the original, through GPUI's asset cache (`AttachmentImage`); one that failed
-  while its machine was offline is fetched again once it's back. Picked in
+  while its machine was offline is fetched again once it's back. Decoded thread, file, web and
+  remote-icon images loaded through custom sources are counted in a 128 MiB least-recently-used
+  cache (`image_assets.rs`), whose evictions remove them from GPUI's global asset cache. Picked in
   `design/tool-calls/` (topics 4–6): an agent's images (`message_pieces`) show as 100 × 75
   thumbnails cropped to fill, two to a row, where they are in its reply. The user's show in
   their message where they were written ("in this [image] it looks like that"), as the
