@@ -73,7 +73,11 @@ pub(crate) fn render_background_task_rows(
                         .debug_selector(move || format!("background-task-name-{index}"))
                         .flex_1()
                         .min_w_0()
-                        .child(Label::new(name.clone()).size(LabelSize::Small).truncate())
+                        .child(
+                            Label::new(one_line(&name))
+                                .size(LabelSize::Small)
+                                .truncate(),
+                        )
                         .tooltip(move |_, cx| match about {
                             Some(about) => Tooltip::with_meta(name.clone(), None, about, cx),
                             None => Tooltip::simple(name.clone(), cx),
@@ -113,6 +117,17 @@ pub(crate) fn render_background_task_rows(
                 .into_any_element()
         })
         .collect()
+}
+
+/// A task's name on one line: the first line of a command written over several (a heredoc, a
+/// script), marked as cut, so a row stays one line high. Its tooltip keeps the whole of it.
+pub(crate) fn one_line(name: &str) -> String {
+    let mut lines = name.lines().map(str::trim).filter(|line| !line.is_empty());
+    match (lines.next(), lines.next()) {
+        (Some(first), Some(_)) => format!("{first} …"),
+        (Some(first), None) => first.to_string(),
+        (None, _) => String::new(),
+    }
 }
 
 fn background_task_kind(kind: BackgroundTaskKind) -> &'static str {
