@@ -268,7 +268,7 @@ fn a_forms_text_field_grows_to_two_rows(cx: &mut TestAppContext) {
 }
 
 /// A page to open shows its host first, its whole address behind Show address, and
-/// Copy link beside Open.
+/// its copy button beside Open.
 #[gpui::test]
 fn a_page_to_open_shows_its_host_first(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);

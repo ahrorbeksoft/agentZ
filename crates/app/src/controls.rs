@@ -34,7 +34,6 @@ pub(crate) struct ActionButton {
     id: ElementId,
     label: SharedString,
     style: ActionStyle,
-    start_icon: Option<Icon>,
     end_icon: Option<Icon>,
     disabled: bool,
     on_click: Option<ClickHandler>,
@@ -46,7 +45,6 @@ impl ActionButton {
             id: id.into(),
             label: label.into(),
             style: ActionStyle::Outline,
-            start_icon: None,
             end_icon: None,
             disabled: false,
             on_click: None,
@@ -55,12 +53,6 @@ impl ActionButton {
 
     pub(crate) fn style(mut self, style: ActionStyle) -> Self {
         self.style = style;
-        self
-    }
-
-    /// An icon before the label. Filled buttons draw it in their text color.
-    pub(crate) fn start_icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.start_icon = Some(icon.into());
         self
     }
 
@@ -144,7 +136,6 @@ impl RenderOnce for ActionButton {
                 _ => this,
             })
             .when(self.disabled, |this| this.opacity(0.45))
-            .children(self.start_icon.map(|icon| icon.color(icon_color)))
             .child(self.label)
             .children(self.end_icon.map(|icon| icon.color(icon_color)))
     }
@@ -546,11 +537,6 @@ pub(crate) fn link_host(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
     let host = url.host_str()?;
     Some(host.strip_prefix("www.").unwrap_or(host).to_string())
-}
-
-/// Copies text to the clipboard.
-pub(crate) fn copy_to_clipboard(text: &str, cx: &mut App) {
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
 }
 
 #[cfg(test)]

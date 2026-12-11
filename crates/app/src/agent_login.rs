@@ -13,8 +13,6 @@ mod steps;
 pub(crate) use layouts::{method_button_label, method_description};
 pub use login_dialog::LoginDialog;
 
-use std::time::Duration;
-
 use agentz_client::ssh::{HeldForward, LocalForward};
 
 use agent_client_protocol::v1::schema as acp;
@@ -29,7 +27,6 @@ use markdown::Markdown;
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
-use crate::controls::copy_to_clipboard;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
@@ -41,7 +38,6 @@ const DIALOG_KEY_CONTEXT: &str = "LoginDialog";
 const LOGIN_TERMINAL_HEIGHT: Pixels = px(240.);
 /// A thread's login card, a little narrower than Add Account's dialog.
 const CARD_WIDTH: Pixels = px(440.);
-const COPIED_FOR: Duration = Duration::from_secs(2);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -76,13 +72,6 @@ pub(crate) enum LoginStep {
     Failed,
 }
 
-/// What was just copied, to say so on its button for a moment.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Copied {
-    Link,
-    Code,
-}
-
 pub struct AgentLogin {
     thread: Entity<AgentThread>,
     layout: LoginLayout,
@@ -110,8 +99,6 @@ pub struct AgentLogin {
     input_error: Option<SharedString>,
     /// What the agent said when it asked for a login, as markdown (Zed renders it so).
     description: Option<(SharedString, Entity<Markdown>)>,
-    copied: Option<Copied>,
-    _copied_reset: Task<()>,
     /// The page from another machine ([`ThreadView::login_page`]) last opened here, so the
     /// step stops asking to open it.
     opened_page: Option<SharedString>,
@@ -210,8 +197,6 @@ impl AgentLogin {
             headers: Vec::new(),
             input_error: None,
             description: None,
-            copied: None,
-            _copied_reset: Task::ready(()),
             opened_page: None,
             forwards: Vec::new(),
             forward_error: None,
@@ -421,20 +406,6 @@ impl AgentLogin {
             return None;
         }
         Some((method_id, view.clone()))
-    }
-
-    fn copy(&mut self, copied: Copied, text: &str, cx: &mut Context<Self>) {
-        copy_to_clipboard(text, cx);
-        self.copied = Some(copied);
-        self._copied_reset = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            this.update(cx, |this, cx| {
-                this.copied = None;
-                cx.notify();
-            })
-            .ok();
-        });
-        cx.notify();
     }
 
     /// Opens the login's page here. Opening the page the agent asked for answers it. A page from

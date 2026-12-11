@@ -15,11 +15,11 @@ use gpui::{
     Window, div,
 };
 use text_input::TextInput;
-use ui::{Tooltip, prelude::*};
+use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_login::login_elicitation;
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, copy_to_clipboard, key_hint, link_host, spinner,
+    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, key_hint, link_host, spinner,
 };
 use crate::thread_entity::AgentThread;
 use fields::one_line;
@@ -450,9 +450,9 @@ impl ElicitationCard {
                 div()
                     .debug_selector(move || format!("elicitation-copy-link-{id}"))
                     .child(
-                        ActionButton::new(("elicitation-copy-link", id), "Copy link")
-                            .start_icon(Icon::new(IconName::Copy).size(IconSize::XSmall))
-                            .on_click(move |_, _, cx| copy_to_clipboard(&url, cx)),
+                        CopyButton::new(("elicitation-copy-link", id), url.clone())
+                            .icon_size(IconSize::XSmall)
+                            .tooltip_label("Copy Link"),
                     ),
             )
             .child(

@@ -6,11 +6,11 @@ use std::rc::Rc;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{LoginInput, login_code, login_input};
 use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div};
-use ui::{Tooltip, prelude::*};
+use ui::{CopyButton, Tooltip, prelude::*};
 
 use super::layouts::render_method_heading;
 use super::{
-    AgentLogin, Copied, KEY_CONTEXT, LOGIN_TERMINAL_HEIGHT, LoginLayout, LoginStep, LoginWait,
+    AgentLogin, KEY_CONTEXT, LOGIN_TERMINAL_HEIGHT, LoginLayout, LoginStep, LoginWait,
     login_elicitation,
 };
 use crate::controls::{
@@ -180,16 +180,9 @@ impl AgentLogin {
         let host = link_host(&url);
         let must_open = wait.must_open;
         let wait = std::rc::Rc::new(wait);
-        let copy_link = ActionButton::new(
-            "login-terminal-copy-link",
-            if self.copied == Some(Copied::Link) {
-                "Copied"
-            } else {
-                "Copy Link"
-            },
-        )
-        .start_icon(Icon::new(IconName::Copy).size(IconSize::XSmall))
-        .on_click(cx.listener(move |this, _, _, cx| this.copy(Copied::Link, &url, cx)));
+        let copy_link = CopyButton::new("login-terminal-copy-link", url.clone())
+            .icon_size(IconSize::XSmall)
+            .tooltip_label("Copy Link");
         let open_label = match (&host, must_open) {
             (_, false) => "Open Again".to_string(),
             (Some(host), true) => format!("Open {host}"),
@@ -413,19 +406,9 @@ impl AgentLogin {
         let panel = v_flex().py_2().items_center().gap_3().text_center();
 
         if let Some(code) = wait.code.clone() {
-            let copy_code = {
-                let code = code.clone();
-                ActionButton::new(
-                    "login-copy-code",
-                    if self.copied == Some(Copied::Code) {
-                        "Copied"
-                    } else {
-                        "Copy Code"
-                    },
-                )
-                .start_icon(Icon::new(IconName::Copy).size(IconSize::XSmall))
-                .on_click(cx.listener(move |this, _, _, cx| this.copy(Copied::Code, &code, cx)))
-            };
+            let copy_code = CopyButton::new("login-copy-code", code.clone())
+                .icon_size(IconSize::XSmall)
+                .tooltip_label("Copy Code");
             let instruction = match &host {
                 Some(host) => h_flex()
                     .gap_1()
@@ -510,16 +493,9 @@ impl AgentLogin {
             )
         };
         let copy_link = wait.url.clone().map(|url| {
-            ActionButton::new(
-                "login-copy-link",
-                if self.copied == Some(Copied::Link) {
-                    "Copied"
-                } else {
-                    "Copy Link"
-                },
-            )
-            .start_icon(Icon::new(IconName::Copy).size(IconSize::XSmall))
-            .on_click(cx.listener(move |this, _, _, cx| this.copy(Copied::Link, &url, cx)))
+            CopyButton::new("login-copy-link", url)
+                .icon_size(IconSize::XSmall)
+                .tooltip_label("Copy Link")
         });
         let open = wait.url.as_ref().map(|_| {
             if must_open {
