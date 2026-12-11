@@ -7,6 +7,7 @@ use gpui::{AnyElement, App, BoxShadow, Context, Entity, Focusable, KeyBinding, W
 use ui::{SpinnerLabel, Tooltip, prelude::*};
 
 use crate::dictation::insertion::Placement;
+use crate::dictation::models::DictationModels;
 use crate::dictation::session::{DictationPhase, DictationSession, ThreadDictationStart};
 use crate::dictation::{self, Support};
 use crate::machines::ThreadKey;
@@ -50,38 +51,27 @@ impl AgentView {
             && self.dictation_permission_blocker(cx).is_none()
     }
 
-    /// Why macOS won't let the helper hear, when it has already refused or restricted one of
-    /// its permissions. `not determined` isn't here: starting dictation is what asks.
+    /// Why the mic can't start: macOS has already refused or restricted the microphone
+    /// (`not determined` isn't here: starting dictation is what asks), or no language's pack
+    /// is downloaded yet.
     fn dictation_permission_blocker(&self, cx: &App) -> Option<&'static str> {
-        let permissions = dictation::permissions(cx);
-        if permissions.speech.is_blocked() {
-            Some("Speech Recognition is not allowed for agentZ")
-        } else if permissions.microphone.is_blocked() {
+        if dictation::microphone_permission(cx).is_blocked() {
             Some("The microphone is not allowed for agentZ")
+        } else if !DictationModels::is_ready(cx) {
+            Some("Pick a language in Settings › Dictation")
         } else {
             None
         }
     }
 
-    /// What the session needs to start in this composer: where its words go, the recognizer's
-    /// vocabulary, and which thread the composer is.
+    /// What the session needs to start in this composer: where its words go, and which
+    /// thread the composer is.
     fn thread_dictation_start(&self, cx: &App) -> ThreadDictationStart {
         let composer = self.composer.read(cx);
         ThreadDictationStart {
             key: self.dictation_thread_key(cx),
             placement: Placement::new(composer.text(), composer.selection()),
-            words: self.dictation_words(cx),
         }
-    }
-
-    /// Words the recognizer should expect: the project's name.
-    fn dictation_words(&self, cx: &App) -> Vec<String> {
-        let store = self.store.read(cx);
-        store
-            .thread(self.thread_id)
-            .and_then(|thread| store.project(thread.project_id))
-            .map(|project| vec![project.name().to_string()])
-            .unwrap_or_default()
     }
 
     /// Starts dictating into this composer, as the mic button does. False when dictation is
@@ -220,12 +210,8 @@ impl AgentView {
                     button.into_any_element()
                 }
             }
-            DictationPhase::Preparing { downloading } => {
-                let status = if *downloading {
-                    "Downloading the speech model…"
-                } else {
-                    "Starting voice input…"
-                };
+            DictationPhase::Preparing => {
+                let status = "Starting voice input…";
                 div()
                     .id("dictation")
                     .debug_selector(|| "dictation-preparing".into())

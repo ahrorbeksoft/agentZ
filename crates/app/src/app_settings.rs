@@ -157,8 +157,8 @@ pub struct DictationSettings {
     pub finish: DictationFinish,
     /// The soft rising start and falling finish tones.
     pub sounds: bool,
-    /// The languages to race, or empty for the Mac's automatic ones.
-    pub languages: Vec<String>,
+    /// The tinyasr model packs picked, by id (`speech::PACKS`): only these are downloaded.
+    pub language_packs: Vec<String>,
     /// The input device's CoreAudio UID, or `None` for the automatic choice.
     pub microphone: Option<String>,
     pub push_to_talk_key: DictationPushKey,
@@ -170,7 +170,7 @@ impl Default for DictationSettings {
         Self {
             finish: DictationFinish::Keep,
             sounds: true,
-            languages: Vec::new(),
+            language_packs: Vec::new(),
             microphone: None,
             push_to_talk_key: DictationPushKey::Off,
             push_to_talk_mode: DictationPushMode::HoldOrDoubleTap,

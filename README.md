@@ -213,6 +213,13 @@ components, themes, terminals), and takes its designs from
 [OpenUsage](https://github.com/robinebers/openusage) does. See
 [`docs/architecture.md`](docs/architecture.md) for what came from where.
 
+Dictation recognizes speech on the Mac with Telegram's
+[tinyasr](https://github.com/dkaraush/tinyasr) and [tinylid](https://github.com/dkaraush/tinylid),
+by Dmitry Karaush, vendored unmodified in `crates/tinyasr` and `crates/tinylid` with their
+`LICENSE`s. Both, and tinyasr's models, are GPL-3.0-or-later. The models agentZ downloads from
+tinyasr's repository were trained on YODAS (CC BY 3.0), the Uzbek one with kotib.ai, and the
+voice activity detector is Silero VAD (MIT).
+
 The app and agentZ's own crates are licensed under the GPL-3.0-or-later
 ([`LICENSE-GPL`](LICENSE-GPL)); the crates copied from Zed keep their own licenses, GPL-3.0 or
 Apache-2.0 ([`LICENSE-APACHE`](LICENSE-APACHE)), as declared in each crate's `Cargo.toml`.

@@ -1,37 +1,33 @@
 // agentZ's dictation helper, ported from t3code's Apple Speech helper
-// (native/apple-speech/AppleSpeech.swift, MIT). Where t3code's records in the browser and has the
-// helper transcribe a WAV file once the recording ends, this one records the microphone itself
-// and streams what it hears, so the composer shows the words as they're said.
+// (native/apple-speech/AppleSpeech.swift, MIT). It only listens: it records the microphone and
+// streams its audio to the app, which recognizes it with tinyasr as Telegram's app does.
 //
 // Every command prints JSON lines on stdout, each an object with an "event":
 //
-//   agentz-dictation available -> {"event":"locales","locales":["en-US",…],
-//       "speech":"authorized","microphone":"not-determined"}
-//   agentz-dictation listen [--locale <id>]… [--last <id>] [--microphone <uid>] [--word <term>]…
-//     -> {"event":"downloading","locale":"en-US"}        (a model's first use only)
-//        {"event":"recording","locale":"en-US"}
-//        {"event":"level","level":0.42}                  (0 to 1, about ten a second)
-//        {"event":"text","committed":"…","tentative":"…","language":"en-US"}
-//        {"event":"done","text":"…","language":"en-US","voiced_seconds":2.4}
+//   agentz-dictation available -> {"event":"available","devices":[{"uid":…,"name":…}],
+//       "automatic_microphone":"…","microphone":"not-determined"}
+//   agentz-dictation listen [--microphone <uid>]
+//     -> {"event":"languages","languages":["ru-RU","en-US"]}   (the keyboard's, current first)
+//        {"event":"recording"}
+//        {"event":"level","level":0.42}                       (0 to 1, about ten a second)
+//        {"event":"audio","samples":"<base64>"}               (16 kHz mono f32le, ~100 ms each)
+//        {"event":"stopped"}
 //
-// `listen` records in the Mac's languages (or each --locale), racing a recognizer in each, until it
-// reads `stop` or the end of its input, then finishes the transcript, prints `done` and exits.
-// `cancel` makes it exit at once. A failure prints {"event":"error","code":…,"message":…} and
-// exits with its exit code. Recognition is ported from Telegram's Dictator (MIT), whose
-// recognizers, language race and microphone handling are better than t3code's helper.
+// `listen` records until it reads `stop` or the end of its input, prints the last audio and
+// `stopped`, and exits. `cancel` makes it exit at once. A failure prints
+// {"event":"error","code":…,"message":…} and exits with its exit code. The microphone handling
+// is ported from Telegram's Dictator (MIT).
 //
 // macOS asks the process responsible for the helper for the microphone, and an app started from
 // a terminal (as agentZ is after an update) has the terminal's server responsible for it, with
 // no microphone usage description, so macOS would kill the helper. `listen` therefore runs
 // itself again as its own responsible process, with the Info.plist its build embeds; so does
-// `available`, whose permission answers must be the same process's.
+// `available`, whose permission answer must be the same process's.
 
 import Foundation
 
 enum ExitCode: Int32 {
   case failure = 1
-  case unsupportedLocale = 2
-  case unavailable = 3
   case microphoneBlocked = 4
   case usage = 64
 }
@@ -47,18 +43,11 @@ struct Dictation {
         if ProcessInfo.processInfo.environment[Responsibility.variable] == nil {
           Responsibility.runDisclaimed()
         }
-        let permissions = Listen.permissionStatuses()
-        let locales = try await Listen.availableLocales()
         let devices = AudioDevices.inputs().map { ["uid": $0.uid, "name": $0.name] }
         var event: [String: Any] = [
-          "event": "locales",
-          "locales": locales,
-          "automatic": LanguageCandidates.build(
-            explicit: [], last: nil, preferred: Locale.preferredLanguages,
-            keyboards: LanguageCandidates.keyboardLanguages(), supported: locales),
+          "event": "available",
           "devices": devices,
-          "speech": permissions.speech,
-          "microphone": permissions.microphone,
+          "microphone": Listen.microphonePermission(),
         ]
         if let microphone = AudioDevices.chosen()?.uid {
           event["automatic_microphone"] = microphone
@@ -89,10 +78,7 @@ struct Dictation {
     while let flag = rest.popFirst() {
       guard let value = rest.popFirst() else { return nil }
       switch flag {
-      case "--locale": options.locales.append(value)
-      case "--last": options.last = value
       case "--microphone": options.microphone = value
-      case "--word": options.words.append(value)
       default: return nil
       }
     }

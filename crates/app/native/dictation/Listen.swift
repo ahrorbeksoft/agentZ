@@ -1,38 +1,46 @@
-// One dictation: the languages to listen in, their models, the microphone, the race between the
-// languages' recognizers, and what's printed for the app. The microphone starts before the
-// recognizers are ready and its audio waits for them, so the first word isn't cut (Dictator's
-// pre-roll, which it takes from an always-on microphone this helper doesn't keep).
+// One dictation's microphone: the candidate languages, the audio, resampled to 16 kHz mono and
+// passed on as it comes for the app to recognize with tinyasr, and a level for the waveform.
 import AVFoundation
 import Foundation
-import Speech
 
 struct ListenOptions {
-  /// Languages to dictate in, in place of the Mac's languages.
-  var locales: [String] = []
-  /// The language the last dictation was in, tried first.
-  var last: String?
   /// The input device's CoreAudio UID, or nil for the automatic choice.
   var microphone: String?
-  /// Words the recognizers should expect (AnalysisContext's contextual strings).
-  var words: [String] = []
+}
+
+/// Why a dictation failed; `code` is what the app tells apart.
+struct RecognitionError: Error {
+  var code: String
+  var message: String
+  var exitCode: ExitCode = .failure
+
+  static let microphoneBlocked = RecognitionError(
+    code: "microphone-blocked",
+    message:
+      "Microphone access is required for voice input. Allow access in System Settings › Privacy & Security › Microphone and try again.",
+    exitCode: .microphoneBlocked)
+  static let microphoneUnavailable = RecognitionError(
+    code: "microphone-failed", message: "The microphone isn't available.")
+  static let microphoneFailed = RecognitionError(
+    code: "microphone-failed",
+    message: "The microphone stopped working. Check that it's connected, then try again.")
+}
+
+/// 16 kHz mono, what the microphone delivers and tinyasr takes.
+enum AudioFormat {
+  static let sampleRate: Double = 16_000
+  static let canonical = AVAudioFormat(
+    commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
 }
 
 enum Listen {
-  /// Audio kept while the recognizers get ready.
-  static let maximumPreRollSamples = 10 * Int(AudioFormat.sampleRate)
   /// How often the waveform gets a level.
   static let levelSamples = 1_600
-
-  static func availableLocales() async throws -> [String] {
-    let locales = await Recognizer.supportedLocales()
-    guard !locales.isEmpty else { throw RecognitionError.unavailable }
-    return locales
-  }
 
   static func run(_ options: ListenOptions) async throws {
     // From the start, so the app closing the helper's input ends it whatever it's waiting on.
     let stop = Stop.listening()
-    let recognizers = try await chooseRecognizers(options)
+    Output.event(["event": "languages", "languages": Languages.candidates()])
     try await requireMicrophone()
 
     let feed = Feed()
@@ -45,119 +53,24 @@ enum Listen {
       microphone.stop()
       return
     }
-    Output.event(["event": "recording", "locale": recognizers[0].locale.identifier(.bcp47)])
-
-    let race = MultiLocaleRecognizer(recognizers) { update, language in
-      Output.event([
-        "event": "text", "committed": update.committed, "tentative": update.volatile,
-        "language": language,
-      ])
-    }
-    let prepared = Task { () -> Bool in
-      do {
-        try await prepare(race)
-        feed.start(race)
-        return true
-      } catch {
-        stop.fail(error as? RecognitionError ?? .failed(error.localizedDescription))
-        return false
-      }
-    }
+    Output.event(["event": "recording"])
     await stop.wait()
+    // Every sample the microphone gave is out once it has stopped.
     microphone.stop()
-    if let error = stop.error {
-      await race.cancel()
-      throw error
-    }
-    guard await prepared.value else {
-      await race.cancel()
-      throw stop.error ?? RecognitionError.unavailable
-    }
-
-    let clip = feed.clip
-    if clip.isEmpty || Levels.loudestWindowDBFS(clip) < Levels.silenceThreshold {
-      await race.cancel()
-      throw RecognitionError.noSpeech
-    }
-    let text = LanguageText.clean(try await race.finish())
-    guard !text.isEmpty else { throw RecognitionError.noSpeech }
-    Output.event([
-      "event": "done", "text": text, "language": race.language,
-      "voiced_seconds": Levels.voicedSeconds(clip),
-    ])
+    feed.flush()
+    if let error = stop.error { throw error }
+    Output.event(["event": "stopped"])
   }
 
-  /// The candidate languages whose models are on this Mac, two at most; with none, the first
-  /// candidate's, downloaded now.
-  static func chooseRecognizers(_ options: ListenOptions) async throws -> [Recognizer] {
-    let supported = await Recognizer.supportedLocales()
-    guard !supported.isEmpty else { throw RecognitionError.unavailable }
-    let candidates = LanguageCandidates.build(
-      explicit: options.locales, last: options.last, preferred: Locale.preferredLanguages,
-      keyboards: LanguageCandidates.keyboardLanguages(), supported: supported)
-    var recognizers: [Recognizer] = []
-    for identifier in candidates {
-      if let (kind, locale) = await Recognizer.kind(for: identifier) {
-        recognizers.append(Recognizer(kind: kind, locale: locale, contextualStrings: options.words))
-      }
-    }
-    guard let first = recognizers.first else { throw RecognitionError.unsupportedLanguage }
-    var installed: [Recognizer] = []
-    for recognizer in recognizers where installed.count < LanguageCandidates.parallel {
-      if await recognizer.isInstalled { installed.append(recognizer) }
-    }
-    if !installed.isEmpty { return installed }
-    Output.event(["event": "downloading", "locale": first.locale.identifier(.bcp47)])
-    do {
-      try await first.install()
-    } catch let error as RecognitionError {
-      throw error
-    } catch {
-      throw RecognitionError.notDownloaded
-    }
-    return [first]
-  }
-
-
-  /// The permissions as macOS already knows them. Asking never prompts; only `listen` itself
-  /// may, so the composer can say why it is grey before the microphone is opened.
-  static func permissionStatuses() -> (speech: String, microphone: String) {
-    func name(_ status: SFSpeechRecognizerAuthorizationStatus) -> String {
-      switch status {
-      case .authorized: return "authorized"
-      case .denied: return "denied"
-      case .restricted: return "restricted"
-      case .notDetermined: return "not-determined"
-      @unknown default: return "not-determined"
-      }
-    }
-    func name(_ status: AVAuthorizationStatus) -> String {
-      switch status {
-      case .authorized: return "authorized"
-      case .denied: return "denied"
-      case .restricted: return "restricted"
-      case .notDetermined: return "not-determined"
-      @unknown default: return "not-determined"
-      }
-    }
-    return (
-      name(SFSpeechRecognizer.authorizationStatus()),
-      name(AVCaptureDevice.authorizationStatus(for: .audio))
-    )
-  }
-
-  /// Prepares the recognizers, asking for Speech Recognition once if they need it.
-  private static func prepare(_ race: MultiLocaleRecognizer) async throws {
-    do {
-      try await race.prepare()
-    } catch let error as RecognitionError
-      where error.code == "failed" && SFSpeechRecognizer.authorizationStatus() == .notDetermined
-    {
-      let status = await withCheckedContinuation { continuation in
-        SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-      }
-      guard status == .authorized else { throw RecognitionError.speechOff }
-      try await race.prepare()
+  /// The microphone's permission as macOS already knows it. Asking never prompts; only `listen`
+  /// itself may, so the composer can say why it is grey before the microphone is opened.
+  static func microphonePermission() -> String {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: return "authorized"
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    case .notDetermined: return "not-determined"
+    @unknown default: return "not-determined"
     }
   }
 
@@ -174,50 +87,47 @@ enum Listen {
   }
 }
 
-/// The microphone's audio: kept from the start for the silence check, held back until the
-/// recognizers are ready, then passed on as it comes; and a level for the waveform.
+/// The microphone's audio, printed as it comes (little-endian 32-bit floats in base64), and a
+/// level for the waveform.
 final class Feed: @unchecked Sendable {
+  /// About 100 ms of audio a line.
+  static let chunkSamples = 1_600
+
   private let lock = NSLock()
-  private var target: MultiLocaleRecognizer?
-  private var preRoll: [Float] = []
+  private var pending: [Float] = []
   private var unmetered: [Float] = []
-  private(set) var clip: [Float] {
-    get { lock.withLock { recorded } }
-    set { lock.withLock { recorded = newValue } }
-  }
-  private var recorded: [Float] = []
 
   func receive(_ samples: [Float]) {
-    let level: Float? = lock.withLock {
-      recorded += samples
+    let (chunk, level): ([Float]?, Float?) = lock.withLock {
+      pending += samples
       unmetered += samples
       var level: Float?
       if unmetered.count >= Listen.levelSamples {
         level = Levels.level(unmetered)
         unmetered = []
       }
-      if let target {
-        target.append(samples)
-      } else {
-        preRoll += samples
-        if preRoll.count > Listen.maximumPreRollSamples {
-          preRoll.removeFirst(preRoll.count - Listen.maximumPreRollSamples)
-        }
-      }
-      return level
+      guard pending.count >= Feed.chunkSamples else { return (nil, level) }
+      defer { pending = [] }
+      return (pending, level)
     }
+    if let chunk { Feed.print(chunk) }
     if let level { Output.event(["event": "level", "level": level]) }
   }
 
-  /// From now on the audio goes to `race`, starting with what was said while it got ready.
-  func start(_ race: MultiLocaleRecognizer) {
-    race.begin()
-    // Under the lock, so nothing the microphone delivers meanwhile goes ahead of it.
-    lock.withLock {
-      race.append(preRoll)
-      preRoll = []
-      target = race
+  /// What's left, once the microphone has stopped.
+  func flush() {
+    let rest = lock.withLock { () -> [Float] in
+      defer { pending = [] }
+      return pending
     }
+    if !rest.isEmpty { Feed.print(rest) }
+  }
+
+  private static func print(_ samples: [Float]) {
+    let data = samples.withUnsafeBufferPointer { buffer in
+      Data(buffer: buffer)  // Apple's Macs are little-endian, as the app reads them.
+    }
+    Output.event(["event": "audio", "samples": data.base64EncodedString()])
   }
 }
 

@@ -50,11 +50,15 @@ members = [
     "crates/registry",
     "crates/reqwest_client",
     "crates/rope",
+    "crates/speech",
     "crates/settings_macros",
     "crates/text_input",
     "crates/theme_json",
 ]
 default-members = ["crates/app", "crates/agentz_server"]
+# Vendored unmodified (`speech`'s dependencies): not members, so clippy and the workspace's
+# lints leave upstream's code as it is.
+exclude = ["crates/tinyasr", "crates/tinylid"]
 
 [workspace.package]
 # agentZ's version, the app's and agentz-server's alike. The release's tag must match it.
@@ -109,6 +113,10 @@ projects = { path = "crates/projects" }
 registry = { path = "crates/registry" }
 reqwest_client = { path = "crates/reqwest_client" }
 rope = { path = "crates/rope" }
+speech = { path = "crates/speech" }
+# tinyasr and tinylid, vendored unmodified at the commits `speech::packs` names.
+tinyasr = { path = "crates/tinyasr" }
+tinylid = { path = "crates/tinylid" }
 settings_macros = { path = "crates/settings_macros" }
 text_input = { path = "crates/text_input" }
 theme = { path = "crates/theme" }
@@ -685,6 +693,10 @@ proc-macro2 = { opt-level = 3 }
 taffy = { opt-level = 3 }
 resvg = { opt-level = 3 }
 serde_json = { opt-level = 3 }
+# Dictation's recognizer and language identification: unoptimized, a dev build couldn't keep up
+# with the microphone.
+tinyasr = { opt-level = 3 }
+tinylid = { opt-level = 3 }
 # Build single-source-file crates with cg=1 as it helps make `cargo build` of a whole workspace a bit faster
 assets = { codegen-units = 1 }
 collections = { codegen-units = 1 }
