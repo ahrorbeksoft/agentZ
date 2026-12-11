@@ -12,9 +12,6 @@ source there first and keep agentZ's behavior and wording the same.
 | herdr (`references/herdr`) | Apache-2.0 | Background server, attention states, terminal agent detection, SSH machines, the Workspaces view (spaces, tabs, split panes) |
 | cow (`references/cow`) | MIT | Pastures: copy-on-write project copies, their sync and bring-back |
 | OpenUsage (`references/openusage`, github.com/robinebers/openusage) | MIT | The vendors' usage APIs that account readers call with an agent's stored login (Devin's `GetUserStatus`) |
-| Dictator (`references/dictator`, github.com/TelegramMessenger/Dictator) | MIT | Dictation's microphone handling, push-to-talk gestures, floating transcript and typing into other apps |
-| Telegram Android (github.com/DrKLO/Telegram 13.4.6, not cloned) | GPL-2.0 | How dictation uses tinyasr and tinylid (`DictationRecognizer`, `DictationModels`) |
-| tinyasr, tinylid (github.com/dkaraush, vendored in `crates/tinyasr`, `crates/tinylid`) | GPL-3.0-or-later | Speech recognition, language identification, and their models |
 
 Code or data ported from herdr keeps its Apache-2.0 notice (`crates/agentz_server/src/detect/`).
 The sounds in `assets/sounds/` (picked in `design/sounds-2/`) are t3code's
@@ -1187,59 +1184,6 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   item is cut short with an ellipsis before "N left" rather than faded under a cover as Zed's.
   The artifacts pages in the browser show the picture the same way (see Artifacts' theme).
 
-### Dictation
-
-macOS voice input follows t3code's composer UX, Dictator's microphone handling and gestures,
-and Telegram Android's recognition: Telegram's own tinyasr (speech) and tinylid (which
-language) run in the app, as Telegram's `DictationRecognizer` runs them.
-
-- **Helper** (`crates/app/native/dictation/`, compiled by `crates/app/build.rs` as
-  `agentz-dictation` beside the app): only records. It has the microphone, its permission,
-  the device choice and the level meter, and streams 16 kHz mono audio as JSON lines
-  (`crates/app/src/dictation.rs` is the protocol), with the keyboard's languages first, the
-  current one leading. It relaunches itself disclaimed so its embedded microphone usage
-  description is the one macOS checks.
-- **Recognition** (`crates/speech`): `dictation.rs` is Telegram's live dictation on a fast
-  device with Auto-Detect on, on its own threads (`dictation-asr`, at most four recognizer
-  threads on the performance cores, and `dictation-lid`). `route.rs` picks the pack and
-  languages from the keyboard's languages, starting in the language tinylid was last sure of
-  (`last-language` beside the models). tinylid listens at 1, 2, 5 and 10 s of speech and after
-  pauses, and a sure verdict for another language replays the whole capture in that language's
-  pack. At the stop, an unconfirmed language gets one verdict on all the speech, and a changed
-  route is heard again as a file, with full context. Beam 4, tinypar's paragraphs, and words
-  joined as Telegram's `appendWords` does (`text.rs`). Committed words plus the open sentence
-  are settled; the rest is the dimmed guess.
-- **Session** (`dictation/session.rs`): owns the one app-wide dictation, which keeps its
-  target thread's view open after the user leaves the thread. A background task hands the
-  helper's audio to the recognizer, never through the UI thread, and the words come back to
-  the composer with the volatile guess dimmed (`dictation/insertion.rs`).
-- **Model packs** (`dictation/models.rs`, `speech/src/packs.rs`, `speech/src/store.rs`):
-  Settings › Dictation › Languages lists tinyasr's 25 packs, named by their languages, with
-  their sizes. Only those switched on are downloaded, from tinyasr's repository at the pinned
-  commit, into `dictation-models` in the data directory. Each is checked against its pinned
-  SHA-256 and unzipped into place whole. The first one also brings the voice detector, tinylid
-  and tinypar (6.5 MB). Turning one off removes its file. A download's progress and failure
-  show on its row; turning it off and on retries. The loaded models (about 250 MB) are let go
-  five minutes after the last dictation. Until a pack is ready, the mic is greyed: "Pick a
-  language in Settings › Dictation".
-- **Composer and settings**: `agent_view/dictation.rs` is the composer's mic and ⌘⇧D. A tap
-  toggles, and a hold of 300 ms or more finishes on release, as t3code's shortcut does. The
-  pill away from the thread is `shell/dictation.rs`; Settings › Dictation is
-  `settings_page/dictation.rs`.
-
-tinyasr is pinned to upstream main of December 11, 2026 (`f50c63d4`), not Telegram's
-`70dc7786`, which predates the library version that loads the Zapformer packs. Its 1.4 GB
-repository (the models are in its history) is why it's vendored rather than a git dependency.
-`crates/speech/examples/measure.rs` measures loading and recognition with downloaded models.
-
-The optional push-to-talk key is Dictator's part of the design: `dictation/push_gesture.rs` has
-its Hold or double-tap, Hold, Tap and Double-tap modes, and `dictation/hotkey.rs` a Core
-Graphics event tap for Right ⌥, Right ⌘, Fn or the custom key while another app is focused. It
-is installed only when Accessibility is already trusted, never by asking macOS for it. A press
-aimed outside agentZ starts an external dictation: `dictation/hud.rs` shows the waveform and
-live words in a small floating panel, and `dictation/output.rs` types the final transcript into
-the focused app with Unicode key events rather than replacing the clipboard.
-
 ### Agent threads
 
 - **Thread view** (`agent_view.rs` and its feature modules in `agent_view/`, Zed's `agent_ui` thread view): messages, tool calls, diffs,
@@ -1558,9 +1502,7 @@ the focused app with Unicode key events rather than replacing the clipboard.
   back in the footer on the user's word of December 12, 2026, in the panel's colors: accent,
   amber from 80%, red from 90%; hover for tokens and cost). While the session starts,
   "Loading options…" stands where its choices go. The footer's right has
-  the matched 30 px circular mic button (`render_dictation_control` in
-  `agent_view/dictation.rs`, expanding into a compact soft-red live-bars pill with a stop
-  square while listening), then the 30 px Send / Stop controls. A thread's
+  the 30 px Send / Stop controls. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
   its composer is the card alone; in a

@@ -8,7 +8,7 @@ use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
 
-/// Matched 30 px circular button baseline for Send, Stop, and Dictation
+/// Matched 30 px circular button baseline for Send and Stop
 /// (`design/model-picker-3`, topics 6 B, 7 A & 8 A).
 pub(super) const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(30.);
 /// Subtle 5% hover scale inside the button's fixed box so the footer never shifts.

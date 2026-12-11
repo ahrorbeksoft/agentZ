@@ -9,7 +9,6 @@ mod composer_keys;
 mod conversation;
 mod conversation_images;
 mod delegation;
-mod dictation;
 mod elicitations;
 mod find;
 mod forks;

@@ -37,7 +37,6 @@ use crate::{NewThread, OpenFolder, OpenSettings};
 mod artifact_pages;
 mod attention;
 mod changes_panel;
-mod dictation;
 #[cfg(test)]
 mod draft_tests;
 mod drafts;
@@ -254,23 +253,6 @@ impl Shell {
                     }
                 },
             ),
-            cx.observe_in(
-                &crate::dictation::session::DictationSession::global(cx),
-                window,
-                |this, session, _, cx| {
-                    let session = session.read(cx);
-                    // Once the microphone is off, a hidden target is only a kept view, as
-                    // leaving the thread ordinarily leaves it: it may be closed with the
-                    // others kept past their number.
-                    if !session.is_active()
-                        && let Some(target) = session.target_key()
-                        && this.active_thread != Some(target)
-                    {
-                        this.trim_kept_threads(cx);
-                    }
-                    cx.notify();
-                },
-            ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
                 // Close views (and stop their agents) for threads that were deleted, removed
                 // along with their project, or whose machine was removed. Archived threads stay
@@ -378,8 +360,6 @@ impl Shell {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
-                #[cfg(target_os = "macos")]
-                crate::dictation::hotkey::configure_now(cx);
                 // Its modifiers aren't followed once another window or app is typed in.
                 if !window.is_window_active() {
                     this.sidebar
@@ -805,7 +785,6 @@ impl Render for Shell {
                         }),
                 )
             })
-            .children(self.render_dictation_pill(cx))
             .when_some(sheet, |shell, (name, sheet)| {
                 shell.child(self.render_sheet(name, sheet, window, cx))
             })

@@ -30,7 +30,6 @@ mod checkout_pickers;
 mod composer;
 mod conversation;
 mod delegation;
-mod dictation;
 mod drafts;
 mod entries;
 mod find;
@@ -189,8 +188,6 @@ const DRAWER_HEIGHT: Pixels = px(280.);
 pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
 pub fn init(cx: &mut App) {
-    crate::dictation::session::init(cx);
-    dictation::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
@@ -714,12 +711,6 @@ impl AgentView {
                 this.load_subthread_changes(cx);
                 cx.notify();
             }),
-            // Dictation lives outside this view, so its state changes have to notify it:
-            // the mic turns red here even when this composer did not start it.
-            cx.observe(
-                &crate::dictation::session::DictationSession::global(cx),
-                |_, _, cx| cx.notify(),
-            ),
         ];
         // What's typed is saved as the view closes, when the user leaves the thread.
         cx.on_release(|this, cx| {
