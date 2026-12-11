@@ -327,64 +327,58 @@ impl SettingsPage {
                 .into_any_element()
         };
 
-        let inactive = match rules.inactive_days {
-            Some(days) => {
-                let fewer = change(CleanupRules {
-                    inactive_days: Some(days.saturating_sub(1).max(1)),
-                    ..rules
-                });
-                let more = change(CleanupRules {
-                    inactive_days: Some((days + 1).min(CleanupRules::MAX_INACTIVE_DAYS)),
-                    ..rules
-                });
-                h_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .debug_selector(|| "cleanup-inactive-days".into())
-                            .h(px(28.))
-                            .px_0p5()
-                            .gap_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.editor_background)
-                            .child(
-                                div().debug_selector(|| "cleanup-fewer-days".into()).child(
-                                    IconButton::new("cleanup-fewer-days", IconName::Dash)
-                                        .icon_size(IconSize::Small)
-                                        .disabled(days <= 1)
-                                        .on_click(move |_, _, cx| fewer(cx)),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .min_w(px(16.))
-                                    .flex()
-                                    .justify_center()
-                                    .child(Label::new(days.to_string())),
-                            )
-                            .child(
-                                div().debug_selector(|| "cleanup-more-days".into()).child(
-                                    IconButton::new("cleanup-more-days", IconName::Plus)
-                                        .icon_size(IconSize::Small)
-                                        .disabled(days >= CleanupRules::MAX_INACTIVE_DAYS)
-                                        .on_click(move |_, _, cx| more(cx)),
-                                ),
+        // Off, the row is its switch alone, as every other switch row is.
+        let inactive_days = rules.inactive_days.map(|days| {
+            let fewer = change(CleanupRules {
+                inactive_days: Some(days.saturating_sub(1).max(1)),
+                ..rules
+            });
+            let more = change(CleanupRules {
+                inactive_days: Some((days + 1).min(CleanupRules::MAX_INACTIVE_DAYS)),
+                ..rules
+            });
+            h_flex()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .debug_selector(|| "cleanup-inactive-days".into())
+                        .h(px(28.))
+                        .px_0p5()
+                        .gap_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.editor_background)
+                        .child(
+                            div().debug_selector(|| "cleanup-fewer-days".into()).child(
+                                IconButton::new("cleanup-fewer-days", IconName::Dash)
+                                    .icon_size(IconSize::Small)
+                                    .disabled(days <= 1)
+                                    .on_click(move |_, _, cx| fewer(cx)),
                             ),
-                    )
-                    .child(
-                        Label::new("days")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element()
-            }
-            None => Label::new("Off")
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-                .into_any_element(),
-        };
+                        )
+                        .child(
+                            div()
+                                .min_w(px(16.))
+                                .flex()
+                                .justify_center()
+                                .child(Label::new(days.to_string())),
+                        )
+                        .child(
+                            div().debug_selector(|| "cleanup-more-days".into()).child(
+                                IconButton::new("cleanup-more-days", IconName::Plus)
+                                    .icon_size(IconSize::Small)
+                                    .disabled(days >= CleanupRules::MAX_INACTIVE_DAYS)
+                                    .on_click(move |_, _, cx| more(cx)),
+                            ),
+                        ),
+                )
+                .child(
+                    Label::new("days")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+        });
         let idle_build_output = rules.idle_build_output;
         let idle_menu = {
             let set = set.clone();
@@ -407,8 +401,9 @@ impl SettingsPage {
             })
         };
         let inactive = h_flex()
+            .debug_selector(|| "cleanup-inactive-control".into())
             .gap_3()
-            .child(inactive)
+            .children(inactive_days)
             .child(switch(
                 "cleanup-inactive",
                 rules.inactive_days.is_some(),
