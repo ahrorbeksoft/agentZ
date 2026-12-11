@@ -3,6 +3,8 @@
 //! only when macOS already says agentZ is Accessibility-trusted; checking is read-only, so it
 //! never opens the system permission prompt.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -164,7 +166,7 @@ unsafe extern "C" {
 
 struct PushMonitor {
     state: Arc<Mutex<HotkeyState>>,
-    tap: Arc<Mutex<Option<TapGuard>>>,
+    tap: Rc<RefCell<Option<TapGuard>>>,
     actions: UnboundedSender<PushAction>,
     _settings: Subscription,
     _actions: Task<()>,
@@ -305,7 +307,9 @@ fn install_tap(
     actions: UnboundedSender<PushAction>,
 ) -> Option<TapGuard> {
     let started = Instant::now();
-    let port = Arc::new(Mutex::new(None::<CFMachPort>));
+    // The closure is built before its tap exists, so the port goes through this cell as a
+    // plain address; keeping the CF type here would make the cell needlessly non-Send.
+    let port = Arc::new(Mutex::new(None::<usize>));
     let tap_port = port.clone();
     // Dictator's active key tap is in the annotated session rather than at the HID point: it
     // still hears the user in other apps, while staying at the layer Accessibility covers.
@@ -328,8 +332,8 @@ fn install_tap(
                 event_type,
                 CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
             ) {
-                if let Some(port) = lock(&tap_port).as_ref() {
-                    unsafe { CGEventTapEnable(port.as_concrete_TypeRef(), true) };
+                if let Some(port) = *lock(&tap_port) {
+                    unsafe { CGEventTapEnable(port as CFMachPortRef, true) };
                 }
                 return Some(event.clone());
             }
@@ -357,7 +361,7 @@ fn install_tap(
         },
     )
     .ok()?;
-    *lock(&port) = Some(tap.mach_port.clone());
+    *lock(&port) = Some(tap.mach_port.as_concrete_TypeRef() as usize);
     let source = tap.mach_port.create_runloop_source(0).ok()?;
     unsafe {
         CFRunLoop::get_main().add_source(&source, kCFRunLoopCommonModes);
@@ -369,14 +373,14 @@ fn install_tap(
 fn configure(
     cx: &App,
     state: &Arc<Mutex<HotkeyState>>,
-    tap: &Arc<Mutex<Option<TapGuard>>>,
+    tap: &Rc<RefCell<Option<TapGuard>>>,
     actions: UnboundedSender<PushAction>,
 ) {
     let settings = &AppSettingsStore::global(cx).read(cx).settings().dictation;
     let binding = binding(&settings.push_to_talk_key);
     let enabled = binding != PushBinding::Off;
     lock(state).configure(binding, settings.push_to_talk_mode);
-    let mut tap = lock(tap);
+    let mut tap = tap.borrow_mut();
     if !enabled || !accessibility_trusted() {
         tap.take();
         return;
@@ -429,7 +433,7 @@ pub(crate) fn init(cx: &mut App) {
     }
     let (actions, mut incoming) = futures::channel::mpsc::unbounded();
     let state = Arc::new(Mutex::new(HotkeyState::new()));
-    let tap = Arc::new(Mutex::new(None));
+    let tap = Rc::new(RefCell::new(None));
     configure(cx, &state, &tap, actions.clone());
     let settings = {
         let state = state.clone();

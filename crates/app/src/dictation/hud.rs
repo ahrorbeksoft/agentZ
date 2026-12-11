@@ -88,24 +88,21 @@ pub(crate) fn show(cx: &mut App) {
         },
         |_, cx| cx.new(DictationHud::new),
     );
-    cx.spawn({
-        let inner = inner.clone();
-        async move |cx| match opening.await {
-            Ok(handle) => {
-                let outdated = {
-                    let mut state = lock(&inner);
-                    state.opening = false;
-                    state.handle = Some(handle.into());
-                    state.generation != generation
-                };
-                if outdated {
-                    cx.update(hide);
-                }
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => {
+            let outdated = {
+                let mut state = lock(&inner);
+                state.opening = false;
+                state.handle = Some(handle.into());
+                state.generation != generation
+            };
+            if outdated {
+                cx.update(hide);
             }
-            Err(error) => {
-                lock(&inner).opening = false;
-                log::info!("couldn't open dictation's floating transcript: {error:#}");
-            }
+        }
+        Err(error) => {
+            lock(&inner).opening = false;
+            log::info!("couldn't open dictation's floating transcript: {error:#}");
         }
     })
     .detach();

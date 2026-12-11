@@ -42,7 +42,7 @@ impl Shell {
         }
         let title = self
             .thread(target, cx)
-            .map(|thread| thread.title.to_string())
+            .map(|thread| thread.title)
             .unwrap_or_else(|| "Dictation".to_string());
         let seconds = session.elapsed().as_secs();
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
