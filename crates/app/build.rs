@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
+
 //! Builds the dictation helper, `agentz-dictation`, beside the app's executable on macOS.
 //!
 //! The helper is Swift (`native/dictation`, from t3code's Apple Speech helper): Apple's speech
