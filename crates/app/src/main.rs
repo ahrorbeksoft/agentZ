@@ -2,6 +2,7 @@ mod add_project_modal;
 mod agent_icons;
 mod agent_login;
 mod agent_view;
+mod animated_height;
 mod app_settings;
 mod artifacts_list;
 mod attachment_image;

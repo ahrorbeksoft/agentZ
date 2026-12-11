@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, Entity, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
 
+use crate::animated_height::{Motion, animated_height};
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::{
     self, CallState, OwnPart, OwnResult, SpanStyle, ThreadLine, ThreadState, ToolCallKind,
@@ -81,6 +82,15 @@ impl AgentView {
             || tool_call.raw_input.is_some();
         let is_openable = has_content && !needs_confirmation;
         let is_open = needs_confirmation || self.toggled_tool_calls.contains(&tool_call.id);
+        let motion_key = tool_call_motion_key(&tool_call.id);
+        // Closing, its details stay while they shrink away.
+        let shows_details = is_open || self.is_closing(&motion_key);
+        // A permission card grows as it comes.
+        let motion = if needs_confirmation {
+            Motion::Toggle(true)
+        } else {
+            self.content_motion(&motion_key, is_open)
+        };
         let (added, removed) = self
             .tool_diff_stats
             .get(&tool_call.id)
@@ -106,12 +116,12 @@ impl AgentView {
             .or_else(|| tool_calls::exit_code(tool_call).map(i64::from));
         let exited_badly = exit_code.is_some_and(|code| code != 0);
 
-        let output = if is_open && has_content && !is_plan {
+        let output = if shows_details && has_content && !is_plan {
             self.render_tool_output(index, tool_call, &kind, window, cx)
         } else {
             Vec::new()
         };
-        let plan = (is_plan && is_open)
+        let plan = (is_plan && shows_details)
             .then(|| self.render_plan_card(index, tool_call, window, cx))
             .flatten();
         let buttons = self.render_permission_buttons(index, &tool_call.id, !is_plan, cx);
@@ -123,9 +133,11 @@ impl AgentView {
             let tool_call_id = tool_call.id.clone();
             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                 this.hold_scroll_for_toggle();
-                if !this.toggled_tool_calls.remove(&tool_call_id) {
+                let closing = this.toggled_tool_calls.remove(&tool_call_id);
+                if !closing {
                     this.toggled_tool_calls.insert(tool_call_id.clone());
                 }
+                this.note_toggle(motion_key.clone(), closing, Some(index), cx);
                 cx.notify();
             })
         };
@@ -366,15 +378,23 @@ impl AgentView {
                         .child(row)
                         .children(answer_line),
                 )
-                .children(body)
-                .children(buttons)
+                .child(animated_height(
+                    ("tool-call-motion", index),
+                    motion,
+                    v_flex().children(body).children(buttons),
+                ))
                 .into_any_element()
         } else {
             v_flex()
                 .child(row)
                 .children(answer_line)
-                .children(plan)
-                .children(buttons.map(|buttons| div().ml(px(30.)).child(buttons)))
+                .child(animated_height(
+                    ("tool-call-motion", index),
+                    motion,
+                    v_flex()
+                        .children(plan)
+                        .children(buttons.map(|buttons| div().ml(px(30.)).child(buttons))),
+                ))
                 .into_any_element()
         };
         v_flex()
@@ -695,6 +715,11 @@ pub(super) fn command_text(tool_call: &ToolCall) -> String {
 
 /// The tool call as its row names it: once answered, one that asked questions names them
 /// ("Asked: Approach"), and an approved plan says so.
+/// Names a tool call's details opening or closing ([`AgentView::note_toggle`]).
+pub(super) fn tool_call_motion_key(tool_call_id: &acp::ToolCallId) -> SharedString {
+    format!("tool-call-{tool_call_id}").into()
+}
+
 pub(super) fn named_tool_call(tool_call: &ToolCall, needs_confirmation: bool) -> Cow<'_, ToolCall> {
     let denied =
         !tool_call.is_running() && tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);

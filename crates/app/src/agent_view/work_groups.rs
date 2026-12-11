@@ -11,6 +11,7 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{LOOPING_ANIMATION_FPS, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::animated_height::animated_height;
 use crate::tool_calls::{self, OwnTool, ToolCallKind};
 
 use super::AgentView;
@@ -53,22 +54,14 @@ impl AgentView {
             if thread.permission_request(&tool_call.id).is_some())
     }
 
-    /// Opens or folds a finished turn (t3code's turn fold).
-    fn toggle_turn(&mut self, start: usize, cx: &mut Context<Self>) {
-        self.hold_scroll_for_toggle();
-        if !self.opened_turns.remove(&start) {
-            self.opened_turns.insert(start);
-        }
-        self.lay_out_rows(&[], cx);
-        cx.notify();
-    }
-
     /// Opens or closes a run of work to its steps (t3code's work group).
     fn toggle_group(&mut self, start: usize, cx: &mut Context<Self>) {
         self.hold_scroll_for_toggle();
-        if !self.opened_groups.remove(&start) {
+        let closing = self.opened_groups.remove(&start);
+        if !closing {
             self.opened_groups.insert(start);
         }
+        self.note_toggle(group_motion_key(start), closing, Some(start), cx);
         self.lay_out_rows(&[], cx);
         cx.notify();
     }
@@ -168,7 +161,7 @@ impl AgentView {
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_turn(start, cx)),
                 )
                 .child(
-                    Icon::new(if head.is_open {
+                    Icon::new(if head.is_open && !self.is_turn_closing(start) {
                         IconName::ChevronDown
                     } else {
                         IconName::ChevronRight
@@ -214,7 +207,10 @@ impl AgentView {
         } else {
             self.render_group_line(group, cx)
         };
-        let steps = group.is_open.then(|| {
+        // Closing, its steps stay while they shrink away.
+        let motion_key = group_motion_key(start);
+        let shows_steps = group.is_open || self.is_closing(&motion_key);
+        let steps = shows_steps.then(|| {
             let steps: Vec<(usize, Entry)> = self.thread.read(cx).entries()[group.entries.clone()]
                 .iter()
                 .enumerate()
@@ -223,6 +219,11 @@ impl AgentView {
                 .collect();
             self.render_group_steps(start, &steps, window, cx)
         });
+        let steps = animated_height(
+            ("work-group-steps-motion", start),
+            self.content_motion(&motion_key, group.is_open),
+            v_flex().w_full().children(steps),
+        );
         let images = (!group.is_live)
             .then(|| self.render_viewed_images(group.entries.clone(), window, cx))
             .flatten();
@@ -230,7 +231,7 @@ impl AgentView {
             .w_full()
             .pb_1()
             .child(line)
-            .children(steps)
+            .child(steps)
             .children(images.map(|images| div().mx_5().child(images)))
             .into_any_element()
     }
@@ -659,6 +660,11 @@ pub(super) fn format_work_duration(duration: Duration) -> String {
 
 /// The icon of what a run of work mostly did, as t3code's `toolGroupSummaryIconName`: a run
 /// of thoughts gets the brain, one of mixed tools the hammer.
+/// Names a run of work opening or closing ([`AgentView::note_toggle`]).
+fn group_motion_key(start: usize) -> SharedString {
+    format!("work-group-{start}").into()
+}
+
 fn group_icon(steps: &[Entry]) -> IconName {
     let mut actions = steps.iter().filter_map(|entry| match entry {
         Entry::ToolCall(tool_call) => Some(WorkAction::of(tool_call)),

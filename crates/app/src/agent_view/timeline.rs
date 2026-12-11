@@ -15,7 +15,7 @@ use collections::HashSet;
 use self::fold_replies::Reply;
 use super::is_work;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Row {
     /// The space above the first entry.
     Head,
@@ -42,7 +42,7 @@ pub(super) enum Row {
     Tail,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TurnHead {
     /// The turn's first entry, after its message: the turn opens and folds by it.
     pub start: usize,
@@ -53,7 +53,7 @@ pub(super) struct TurnHead {
     pub kind: HeadKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum HeadKind {
     /// The turn's own head: "Working for …", then "Worked for …" for the whole turn.
     Turn,
@@ -63,7 +63,7 @@ pub(super) enum HeadKind {
     Continued { next_steer: Option<usize> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Group {
     /// From the run's first step to its last; a plan's marker between them draws nothing.
     pub entries: Range<usize>,

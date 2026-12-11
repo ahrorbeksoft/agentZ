@@ -188,6 +188,7 @@ fn an_image_opens_whole_in_the_viewer(cx: &mut TestAppContext) {
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     // What it is shows dim under it.
     assert!(cx.debug_bounds("tool-image-caption-1-0").is_some());
     let image = cx.debug_bounds("tool-image-1-0").expect("the tool's image");
@@ -206,6 +207,7 @@ fn an_image_opens_whole_in_the_viewer(cx: &mut TestAppContext) {
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     assert!(cx.debug_bounds("tool-image-1-0").is_none());
 }
 

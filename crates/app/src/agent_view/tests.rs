@@ -20,6 +20,7 @@ mod machines;
 mod markdown_lifecycle;
 mod message_edits;
 mod models;
+mod motion;
 mod new_thread;
 mod notices;
 mod panel_blocks;
@@ -248,6 +249,7 @@ fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("{selector} is shown"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
 }
 
 /// A click away from the menu, which closes it.
@@ -349,6 +351,7 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("{selector} is shown"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
 }
 
 /// ⌘-clicks (Ctrl-clicks off macOS) the element: a subthread opens in the other place than
@@ -360,6 +363,20 @@ fn click_for_other_place(selector: &'static str, cx: &mut VisualTestContext) {
     let modifiers = cx.update(|_, cx| gpui::Modifiers::secondary_key(cx));
     cx.simulate_click(bounds.center(), modifiers);
     cx.run_until_parked();
+    settle_motion(cx);
+}
+
+/// Lets what a click opened or closed finish moving (`animated_height`), as the user sees it
+/// once it's still: frames are drawn 16 ms apart while something asks for them.
+fn settle_motion(cx: &mut VisualTestContext) {
+    for _ in 0..20 {
+        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+    }
 }
 
 /// What the open image viewer's caption says.

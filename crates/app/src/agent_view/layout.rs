@@ -309,6 +309,7 @@ struct ContentsLayout {
 impl Render for AgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_thinking(cx);
+        self.hold_scroll_while_moving();
         let placeholder = if self.is_subthread(cx) {
             super::SUBTHREAD_PLACEHOLDER
         } else {

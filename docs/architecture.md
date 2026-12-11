@@ -1820,6 +1820,24 @@ the focused app with Unicode key events rather than replacing the clipboard.
   when it can't. A tool call the agent lets the client cancel
   on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
   its Stop in the row is for a design round.
+- **Opening and closing** (`animated_height.rs`, `agent_view/motion.rs`; t3code's
+  `AnimatedHeight`, `design/next-ideas` topic 10 A): what opens or closes in the conversation
+  (a turn's work folded under "Worked for …", a run's steps, a tool call's details, a
+  permission card, a folded message, the queue's rows) grows or shrinks to its new height
+  over 200 ms, ease-out, clipped while it moves, so what's under it slides instead of
+  jumping. GPUI has no layout animation, so `animated_height` is an element that measures its
+  child's natural height each frame and lays itself out at the eased height between the old
+  and the new, asking for frames until it's there (`Motion::Toggle`). Only what the user
+  opened or closed moves (`AgentView::note_toggle`, for 200 ms), and a permission card as it
+  comes or is answered: a list measures rows out of view too, so a change nobody saw takes its
+  height at once (`Motion::Held`). Closing keeps the content drawn while it shrinks
+  (`AgentView::is_closing`). A turn's fold changes which rows the list has, so its rows coming
+  in grow from nothing (`Motion::Appear`) and the ones going out stay, as `closing_turns`,
+  and shrink (`Motion::Leave`) until they're dropped (`AgentView::{toggle_turn,
+  settle_fold}`). While anything moves, the conversation doesn't follow its end
+  (`hold_scroll_while_moving`), so the line clicked stays put, and once it's still the rows
+  that moved are measured again, as the list keeps the heights it measured for rows off
+  screen. Under Reduce motion (Settings › Appearance) it all snaps, as before.
 - **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`; Zed's message queue): a
   message sent while the agent works, or while others wait, joins the thread's queue on its
   server (`Request::QueueMessage`), which saves it in `queues.json` and sends one each time a
