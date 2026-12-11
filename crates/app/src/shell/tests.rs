@@ -353,6 +353,20 @@ echo '{"event":"done","text":"Hello world.","language":"en-US"}'
         assert!(shell.open_threads.contains_key(&second));
         assert_eq!(shell.active_thread, Some(second));
     });
+    assert!(cx.debug_bounds("dictation-pill").is_some());
+    let thread = cx
+        .debug_bounds("dictation-pill-thread")
+        .expect("the away pill names its thread");
+    cx.simulate_click(thread.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.active_thread, Some(first));
+    });
+    assert!(cx.debug_bounds("dictation-pill").is_none());
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(second, window, cx)
+    });
+    cx.run_until_parked();
 
     cx.update(|_, cx| crate::dictation::session::DictationSession::finish(cx));
     until(cx, "finished", &|cx| {

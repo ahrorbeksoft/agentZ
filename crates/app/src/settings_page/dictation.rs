@@ -22,6 +22,10 @@ fn microphone_settings_url() -> &'static str {
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
 }
 
+fn accessibility_settings_url() -> &'static str {
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+}
+
 /// A keystroke in the keymap's spelling, which the push-to-talk listener reads back.
 fn keystroke_value(keystroke: &Keystroke) -> String {
     let mut parts = Vec::new();
@@ -258,6 +262,20 @@ impl SettingsPage {
                             "microphone",
                             permissions.microphone,
                             microphone_settings_url(),
+                        ),
+                        cx,
+                    ),
+                    render_row(
+                        "Accessibility",
+                        "Needed only for the push-to-talk key in other apps and typing their transcript there.",
+                        permission_control(
+                            "accessibility",
+                            if crate::dictation::output::accessibility_trusted() {
+                                PermissionStatus::Authorized
+                            } else {
+                                PermissionStatus::Unknown
+                            },
+                            accessibility_settings_url(),
                         ),
                         cx,
                     ),

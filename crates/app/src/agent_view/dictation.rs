@@ -84,14 +84,15 @@ impl AgentView {
             .unwrap_or_default()
     }
 
-    /// Starts dictating into this composer, as the mic button does.
-    #[cfg(test)]
-    pub(crate) fn start_dictation(&mut self, cx: &mut Context<Self>) {
-        if !self.dictation_available(cx) {
-            return;
+    /// Starts dictating into this composer, as the mic button does. False when dictation is
+    /// unavailable or already running.
+    pub(crate) fn start_dictation(&mut self, cx: &mut Context<Self>) -> bool {
+        if DictationSession::global(cx).read(cx).is_active() || !self.dictation_available(cx) {
+            return false;
         }
         let start = self.thread_dictation_start(cx);
         DictationSession::start_thread_dictation(cx.entity(), start, cx);
+        true
     }
 
     /// Finishes the app's dictation, as the mic button does while it listens.

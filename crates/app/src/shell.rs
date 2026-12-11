@@ -36,6 +36,7 @@ use crate::{NewThread, OpenFolder, OpenSettings};
 mod artifact_pages;
 mod attention;
 mod changes_panel;
+mod dictation;
 #[cfg(test)]
 mod draft_tests;
 mod drafts;
@@ -370,6 +371,8 @@ impl Shell {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
+                #[cfg(target_os = "macos")]
+                crate::dictation::hotkey::configure_now(cx);
                 this.mark_active_thread_viewed(window, cx)
             }),
             // t3code's notice takes Cmd-Z even in a text field until another key is pressed.
@@ -728,6 +731,7 @@ impl Render for Shell {
                         }),
                 )
             })
+            .children(self.render_dictation_pill(cx))
             .when_some(sheet, |shell, (name, sheet)| {
                 shell.child(self.render_sheet(name, sheet, cx))
             })

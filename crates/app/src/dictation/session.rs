@@ -19,6 +19,9 @@ use crate::sound::{self, Sound};
 /// after it, letting go finishes.
 pub(crate) const SHORTCUT_HOLD: Duration = Duration::from_millis(300);
 
+/// As many bars as the away pill's waveform has.
+pub(crate) const LEVEL_HISTORY: usize = 24;
+
 /// Where a dictation is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum DictationPhase {
@@ -66,9 +69,16 @@ pub(crate) struct ThreadDictationStart {
 /// The composer the words belong to. The view is weak here; the active session holds it
 /// strongly, so an error doesn't keep a closed thread's view alive.
 #[derive(Clone)]
-struct DictationTarget {
+struct ThreadDictationTarget {
     key: ThreadKey,
     view: WeakEntity<AgentView>,
+}
+
+/// Where the words go: a thread's composer, or the app that had focus when a global
+/// push-to-talk started.
+enum SessionTarget {
+    Thread(ThreadDictationTarget),
+    External,
 }
 
 /// The composer shortcut's first key-down, held until one of its keys comes up. Keeping it in
@@ -80,11 +90,12 @@ struct ShortcutHold {
 
 struct ActiveDictation {
     input: HelperInput,
-    placement: Placement,
+    /// None outside the app, where the final words are typed into the focused app instead.
+    placement: Option<Placement>,
     /// Keeps the composer's view alive while the microphone is on, even if the user leaves
     /// the thread. The shell also keeps it open, so returning to the thread returns to the
     /// same composer rather than a copy of the draft.
-    _view: Entity<AgentView>,
+    _view: Option<Entity<AgentView>>,
     _claim: MicrophoneClaim,
     _events: Task<()>,
 }
@@ -92,12 +103,14 @@ struct ActiveDictation {
 /// The one dictation in the app.
 pub struct DictationSession {
     phase: DictationPhase,
-    target: Option<DictationTarget>,
+    target: Option<SessionTarget>,
     active: Option<ActiveDictation>,
     /// When the microphone came on.
     listening_since: Option<Instant>,
     /// The microphone's loudness, from 0 to 1, about ten times a second.
     level: f32,
+    /// Recent loudness, oldest first, for the away pill's waveform.
+    levels: Vec<f32>,
     heard: Option<Heard>,
     /// The language the words are in: the first candidate's until the helper's race decides.
     language: Option<String>,
@@ -122,6 +135,7 @@ pub fn init(cx: &mut App) {
         active: None,
         listening_since: None,
         level: 0.,
+        levels: Vec::new(),
         heard: None,
         language: None,
         send_when_done: false,
@@ -152,6 +166,14 @@ impl DictationSession {
         self.level
     }
 
+    pub(crate) fn levels(&self) -> &[f32] {
+        &self.levels
+    }
+
+    pub(crate) fn heard(&self) -> Option<&Heard> {
+        self.heard.as_ref()
+    }
+
     pub fn language(&self) -> Option<&str> {
         self.language.as_deref()
     }
@@ -162,7 +184,10 @@ impl DictationSession {
     }
 
     pub fn target_key(&self) -> Option<ThreadKey> {
-        self.target.as_ref().map(|target| target.key)
+        match &self.target {
+            Some(SessionTarget::Thread(target)) => Some(target.key),
+            _ => None,
+        }
     }
 
     /// Whether this dictation belongs to `key`, used by its composer and by the shell, which
@@ -237,6 +262,29 @@ impl DictationSession {
         start: ThreadDictationStart,
         cx: &mut Context<Self>,
     ) {
+        let target = SessionTarget::Thread(ThreadDictationTarget {
+            key: start.key,
+            view: view.downgrade(),
+        });
+        self.start(target, Some(view), Some(start.placement), start.words, cx);
+    }
+
+    /// Starts listening for the app that has focus outside agentZ. The final words are typed
+    /// there; while it listens, the floating HUD is the transcript.
+    pub(crate) fn start_external(cx: &mut App) {
+        Self::global(cx).update(cx, |session, cx| {
+            session.start(SessionTarget::External, None, None, Vec::new(), cx);
+        });
+    }
+
+    fn start(
+        &mut self,
+        target: SessionTarget,
+        view: Option<Entity<AgentView>>,
+        placement: Option<Placement>,
+        words: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.active.is_some() {
             self.fail(
                 ErrorCode::AlreadyRecording,
@@ -263,7 +311,7 @@ impl DictationSession {
                 .try_global::<LastLanguage>()
                 .map(|language| language.0.clone()),
             microphone: settings.dictation.microphone.clone(),
-            words: start.words,
+            words,
         };
         let (sender, mut events) = futures::channel::mpsc::unbounded();
         let executor = cx.background_executor().clone();
@@ -294,23 +342,24 @@ impl DictationSession {
                 }
             }
         });
-        self.target = Some(DictationTarget {
-            key: start.key,
-            view: view.downgrade(),
-        });
+        self.target = Some(target);
         self.phase = DictationPhase::Preparing { downloading: false };
         self.active = Some(ActiveDictation {
             input,
-            placement: start.placement,
+            placement,
             _view: view,
             _claim: claim,
             _events: events,
         });
         self.listening_since = None;
         self.level = 0.;
+        self.levels.clear();
         self.heard = None;
         self.language = None;
         self.send_when_done = false;
+        if matches!(&self.target, Some(SessionTarget::External)) {
+            crate::dictation::hud::show(cx);
+        }
         cx.notify();
     }
 
@@ -334,6 +383,10 @@ impl DictationSession {
             }
             HelperEvent::Level { level } => {
                 self.level = level;
+                self.levels.push(level);
+                if self.levels.len() > LEVEL_HISTORY {
+                    self.levels.remove(0);
+                }
             }
             HelperEvent::Text {
                 committed,
@@ -350,6 +403,8 @@ impl DictationSession {
                     cx.set_global(LastLanguage(language.clone()));
                     self.language = Some(language.clone());
                 }
+                let external = matches!(&self.target, Some(SessionTarget::External));
+                let final_text = text.clone();
                 if self.hear(text, String::new(), true, cx) {
                     sound::play_dictation_cue(Sound::DictationStop, cx);
                     let finish = AppSettingsStore::global(cx)
@@ -363,6 +418,9 @@ impl DictationSession {
                     if send && let Some(view) = view {
                         view.update(cx, |view, cx| view.send_message(cx));
                     }
+                    if external {
+                        crate::dictation::output::type_text_later(final_text, cx);
+                    }
                 }
             }
             HelperEvent::Error { code, message } => {
@@ -375,9 +433,10 @@ impl DictationSession {
     }
 
     fn target_view(&self) -> Option<Entity<AgentView>> {
-        self.target
-            .as_ref()
-            .and_then(|target| target.view.upgrade())
+        match &self.target {
+            Some(SessionTarget::Thread(target)) => target.view.upgrade(),
+            _ => None,
+        }
     }
 
     /// Notes the words heard and shows them where the dictation's words go, in place of those
@@ -397,6 +456,9 @@ impl DictationSession {
         };
         let language = self.language.clone().unwrap_or_default();
         self.heard = Some(heard);
+        if matches!(&self.target, Some(SessionTarget::External)) {
+            return true;
+        }
         let Some(view) = self.target_view() else {
             self.fail(
                 ErrorCode::DraftChanged,
@@ -411,10 +473,10 @@ impl DictationSession {
         let result = view.update(cx, |view, cx| {
             let composer = view.dictation_composer();
             let current = composer.read(cx).text().to_string();
-            match active
-                .placement
-                .show_parts(&current, &committed, &tentative, &language)
-            {
+            let Some(placement) = active.placement.as_mut() else {
+                return false;
+            };
+            match placement.show_parts(&current, &committed, &tentative, &language) {
                 Ok(shown) => {
                     if let Some(edit) = shown.edit {
                         let volatile = shown.volatile.clone();
@@ -429,12 +491,12 @@ impl DictationSession {
                             range
                         });
                         let after = composer.read(cx).text().to_string();
-                        active.placement.applied(&after, range.start, &edit);
+                        placement.applied(&after, range.start, &edit);
                     } else {
                         composer.update(cx, |composer, cx| {
                             composer.set_dimmed_range(
                                 shown.volatile.map(|volatile| {
-                                    let start = active.placement.start();
+                                    let start = placement.start();
                                     start + volatile.start..start + volatile.end
                                 }),
                                 cx,
@@ -468,7 +530,10 @@ impl DictationSession {
         view.update(cx, |view, cx| {
             let composer = view.dictation_composer();
             let current = composer.read(cx).text().to_string();
-            if let Ok(Some(edit)) = active.placement.restore(&current) {
+            let Some(placement) = active.placement.as_mut() else {
+                return;
+            };
+            if let Ok(Some(edit)) = placement.restore(&current) {
                 composer.update(cx, |composer, cx| {
                     composer.replace_text(edit.range, &edit.text, cx);
                     composer.set_dimmed_range(None, cx);
@@ -549,9 +614,11 @@ impl DictationSession {
         {
             cx.background_spawn(cancel).detach();
         }
+        crate::dictation::hud::hide(cx);
         self.phase = phase;
         self.listening_since = None;
         self.level = 0.;
+        self.levels.clear();
         self.heard = None;
         self.language = None;
         self.send_when_done = false;

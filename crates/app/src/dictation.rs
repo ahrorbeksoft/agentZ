@@ -4,7 +4,12 @@
 //! composer offers no microphone. The composer's side is `agent_view/dictation.rs`, and where
 //! the words go in the message is [`insertion`].
 
+#[cfg(target_os = "macos")]
+pub(crate) mod hotkey;
+mod hud;
 pub mod insertion;
+pub(crate) mod output;
+mod push_gesture;
 pub mod session;
 #[cfg(test)]
 mod tests;
@@ -411,6 +416,9 @@ pub fn init(cx: &mut App) {
         helper: None,
         inventory: Inventory::default(),
     });
+    hud::init(cx);
+    #[cfg(target_os = "macos")]
+    hotkey::init(cx);
     #[cfg(target_os = "macos")]
     {
         let Some(helper) = std::env::current_exe()

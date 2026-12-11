@@ -320,3 +320,41 @@ fn holding_the_dictation_shortcut_finishes_on_release(cx: &mut TestAppContext) {
     });
     assert_eq!(composer_text(&view, cx), "Hello world.");
 }
+
+/// A global push-to-talk dictation has no composer: its partial words live in the session for
+/// the floating transcript, and finishing doesn't mistake the missing composer for a changed draft.
+#[gpui::test]
+fn external_dictation_has_no_draft_to_change(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    cx.update(|_, cx| {
+        dictation::set_support_for_test(
+            Support::Available,
+            Some(fake_helper(directory.path(), false)),
+            cx,
+        )
+    });
+
+    cx.update(|_, cx| DictationSession::start_external(cx));
+    run_until(&view, cx, "listened outside", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    cx.update(|_, cx| {
+        let session = DictationSession::global(cx);
+        let session = session.read(cx);
+        assert_eq!(session.target_key(), None);
+        assert_eq!(
+            session.heard().map(|heard| heard.tentative.as_str()),
+            Some("hello")
+        );
+    });
+
+    cx.update(|_, cx| DictationSession::finish(cx));
+    run_until(&view, cx, "finished outside", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+}
