@@ -1686,7 +1686,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
   lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
-  (`render_reply_footer`, `design/thread-timeline` topic 8 B): Copy, Fork from This Response
+  (`render_reply_footer`, `design/thread-timeline` topic 8 B), or, when work followed the reply
+  in its turn, after that work at the turn's end, as Zed places a turn's controls after its
+  last entry (`timeline::Row::ReplyFooter`): Copy, Fork from This Response
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
   naming its first words), Start a Subchat, and Read Aloud (`read_aloud`: the system's voice,
   `say` on macOS and `spd-say` on Linux, until it ends or is clicked again), then the time the

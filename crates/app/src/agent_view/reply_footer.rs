@@ -15,11 +15,31 @@ use crate::mention_menu::Mention;
 use super::AgentView;
 use super::format::{day_aware_time, one_line};
 use super::handoffs::{turn_model_label, turn_model_tooltip};
+use super::timeline::Row;
 
 /// How much of a reply a Reply chip names.
 const REPLY_CHIP_CHARACTERS: usize = 48;
 
 impl AgentView {
+    /// Whether the agent's message at `index` has a footer: it's the latest reply, or the last
+    /// of a finished turn.
+    pub(super) fn has_reply_footer(&self, index: usize, cx: &App) -> bool {
+        let thread = self.thread.read(cx);
+        let is_latest_reply = !thread.is_working()
+            && thread.entries().get(index + 1..).is_some_and(|after| {
+                after
+                    .iter()
+                    .all(|entry| !matches!(entry, Entry::AgentMessage(_) | Entry::UserMessage(_)))
+            });
+        is_latest_reply || self.ends_finished_turn(index, cx)
+    }
+
+    /// Whether the reply at `index` leaves its footer to a row of its own at the end of its
+    /// turn, after the work that followed it (`Row::ReplyFooter`).
+    pub(super) fn reply_footer_follows_turn(&self, index: usize) -> bool {
+        self.rows.contains(&Row::ReplyFooter(index))
+    }
+
     /// Whether the agent's message at `index` is the last of a finished turn: its reply, which
     /// has a footer.
     pub(super) fn ends_finished_turn(&self, index: usize, cx: &App) -> bool {

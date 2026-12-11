@@ -25,6 +25,10 @@ pub(super) enum Row {
     TurnHead(TurnHead),
     /// A run of work between two messages: t3code's work group.
     Group(Group),
+    /// A finished turn's footer under its last entry, by the turn's reply, when work came after
+    /// the reply: Zed puts a turn's controls after its last entry, and under the reply they
+    /// sat above that work. Otherwise the reply's own row draws it.
+    ReplyFooter(usize),
     /// How a turn ended when the agent refused or stopped at its output limit, by its record
     /// in `finished_turns`: a row at the end of the turn.
     TurnEnd(usize),
@@ -116,6 +120,7 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
             })
             .map_or(entries.len(), |offset| turn_start + offset);
         layout.turn(turn_start, turn_end);
+        layout.reply_footer(turn_start, turn_end);
         layout.marks(turn_start, turn_end);
         if turn_end == entries.len() {
             break;
@@ -328,6 +333,23 @@ impl Layout<'_> {
         }
         if is_running && self.has_model_change(end) {
             self.rows.push(Row::ModelChange(end));
+        }
+    }
+
+    /// The finished turn's footer after its last row, when that isn't its reply's.
+    fn reply_footer(&mut self, start: usize, end: usize) {
+        let entries = self.inputs.entries;
+        if self.inputs.is_working && end == entries.len() {
+            return;
+        }
+        let Some(reply) = (start..end)
+            .rev()
+            .find(|index| matches!(entries[*index], Entry::AgentMessage(_)))
+        else {
+            return;
+        };
+        if self.rows.last() != Some(&Row::Entry(reply)) {
+            self.rows.push(Row::ReplyFooter(reply));
         }
     }
 

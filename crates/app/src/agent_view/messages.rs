@@ -277,13 +277,8 @@ impl AgentView {
             }
             Entry::AgentMessage(text) => {
                 let style = reply_style(window, cx);
-                let is_latest_reply = !self.thread.read(cx).is_working()
-                    && self.thread.read(cx).entries()[index + 1..]
-                        .iter()
-                        .all(|entry| {
-                            !matches!(entry, Entry::AgentMessage(_) | Entry::UserMessage(_))
-                        });
-                let has_footer = is_latest_reply || self.ends_finished_turn(index, cx);
+                let has_footer =
+                    self.has_reply_footer(index, cx) && !self.reply_footer_follows_turn(index);
                 let group = SharedString::from(format!("agent-message-{index}"));
                 let pieces = message_pieces(text);
                 let has_images = pieces.len() > 1;
