@@ -633,9 +633,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Archived lists them with the chat icon, only them under Chats.
 - **Settings sheet** (`shell/sheets.rs`, `Shell::{open_settings, close_settings}` in
   `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
-  sheet; `design/composer-subthreads` topic 12 B, as t3code's Settings and Usage pages take
-  the window): Settings opens as a sheet over the window below the title bar, 24 px in from
-  its edges (`SHEET_INSET`) and following the window as it resizes, which it dims at 45%; the sidebar, the thread and its Changes
+  sheet; `design/composer-subthreads` topic 12 A, which the user took over 12 B's almost
+  the whole window): Settings opens as a sheet centered over the window below the title bar,
+  growing with it (`sheet_size`: 85% of it, between 980 × 620 and 1280 × 860, at least
+  `SHEET_INSET` from its edges), which it dims at 45%; the sidebar, the thread and its Changes
   panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at its top right (`close-settings`),
@@ -652,7 +653,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
   open_stats, close_usage_sheet}`; topic 2 B): each opens its own sheet of the Settings
-  sheet's size (almost the whole window) and behavior (the same `render_sheet`: dimmed window, a press outside, × or
+  sheet's size and behavior (the same `render_sheet`: dimmed window, a press outside, × or
   Escape closes it, focus given back). One sheet shows at a time: opening another closes the
   one open (`replace_sheet`) and keeps the focus to give back from before the first. Both
   headers are `sheet_header.rs`'s (topics 15 A, 18 B): the view's name, then t3code's

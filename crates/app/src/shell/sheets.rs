@@ -1,11 +1,13 @@
 //! The sheets over the dimmed window, as Zed's settings window laid out inside this one
 //! (`design/planned-ui`, topic 1): Settings, and Usage and Stats, each a sheet of its own
 //! (`design/usage-stats`, topic 2 B). One shows at a time, and a click on the dimmed app
-//! closes it. Each covers the window but the title bar, 24 px in from its edges, and follows
-//! the window as it resizes (`design/composer-subthreads` topic 12 B, as t3code's Settings and
-//! Usage pages take the window).
+//! closes it. Each grows with the window, centered under the title bar: 85% of it, at most
+//! 1280 × 860 and at least the 980 × 620 they had before (`design/composer-subthreads` topic
+//! 12 A, which the user took in place of 12 B's almost-the-whole-window: "they're so big").
 
-use gpui::{AnyElement, BoxShadow, Context, Entity, Focusable as _, MouseButton, Window};
+use gpui::{
+    AnyElement, BoxShadow, Context, Entity, Focusable as _, MouseButton, Size, Window, size,
+};
 use ui::prelude::*;
 
 use super::Shell;
@@ -15,8 +17,27 @@ use crate::stats_view::{StatsView, StatsViewEvent};
 use crate::usage_view::{UsageView, UsageViewEvent};
 use crate::{OpenStats, OpenUsage};
 
-/// How far in from the window's edges (and from the title bar) a sheet sits.
+/// The least a sheet keeps from the window's edges (and from the title bar).
 pub(super) const SHEET_INSET: Pixels = px(24.);
+/// The share of the window under the title bar a sheet takes, between its least and most.
+const SHEET_SHARE: f32 = 0.85;
+pub(super) const SHEET_MIN: Size<Pixels> = size(px(980.), px(620.));
+pub(super) const SHEET_MAX: Size<Pixels> = size(px(1280.), px(860.));
+
+/// A sheet's size in the space under the title bar: its share of it between [`SHEET_MIN`] and
+/// [`SHEET_MAX`], never closer than [`SHEET_INSET`] to the edges.
+pub(super) fn sheet_size(space: Size<Pixels>) -> Size<Pixels> {
+    let side = |space: Pixels, least: Pixels, most: Pixels| {
+        (space * SHEET_SHARE)
+            .clamp(least, most)
+            .min(space - SHEET_INSET * 2.)
+            .max(px(0.))
+    };
+    size(
+        side(space.width, SHEET_MIN.width, SHEET_MAX.width),
+        side(space.height, SHEET_MIN.height, SHEET_MAX.height),
+    )
+}
 
 /// Usage or Stats, shown as a sheet as Settings is.
 #[derive(Clone)]
@@ -55,13 +76,19 @@ impl Shell {
     }
 
     /// The sheet shown, `name` naming its elements in tests (`settings-sheet`, `usage-sheet`):
-    /// the window below the title bar, [`SHEET_INSET`] in from its edges.
+    /// centered under the title bar, [`sheet_size`] for the window.
     pub(super) fn render_sheet(
         &self,
         name: &'static str,
         content: AnyElement,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let sheet_size = sheet_size(size(
+            viewport.width,
+            (viewport.height - TITLE_BAR_HEIGHT).max(px(0.)),
+        ));
         let backdrop = format!("{name}-backdrop");
         let sheet = format!("{name}-sheet");
         div()
@@ -73,7 +100,8 @@ impl Shell {
             .right_0()
             .bottom_0()
             .flex()
-            .p(SHEET_INSET)
+            .items_center()
+            .justify_center()
             .bg(gpui::black().opacity(0.45))
             // As the modal layer: nothing under it gets the mouse, and pressing on it closes.
             .occlude()
@@ -85,7 +113,9 @@ impl Shell {
                 div()
                     .id(SharedString::from(sheet.clone()))
                     .debug_selector(move || sheet)
-                    .size_full()
+                    .flex_none()
+                    .w(sheet_size.width)
+                    .h(sheet_size.height)
                     .rounded(SETTINGS_CORNER_RADIUS)
                     .shadow(vec![
                         BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.55))

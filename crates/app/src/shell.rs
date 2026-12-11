@@ -719,7 +719,7 @@ impl Render for Shell {
                 )
             })
             .when_some(sheet, |shell, (name, sheet)| {
-                shell.child(self.render_sheet(name, sheet, cx))
+                shell.child(self.render_sheet(name, sheet, window, cx))
             })
             .when_some(
                 self.new_thread_modal
