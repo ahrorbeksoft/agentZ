@@ -188,3 +188,31 @@ fn a_mid_turn_model_change_shows_its_divider_and_turn_models(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(cx.debug_bounds("reply-footer-model-1").is_some());
 }
+
+/// A tool call after the reply comes before the reply's footer, which ends the turn, as in
+/// Zed's thread.
+#[gpui::test]
+fn a_replys_footer_follows_the_work_after_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Build the checkout page".into()),
+                Entry::AgentMessage("The page builds.".into()),
+                work("read-readme", acp::ToolKind::Read, None),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let reply = cx.debug_bounds("agent-message-1").expect("the reply");
+    let call = cx
+        .debug_bounds("conversation-row-3")
+        .expect("the tool call after it");
+    let footer = cx
+        .debug_bounds("reply-footer-1")
+        .expect("the reply's footer");
+    assert!(reply.bottom() <= call.top(), "{reply:?} {call:?}");
+    assert!(call.bottom() <= footer.top(), "{call:?} {footer:?}");
+}

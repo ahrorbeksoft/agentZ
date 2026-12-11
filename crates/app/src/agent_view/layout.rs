@@ -474,6 +474,7 @@ impl Render for AgentView {
             .child(container_query(move |size, window, cx| {
                 view.update(cx, |view, cx| {
                     (view.view_width, view.view_height) = (size.width, size.height);
+                    view.rem_size = window.rem_size();
                     view.render_contents(layout, window, cx)
                 })
             }))

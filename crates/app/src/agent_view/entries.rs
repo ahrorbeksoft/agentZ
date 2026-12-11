@@ -150,6 +150,19 @@ impl AgentView {
         for &entry in changed {
             self.remeasure_entry(entry);
         }
+        // A reply whose footer moved to the end of its turn, or came back, draws without it,
+        // or with it.
+        let moved_footers = |rows: &[timeline::Row]| -> HashSet<usize> {
+            rows.iter()
+                .filter_map(|row| match row {
+                    timeline::Row::ReplyFooter(reply) => Some(*reply),
+                    _ => None,
+                })
+                .collect()
+        };
+        for reply in moved_footers(&old).symmetric_difference(&moved_footers(&self.rows)) {
+            self.remeasure_entry(*reply);
+        }
         // The head and tail follow the thread's state.
         self.list_state.remeasure_items(0..1);
         self.remeasure_tail();

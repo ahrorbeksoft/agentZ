@@ -283,15 +283,21 @@ impl AgentView {
             .gap_1p5()
             .child(
                 div()
+                    .debug_selector(move || format!("subthread-batch-title-{id}"))
                     .min_w_0()
                     .child(Label::new(title).size(title_size).truncate()),
             )
+            // The title's size, as the subthread card's header has it: a smaller label
+            // centered beside it sat above its baseline.
             .children(model.map(|model| {
-                div().flex_none().child(
-                    Label::new(format!("· {model}"))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
+                div()
+                    .debug_selector(move || format!("subthread-batch-model-{id}"))
+                    .flex_none()
+                    .child(
+                        Label::new(format!("· {model}"))
+                            .size(title_size)
+                            .color(Color::Muted),
+                    )
             }))
             .children(workspace.map(|(kind, branch)| {
                 h_flex()

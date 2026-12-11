@@ -8,17 +8,17 @@ mod storage;
 use std::rc::Rc;
 
 use agentz_protocol::machine_load::{MachineLoad, PressureLevel};
-use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Pixels, Subscription, Window};
+use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Subscription, Window};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
 use super::blocks::BlockInputs;
 use crate::server_client::{MachineLoadFeed, ServerClient};
-use crate::thread_inspector::{METER_LABEL_WIDTH, METER_VALUE_WIDTH, rows};
+use crate::thread_inspector::{METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_VALUE_WIDTH, rows};
 use storage::{PrimarySource, StorageSummary, format_bytes, percent_of, summarize_storage};
 
 /// As high as the foot's Context and usage meters, so the meters keep one rhythm.
-const ROW_HEIGHT: Pixels = px(28.);
+const ROW_HEIGHT: Rems = METER_ROW_HEIGHT;
 
 /// Holds the machine's feed while the rows are drawn (it's kept in their element state, which
 /// goes once a frame doesn't draw them) and the window can be seen, as t3code's stops while
@@ -326,58 +326,63 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
         }
     };
     let cell = || h_flex().h(ROW_HEIGHT).flex_none();
+    // Each column fits its widest text, so nothing is cut; the bars take what's left.
     let labels = v_flex()
-        .w(METER_LABEL_WIDTH)
+        .min_w(METER_LABEL_WIDTH)
         .flex_none()
         .children(rows.iter().map(|row| {
+            let id = row.id;
             cell().child(
-                Label::new(row.label)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
+                div().debug_selector(move || format!("{id}-label")).child(
+                    Label::new(row.label)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .single_line(),
+                ),
             )
         }));
-    let bars = v_flex()
-        .flex_1()
-        .min_w(px(24.))
-        .children(rows.iter().map(|row| {
-            let id = row.id;
-            let fill = row.fill.map(|fill| {
-                div()
-                    .debug_selector(move || format!("{id}-track"))
-                    .w_full()
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(colors.element_background)
-                    .when(fill > 0, |track| {
-                        track.child(
-                            div()
-                                .debug_selector(move || format!("{id}-fill"))
-                                .h_full()
-                                .min_w(px(6.))
-                                .rounded_full()
-                                .bg(fill_color(row.tone))
-                                .w(gpui::relative(fill as f32 / 100.)),
-                        )
-                    })
-            });
-            cell().w_full().children(fill)
-        }));
+    let bars = v_flex().flex_1().min_w_0().children(rows.iter().map(|row| {
+        let id = row.id;
+        let fill = row.fill.map(|fill| {
+            div()
+                .debug_selector(move || format!("{id}-track"))
+                .w_full()
+                .h(px(4.))
+                .rounded_full()
+                .bg(colors.element_background)
+                .when(fill > 0, |track| {
+                    track.child(
+                        div()
+                            .debug_selector(move || format!("{id}-fill"))
+                            .h_full()
+                            .min_w(px(6.))
+                            .rounded_full()
+                            .bg(fill_color(row.tone))
+                            .w(gpui::relative(fill as f32 / 100.)),
+                    )
+                })
+        });
+        cell().w_full().children(fill)
+    }));
     // At least as wide as Context's and the usage's values, so the bars end with theirs.
     let values = v_flex()
         .flex_none()
         .min_w(METER_VALUE_WIDTH)
         .items_end()
         .children(rows.iter().map(|row| {
-            cell().child(Label::new(row.value.clone()).size(LabelSize::Small).color(
-                match row.tone {
-                    Tone::Calm if row.fill.is_none() => Color::Muted,
-                    // t3code's `text-foreground/80`, as the panel's rows.
-                    Tone::Calm => Color::Custom(rows::row_text(cx)),
-                    Tone::Warning => Color::Warning,
-                    Tone::Error => Color::Error,
-                },
-            ))
+            let id = row.id;
+            cell().debug_selector(move || format!("{id}-value")).child(
+                Label::new(row.value.clone())
+                    .size(LabelSize::Small)
+                    .single_line()
+                    .color(match row.tone {
+                        Tone::Calm if row.fill.is_none() => Color::Muted,
+                        // t3code's `text-foreground/80`, as the panel's rows.
+                        Tone::Calm => Color::Custom(rows::row_text(cx)),
+                        Tone::Warning => Color::Warning,
+                        Tone::Error => Color::Error,
+                    }),
+            )
         }));
     // Under the columns, which take no mouse, so hovering anywhere in a row lights it and
     // shows its tooltip.

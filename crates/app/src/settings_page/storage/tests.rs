@@ -329,6 +329,15 @@ fn cleanup_rules_change_at_once_and_run_when_asked(cx: &mut TestAppContext) {
     click("cleanup-now", cx);
     assert!(!requests.borrow().contains(&Request::CleanUpNow));
     assert!(cx.debug_bounds("cleanup-inactive-days").is_none());
+    // Off, the inactive rule shows its switch alone, as the other switch rows do.
+    let inactive = cx
+        .debug_bounds("cleanup-inactive-control")
+        .expect("the inactive rule's control");
+    let deleted = cx
+        .debug_bounds("cleanup-deleted")
+        .expect("the deleted rule's switch");
+    assert_eq!(inactive.size.width, deleted.size.width);
+    assert_eq!(inactive.right(), deleted.right());
 
     click("cleanup-deleted", cx);
     assert!(rules(cx).deleted);

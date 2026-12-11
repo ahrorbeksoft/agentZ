@@ -681,11 +681,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the account with most left in its tightest window and when that resets ("Most left: Side
   · 78% Weekly · resets in 4d 23h"). Under the strip, a bordered group per agent (its logo,
   name, "3 accounts") with a row per account (`rows.rs`): the avatar, name (Rename's, else
-  the email), plan and email, its machines' tags, then each window side by side (its name,
-  suffixed with its pool for an account with pools — "5-hour · Claude and GPT models" —
-  since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
+  the email), plan and email, its machines' tags, then its windows in three columns, each a
+  third of the windows area, so they line up from row to row whatever an account's window
+  count, and a fourth (Antigravity's) wraps onto a second line in the same columns. Each has
+  its name, suffixed with its pool for an account with pools — "5-hour · Claude and GPT
+  models" — since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
   `usage_limits::render_bar`, and "resets in 2h" or, red with the flame, "runs out in
-  1h 42m"). A row's hover card (`hover_card.rs`, a
+  1h 42m", which is left out when it doesn't fit beside the name and what's left, so the
+  name stays whole. A row's hover card (`hover_card.rs`, a
   hoverable tooltip, so its buttons can be reached) has the account, its machines, "Read 2m
   ago on devbox1 at 14:05" from the newest of its machines' reads, whose windows it shows,
   then its limit resets with Use Reset (asking first in the shell's modal layer, then used on
@@ -1120,7 +1123,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   it as it renders (`text_size::apply`: 16 px at 14, GPUI's default), and the theme's UI and
   code font sizes, which menus, markdown and code read in pixels, follow (`AppThemeSettings`,
   code 0.5 px under the text). Lengths given in pixels (the sidebar's width, the title bar)
-  stay. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
+  stay, but the thread panel grows past its 280 px when larger text needs it. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
   at 14, t3code's size): they have no size of their own.
 - **Permissions** (`settings_page/permissions.rs`, `agentz_server/src/mac_permissions.rs`,
   `Request::MacPermissions`; `design/composer-subthreads` topic 15 A, t3code's
@@ -1339,7 +1342,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
-  (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
+  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more
+  (`thread_inspector::inspector_width`), so the foot's rows keep their text, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
@@ -1427,10 +1431,12 @@ the focused app with Unicode key events rather than replacing the clipboard.
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
-  their label width, thin muted bars that turn amber or red only under pressure, values in
+  their label width (`METER_LABEL_WIDTH`, 3.5 rem), thin muted bars that turn amber or red only under pressure, values in
   the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
-  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 100 px), so
-  every bar in the foot ends at one place (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
+  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 6.25 rem: 100 px
+  at the default text size), so every bar in the foot ends at one place. The foot's rows are
+  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut,
+  and the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
   t3code's: the CPU count, the memory available, and the disk's free space with its
   warning and, with several disks or one that isn't the gauge's, each disk
   (`summarizeHostStorage`). The machine's server samples it (`agentz_server/src/machine_load.rs`,
@@ -1706,7 +1712,9 @@ the focused app with Unicode key events rather than replacing the clipboard.
   0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
   lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
-  (`render_reply_footer`, `design/thread-timeline` topic 8 B): Copy, Fork from This Response
+  (`render_reply_footer`, `design/thread-timeline` topic 8 B), or, when work followed the reply
+  in its turn, after that work at the turn's end, as Zed places a turn's controls after its
+  last entry (`timeline::Row::ReplyFooter`): Copy, Fork from This Response
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
   naming its first words), Start a Subchat, and Read Aloud (`read_aloud`: the system's voice,
   `say` on macOS and `spd-say` on Linux, until it ends or is clicked again), then the time the
@@ -2298,7 +2306,9 @@ the focused app with Unicode key events rather than replacing the clipboard.
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
   kept to show its version, and its icon: the registry agent whose name or id matches, since
   ACP has no icons. A name an installed agent already has is refused, as pickers would show
-  two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. A custom
+  two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. One
+  written into `custom.json` with a registry agent's id (`claude-acp`) replaces that agent in
+  the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
 - **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the

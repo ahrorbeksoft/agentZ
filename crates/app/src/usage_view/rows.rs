@@ -1,8 +1,9 @@
 //! The Usage sheet's groups under the strip (`design/composer-subthreads` topic 13, option
 //! A's layout): each agent one bordered group, its logo, name and how many accounts, and each
-//! account one row: the avatar, name, plan and machines, then each limit window side by side
-//! (its name, what's left, a bar with the even-pace tick, and when it resets or, in red, when
-//! it runs out). The row's hover card (`hover_card.rs`) has when it was read, its limit
+//! account one row: the avatar, name, plan and machines, then its limit windows in three
+//! columns of one width, more wrapping to another line (each its name, what's left, a bar
+//! with the even-pace tick, and when it resets or, in red, when it runs out, which goes when
+//! it doesn't fit beside them). The row's hover card (`hover_card.rs`) has when it was read, its limit
 //! resets and its usage credits; a click on the row opens the account on its agent's page.
 
 use std::time::SystemTime;
@@ -28,8 +29,12 @@ use crate::usage_limits::{
 const DIMMED_OPACITY: f32 = 0.5;
 /// The avatar, name, plan and machines, before the windows.
 const ACCOUNT_WIDTH: Pixels = px(240.);
-/// A window's widest, so one window doesn't stretch across the row.
-const WINDOW_MAX_WIDTH: Pixels = px(300.);
+/// Windows a row's line holds: each window takes this share of the windows area, so the
+/// windows line up from row to row whatever each account has, and more wrap to another line
+/// in the same columns.
+const WINDOW_COLUMNS: f32 = 3.;
+/// Between two windows side by side.
+const WINDOW_GAP: Rems = rems(1.25);
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
@@ -193,18 +198,28 @@ impl UsageView {
                             ),
                     ),
             )
+            // Each column's gap is padding at its right, and the area reaches that far past
+            // the row's content, so the third column ends where the area did.
             .child(
-                h_flex()
+                div()
+                    .debug_selector({
+                        let key = key.clone();
+                        move || format!("{key}-windows")
+                    })
                     .flex_1()
                     .min_w_0()
-                    .gap_5()
+                    .mr(-WINDOW_GAP)
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_y_2()
                     .when(is_dimmed, |windows| windows.opacity(DIMMED_OPACITY))
-                    .children(
-                        windows
-                            .iter()
-                            .enumerate()
-                            .map(|(index, window)| render_window(&key, index, window, now, cx)),
-                    ),
+                    .children(windows.iter().enumerate().map(|(index, window)| {
+                        div()
+                            .w(relative(1. / WINDOW_COLUMNS))
+                            .pr(WINDOW_GAP)
+                            .child(render_window(&key, index, window, now, cx))
+                    })),
             )
             .into_any_element()
     }
@@ -262,29 +277,61 @@ fn render_window(
             .into_any_element(),
     };
     let selector = format!("{key}-window-{index}");
+    let label_selector = format!("{key}-window-{index}-label");
+    let left_selector = format!("{key}-window-{index}-left");
+    let note_selector = format!("{key}-window-{index}-note");
     v_flex()
         .debug_selector(move || selector)
-        .flex_1()
-        .min_w_0()
-        .max_w(WINDOW_MAX_WIDTH)
+        .w_full()
         .child(
-            h_flex()
+            // Stretched, so the note's place is as high as the label's line.
+            div()
+                .flex()
+                .flex_row()
                 .gap_1p5()
                 .child(
-                    div().min_w_0().child(
-                        Label::new(window.label.clone())
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
+                    // Whole, unless even the label and what's left don't fit: it says which
+                    // pool the window is.
+                    div()
+                        .debug_selector(move || label_selector)
+                        .min_w_0()
+                        .child(
+                            Label::new(window.label.clone())
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted)
+                                .truncate(),
+                        ),
                 )
                 .children(left_label.map(|label| {
                     div()
+                        .debug_selector(move || left_selector)
                         .flex_none()
                         .child(label.size(LabelSize::XSmall).weight(FontWeight::MEDIUM))
                 }))
-                .child(div().flex_1())
-                .child(div().flex_none().child(note)),
+                .child(
+                    // What's left of the line, at the right: the note wraps past an empty
+                    // first item to a second line, which is cut, when it doesn't fit beside
+                    // them, rather than running into them.
+                    div().flex_1().min_w_0().relative().child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .content_start()
+                            .items_center()
+                            .justify_end()
+                            .child(div().w(px(0.)).h_full())
+                            .child(
+                                div()
+                                    .debug_selector(move || note_selector)
+                                    .flex_none()
+                                    .child(note),
+                            ),
+                    ),
+                ),
         )
         .child(render_bar(key, index, window, now, px(5.), cx))
         .into_any_element()

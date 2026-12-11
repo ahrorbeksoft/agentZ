@@ -15,6 +15,20 @@ use crate::slider::Slider;
 use crate::text_size;
 use crate::window_background;
 
+/// Text size's description, with its shortcuts written as the app's key bindings show them:
+/// ⌘ and the key on macOS (`ui::KeyBinding`'s label style), Ctrl and the key elsewhere.
+pub(super) fn text_size_description() -> String {
+    let [larger, smaller, reset] = if cfg!(target_os = "macos") {
+        ["⌘+", "⌘−", "⌘0"]
+    } else {
+        ["Ctrl+Plus", "Ctrl+Minus", "Ctrl+0"]
+    };
+    format!(
+        "The size of every text in agentZ, code and terminals in step. {larger} and {smaller} \
+         change it too, and {reset} resets it."
+    )
+}
+
 impl SettingsPage {
     pub(super) fn render_appearance(
         &self,
@@ -146,7 +160,7 @@ impl SettingsPage {
     }
 
     /// The app's text size (`design/composer-subthreads` topic 17), a pixel a step as
-    /// Cmd-+ and Cmd-- change it.
+    /// ⌘+ and ⌘− change it.
     fn render_text_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let size = text_size::text_size(cx);
         let colors = cx.theme().colors().clone();
@@ -187,17 +201,9 @@ impl SettingsPage {
                 1.,
                 size >= text_size::MAX_TEXT_SIZE,
             ));
-        let modifier = if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        };
         render_row_with_reset(
             "Text size",
-            format!(
-                "The size of every text in agentZ, code and terminals in step. {modifier}-+ \
-                 and {modifier}-- change it too, and {modifier}-0 resets it."
-            ),
+            text_size_description(),
             stepper.into_any_element(),
             reset_app_setting!(self, cx, text_size),
             cx,

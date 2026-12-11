@@ -542,3 +542,18 @@ fn the_text_size_stepper_steps_and_resets(cx: &mut TestAppContext) {
     }
     assert_eq!(size(cx), text_size::MIN_TEXT_SIZE);
 }
+
+/// Text size's description names its shortcuts with the key symbols the app's key bindings
+/// show, not "Cmd-+ and Cmd--".
+#[test]
+fn the_text_size_description_names_its_shortcuts_as_key_bindings_show_them() {
+    let description = super::super::appearance::text_size_description();
+    assert!(!description.contains("--"), "{description}");
+    assert!(!description.contains("Cmd"), "{description}");
+    if cfg!(target_os = "macos") {
+        assert!(
+            description.contains("⌘+ and ⌘− change it too, and ⌘0 resets it."),
+            "{description}"
+        );
+    }
+}
