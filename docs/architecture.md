@@ -1351,18 +1351,21 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
   open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
   `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
-  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running · 2
-  queued" over the parent (t3code's corner-up arrow, a one-line row), then one pre-order tree of
-  the whole family from its top-level thread, ordered as t3code's `compareOverviewNodes`
-  (families at work first, oldest start first so rows don't jump; then finished families, newest
-  first), and the subchats in a section of their own, "Chats" (one-line rows). Each tree row is
-  t3code's `SubagentRowLayout` (44 px, two lines), indented 18 px per level up to three levels
-  with a corner line from its parent's logo: the agent's logo with a running dot (a clock when
-  queued), the title, a muted "Subagent" mark on an agent's own subagent (topic 10 A), an accent
-  dot on the open thread, and at its right the time or state ("6m", "Done · 2m", "Queued",
-  "Failed") with Stop taking its place on hover; under the title, its latest line while running
-  (following running subthreads in `ThreadInspector::followed`) or its result's first line once
-  ended. The tree and Chats each show six rows, then "Show 12 more". Servers (t3code's
+  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running" over
+  the parent (t3code's corner-up arrow, a one-line row), then Running, the whole family's
+  subthreads still working from its top-level thread, oldest start first so rows don't jump,
+  with the queued ones in the same group after them in queue order, labeled Queued. The
+  finished ones are folded under "Previous agents", with its count, newest first, folded by
+  default, and the subchats are in a section of their own, "Chats" (one-line rows). Within a
+  group, a subthread whose parent is in the same group stays indented under it, 18 px per level
+  up to three levels with a corner line from its parent's logo; otherwise it sits at the group's
+  top level. Each subthread row is t3code's `SubagentRowLayout` (44 px, two lines): the agent's
+  logo with a running dot (a clock when queued), the title, a muted "Subagent" mark on an
+  agent's own subagent (topic 10 A), an accent dot on the open thread, and at its right the time
+  or state ("6m", "Done · 2m", "Queued", "Failed") with Stop taking its place on hover; under
+  the title, its latest line while running (following running subthreads in
+  `ThreadInspector::followed`) or its result's first line once ended. Running, Previous agents
+  (while open) and Chats each show six rows, then "Show 12 more". Servers (t3code's
   `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
   listening, "localhost:3000" and the program, which opens the page in the browser (this Mac
   only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
@@ -1380,7 +1383,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
   model, "✓ Completed 7m 38s" and its result's first line; the parent's and subchats' the title
-  and what a click does ("Open parent agent in this chat"). Clicking a tree row or subchat opens
+  and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
   other); clicking the parent opens it full screen. The foot
   has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
