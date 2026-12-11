@@ -317,9 +317,6 @@ pub enum TerminalInput {
     /// The client's theme colors, numbered as [`TerminalColor::Named`] numbers them (0–268),
     /// so the terminal can answer programs that ask for them.
     Palette(Vec<[u8; 3]>),
-    /// From a newer client.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

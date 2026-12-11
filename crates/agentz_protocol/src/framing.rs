@@ -14,15 +14,18 @@ pub async fn write_message(
     writer: &mut (impl AsyncWrite + Unpin),
     message: &impl Serialize,
 ) -> Result<()> {
-    let body = serde_json::to_vec(message).context("encoding a message")?;
+    let mut frame = Vec::with_capacity(4);
+    frame.extend_from_slice(&[0; 4]);
+    serde_json::to_writer(&mut frame, message).context("encoding a message")?;
+    let body_len = frame.len() - 4;
     anyhow::ensure!(
-        body.len() <= MAX_FRAME_SIZE,
+        body_len <= MAX_FRAME_SIZE,
         "message of {} bytes is over the limit",
-        body.len()
+        body_len
     );
-    let length = u32::try_from(body.len()).context("message length")?;
-    writer.write_all(&length.to_le_bytes()).await?;
-    writer.write_all(&body).await?;
+    let length = u32::try_from(body_len).context("message length")?;
+    frame[..4].copy_from_slice(&length.to_le_bytes());
+    writer.write_all(&frame).await?;
     writer.flush().await?;
     Ok(())
 }
@@ -53,6 +56,9 @@ pub async fn read_message<T: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
     use super::*;
     use crate::{
         ClientHello, ClientKind, ClientMessage, ConnectionId, PROTOCOL_VERSION, PromptPart,
@@ -84,6 +90,38 @@ mod tests {
         assert_eq!(received, Some(request));
         let received: Option<ClientMessage> = read_message(&mut server).await.expect("read");
         assert_eq!(received, None);
+    }
+
+    struct CountingWriter {
+        writes: usize,
+    }
+
+    impl tokio::io::AsyncWrite for CountingWriter {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            self.writes += 1;
+            Poll::Ready(Ok(bytes.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_is_written_in_one_write() {
+        let mut writer = CountingWriter { writes: 0 };
+        write_message(&mut writer, &ClientKind::App)
+            .await
+            .expect("write");
+        assert_eq!(writer.writes, 1);
     }
 
     #[tokio::test]

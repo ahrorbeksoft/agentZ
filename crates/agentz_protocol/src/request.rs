@@ -759,10 +759,6 @@ pub enum Request {
         relay_id: u64,
         result: std::result::Result<ArtifactReply, String>,
     },
-
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -776,9 +772,6 @@ pub enum AgentSettingsChange {
     SetDefaultMode(Option<acp::SessionModeId>),
     /// The account's own model preferences, `None` to follow Shared's again.
     SetModels(Option<models::ModelPreferences>),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 impl AgentSettingsChange {
@@ -796,7 +789,6 @@ impl AgentSettingsChange {
             },
             Self::SetDefaultMode(mode) => settings.default_mode = mode,
             Self::SetModels(models) => settings.models = models,
-            Self::Unknown(_) => {}
         }
     }
 }

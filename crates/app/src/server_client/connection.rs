@@ -228,7 +228,6 @@ impl ServerClient {
                 }
             }
             Event::RelayToolCall(call) => cx.emit(ServerClientEvent::RelayToolCall(call)),
-            Event::Unknown(event) => log::warn!("unknown event from the server: {event}"),
         }
     }
 }

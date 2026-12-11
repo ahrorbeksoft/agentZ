@@ -149,10 +149,6 @@ impl Terminal {
                 self.palette = Some(palette);
                 false
             }
-            TerminalInput::Unknown(input) => {
-                log::warn!("ignoring unsupported terminal input: {input}");
-                false
-            }
         }
     }
 }

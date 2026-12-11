@@ -87,8 +87,11 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   snapshot, then as changes (`Event::Projects`, `ProjectsSnapshot::update_to` and `apply`):
   only the threads that changed, with every thread's id in order, so a parent with hundreds
   of subthreads doesn't send them all, prompts and results, with each change.
-- Every enum ends in `#[serde(untagged)] Unknown(serde_json::Value)`, so newer variants don't
-  break older clients.
+- The envelope and hot payload enums (`ClientKind`, `ClientMessage`, `ServerMessage`,
+  `Request`, `Response`, `Event`, `TerminalInput` and `AgentSettingsChange`) have no `Unknown`
+  fallbacks: they forced serde to buffer every frame as a generic document before decoding it.
+  Frames are written as one buffer (length and body), and a frame a peer doesn't know is a
+  protocol error, since the app and its servers update together.
 
 ## Crates
 

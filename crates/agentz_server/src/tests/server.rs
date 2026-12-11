@@ -180,10 +180,18 @@ async fn shuts_down_on_request() {
         return;
     };
     let mut client = server.connect().await;
-    let unknown = client
-        .request(Request::Unknown(serde_json::json!({"FromTheFuture": 1})))
-        .await;
-    assert!(unknown.is_err());
+    write_message(
+        &mut client.writer,
+        &serde_json::json!({"Request": {"id": 1, "request": {"FromTheFuture": {"x": 1}}}}),
+    )
+    .await
+    .expect("an unknown request");
+    let closed: Option<ServerMessage> = read_message(&mut client.reader).await.expect("read");
+    assert_eq!(
+        closed, None,
+        "a frame the protocol doesn't know ends its connection"
+    );
+    let mut client = server.connect().await;
     client.ok(Request::Ping).await;
     client.ok(Request::Shutdown).await;
     tokio::time::timeout(TIMEOUT, server.handle.stopped())

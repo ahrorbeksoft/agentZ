@@ -7,10 +7,10 @@
 //!   [`ServerWelcome`].
 //! - **Messages:** [`Request`]s carry ids and get one [`Response`] each. Subscriptions start
 //!   with a snapshot in the response, then [`Event`]s follow.
-//! - **Compatibility:** remote servers outlive client releases. New fields need serde defaults,
-//!   and the enums fall back to `Unknown`, which the other side ignores or refuses. Clients turn
-//!   off features the server's [`ServerWelcome::capabilities`] don't list (herdr's and t3code's
-//!   rule).
+//! - **Compatibility:** the app and its servers update together, so the envelope and hot
+//!   payload enums refuse variants they don't know. New fields need serde defaults, and clients
+//!   turn off features the server's [`ServerWelcome::capabilities`] don't list (herdr's and
+//!   t3code's rule).
 
 pub mod accounts;
 pub mod agents;

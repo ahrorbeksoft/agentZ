@@ -738,9 +738,6 @@ impl Server {
                         .context("there's no such account")?;
                 }
                 match change {
-                    AgentSettingsChange::Unknown(change) => {
-                        Err(anyhow!("unsupported agent settings change: {change}"))
-                    }
                     // An account's own, never Shared's.
                     change @ (AgentSettingsChange::SetLoginMethod(_)
                     | AgentSettingsChange::SetModels(_)) => {
@@ -922,7 +919,9 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Ok)
             }
-            Request::Unknown(request) => Err(anyhow!("unsupported request: {request}")),
+            Request::ReplacedEntries { .. } => Err(anyhow!(
+                "replaced entries are read before requests are handled"
+            )),
         }
     }
 
