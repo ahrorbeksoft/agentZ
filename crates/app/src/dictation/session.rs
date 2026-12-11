@@ -44,12 +44,6 @@ pub struct Heard {
     pub at: Duration,
 }
 
-impl Heard {
-    pub fn text(&self) -> String {
-        HelperEvent::transcript(&self.committed, &self.tentative)
-    }
-}
-
 /// The language the last dictation was in, which the next one tries first, as Dictator does.
 pub struct LastLanguage(pub String);
 
@@ -333,12 +327,11 @@ impl DictationSession {
         cx: &mut Context<Self>,
     ) -> bool {
         let heard = Heard {
-            committed,
-            tentative,
+            committed: committed.clone(),
+            tentative: tentative.clone(),
             is_final,
             at: self.elapsed(),
         };
-        let transcript = heard.text();
         let language = self.language.clone().unwrap_or_default();
         self.heard = Some(heard);
         let Some(view) = self.target_view() else {
@@ -355,16 +348,38 @@ impl DictationSession {
         let result = view.update(cx, |view, cx| {
             let composer = view.dictation_composer();
             let current = composer.read(cx).text().to_string();
-            match active.placement.show(&current, &transcript, &language) {
-                Ok(Some(edit)) => {
-                    let range = composer.update(cx, |composer, cx| {
-                        composer.replace_text(edit.range.clone(), &edit.text, cx)
-                    });
-                    let after = composer.read(cx).text().to_string();
-                    active.placement.applied(&after, range.start, &edit);
+            match active
+                .placement
+                .show_parts(&current, &committed, &tentative, &language)
+            {
+                Ok(shown) => {
+                    if let Some(edit) = shown.edit {
+                        let volatile = shown.volatile.clone();
+                        let range = composer.update(cx, |composer, cx| {
+                            let range = composer.replace_text(edit.range.clone(), &edit.text, cx);
+                            composer.set_dimmed_range(
+                                volatile.map(|volatile| {
+                                    range.start + volatile.start..range.start + volatile.end
+                                }),
+                                cx,
+                            );
+                            range
+                        });
+                        let after = composer.read(cx).text().to_string();
+                        active.placement.applied(&after, range.start, &edit);
+                    } else {
+                        composer.update(cx, |composer, cx| {
+                            composer.set_dimmed_range(
+                                shown.volatile.map(|volatile| {
+                                    let start = active.placement.start();
+                                    start + volatile.start..start + volatile.end
+                                }),
+                                cx,
+                            );
+                        });
+                    }
                     true
                 }
-                Ok(None) => true,
                 Err(DraftChanged) => false,
             }
         });
@@ -393,6 +408,7 @@ impl DictationSession {
             if let Ok(Some(edit)) = active.placement.restore(&current) {
                 composer.update(cx, |composer, cx| {
                     composer.replace_text(edit.range, &edit.text, cx);
+                    composer.set_dimmed_range(None, cx);
                 });
             }
         });

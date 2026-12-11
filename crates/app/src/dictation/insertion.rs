@@ -15,6 +15,57 @@ pub struct Edit {
     pub text: String,
 }
 
+/// What a transcript shows: perhaps an edit, and where its still-changing guess is in the
+/// replacement (whose start is the dictation range's even when the text is already right).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub edit: Option<Edit>,
+    pub volatile: Option<Range<usize>>,
+}
+
+/// The text to show: the decided words, then those still being heard.
+pub(crate) fn transcript(committed: &str, tentative: &str) -> String {
+    join_transcript(committed, tentative).0
+}
+
+/// The transcript and the separator's length between its parts, as Dictator's
+/// `LanguageText.join` decides: punctuation and opening characters join without a space.
+fn join_transcript(committed: &str, tentative: &str) -> (String, usize) {
+    let committed = committed.trim();
+    let tentative = tentative.trim();
+    if committed.is_empty() {
+        return (tentative.to_string(), 0);
+    }
+    if tentative.is_empty() {
+        return (committed.to_string(), 0);
+    }
+    let opening = |character: char| {
+        matches!(
+            character,
+            '(' | '[' | '{' | '«' | '“' | '‘' | '"' | '\'' | '@' | '#' | '/'
+        )
+    };
+    let closing = |character: char| {
+        matches!(
+            character,
+            '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '»' | '”' | '’' | '…'
+        )
+    };
+    let separated = committed
+        .chars()
+        .next_back()
+        .is_some_and(|last| !opening(last))
+        && tentative
+            .chars()
+            .next()
+            .is_some_and(|first| !closing(first));
+    let separator = usize::from(separated);
+    (
+        format!("{committed}{}{tentative}", if separated { " " } else { "" }),
+        separator,
+    )
+}
+
 /// The user edited the dictated words while they were coming.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DraftChanged;
@@ -42,33 +93,67 @@ impl Placement {
     }
 
     /// The edit that shows `transcript` (empty for none) in `current`, the message's text now,
-    /// or `None` when it's shown already.
+    /// or `None` when it's shown already. The transcript is all settled here; the session uses
+    /// [`Self::show_parts`], which knows the guess still changing.
     pub fn show(
         &mut self,
         current: &str,
         transcript: &str,
         language: &str,
     ) -> Result<Option<Edit>, DraftChanged> {
+        self.show_parts(current, transcript, "", language)
+            .map(|shown| shown.edit)
+    }
+
+    /// The edit that shows the decided and still-changing words in `current`. `volatile` is
+    /// relative to the replacement's start, so it can be dimmed even when the replacement is
+    /// already in the text and no edit is needed.
+    pub fn show_parts(
+        &mut self,
+        current: &str,
+        committed: &str,
+        tentative: &str,
+        language: &str,
+    ) -> Result<Shown, DraftChanged> {
         self.follow(current)?;
-        let transcript = transcript.trim();
-        let replacement = if transcript.is_empty() {
-            self.original.clone()
+        let committed = committed.trim();
+        let tentative = tentative.trim();
+        let (transcript, separator) = join_transcript(committed, tentative);
+        let (replacement, transcript_start) = if transcript.is_empty() {
+            (self.original.clone(), 0)
         } else {
             spaced(
                 &current[..self.range.start],
                 &current[self.range.end..],
-                transcript,
+                &transcript,
                 language,
                 self.original.is_empty(),
             )
         };
-        if current[self.range.clone()] == replacement {
-            return Ok(None);
-        }
-        Ok(Some(Edit {
+        let volatile = if tentative.is_empty() {
+            None
+        } else {
+            // The parts are in the replacement in bytes, as the input's ranges are.
+            let in_transcript = if committed.is_empty() {
+                0
+            } else {
+                committed.len() + separator
+            };
+            let start = transcript_start + in_transcript;
+            let end = start + tentative.len();
+            (end <= replacement.len()).then_some(start..end)
+        };
+        let edit = (current[self.range.clone()] != replacement).then_some(Edit {
             range: self.range.clone(),
             text: replacement,
-        }))
+        });
+        Ok(Shown { edit, volatile })
+    }
+
+    /// Where the dictation range starts in the message, for a volatile range that needed no
+    /// edit.
+    pub fn start(&self) -> usize {
+        self.range.start
     }
 
     /// The edit that takes the dictation's words back out, leaving what was selected.
@@ -136,14 +221,20 @@ fn common_suffix(a: &str, b: &str) -> usize {
 /// `transcript` with a space before it after a word, and after it before one, unless it lands
 /// inside a word (t3code's boundaries for a known language). A selection it replaces keeps the
 /// spaces it had.
-fn spaced(before: &str, after: &str, transcript: &str, language: &str, at_cursor: bool) -> String {
+fn spaced(
+    before: &str,
+    after: &str,
+    transcript: &str,
+    language: &str,
+    at_cursor: bool,
+) -> (String, usize) {
     let language = language
         .split(['-', '_'])
         .next()
         .unwrap_or_default()
         .to_lowercase();
     if !at_cursor || WORD_SPACELESS_LANGUAGES.contains(&language.as_str()) {
-        return transcript.to_string();
+        return (transcript.to_string(), 0);
     }
     let left = before.chars().next_back();
     let right = after.chars().next();
@@ -152,9 +243,12 @@ fn spaced(before: &str, after: &str, transcript: &str, language: &str, at_cursor
     let starts_word = |character: char| character.is_alphanumeric() || "([{'\"".contains(character);
     let left_needs_space = left.is_some_and(ends_word) && right.is_none_or(char::is_whitespace);
     let right_needs_space = right.is_some_and(starts_word) && left.is_none_or(char::is_whitespace);
-    format!(
-        "{}{transcript}{}",
-        if left_needs_space { " " } else { "" },
-        if right_needs_space { " " } else { "" }
+    let before_space = if left_needs_space { " " } else { "" };
+    (
+        format!(
+            "{before_space}{transcript}{}",
+            if right_needs_space { " " } else { "" }
+        ),
+        before_space.len(),
     )
 }

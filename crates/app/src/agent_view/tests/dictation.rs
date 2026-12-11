@@ -120,6 +120,10 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     run_until(&view, cx, "showed what it heard", |view, cx| {
         view.composer.read(cx).text() == "Fix hello"
     });
+    assert_eq!(
+        composer.read_with(cx, |composer, _| composer.dimmed_range()),
+        Some(4..9)
+    );
     assert!(cx.debug_bounds("dictation-listening").is_some());
     cx.update(|_, cx| {
         assert_eq!(DictationSession::global(cx).read(cx).level(), 0.5);
@@ -135,6 +139,10 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
     });
     assert_eq!(composer_text(&view, cx), "Fix Hello world.");
+    assert_eq!(
+        composer.read_with(cx, |composer, _| composer.dimmed_range()),
+        None
+    );
     // The next dictation tries the language this one was in first.
     cx.update(|_, cx| {
         assert_eq!(
@@ -159,6 +167,10 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         )
     });
     assert_eq!(composer_text(&view, cx), "Fix Hello world.");
+    assert_eq!(
+        composer.read_with(cx, |composer, _| composer.dimmed_range()),
+        None
+    );
     assert!(cx.debug_bounds("dictation-error").is_some());
     // Escape dismisses the notice.
     cx.simulate_keystrokes("escape");

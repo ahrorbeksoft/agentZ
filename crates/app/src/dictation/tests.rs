@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 
-use super::insertion::{DraftChanged, Edit, Placement};
+use super::insertion::{self, DraftChanged, Edit, Placement};
 use super::{ErrorCode, HelperEvent, ListenOptions, PermissionStatus, run_helper};
 
 /// Makes `edit` in `text`, as the composer's input does.
@@ -94,8 +94,10 @@ fn parses_the_helpers_events() {
     );
     assert!(HelperEvent::parse("not json").is_err());
     assert!(HelperEvent::parse(r#"{"event":"unknown"}"#).is_err());
-    assert_eq!(HelperEvent::transcript("Hello.", " how "), "Hello. how");
-    assert_eq!(HelperEvent::transcript("", "how"), "how");
+    assert_eq!(insertion::transcript("Hello.", " how "), "Hello. how");
+    assert_eq!(insertion::transcript("", "how"), "how");
+    assert_eq!(insertion::transcript("Say (", "hello"), "Say (hello");
+    assert_eq!(insertion::transcript("Hello", ","), "Hello,");
 }
 
 #[test]
@@ -125,6 +127,83 @@ fn partial_words_are_replaced_by_the_final_ones_at_the_cursor() {
             "Fix the bug in please",
             "Fix The bug in the parser. please",
         ]
+    );
+}
+
+#[test]
+fn marks_the_guess_still_changing() {
+    let mut placement = Placement::new("Fix ", 4..4);
+    let shown = placement
+        .show_parts("Fix ", "Now do", "check", "en-US")
+        .expect("the draft is unchanged");
+    let edit = shown.edit.expect("the words go in");
+    assert_eq!(edit.text, "Now do check");
+    // After the settled words and their space, in the replacement.
+    assert_eq!(shown.volatile, Some(7..12));
+
+    // The same words need no edit, but the guess is still the range to dim; once final, none is.
+    let mut text = apply("Fix ", &edit);
+    placement.applied(&text, edit.range.start, &edit);
+    let shown = placement
+        .show_parts(&text, "Now do", "check", "en-US")
+        .expect("the draft is unchanged");
+    assert_eq!(shown.edit, None);
+    assert_eq!(shown.volatile, Some(7..12));
+    let shown = placement
+        .show_parts(&text, "Now do check.", "", "en-US")
+        .expect("the draft is unchanged");
+    assert_eq!(shown.volatile, None);
+    let edit = shown.edit.expect("the final words go in");
+    text = apply(&text, &edit);
+    assert_eq!(text, "Fix Now do check.");
+}
+
+#[test]
+fn the_guesses_range_follows_spacing_selections_and_language() {
+    // After a word the leading space is outside the guess; before one the trailing space is.
+    let mut placement = Placement::new("Fix", 3..3);
+    let shown = placement
+        .show_parts("Fix", "", "hello", "en-US")
+        .expect("the draft is unchanged");
+    assert_eq!(
+        (shown.edit.expect("an edit").text, shown.volatile),
+        (" hello".to_string(), Some(1..6))
+    );
+    let mut placement = Placement::new("world", 0..0);
+    let shown = placement
+        .show_parts("world", "", "Hello", "en-US")
+        .expect("the draft is unchanged");
+    assert_eq!(
+        (shown.edit.expect("an edit").text, shown.volatile),
+        ("Hello ".to_string(), Some(0..5))
+    );
+
+    // A selection keeps the spaces around it, so the guess starts with the replacement.
+    let mut placement = Placement::new("Fix the bug now", 4..11);
+    let shown = placement
+        .show_parts("Fix the bug now", "it", "now", "en-US")
+        .expect("the draft is unchanged");
+    assert_eq!(
+        (shown.edit.expect("an edit").text, shown.volatile),
+        ("it now".to_string(), Some(3..6))
+    );
+
+    // Punctuation joins as Dictator joins it, and a spaceless language adds no outer space.
+    let mut placement = Placement::new("", 0..0);
+    let shown = placement
+        .show_parts("", "Say (", "hello", "en-US")
+        .expect("the draft is unchanged");
+    assert_eq!(
+        (shown.edit.expect("an edit").text, shown.volatile),
+        ("Say (hello".to_string(), Some(5..10))
+    );
+    let mut placement = Placement::new("今日", 6..6);
+    let shown = placement
+        .show_parts("今日", "", "は", "ja-JP")
+        .expect("the draft is unchanged");
+    assert_eq!(
+        (shown.edit.expect("an edit").text, shown.volatile),
+        ("は".to_string(), Some(0..3))
     );
 }
 

@@ -80,15 +80,6 @@ impl HelperEvent {
             Self::Locales { .. } | Self::Done { .. } | Self::Error { .. }
         )
     }
-
-    /// The text to show: the decided words, then those still being heard.
-    pub fn transcript(committed: &str, tentative: &str) -> String {
-        match (committed.trim(), tentative.trim()) {
-            ("", tentative) => tentative.to_string(),
-            (committed, "") => committed.to_string(),
-            (committed, tentative) => format!("{committed} {tentative}"),
-        }
-    }
 }
 
 /// Whether macOS lets the helper use Speech Recognition or the microphone. `NotDetermined`
