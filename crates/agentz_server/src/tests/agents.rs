@@ -1,6 +1,8 @@
 //! How the server sets agents up: custom agents, ACP v2, and the MCP servers and agentZ
 //! tools every session gets.
 
+use agentz_protocol::agents::{InstallState, RegistrySnapshot};
+
 use super::*;
 
 /// Custom agents are added, changed and removed while the server runs. Saving starts the agent
@@ -114,6 +116,71 @@ async fn custom_agents_are_saved_after_they_start() {
 /// and accounts come and go.
 /// agentZ's MCP servers go to every session that's opened, but those turned off, and remote
 /// ones only to agents that take them. Each agent's settings keep what it takes.
+/// A custom agent given an ACP Registry agent's id stands in for it: listed once, installed,
+/// so a launch doesn't find the registry's copy and call it not installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_agent_replaces_the_registry_agent_with_its_id() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let registry_dir = data_dir.path().join("agents").join("registry");
+    std::fs::create_dir_all(&registry_dir).expect("registry folder");
+    let npx_agent = |id: &str, name: &str| {
+        json!({
+            "id": id, "name": name, "version": "1.0.0", "description": "from the registry",
+            "distribution": { "npx": { "package": format!("{id}@1.0.0") } }
+        })
+    };
+    let index = json!({
+        "version": "1.0.0",
+        "agents": [npx_agent("mock", "Registry Mock"), npx_agent("other-agent", "Other")],
+        "extensions": []
+    });
+    std::fs::write(registry_dir.join("registry.json"), index.to_string()).expect("index");
+    let Some(server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
+    else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected the session");
+    };
+    let loaded =
+        |registry: &RegistrySnapshot| registry.agent(&AgentId::new("other-agent")).is_some();
+    let registry = if loaded(&session.registry) {
+        session.registry
+    } else {
+        client
+            .wait_until(|client| {
+                client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::Registry(registry) if loaded(registry)))
+            })
+            .await;
+        client
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::Registry(registry) => Some(registry.clone()),
+                _ => None,
+            })
+            .expect("the loaded registry")
+    };
+
+    let mocks: Vec<_> = registry
+        .agents()
+        .iter()
+        .filter(|agent| agent.id() == &AgentId::new("mock"))
+        .collect();
+    assert_eq!(mocks.len(), 1, "listed once: {mocks:#?}");
+    assert_eq!(mocks[0].name().as_ref(), "Mock");
+    assert!(mocks[0].custom_command.is_some());
+    assert!(matches!(
+        registry.install_state(&AgentId::new("mock")),
+        InstallState::Installed { .. }
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_servers_go_to_every_session() {
     use agentz_protocol::mcp_servers::{McpServer, McpTransport};

@@ -2275,7 +2275,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
   kept to show its version, and its icon: the registry agent whose name or id matches, since
   ACP has no icons. A name an installed agent already has is refused, as pickers would show
-  two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. A custom
+  two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. One
+  written into `custom.json` with a registry agent's id (`claude-acp`) replaces that agent in
+  the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
 - **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the

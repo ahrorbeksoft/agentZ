@@ -20,9 +20,14 @@ use crate::browser;
 use super::{ClientId, Input, LoginSession, Server, custom_agents};
 
 impl Server {
-    /// The registry's agents, then the custom ones, which count as installed.
+    /// The registry's agents, then the custom ones, which count as installed. A custom agent
+    /// with a registry agent's id replaces it, as it does when the agent is started
+    /// ([`Self::agent_command`]): listed twice, lookups by id found the registry's copy first.
     pub(super) fn registry_snapshot(&self) -> RegistrySnapshot {
         let mut snapshot = self.registry.snapshot();
+        snapshot
+            .agents
+            .retain(|listing| !self.custom_agents.contains_key(listing.id()));
         snapshot
             .agents
             .extend(self.custom_agents.iter().map(|(id, agent)| {
