@@ -12,7 +12,7 @@ use projects::{ProjectsSnapshot, ThreadId, ThreadOrder, ThreadSection};
 use super::Sidebar;
 use super::drag::{DRAG_LABEL_HEIGHT, DragSection, ThreadDrag};
 use super::view_tests::{
-    bounds, new_sidebar, organizing_requests, pinned, show, show_snapshot, thread,
+    bounds, new_sidebar, organizing_requests, pinned, settle, show, show_snapshot, thread,
 };
 use crate::machines::{MachineId, ThreadKey};
 
@@ -75,6 +75,7 @@ fn a_pinned_card_leads_and_its_pin_unpins_it(cx: &mut TestAppContext) {
     cx.simulate_click(unpin.center(), Modifiers::none());
     cx.run_until_parked();
     assert_eq!(organizing_requests(cx), [Request::UnpinThread(ThreadId(1))]);
+    settle(cx);
     assert!(cx.debug_bounds("pin-mark-1").is_none());
     assert!(bounds(cx, "thread-card-2").top() < bounds(cx, "thread-card-1").top());
 }

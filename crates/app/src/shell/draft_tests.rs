@@ -29,7 +29,7 @@ fn demo_thread(id: u64, project: u64, active_at: u64, is_draft: bool) -> project
 
 /// demo (1) and api (2), with api's thread 6 the latest; demo has 5, then 7. The drafts
 /// a new thread is answered with: 8 in demo, 9 in api.
-fn demo_snapshot(without: &[u64], archived: &[u64]) -> ProjectsSnapshot {
+pub(super) fn demo_snapshot(without: &[u64], archived: &[u64]) -> ProjectsSnapshot {
     let threads = [(5, 1, 100), (6, 2, 200), (7, 1, 50)]
         .into_iter()
         .filter(|(id, _, _)| !without.contains(id))
@@ -49,7 +49,7 @@ fn demo_snapshot(without: &[u64], archived: &[u64]) -> ProjectsSnapshot {
     }
 }
 
-fn install_mock_agent(cx: &mut App) {
+pub(super) fn install_mock_agent(cx: &mut App) {
     use agentz_protocol::agents::{AgentListing, RegistryAgentMetadata, RegistrySnapshot};
 
     let registry = Machines::local(cx).read(cx).registry().clone();
@@ -85,7 +85,7 @@ fn install_mock_agent(cx: &mut App) {
 
 /// This Mac, online, whose session hasn't arrived yet. A new thread in project `n` is
 /// answered with draft `7 + n`; the projects asked for are returned.
-fn init_for_drafts(
+pub(super) fn init_for_drafts(
     cx: &mut TestAppContext,
 ) -> (
     Entity<crate::project_store::ProjectStore>,
@@ -121,7 +121,10 @@ fn init_for_drafts(
     (store, created)
 }
 
-fn active_thread(shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext) -> Option<u64> {
+pub(super) fn active_thread(
+    shell: &Entity<Shell>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<u64> {
     shell.read_with(cx, |shell, _| {
         shell.active_thread.map(|thread| thread.thread.0)
     })

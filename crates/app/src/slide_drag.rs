@@ -1,5 +1,6 @@
 //! Items sliding along a bar or a list while one is dragged, as the Workspaces view's tabs and
-//! rows and the Agents sidebar's threads do.
+//! rows and the Agents sidebar's threads do, and the easing the sidebar's cards also take when
+//! they move by themselves (`sidebar/card_motion.rs`).
 
 use std::hash::Hash;
 use std::time::{Duration, Instant};
@@ -160,9 +161,15 @@ const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
 
 /// How far a sliding item is from its place at `now`, easing out.
 pub(crate) fn slide_offset(from: Pixels, started: Instant, now: Instant) -> Pixels {
+    from * (1. - eased_progress(started, now))
+}
+
+/// How far along a slide that started at `started` is at `now`, from 0 to 1, easing out: fast
+/// at first, slowing as it lands.
+pub(crate) fn eased_progress(started: Instant, now: Instant) -> f32 {
     let progress =
         now.saturating_duration_since(started).as_secs_f32() / SLIDE_DURATION.as_secs_f32();
-    from * (1. - progress.min(1.)).powi(3)
+    1. - (1. - progress.min(1.)).powi(3)
 }
 
 /// Which way a bar or list scrolls for an item dragged from `start` to `end` along it: toward

@@ -76,7 +76,7 @@ enum ThreadListRow {
 
 /// A row's identity, so a reorder or a shelf opening remeasures the list without resetting
 /// the place scrolled to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ThreadListRowKey {
     Draft(ThreadKey),
     DraftDivider,
@@ -163,17 +163,43 @@ impl Sidebar {
         self.archived_top.set(None);
         // While searching, t3code swaps the list for the matching threads.
         if !self.search_query(cx).is_empty() {
+            // The list isn't drawn meanwhile, so what it last drew is no place to move from.
+            self.card_motion_scope = None;
             return self.render_search_results(window, cx);
         }
         let rows = self.thread_list_rows(has_projects, cx);
         let row_keys: Vec<_> = rows.iter().map(ThreadListRow::key).collect();
-        sync_list_count(&self.thread_list, rows.len(), window.rem_size());
+        self.selection.retain(|key| {
+            row_keys.iter().any(|row| {
+                matches!(row, ThreadListRowKey::Card(card) | ThreadListRowKey::DragCard(card)
+                    if *card == key)
+            })
+        });
         if row_keys != self.thread_list_row_keys {
+            let spacing = self.estimated_shelf_spacing(&rows, window, cx);
+            // Before the list forgets where it drew each row.
+            self.plan_card_motion(&row_keys, spacing, window, cx);
+            sync_list_count(&self.thread_list, rows.len(), window.rem_size());
             self.thread_list_row_keys = row_keys;
-            self.shelf_spacing
-                .set(self.estimated_shelf_spacing(&rows, window, cx));
+            self.shelf_spacing.set(spacing);
             self.thread_list.remeasure();
+        } else {
+            sync_list_count(&self.thread_list, rows.len(), window.rem_size());
         }
+        let cards: Vec<_> = self
+            .thread_list_row_keys
+            .iter()
+            .filter_map(|row| match row {
+                ThreadListRowKey::Card(key) => Some(*key),
+                _ => None,
+            })
+            .collect();
+        self.set_jump_hint_cards(cards.into_iter());
+        self.card_motion.prune(cx.background_executor().now());
+        if self.card_motion.is_moving() {
+            window.request_animation_frame();
+        }
+        let leaving_cards = self.render_leaving_cards(cx);
         let has_shelf = rows
             .iter()
             .any(|row| matches!(row, ThreadListRow::ShelfSpacing));
@@ -228,8 +254,62 @@ impl Sidebar {
                     .pt_1()
                     .pb_2(),
             )
+            .children(leaving_cards)
             .vertical_scrollbar_for(&self.thread_list, window, cx)
             .into_any_element()
+    }
+
+    /// The cards in the list, in its order: the ones ⌘1–⌘9 open, and that ⇧-click selects
+    /// between.
+    pub(super) fn listed_cards(&self, cx: &App) -> Vec<ThreadKey> {
+        self.thread_list_rows(true, cx)
+            .into_iter()
+            .filter_map(|row| match row {
+                ThreadListRow::Card { key, .. } => Some(key),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A row's height before the list measures it, in rems so it follows the text size.
+    /// `shows_all` is whether cards have their project line, as they do with every project
+    /// shown.
+    pub(super) fn estimated_row_height(
+        &self,
+        row: ThreadListRowKey,
+        rem: Pixels,
+        shows_all: bool,
+    ) -> Pixels {
+        // All-projects cards are fixed; scoped cards leave their project line out. The scoped
+        // height is a close estimate only: the end row's feedback settles the exact spacing.
+        let card_height = if shows_all {
+            CARD_HEIGHT.to_pixels(rem) + px(4.)
+        } else {
+            // 58 px at the default text size.
+            rem * 3.625
+        };
+        match row {
+            ThreadListRowKey::Draft(_) => CARD_HEIGHT.to_pixels(rem) + px(4.),
+            ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => card_height,
+            ThreadListRowKey::DraftDivider => px(1.) + rem * 0.75,
+            ThreadListRowKey::Empty => px(32.),
+            ThreadListRowKey::DragLabel(_) => super::drag::DRAG_LABEL_HEIGHT,
+            ThreadListRowKey::DragThreadPlaceholder(key) => self
+                .thread_drag
+                .as_ref()
+                .map_or(px(0.), |drag| drag.slide.length(DragItem::Thread(key))),
+            ThreadListRowKey::WorkingHeader
+            | ThreadListRowKey::SnoozedHeader
+            | ThreadListRowKey::ShellsHeader
+            | ThreadListRowKey::WorkspacesHeader
+            | ThreadListRowKey::ArchivedHeader => px(32.),
+            ThreadListRowKey::Slim(Shelf::Shells, _) => px(60.),
+            ThreadListRowKey::Slim(..)
+            | ThreadListRowKey::ArchivedRowPlaceholder
+            | ThreadListRowKey::ShowMoreArchived => ARCHIVED_ROW_HEIGHT.to_pixels(rem),
+            ThreadListRowKey::ShelfGap => rem * 0.5,
+            ThreadListRowKey::ShelfSpacing | ThreadListRowKey::ListEnd => px(0.),
+        }
     }
 
     /// How much space the shelf needs above it to rest at the bottom, from the rows' fixed
@@ -240,42 +320,10 @@ impl Sidebar {
             return px(0.);
         };
         let rem = window.rem_size();
-        // All-projects cards are fixed; scoped cards leave their project line out. The scoped
-        // height is a close estimate only: the end row's feedback settles the exact spacing.
-        let card_height = if self.machines.read(cx).scope(cx) == Scope::All {
-            CARD_HEIGHT.to_pixels(rem) + px(4.)
-        } else {
-            // 58 px at the default text size.
-            rem * 3.625
-        };
-        let row_height = |row: &ThreadListRow| match row {
-            ThreadListRow::Draft(..) => CARD_HEIGHT.to_pixels(rem) + px(4.),
-            ThreadListRow::Card { .. } | ThreadListRow::DragCard { .. } => card_height,
-            ThreadListRow::DraftDivider => px(1.) + rem * 0.75,
-            ThreadListRow::Empty { .. } => px(32.),
-            ThreadListRow::DragLabel(_) => super::drag::DRAG_LABEL_HEIGHT,
-            ThreadListRow::DragThreadPlaceholder(item) => self
-                .thread_drag
-                .as_ref()
-                .map_or(px(0.), |drag| drag.slide.length(*item)),
-            ThreadListRow::WorkingHeader { .. }
-            | ThreadListRow::SnoozedHeader { .. }
-            | ThreadListRow::ShellsHeader { .. }
-            | ThreadListRow::WorkspacesHeader { .. }
-            | ThreadListRow::ArchivedHeader { .. } => px(32.),
-            ThreadListRow::Slim {
-                shelf: Shelf::Shells,
-                ..
-            } => px(60.),
-            ThreadListRow::Slim { .. }
-            | ThreadListRow::ArchivedRowPlaceholder
-            | ThreadListRow::ShowMoreArchived { .. } => ARCHIVED_ROW_HEIGHT.to_pixels(rem),
-            ThreadListRow::ShelfGap => rem * 0.5,
-            ThreadListRow::ShelfSpacing | ThreadListRow::ListEnd { .. } => px(0.),
-        };
+        let shows_all = self.machines.read(cx).scope(cx) == Scope::All;
         let content = rows
             .iter()
-            .map(row_height)
+            .map(|row| self.estimated_row_height(row.key(), rem, shows_all))
             .fold(px(0.), |sum, height| sum + height);
         let visible = frame.size.height - rem * 0.25 - rem * 0.5;
         (visible - content).max(px(0.))
@@ -534,13 +582,15 @@ impl Sidebar {
                 .bg(cx.theme().colors().border)
                 .into_any_element(),
             ThreadListRow::Card {
+                key,
                 store,
                 thread,
                 status,
-                ..
             } => {
                 let project = store.read(cx).project(thread.project_id).cloned();
-                self.render_thread_card(store, thread.clone(), project, None, *status, cx)
+                let card =
+                    self.render_thread_card(store, thread.clone(), project, None, *status, cx);
+                self.render_moving_card(*key, card, cx)
             }
             ThreadListRow::Empty { has_projects } => h_flex()
                 .h_8()
@@ -578,6 +628,8 @@ impl Sidebar {
                 HeaderTone::Muted,
                 |this, cx| {
                     this.working_expanded = !this.working_expanded;
+                    // Its cards appear or go at once, as the user asked.
+                    this.card_motion_scope = None;
                     cx.notify();
                 },
                 cx,

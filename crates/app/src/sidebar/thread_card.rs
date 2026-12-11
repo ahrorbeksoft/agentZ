@@ -15,6 +15,7 @@ use super::parts::{
     folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
     running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
 };
+use super::switching::render_jump_hint;
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
 use crate::markdown_text::markdown_text;
@@ -23,7 +24,8 @@ use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::window_background;
 
 impl Sidebar {
-    /// Clicking opens the thread; double-clicking renames it, as in t3code.
+    /// Clicking opens the thread; double-clicking renames it, as in t3code. With ⌘ or ⇧ held,
+    /// a card is selected instead (`selection.rs`).
     pub(super) fn thread_click_handler(
         &self,
         thread_id: ThreadKey,
@@ -31,6 +33,10 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if this.select_card_on_click(thread_id, event.modifiers(), cx) {
+                return;
+            }
+            this.clear_card_selection(cx);
             if event.click_count() >= 2 {
                 this.start_renaming(thread_id, title.clone(), window, cx);
             } else {
@@ -108,6 +114,12 @@ impl Sidebar {
             thread: thread.id,
         };
         let is_active = self.active_thread == Some(thread_id);
+        let is_selected = raised.is_none() && self.is_card_selected(thread_id);
+        // Its key, while ⌘ is held, in place of the icons at its bottom right.
+        let jump_hint = raised
+            .is_none()
+            .then(|| self.jump_hint(thread_id))
+            .flatten();
         let is_renaming = raised.is_none() && self.renaming_thread == Some(thread_id);
         // Cards pass under the pointer while one is dragged.
         let is_dragging = self.thread_drag.is_some();
@@ -487,9 +499,22 @@ impl Sidebar {
             .when(is_snooze_menu_open && !is_active, |card| {
                 card.bg(hover_background)
             })
+            // The board's tint for a selected card: the accent, faint, with a ring.
+            .when(is_selected, |card| {
+                let accent = Color::Accent.color(cx);
+                card.bg(accent.opacity(0.16)).child(
+                    div()
+                        .debug_selector(move || format!("card-selected-{}", thread_id.thread.0))
+                        .absolute()
+                        .inset_0()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(accent.opacity(0.35)),
+                )
+            })
             .when(!is_renaming && raised.is_none(), |card| {
                 card.cursor_pointer()
-                    .when(!is_dragging, |card| {
+                    .when(!is_dragging && !is_selected, |card| {
                         card.hover(|card| card.bg(hover_background))
                     })
                     .on_click(self.thread_click_handler(thread_id, title.clone(), cx))
@@ -544,7 +569,8 @@ impl Sidebar {
                     // text. The open thread's card keeps its count once they're done, as the
                     // way into its lineage in the inspector.
                     .when(
-                        running_subthreads > 0 || (is_active && subthread_count > 0),
+                        jump_hint.is_none()
+                            && (running_subthreads > 0 || (is_active && subthread_count > 0)),
                         |this| {
                             let (count, tooltip) = if running_subthreads > 0 {
                                 (
@@ -579,20 +605,29 @@ impl Sidebar {
                             )
                         },
                     )
-                    .when_some(started_by, |this, started_by| {
-                        this.child(
-                            div()
-                                .id(thread_element_id("thread-started-by", thread_id))
-                                .flex_none()
-                                .tooltip(Tooltip::text(started_by))
-                                .child(
-                                    Icon::new(IconName::Sparkle)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Custom(faint_text)),
-                                ),
-                        )
-                    })
-                    .child(div().flex_none().child(icon.size(IconSize::Small))),
+                    .when_some(
+                        started_by.filter(|_| jump_hint.is_none()),
+                        |this, started_by| {
+                            this.child(
+                                div()
+                                    .id(thread_element_id("thread-started-by", thread_id))
+                                    .flex_none()
+                                    .tooltip(Tooltip::text(started_by))
+                                    .child(
+                                        Icon::new(IconName::Sparkle)
+                                            .size(IconSize::XSmall)
+                                            .color(Color::Custom(faint_text)),
+                                    ),
+                            )
+                        },
+                    )
+                    .child(match jump_hint {
+                        Some(place) => render_jump_hint(place, cx),
+                        None => div()
+                            .flex_none()
+                            .child(icon.size(IconSize::Small))
+                            .into_any_element(),
+                    }),
             );
         if raised.is_some() {
             return card.into_any_element();
@@ -604,7 +639,7 @@ impl Sidebar {
             let details = self.thread_details(machine, &thread, project.as_ref(), cx);
             render_details_popover(details, cx)
         });
-        let menu = self.thread_menu(thread_id, false, thread.terminal.is_some(), cx);
+        let menu = self.card_menu(thread_id, thread.terminal.is_some(), cx);
         right_click_menu(thread_element_id("thread-menu", thread_id))
             .trigger(move |is_menu_open, _, _| {
                 div()

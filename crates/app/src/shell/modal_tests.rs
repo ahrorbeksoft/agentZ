@@ -391,7 +391,7 @@ fn custom_snooze_asks_for_how_long(cx: &mut TestAppContext) {
     };
     let open_dialog = |cx: &mut gpui::VisualTestContext| {
         sidebar.update(cx, |_, cx| {
-            cx.emit(crate::sidebar::SidebarEvent::CustomSnooze(thread))
+            cx.emit(crate::sidebar::SidebarEvent::CustomSnooze(vec![thread]))
         });
         cx.run_until_parked();
         assert_eq!(

@@ -1,9 +1,10 @@
 //! What the main area shows: opening and starting threads, the Agents and Workspaces tabs,
 //! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
-//! toggles.
+//! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧], the keys shown while ⌘ is held, and
+//! Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
-use gpui::{App, Context, Focusable as _, Window};
+use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
 use ui::prelude::*;
 
 use super::attention::notification_tag;
@@ -14,7 +15,9 @@ use crate::dictation::session::DictationSession;
 use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
+use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
 use crate::terminal_thread_view::TerminalThreadView;
+use crate::terminal_view;
 use crate::thread_entity::AgentThread;
 use crate::{OpenInEditor, OpenSettings, ToggleSidebar, ToggleTerminalDrawer};
 
@@ -435,5 +438,99 @@ impl Shell {
         self.mark_active_thread_viewed(window, cx);
         self.sync_diff_panel(cx);
         self.open_pending_draft(window, cx);
+    }
+
+    /// ⌘1–⌘9: the card at that place in the sidebar.
+    pub(super) fn open_card(
+        &mut self,
+        action: &OpenCard,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(card) = self.sidebar.read(cx).card_at(action.0, cx) {
+            self.open_thread(card, window, cx);
+        }
+    }
+
+    /// ⌘⇧[: the card above the open thread's.
+    pub(super) fn open_previous_card(
+        &mut self,
+        _: &PreviousThread,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_adjacent_card(Direction::Previous, window, cx);
+    }
+
+    /// ⌘⇧]: the card below the open thread's.
+    pub(super) fn open_next_card(
+        &mut self,
+        _: &NextThread,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_adjacent_card(Direction::Next, window, cx);
+    }
+
+    fn open_adjacent_card(
+        &mut self,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(card) = self.sidebar.read(cx).adjacent_card(direction, cx) {
+            self.open_thread(card, window, cx);
+        }
+    }
+
+    /// Holding ⌘ shows the cards' keys in the Agents view, unless a terminal has the keys:
+    /// holding a modifier is routine there (t3code's `shouldShowThreadJumpHintsForModifiers`).
+    pub(super) fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let in_terminal = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(terminal_view::KEY_CONTEXT));
+        let can_show = self.view == MainView::Agents && !self.has_sheet() && !in_terminal;
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.modifiers_changed(event.modifiers, can_show, cx)
+        });
+    }
+
+    /// Escape clears the cards' selection first, wherever the keys are, so it doesn't also
+    /// stop a turn or close a panel. A menu open over the selection closes first.
+    pub(super) fn clear_card_selection_on_escape(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let shell = cx.entity().downgrade();
+        let window_id = window.window_handle().window_id();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let keystroke = &event.keystroke;
+            if window.window_handle().window_id() != window_id
+                || keystroke.key != "escape"
+                || keystroke.modifiers.number_of_modifiers() > 0
+                || window
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("menu"))
+            {
+                return;
+            }
+            let cleared = shell
+                .update(cx, |shell, cx| {
+                    shell
+                        .sidebar
+                        .update(cx, |sidebar, cx| sidebar.clear_card_selection(cx))
+                })
+                .unwrap_or(false);
+            if cleared {
+                cx.stop_propagation();
+            }
+        })
     }
 }

@@ -1,0 +1,107 @@
+//! The sidebar's keys as the shell runs them: ⌘1–⌘9 and ⌘⇧[ / ⌘⇧] open cards in the Agents
+//! view and leave the Workspaces view's tabs alone, holding ⌘ shows the cards' keys, and
+//! Escape clears selected cards before anything else takes it.
+
+use std::time::Duration;
+
+use gpui::{Modifiers, TestAppContext};
+use text_input::secondary;
+
+use super::draft_tests::{active_thread, demo_snapshot, init_for_drafts, install_mock_agent};
+use super::*;
+use crate::sidebar::JUMP_HINT_DELAY;
+
+/// The cards are 6 (api, the latest), 5 and 7 (demo); launching opens draft 9.
+#[gpui::test]
+fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(9));
+
+    cx.simulate_keystrokes(secondary!("2"));
+    assert_eq!(active_thread(&shell, cx), Some(5));
+    cx.simulate_keystrokes(secondary!("}"));
+    assert_eq!(active_thread(&shell, cx), Some(7));
+    // Past the last card, nothing.
+    cx.simulate_keystrokes(secondary!("}"));
+    assert_eq!(active_thread(&shell, cx), Some(7));
+    cx.simulate_keystrokes(secondary!("{"));
+    cx.simulate_keystrokes(secondary!("{"));
+    assert_eq!(active_thread(&shell, cx), Some(6));
+    // A key with no card does nothing.
+    cx.simulate_keystrokes(secondary!("9"));
+    assert_eq!(active_thread(&shell, cx), Some(6));
+
+    // Workspaces keeps the keys for its tabs.
+    shell.update_in(cx, |shell, window, cx| {
+        shell.set_view(MainView::Workspaces, window, cx)
+    });
+    cx.simulate_keystrokes(secondary!("3"));
+    assert!(shell.read_with(cx, |shell, _| shell.view == MainView::Workspaces));
+    assert_eq!(active_thread(&shell, cx), Some(6));
+}
+
+/// Holding ⌘ in the Agents view shows the cards' keys after 200 ms; not in Workspaces.
+#[gpui::test]
+fn holding_cmd_in_the_agents_view_shows_the_cards_keys(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+
+    cx.simulate_modifiers_change(secondary);
+    cx.executor().advance_clock(JUMP_HINT_DELAY);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("jump-hint-1").is_some());
+    assert!(cx.debug_bounds("jump-hint-3").is_some());
+    assert!(cx.debug_bounds("jump-hint-4").is_none());
+    cx.simulate_modifiers_change(Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("jump-hint-1").is_none());
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.set_view(MainView::Workspaces, window, cx)
+    });
+    cx.simulate_modifiers_change(secondary);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |shell, cx| shell.sidebar.read(cx).shows_jump_hints()));
+}
+
+/// Escape clears the selected cards wherever the keys are, and does nothing else then.
+#[gpui::test]
+fn escape_clears_the_selected_cards(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    for id in [5, 7] {
+        let card = cx
+            .debug_bounds(format!("thread-card-{id}").leak())
+            .expect("the card is drawn");
+        cx.simulate_click(card.center(), secondary);
+        cx.run_until_parked();
+    }
+    let has_selection = |cx: &mut gpui::VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.sidebar.read(cx).has_card_selection())
+    };
+    assert!(has_selection(cx));
+    assert_eq!(active_thread(&shell, cx), Some(9));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!has_selection(cx));
+    assert!(cx.debug_bounds("card-selected-5").is_none());
+}

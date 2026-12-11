@@ -576,6 +576,51 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   right after the action, until another key is pressed (t3code's
   `threadUndoClaimsShortcut`): archiving the open thread puts the cursor in the new draft's
   composer.
+- **Switching threads from the keyboard** (`sidebar/switching.rs`, `Shell::{open_card,
+  open_previous_card, open_next_card, modifiers_changed}` in `shell/navigation.rs`; t3code's
+  `thread.jump.N`, `thread.previous`/`next` and jump hints, `design/next-ideas` topic 2 A): in
+  the Agents view, Cmd-1–Cmd-9 (Ctrl on Linux, `sidebar::OpenCard`) open the first nine cards
+  in the sidebar's order (the cards of the list, the Working group's while it's open; not
+  drafts or shelf rows), and Cmd-Shift-[ / Cmd-Shift-] (`PreviousThread`, `NextThread`) the
+  card above or below the open one, none past either end, the first or last when the open
+  thread isn't a card. They're bound in `Shell` and registered only in the Agents view, so the
+  Workspaces view keeps the same keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
+  favorite model first when there's one with that number (`PickFavorite`), and pass the key on
+  otherwise. Holding Cmd alone for 200 ms (`JUMP_HINT_DELAY`, t3code's modifier hold: any
+  change of modifiers restarts it) shows each card's key at its bottom right, in place of its
+  agent icon and the subagents and Started by marks; a quick shortcut never shows them, and
+  letting go, adding Shift, or the window losing focus hides them. Not in a terminal, the
+  Workspaces view or under a sheet. The shortcut sheet lists them as Thread 1–9, Previous
+  Thread and Next Thread.
+- **Selecting several cards** (`sidebar/selection.rs`, `sidebar/selection_menu.rs`; t3code's
+  `threadSelectionStore` and `handleMultiSelectContextMenu`, `design/next-ideas` topic 4 A):
+  Cmd-click (Ctrl-click on Linux) adds or removes a card, starting from the open one, and
+  Shift-click selects the cards between the last one clicked (or the open one) and it.
+  Selected cards are tinted with the accent (16%, with a 35% ring). Right-clicking a selected
+  card opens the menu for all of them, each entry counting the threads it acts on and left out
+  with none: Pin (n), or Unpin (n) once all are pinned, then Snooze (n) ▸ when every one can be
+  snoozed (the presets, and Custom… for all of them), Archive (n), Mark Unread (n) and Delete
+  (n)…, which asks once. Pinning keeps their order; archiving and snoozing join the undo
+  notice's run. Escape clears the selection wherever the keys are, before anything else takes
+  it (`Shell::clear_card_selection_on_escape`, a keystroke interceptor; a menu open over it
+  closes first), as do a plain click, opening a thread and finishing an entry. A card that
+  leaves the list leaves the selection.
+- **Mark Unread** (`project_store/viewed.rs`, `ProjectStore::{can_mark_unread, mark_unread}`;
+  t3code's `markThreadUnread`): in a card's or slim row's menu after Snooze, for a thread
+  whose turn finished, was seen and isn't busy (not archived, not a terminal, not the open
+  thread, which would be read again at once). It drops the thread's entry from `viewed.json`,
+  so the card is Completed again until it's opened.
+- **Cards that move by themselves** (`sidebar/card_motion.rs`; t3code's `Sidebar.motion.ts`,
+  `design/next-ideas` topic 9 A): when the list's rows change, each card that moved is drawn
+  from where it was and slides to where it lands, a new card fades in from 40 px above, and a
+  card that left (archived, snoozed, deleted) fades out where it was, over the list, while the
+  cards under it close the gap; all in 150 ms, easing out (`slide_drag::eased_progress`, the
+  dragged cards' curve). Old places come from the list's last layout (`ListState::bounds_for_item`),
+  new ones from the rows' measured heights, or estimates for rows not yet measured
+  (`Sidebar::estimated_row_height`). A card moving again starts from where it's drawn. The
+  first list, a scope change, a search ending, the Working group opening or closing or its
+  setting changing, a drag starting or ending, and more than 40 cards appearing or leaving at
+  once show the list as it is; with Reduce Motion nothing moves.
 - **Snooze** (`snooze.rs`, `sidebar/snoozing.rs`, `sidebar/shelves.rs`, `projects::ProjectStore::{snooze_thread,
   wake_thread, is_thread_snoozed, has_thread_woken}`; t3code's snooze, the user's picks in
   `design/snooze/`): a card's clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
@@ -585,7 +630,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
   while that's over an hour away), Tomorrow (9:00) and Next week (Monday 9:00, unless that's
   tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
-  then Custom…, a dialog for an amount of minutes, hours or days (`CustomSnoozeModal`, one of
+  then Custom…, a dialog for an amount of minutes, hours or days, for one thread or the
+  selected cards (`CustomSnoozeModal`, one of
   the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
   those snoozed from the app in a row and goes 5 seconds after the last (see Undo). A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
@@ -3058,7 +3104,8 @@ Designed in `design/sounds/` and `design/notifications/`.
   (and its sound plays) once its work is over, not as each subthread's result reaches it.
   Each client
   decides "done" against the
-  completions it has displayed (`viewed.json`), so viewing in one client doesn't clear another.
+  completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
+  memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
 - Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
   player color), Working, Completed. Agent control's tools report
   `waiting_for_input`.

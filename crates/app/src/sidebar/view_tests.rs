@@ -80,6 +80,14 @@ pub(super) fn pinned(mut thread: Thread, order_key: &str) -> Thread {
     thread
 }
 
+/// Lets the cards that moved land (`card_motion.rs`), for a test that looks at where they end.
+pub(super) fn settle(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(crate::slide_drag::SLIDE_DURATION);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
 pub(super) fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(name)
         .unwrap_or_else(|| panic!("{name} is drawn"))
@@ -786,6 +794,7 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     assert_eq!(*thread_id, ThreadId(1));
     let hour = Duration::from_secs(60 * 60);
     assert!(before + hour <= *until && *until <= after + hour);
+    settle(cx);
     assert!(cx.debug_bounds("thread-card-1").is_none());
     assert!(cx.debug_bounds("snoozed-shelf-toggle").is_some());
     assert!(cx.debug_bounds("snoozed-row-1").is_none());
@@ -805,6 +814,7 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     hover_on("thread-card-2", cx);
     click_on("snooze-thread-2", cx);
     click_on("snooze-tomorrow", cx);
+    settle(cx);
     assert!(cx.debug_bounds("thread-card-2").is_none());
     assert!(cx.debug_bounds("undo-notice").is_some());
     cx.executor().advance_clock(super::undo::UNDO_DURATION);

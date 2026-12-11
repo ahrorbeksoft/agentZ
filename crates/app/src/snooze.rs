@@ -3,6 +3,7 @@
 //! only its Duration mode (`CustomSnoozeDialog`).
 
 use std::fmt::Display;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::used_up_window;
@@ -195,10 +196,11 @@ pub fn snooze_thread(thread: ThreadKey, until: SystemTime, cx: &mut App) -> Resu
 }
 
 /// t3code's snooze menu: "Until the limit resets" first while the thread's account has a limit
-/// used up, then the presets, each with its time on the right, then Custom….
+/// used up, then the presets, each with its time on the right, then Custom…. Several selected
+/// threads are snoozed together.
 pub fn snooze_menu(
     mut menu: ContextMenu,
-    thread: ThreadKey,
+    threads: Rc<[ThreadKey]>,
     limit_reset: Option<SystemTime>,
     on_custom: impl Fn(&mut Window, &mut App) + 'static,
 ) -> ContextMenu {
@@ -207,7 +209,7 @@ pub fn snooze_menu(
     if let Some(resets_at) = limit_reset {
         menu = add_preset(
             menu,
-            thread,
+            threads.clone(),
             SnoozePreset {
                 id: "limit-reset",
                 label: "Until the limit resets",
@@ -218,7 +220,7 @@ pub fn snooze_menu(
         .separator();
     }
     for preset in snooze_presets(now) {
-        menu = add_preset(menu, thread, preset);
+        menu = add_preset(menu, threads.clone(), preset);
     }
     menu.separator().custom_entry(
         |_, _| {
@@ -231,7 +233,7 @@ pub fn snooze_menu(
     )
 }
 
-fn add_preset(menu: ContextMenu, thread: ThreadKey, preset: SnoozePreset) -> ContextMenu {
+fn add_preset(menu: ContextMenu, threads: Rc<[ThreadKey]>, preset: SnoozePreset) -> ContextMenu {
     let SnoozePreset {
         id,
         label,
@@ -250,7 +252,9 @@ fn add_preset(menu: ContextMenu, thread: ThreadKey, preset: SnoozePreset) -> Con
                 .into_any_element()
         },
         move |_, cx| {
-            snooze_thread(thread, until, cx).log_err();
+            for thread in threads.iter() {
+                snooze_thread(*thread, until, cx).log_err();
+            }
         },
     )
 }
@@ -296,7 +300,7 @@ fn snooze_duration(amount: &str, unit: SnoozeUnit) -> Option<Duration> {
 /// Custom… from the snooze menu: t3code's dialog in its Duration mode, "Snooze for" an amount
 /// of minutes, hours or days.
 pub struct CustomSnoozeModal {
-    thread: ThreadKey,
+    threads: Vec<ThreadKey>,
     amount_input: Entity<TextInput>,
     unit: SnoozeUnit,
     error: Option<SharedString>,
@@ -312,7 +316,7 @@ impl Focusable for CustomSnoozeModal {
 }
 
 impl CustomSnoozeModal {
-    pub fn new(thread: ThreadKey, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(threads: Vec<ThreadKey>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let amount_input = cx.new(|cx| TextInput::new("2", cx));
         // t3code starts at 2 hours, selected so typing replaces it.
         amount_input.update(cx, |input, cx| {
@@ -325,7 +329,7 @@ impl CustomSnoozeModal {
         });
         window.focus(&amount_input.focus_handle(cx), cx);
         Self {
-            thread,
+            threads,
             amount_input,
             unit: SnoozeUnit::Hours,
             error: None,
@@ -349,7 +353,12 @@ impl CustomSnoozeModal {
             cx.notify();
             return;
         };
-        match snooze_thread(self.thread, SystemTime::now() + duration, cx) {
+        let until = SystemTime::now() + duration;
+        let snoozed = self
+            .threads
+            .iter()
+            .try_for_each(|thread| snooze_thread(*thread, until, cx));
+        match snoozed {
             Ok(()) => cx.emit(DismissEvent),
             Err(error) => {
                 self.error = Some(format!("Couldn't snooze it: {error:#}").into());
@@ -417,9 +426,13 @@ impl Render for CustomSnoozeModal {
                     .gap_3()
                     .child(
                         v_flex().gap_1().child(Label::new("Custom snooze")).child(
-                            Label::new("Choose when the thread comes back to the list.")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
+                            Label::new(if self.threads.len() > 1 {
+                                "Choose when the threads come back to the list."
+                            } else {
+                                "Choose when the thread comes back to the list."
+                            })
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
                         ),
                     )
                     .child(
@@ -623,7 +636,7 @@ mod tests {
             thread: ThreadId(1),
         };
         let (modal, cx) =
-            cx.add_window_view(move |window, cx| CustomSnoozeModal::new(key, window, cx));
+            cx.add_window_view(move |window, cx| CustomSnoozeModal::new(vec![key], window, cx));
         let dismissed = Rc::new(Cell::new(0));
         cx.update(|_, cx| {
             let dismissed = dismissed.clone();

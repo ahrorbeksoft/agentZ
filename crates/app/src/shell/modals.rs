@@ -228,14 +228,14 @@ impl Shell {
     /// Custom… from a snooze menu: how long the thread should be away.
     pub(super) fn open_custom_snooze(
         &mut self,
-        thread: ThreadKey,
+        threads: Vec<ThreadKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.make_room_for(OverlayKind::CustomSnooze, window, cx) {
             return;
         }
-        let modal = cx.new(|cx| CustomSnoozeModal::new(thread, window, cx));
+        let modal = cx.new(|cx| CustomSnoozeModal::new(threads, window, cx));
         // What has focus is the menu, which is gone once it closes.
         self.open_overlay(OverlayKind::CustomSnooze, modal, None, window, cx);
     }

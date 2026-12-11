@@ -51,6 +51,8 @@ mod sheets;
 #[cfg(test)]
 mod sheets_tests;
 #[cfg(test)]
+mod switching_tests;
+#[cfg(test)]
 mod tests;
 mod title_bar;
 
@@ -204,7 +206,7 @@ impl Shell {
         let machines = Machines::global(cx);
         let sidebar = cx.new(Sidebar::new);
         let spaces_view = cx.new(|cx| SpacesView::new(window, cx));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(
                 &spaces_view,
                 window,
@@ -369,6 +371,11 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 #[cfg(target_os = "macos")]
                 crate::dictation::hotkey::configure_now(cx);
+                // Its modifiers aren't followed once another window or app is typed in.
+                if !window.is_window_active() {
+                    this.sidebar
+                        .update(cx, |sidebar, cx| sidebar.hide_jump_hints(cx));
+                }
                 this.mark_active_thread_viewed(window, cx)
             }),
             // t3code's notice takes Cmd-Z even in a text field until another key is pressed.
@@ -385,7 +392,9 @@ impl Shell {
                 SidebarEvent::OpenProjectSettings(project_id) => {
                     this.open_project_settings(*project_id, window, cx)
                 }
-                SidebarEvent::CustomSnooze(thread) => this.open_custom_snooze(*thread, window, cx),
+                SidebarEvent::CustomSnooze(threads) => {
+                    this.open_custom_snooze(threads.clone(), window, cx)
+                }
                 SidebarEvent::FocusMain => this.focus_main(window, cx),
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
@@ -422,6 +431,7 @@ impl Shell {
                 .log_err();
             cx.activate(true);
         });
+        subscriptions.push(Self::clear_card_selection_on_escape(window, cx));
         // Machines give it to each server as it connects, and the observers above as it
         // changes.
         artifact_pages::push_page_theme(&machines, cx);
@@ -595,7 +605,12 @@ impl Render for Shell {
                     .on_action(cx.listener(Self::toggle_diff))
                     .on_action(cx.listener(Self::toggle_terminal_drawer))
                     .on_action(cx.listener(Self::open_in_editor))
+                    // The sidebar's cards; in Workspaces the same keys go to its tabs.
+                    .on_action(cx.listener(Self::open_card))
+                    .on_action(cx.listener(Self::open_previous_card))
+                    .on_action(cx.listener(Self::open_next_card))
             })
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             // While the sidebar's undo notice shows, where it can be seen.
             .when(
                 self.view == MainView::Agents
