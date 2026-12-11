@@ -150,9 +150,9 @@ impl AgentThread {
                 .iter()
                 .any(|mode| &*mode.id.0 == YOLO_MODE)
         {
-            modes.available_modes.push(
-                acp::SessionMode::new(YOLO_MODE, "YOLO").description("Auto-approve all tools"),
-            );
+            modes
+                .available_modes
+                .push(acp::SessionMode::new(YOLO_MODE, "YOLO").description(YOLO_DESCRIPTION));
         }
         let yolo = acp::SessionConfigValueId::new(YOLO_MODE);
         for option in &mut self.view.state.config_options {
@@ -165,7 +165,7 @@ impl AgentThread {
             {
                 options.push(
                     acp::SessionConfigSelectOption::new(YOLO_MODE, "YOLO")
-                        .description("Auto-approve all tools"),
+                        .description(YOLO_DESCRIPTION),
                 );
             }
         }
@@ -267,6 +267,7 @@ pub(crate) const ANTIGRAVITY_AGENT_NAMES: [&str; 2] = ["Antigravity ACP Server",
 /// The mode Antigravity's CLI has and `agy acp` (1.5) refuses. agentZ offers it there itself
 /// ([`AgentThread::synthesizes_yolo`]), as t3code does.
 const YOLO_MODE: &str = "yolo";
+const YOLO_DESCRIPTION: &str = "Auto-approve all tools";
 
 /// The mode `agy acp` is in while agentZ's YOLO answers its requests: it asks before acting,
 /// and can be switched from without a new session.
@@ -335,6 +336,40 @@ pub(crate) fn offers_yolo(
     }) || config_options.iter().filter(|option| is_mode_option(option)).any(|option| {
         matches!(&option.kind, acp::SessionConfigKind::Select(select) if select_offers(select, &yolo))
     })
+}
+
+/// Whether the thread's state carries the YOLO entry agentZ synthesized (used when adopting
+/// a snapshot from a server that didn't serialize `synthesizes_yolo`).
+pub(crate) fn has_synthetic_yolo_entry(
+    modes: Option<&acp::SessionModeState>,
+    config_options: &[acp::SessionConfigOption],
+) -> bool {
+    modes.is_some_and(|modes| {
+        modes.available_modes.iter().any(|mode| {
+            &*mode.id.0 == YOLO_MODE && mode.description.as_deref() == Some(YOLO_DESCRIPTION)
+        })
+    }) || config_options
+        .iter()
+        .filter(|option| is_mode_option(option))
+        .any(|option| match &option.kind {
+            acp::SessionConfigKind::Select(select) => match &select.options {
+                acp::SessionConfigSelectOptions::Ungrouped(options) => options.iter().any(|opt| {
+                    &*opt.value.0 == YOLO_MODE
+                        && opt.description.as_deref() == Some(YOLO_DESCRIPTION)
+                }),
+                _ => false,
+            },
+            _ => false,
+        })
+}
+
+/// Whether the thread's state currently displays YOLO as its chosen mode.
+pub(crate) fn is_showing_yolo(
+    modes: Option<&acp::SessionModeState>,
+    config_options: &[acp::SessionConfigOption],
+) -> bool {
+    modes.is_some_and(|modes| &*modes.current_mode_id.0 == YOLO_MODE)
+        || chosen_mode(config_options).as_deref() == Some(YOLO_MODE)
 }
 
 /// The mode the agent's mode selector has chosen.

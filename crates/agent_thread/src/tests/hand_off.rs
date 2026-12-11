@@ -173,3 +173,48 @@ async fn resumes_after_a_pause() {
     thread.wait_until(|thread| !thread.is_working()).await;
     assert_eq!(agent_text(&thread.thread), "One two three four five");
 }
+
+/// Antigravity's synthetic YOLO and prompt steering survive a server handoff, so permission
+/// requests keep auto-approving and switching YOLO doesn't fail with "Unknown mode: yolo".
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_antigravity_synthetic_yolo_and_steering() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    command
+        .env
+        .insert("MOCK_ANTIGRAVITY".into(), "1.5.2".into());
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.set_mode(acp::SessionModeId::new("yolo")));
+    thread.update(|thread| thread.send("mode".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(thread.thread.synthesizes_yolo);
+    assert!(thread.thread.synthetic_yolo);
+    assert!(thread.thread.steers_with_prompts);
+
+    let mut thread = hand_to_new_thread(thread).await;
+    assert!(thread.thread.synthesizes_yolo);
+    assert!(thread.thread.synthetic_yolo);
+    assert!(thread.thread.steers_with_prompts);
+
+    // Permissions keep auto-approving without asking the user.
+    thread.update(|thread| thread.send("permission".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(agent_text(&thread.thread).ends_with(" (chose allow)"));
+    assert!(thread.thread.state.permission_requests.is_empty());
+
+    // Re-selecting YOLO translates to `default` instead of sending `yolo` to `agy acp`.
+    thread.update(|thread| {
+        thread.set_config_option(
+            acp::SessionConfigId::new("mode"),
+            acp::SessionConfigOptionValue::value_id("yolo"),
+        )
+    });
+    thread.update(|thread| thread.send("mode".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert!(agent_text(&thread.thread).ends_with("Mode: default"));
+    assert!(thread.thread.synthetic_yolo);
+}

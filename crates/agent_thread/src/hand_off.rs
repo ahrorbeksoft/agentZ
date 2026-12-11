@@ -15,6 +15,9 @@ use tokio::task::JoinSet;
 
 use crate::client_handlers::{client_connection, stderr_reporter};
 use crate::connection::transport;
+use crate::modes::{
+    antigravity_steers_with_prompt, has_synthetic_yolo_entry, is_antigravity, is_showing_yolo,
+};
 use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
 use crate::{
     AgentProcess, AgentSnapshot, AgentThread, AgentThreadEvent, HandedOffAgent, McpHost,
@@ -141,6 +144,9 @@ impl AgentThread {
                 translator: wire.translator,
                 agent_state: self.agent_state,
                 awaited_tool_calls: self.awaited_tool_calls.clone(),
+                steers_with_prompts: self.steers_with_prompts,
+                synthesizes_yolo: self.synthesizes_yolo,
+                synthetic_yolo: self.synthetic_yolo,
             },
             stdin: wire.stdin,
             stdout: wire.stdout,
@@ -218,6 +224,18 @@ impl AgentThread {
         this.stoppable_subagents = snapshot.stoppable_subagents;
         this.agent_state = snapshot.agent_state;
         this.awaited_tool_calls = snapshot.awaited_tool_calls;
+        this.synthesizes_yolo = snapshot.synthesizes_yolo
+            || (is_antigravity(this.view.state.agent_info.as_ref())
+                && has_synthetic_yolo_entry(
+                    this.view.state.modes.as_ref(),
+                    &this.view.state.config_options,
+                ));
+        this.synthetic_yolo = snapshot.synthetic_yolo
+            || (this.synthesizes_yolo
+                && is_showing_yolo(
+                    this.view.state.modes.as_ref(),
+                    &this.view.state.config_options,
+                ));
         this.terminal_host = terminal_host.clone();
         this.mcp_host = mcp_host.clone();
         if is_working {
@@ -249,6 +267,12 @@ impl AgentThread {
             Some(on_exit),
             snapshot.translator,
         )?;
+        this.steers_with_prompts = snapshot.steers_with_prompts
+            || (!wire.is_v2()
+                && antigravity_steers_with_prompt(this.view.state.agent_info.as_ref()));
+        if this.steers_with_prompts {
+            wire.steer_with_prompts();
+        }
         if let Some(id) = &snapshot.prompt_id {
             wire.take_answer(id);
         }

@@ -656,6 +656,15 @@ pub struct AgentSnapshot {
     /// [`AgentThread::awaited_tool_calls`].
     #[serde(default)]
     awaited_tool_calls: HashSet<acp::ToolCallId>,
+    /// [`AgentThread::steers_with_prompts`].
+    #[serde(default)]
+    steers_with_prompts: bool,
+    /// [`AgentThread::synthesizes_yolo`].
+    #[serde(default)]
+    synthesizes_yolo: bool,
+    /// [`AgentThread::synthetic_yolo`].
+    #[serde(default)]
+    synthetic_yolo: bool,
 }
 
 /// A thread's agent, handed to another server: the snapshot and the agent's pipes.
