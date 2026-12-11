@@ -2601,7 +2601,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `CAPABILITY_USAGE_STATS`): the app asks every machine for a range (`UsageRange::Days`
   `since`–`until` in its time zone, or `Hours(24)` for Past 24h), its IANA time zone, the
   agents whose own homes to read (`external`: every installed agent while Stats' "Include
-  work outside agentZ" is on, else none) and `refresh`
+  work outside agentZ" is on, else none; a server reads every built-in agent's existing
+  home for any such request, since work outside agentZ needn't be on an agent agentZ
+  installed) and `refresh`
   (Refresh). The answer (`UsageStats`) has the machine's `machine-id`, `scanning` progress
   while a scan runs, its `sources` (each agent's account or own home, with its folder and
   status: Read, Missing, Not counted, Same as an account's, Partial, Failed), every `period`
@@ -2619,10 +2621,14 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   Codex's rollouts with cumulative counters and `.jsonl.zst` (`codex.rs`, t3code's parser
   ported closely: model carried from `turn_context`, rewinds, restarts, forks' copied history,
   interrupted turns, request ledgers), Grok's `updates.jsonl` split by model with its reported
-  cost (`grok.rs`), and Devin's `sessions.db`, opened read-only (`devin.rs`; its fields are the
-  plan's, not checked against a real database yet). Antigravity's protobuf databases aren't
-  read yet: its accounts' sources say Not counted. No message text leaves a parser, and
-  nothing is ever written, copied or run in an agent's folder.
+  cost (`grok.rs`), Devin's `sessions.db`, opened read-only (`devin.rs`; its fields are the
+  plan's, not checked against a real database yet), and Antigravity's conversation
+  databases (`antigravity.rs`, t3code's reader): SQLite stores read-only whose generation
+  and step metadata are protobuf, with retries' usage, model names learned from the rows or
+  filled from the known model numbers, and output the larger of its own count and reasoning
+  plus thoughts. Stores without generation or step metadata (an index's, for instance) read
+  as empty. No message text leaves a parser, and nothing is ever written, copied or run in
+  an agent's folder.
 - **Scanning** (`scan.rs`, `files.rs`, `server/usage_stats_requests.rs`): only when asked. A
   request is answered from the last scan if it's under a minute old and for the same
   `external`, else after a scan; one that waits over 2 seconds is answered with what's read so
@@ -2631,26 +2637,35 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   without following symlinks; a file with the same device, inode, size and time is taken from
   the cache, one that grew is read on from its last complete line if the 64 bytes before it
   still match (a line without its newline yet is read next time), and others are read again.
-  Lines are picked by an ASCII marker before any JSON parse. A database is read on from its
-  highest row. What it read is kept in `usage-history.json` (records, not daily totals, in
+  Lines are picked by an ASCII marker before any JSON parse. Devin's database is read on
+  from its highest row. Antigravity's databases aren't filtered by their main files' times:
+  new rows can live only in the WAL, so one is read again when the size or time of either
+  file changes. What it read is kept in `usage-history.json` (records, not daily totals, in
   t3code's compact arrays, its dedupe keys as 64-bit hashes), saved after a scan that changed
   it; a cache of another version is dropped. Calls are kept 92 days, after their files are
   deleted too (Claude Code's 30-day cleanup).
 - **External** (round topics 11–13): an agent's own home (its `CLAUDE_CONFIG_DIR`-style
   variable in the server's environment, else `normal_home`; `ServerConfig::agent_cli_home`
   stands for the user's home in tests) is read only while the request names the agent, and
-  only its history files: never a login file or the agent's CLI. Turned off, its records leave
-  the cache at the next scan. Threads from before accounts count as External, under their
-  project. agentZ's thread titles, which Claude Code's `-p` writes in its own home
+  only its history files: never a login file or the agent's CLI. Since the app names only
+  the agents installed in agentZ, any such request also covers every built-in agent whose
+  own home exists (Codex's and Grok's among them); a custom agent is read only when named.
+  Codex's `archived_sessions` beside `sessions` is read with them. Antigravity profiles
+  T3 Code keeps under `~/.t3/userdata/providers/antigravity/` are read too, including their
+  `usage-home`s; that work is outside agentZ even though it isn't in Antigravity's shared
+  home. Turned off, its records leave the cache at the next scan. Threads from before
+  accounts count as External, under their project. agentZ's thread titles, which Claude
+  Code's `-p` writes in its own home
   (`agentz-title-*` folders), are read with External off too and count as Thread titles
   (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
 - **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
   that is or is inside an account's folder is Same as the account's and isn't read; a walk
   skips folders that are other sources' roots, and logs an account folder inside an own home.
   Every call has a key (Claude's message and request ids, Codex's response id or session,
-  time and counts, Grok's session, prompt, time and model, Devin's request id), and an agent's
-  calls are deduplicated across all its files, accounts' first: a call found in both counts as
-  the account's, its copies merged to each channel's largest (Grok's to the smallest).
+  time and counts, Grok's session, prompt, time and model, Devin's request id, Antigravity's
+  interaction or request id), and an agent's calls are deduplicated across all its files,
+  accounts' first: a call found in both counts as the account's, its copies merged to each
+  channel's largest (Grok's to the smallest).
 - **Places**: a call's session maps to its thread's project (earlier agents' sessions too),
   else its folder to a project's folder, worktree or pasture (a pasture whose workspace is
   gone by its repository's name), a chat's folder to Chats, a title run's to Thread titles,
@@ -2662,8 +2677,12 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   OpenAI, xAI and Google, made by `tooling/usage-prices-snapshot.py` at each release). A model
   it lacks has the list fetched early, once per model, never within an hour of the last fetch.
   A model is found by its name, its maker's prefix, or without a date at its end; bare names
-  take the maker's own price over a reseller's. Each call is priced at its tier (a prompt past
-  `above_200k` bills every token there) and speed (Claude's fast multiple, Codex's priority),
+  take the maker's own price over a reseller's, with resellers' complementary prices merged.
+  A router's prefix (`devin/claude-…`) or an effort or routing suffix (`-high`, `-build`,
+  Antigravity's orchestrator and flash-letter variants) falls back to the base model rather
+  than none: Stats are estimates, and zero would hide the use altogether. Each call is priced
+  at its tier (a prompt past `above_200k` bills every token there) and speed (Claude's fast
+  multiple, Codex's priority),
   1-hour cache writes at their rate, and a cost the agent reported wins, split as the computed
   one. A price the user set (`Request::SetModelPrice`, per million tokens or the same as
   another model; round topic 18 C) beats both and is kept on that machine in
