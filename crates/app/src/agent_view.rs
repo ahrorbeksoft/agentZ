@@ -597,6 +597,8 @@ pub struct AgentView {
     using_limit_reset: Option<Task<()>>,
     /// The limit notice was closed, until the next turn.
     limit_notice_dismissed: bool,
+    /// Error callouts the user closed, by their text, until the view itself is gone.
+    dismissed_errors: HashSet<SharedString>,
     /// The project's repository, for the new thread screen's checkout picker. Asked for the
     /// first time that screen shows.
     draft_git: Option<ProjectGit>,
@@ -835,6 +837,7 @@ impl AgentView {
             switching_agent: None,
             using_limit_reset: None,
             limit_notice_dismissed: false,
+            dismissed_errors: HashSet::default(),
             draft_git: None,
             _draft_git_load: None,
             replacing: None,

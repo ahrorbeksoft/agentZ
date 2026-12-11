@@ -155,6 +155,38 @@ fn options_show_as_loading_while_the_agent_starts(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("session-settings-loading").is_none());
 }
 
+/// An error callout copies its error and closes for this view, coming back when the error changes.
+#[gpui::test]
+fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
+        thread.set_status_for_test(ConnectionStatus::Ready, cx);
+        thread.set_turn_error_for_test("API Error: Connection error.", cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("copy-error").is_some());
+    assert!(cx.debug_bounds("dismiss-error").is_some());
+
+    click_on("copy-error", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("API Error: Connection error."));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+
+    click_on("dismiss-error", cx);
+    assert!(cx.debug_bounds("copy-error").is_none());
+    assert!(cx.debug_bounds("dismiss-error").is_none());
+
+    thread.update(cx, |thread, cx| {
+        thread.set_turn_error_for_test("API Error: Rate limited.", cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("copy-error").is_some());
+    assert!(cx.debug_bounds("dismiss-error").is_some());
+}
+
 /// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which
 /// works once the agent is ready. A failed turn's message has it too.
 #[gpui::test]

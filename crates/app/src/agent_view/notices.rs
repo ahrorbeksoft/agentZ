@@ -10,7 +10,7 @@ use agentz_protocol::thread::{
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
 };
-use ui::{Callout, Severity, Tooltip, prelude::*};
+use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
 
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
 use crate::controls::{ActionButton, ActionStyle};
@@ -410,41 +410,64 @@ impl AgentView {
         )
     }
 
-    pub(super) fn render_errors(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_errors(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The limit notice says it instead, even once closed.
         let at_limit = self.limit_reached(SystemTime::now(), cx).is_some();
         let thread = self.thread.read(cx);
         // A message that didn't get through has its Retry under it.
-        let callout = if let ConnectionStatus::Failed(error) = thread.status() {
-            Callout::new()
-                .severity(Severity::Error)
-                .icon(IconName::XCircle)
-                .title(format!("{} couldn't start", self.agent_name(cx)))
-                .description(error.clone())
-        } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
-            Callout::new()
-                .severity(Severity::Error)
-                .icon(IconName::XCircle)
-                .title("The agent stopped with an error")
-                .description(error.clone())
-        } else if let Some(error) = &self.continue_error {
-            Callout::new()
-                .severity(Severity::Error)
-                .icon(IconName::XCircle)
-                .title(error.clone())
-        } else if let Some(error) = &self.replace_error {
-            Callout::new()
-                .severity(Severity::Error)
-                .icon(IconName::XCircle)
-                .title("Couldn't start the thread that way")
-                .description(error.clone())
-        } else if let Some(error) = &self.attachment_error {
-            Callout::new()
-                .severity(Severity::Error)
-                .icon(IconName::XCircle)
-                .title(error.clone())
-        } else {
+        let (title, description): (SharedString, Option<SharedString>) =
+            if let ConnectionStatus::Failed(error) = thread.status() {
+                (
+                    format!("{} couldn't start", self.agent_name(cx)).into(),
+                    Some(error.clone()),
+                )
+            } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
+                (
+                    "The agent stopped with an error".into(),
+                    Some(error.clone()),
+                )
+            } else if let Some(error) = &self.continue_error {
+                (error.clone(), None)
+            } else if let Some(error) = &self.replace_error {
+                (
+                    "Couldn't start the thread that way".into(),
+                    Some(error.clone()),
+                )
+            } else if let Some(error) = &self.attachment_error {
+                (error.clone(), None)
+            } else {
+                return None;
+            };
+        let error_text = description.clone().unwrap_or_else(|| title.clone());
+        let key = description.as_ref().map_or_else(
+            || title.clone(),
+            |description| format!("{title}\n{description}").into(),
+        );
+        if self.dismissed_errors.contains(&key) {
             return None;
+        }
+        let callout = Callout::new()
+            .severity(Severity::Error)
+            .icon(IconName::XCircle)
+            .title(title)
+            .actions_slot(div().debug_selector(|| "copy-error".into()).child(
+                CopyButton::new("copy-error", error_text)
+                    .icon_size(IconSize::Small)
+                    .tooltip_label("Copy Error Message"),
+            ))
+            .dismiss_action(div().debug_selector(|| "dismiss-error".into()).child(
+                IconButton::new("dismiss-error", IconName::Close)
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Muted)
+                    .tooltip(Tooltip::text("Dismiss"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dismissed_errors.insert(key.clone());
+                        cx.notify();
+                    })),
+            ));
+        let callout = match description {
+            Some(description) => callout.description(description),
+            None => callout,
         };
         Some(div().px_2().pb_2().child(callout).into_any_element())
     }
