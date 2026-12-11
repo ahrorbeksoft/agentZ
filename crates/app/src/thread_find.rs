@@ -150,11 +150,13 @@ pub(crate) fn find_query(query: &str, options: FindOptions) -> Result<Option<Reg
     };
     if options.whole_word {
         let is_word = |character: char| character.is_alphanumeric() || character == '_';
+        // agentZ's regex is built without Unicode tables, as Zed's is; boundary assertions
+        // have to be scoped to ASCII there.
         if pattern.chars().next().is_some_and(is_word) {
-            pattern.insert_str(0, r"\b");
+            pattern.insert_str(0, r"(?-u:\b)");
         }
         if pattern.chars().last().is_some_and(is_word) {
-            pattern.push_str(r"\b");
+            pattern.push_str(r"(?-u:\b)");
         }
     }
     RegexBuilder::new(&pattern)
