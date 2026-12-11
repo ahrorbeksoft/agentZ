@@ -34,41 +34,48 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (color, _) = tone.colors(cx);
-        h_flex()
-            .id(id)
-            .debug_selector(|| id.into())
-            .h_8()
-            .mx_0p5()
-            .px_2()
-            .gap_2()
-            .cursor_pointer()
+        // Virtual list items aren't stretched by a parent v_flex, so wrap the
+        // horizontal row in a full-width block div; otherwise Working/Snoozed/
+        // Shells/Workspaces shrink to their label + count width.
+        div()
+            .w_full()
             .child(
-                Label::new(label)
-                    .size(LabelSize::Small)
-                    .weight(FontWeight::MEDIUM)
-                    .color(color)
-                    .truncate(),
-            )
-            .child(div().flex_1().min_w_2())
-            .child(
-                div()
-                    .debug_selector(move || format!("{id}-count-{count}"))
+                h_flex()
+                    .id(id)
+                    .debug_selector(|| id.into())
+                    .h_8()
+                    .mx_0p5()
+                    .px_2()
+                    .gap_2()
+                    .cursor_pointer()
                     .child(
-                        Label::new(count.to_string())
+                        Label::new(label)
                             .size(LabelSize::Small)
-                            .color(color),
-                    ),
+                            .weight(FontWeight::MEDIUM)
+                            .color(color)
+                            .truncate(),
+                    )
+                    .child(div().flex_1().min_w_2())
+                    .child(
+                        div()
+                            .debug_selector(move || format!("{id}-count-{count}"))
+                            .child(
+                                Label::new(count.to_string())
+                                    .size(LabelSize::Small)
+                                    .color(color),
+                            ),
+                    )
+                    .child(
+                        Icon::new(if is_expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(IconSize::XSmall)
+                        .color(color),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| on_toggle(this, cx))),
             )
-            .child(
-                Icon::new(if is_expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(IconSize::XSmall)
-                .color(color),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| on_toggle(this, cx)))
             .into_any_element()
     }
 

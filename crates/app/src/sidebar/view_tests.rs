@@ -502,6 +502,9 @@ fn working_threads_group_under_working_when_asked(cx: &mut TestAppContext) {
     assert!(shown("working-group-toggle", cx));
     let header = bounds(cx, "working-group-toggle");
     let archived = bounds(cx, "archived-shelf-toggle");
+    // Every shelf header fills the sidebar width so its count and chevron align at the right.
+    assert_eq!(header.size.width, archived.size.width);
+    assert_eq!(header.right(), archived.right());
     // Thread 2 works freely, so it's in the bottom Working shelf above Archived; the others
     // stay in the top list.
     assert!(bounds(cx, "thread-card-2").top() > header.top());
