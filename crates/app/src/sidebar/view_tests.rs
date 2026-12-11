@@ -257,6 +257,39 @@ fn long_thread_and_search_lists_draw_only_rows_in_view(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("search-result-6").is_some());
 }
 
+/// Cards grow with the text size (Settings › Appearance › Text size): at a larger size, in
+/// pixels, each card's last line ran into the next card.
+#[gpui::test]
+fn cards_grow_with_the_text_size(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    let card_height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("thread-card-2")
+            .expect("the first card")
+            .size
+            .height
+    };
+    let default_height = card_height(cx);
+    // 24 px text, the largest: the window's rem follows it (`text_size::apply`).
+    cx.update(|window, _| {
+        window.set_rem_size(gpui::px(24. * 16. / 14.));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let larger_height = card_height(cx);
+    assert!(
+        larger_height > default_height * 1.5,
+        "{larger_height:?} after {default_height:?}"
+    );
+    let first = cx.debug_bounds("thread-card-2").expect("the first card");
+    let second = cx.debug_bounds("thread-card-1").expect("the second card");
+    assert!(second.top() >= first.bottom(), "{second:?} under {first:?}");
+}
+
 /// The search ignores accents, as t3code's `foldSearchText`: "tim" finds "Tìm kiếm".
 #[gpui::test]
 fn the_search_ignores_accents(cx: &mut TestAppContext) {
