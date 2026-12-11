@@ -11,6 +11,7 @@ mod agent_settings;
 mod artifacts;
 pub mod browser;
 mod checkpoints;
+pub mod claude_steering;
 mod connection;
 mod continuations;
 mod detect;

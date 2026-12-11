@@ -390,6 +390,13 @@ From Zed's guidelines, which this code follows:
   then ran in that account's folder: their sessions didn't load ("Conversation not loaded"),
   and new ones were written there, lost once a clean server took over. The server drops such
   variables as it starts (`agentz_server::inherited_account_variables`).
+- **Claude Code stopped backgrounding a command for a steer.** 2.1.337 moved a running
+  command to the background when a message arrived; 2.1.341 waits for it with any priority,
+  so a steer or a task's result sat behind a build for minutes. The adapter offers no way to
+  ask over ACP, so the server runs itself as Claude Agent's `CLAUDE_CODE_EXECUTABLE`
+  (`claude_steering`, the real CLI in `AGENTZ_CLAUDE_CLI`) and sends Claude Code's
+  `background_tasks` as a message arrives. Never steer by `session/cancel` or `send_now`:
+  both end the command. The mock's `running` backgrounding stands for that proxy.
 - **A copied settings file can carry a login.** Claude Code's `settings.json` can log it in by
   itself (`apiKeyHelper`, `env.ANTHROPIC_BASE_URL` for a gateway, other clouds' switches), and
   the server's environment had the same gateway from a Claude session that relaunched the

@@ -3,9 +3,8 @@
 
 use std::time::SystemTime;
 
-use agent_thread::QueuedMessage;
+use agentz_protocol::ConnectionId;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::{ConnectionId, PromptPart};
 use projects::{ProjectStore, Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 use util::ResultExt as _;
@@ -161,21 +160,17 @@ impl Server {
         !self.has_waiting_prompt(thread_id) && self.takes_steering(thread_id)
     }
 
-    /// Sends an agent's message into a running turn as steering, keeping its creator attribution.
+    /// Sends an agent's message into a running turn, keeping its creator attribution. It isn't
+    /// the user's, so it doesn't show in the thread's queue: it shows in the thread once the
+    /// agent takes it in.
     pub(super) fn steer_from_agent(
         &mut self,
         thread_id: ThreadId,
         text: String,
         from: ThreadCreator,
     ) -> Result<(), Failure> {
-        let id = self.queues.alloc_id();
-        let shown = QueuedMessage {
-            id,
-            prompt: PromptPart::text(text.clone()),
-        };
         self.update_thread(ConnectionId::Thread(thread_id), |thread| {
-            thread.show_steering(shown);
-            thread.steer_from(id, text, from);
+            thread.steer_from(text, from);
         })
         .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
         Ok(())

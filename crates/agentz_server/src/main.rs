@@ -107,6 +107,14 @@ fn main() {
         return;
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Claude Agent runs this binary as its Claude Code, with the real one named here.
+    if let Some(real_cli) = std::env::var_os(agentz_server::claude_steering::REAL_CLI_VARIABLE) {
+        if let Err(error) = agentz_server::claude_steering::run(real_cli) {
+            log::error!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let arguments = Arguments::parse();
     let result = match arguments.command.unwrap_or(Command::Run { handoff: false }) {
         Command::Run { handoff } => run(handoff),

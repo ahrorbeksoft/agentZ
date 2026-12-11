@@ -6,11 +6,10 @@
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::QueuedMessage;
+use agentz_protocol::ConnectionId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread::ConnectionStatus;
-use agentz_protocol::{ConnectionId, PromptPart};
 use futures::future::BoxFuture;
 use projects::{Task, TaskChanges, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::Value;
@@ -122,12 +121,9 @@ impl Server {
             if ended_tasks.is_empty() {
                 thread.send_from(text, from);
             } else if steers {
-                let id = self.queues.alloc_id();
-                thread.show_steering(QueuedMessage {
-                    id,
-                    prompt: PromptPart::text(text.clone()),
-                });
-                thread.steer_task_notice(id, text, from, ended_tasks);
+                // Not the user's message, so not in their queue: it shows in the thread once
+                // the agent takes it in.
+                thread.steer_task_notice(text, from, ended_tasks);
             } else {
                 thread.send_task_notice(text, from, ended_tasks);
             }

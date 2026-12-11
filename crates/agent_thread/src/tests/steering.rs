@@ -157,6 +157,59 @@ async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
     assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
 }
 
+/// A task's result sent into a v2 turn isn't the user's: it never shows as steering, and it
+/// reaches the agent as a steer does, the command going on in the background. It's marked as
+/// a notice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_notice_reaches_a_running_v2_turn_out_of_the_steering_row() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("running".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| has_tool_call(thread, &running))
+        .await;
+    let task = projects::ThreadId(7);
+    thread.update(|thread| {
+        thread.steer_task_notice(
+            "Delegated task 7 [completed]".into(),
+            projects::ThreadCreator::Thread(task),
+            vec![task],
+        );
+    });
+    assert!(thread.thread.state.steering_messages.is_empty());
+    thread
+        .wait_up_to(Duration::from_secs(1), |thread| {
+            user_messages(thread) == ["running", "Delegated task 7 [completed]"]
+        })
+        .await;
+    assert!(thread.thread.state.steering_messages.is_empty());
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && last_agent_message(thread)
+                    .is_some_and(|message| message.starts_with("Echo: Delegated task 7"))
+        })
+        .await;
+    let notice = thread
+        .thread
+        .entries()
+        .iter()
+        .position(
+            |entry| matches!(entry, Entry::UserMessage(text) if text.starts_with("Delegated task")),
+        )
+        .expect("the notice's entry");
+    assert!(thread.thread.is_task_notice(notice));
+    let tasks = &thread.thread.state.background_tasks;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
+}
+
 /// `agy acp` 1.5 steers a running turn on ACP v1 with the next prompt: it answers the
 /// running prompt and carries the turn on under the new one. That's one turn, with the
 /// message shown where it was taken in.
