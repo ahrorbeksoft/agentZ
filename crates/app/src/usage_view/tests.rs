@@ -47,7 +47,13 @@ fn mock_listing() -> AgentListing {
 }
 
 /// A logged-in account read `age` ago, with a 5-hour window `used` percent used.
-fn account(id: u64, label: Option<&str>, email: &str, used: f64, age: Duration) -> Account {
+pub(super) fn account(
+    id: u64,
+    label: Option<&str>,
+    email: &str,
+    used: f64,
+    age: Duration,
+) -> Account {
     Account {
         id: AccountId(id),
         choices: AccountChoices {
@@ -91,98 +97,128 @@ fn with_third_party_pool(mut account: Account) -> Account {
     account
 }
 
+/// Antigravity's four windows: its Gemini pool's 5-hour and weekly, and the "Claude and GPT
+/// models" pool's, two of them running out before they reset.
+fn with_four_windows(mut account: Account) -> Account {
+    let hour = Duration::from_secs(3600);
+    let window =
+        |label: &str, used_percent: f64, resets_in: Duration, length: Duration| LimitWindow {
+            label: label.into(),
+            used_percent,
+            resets_at: Some(SystemTime::now() + resets_in),
+            length: Some(length),
+        };
+    let status = &mut account.status.as_mut().expect("a read").status;
+    status.pool = Some("Gemini Models".into());
+    status.windows = vec![
+        window("5-hour", 34., 2 * hour, 5 * hour),
+        window("Weekly", 52., 100 * hour, 168 * hour),
+    ];
+    status.other_pools = vec![LimitPool {
+        label: "Claude and GPT models".into(),
+        windows: vec![
+            window("5-hour", 71., hour, 5 * hour),
+            window("Weekly", 88., 150 * hour, 168 * hour),
+        ],
+    }];
+    account
+}
+
 /// This Mac and devbox1 connected, proton still connecting: Dana's login is on all three,
 /// Sam's on This Mac only and Kim's on devbox1 only.
 fn usage_sheet(cx: &mut TestAppContext) -> (Entity<UsageView>, &mut VisualTestContext) {
-    let minute = Duration::from_secs(60);
+    let sam = account(
+        2,
+        Some("Side"),
+        "sam@example.com",
+        5.,
+        Duration::from_secs(600),
+    );
+    usage_sheet_with(sam, cx)
+}
+
+/// The usage sheet with Sam's account as given.
+fn usage_sheet_with(
+    sam: Account,
+    cx: &mut TestAppContext,
+) -> (Entity<UsageView>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let dana = with_third_party_pool(account(
-            1,
-            Some("Work"),
-            "dana@example.com",
-            30.,
-            10 * minute,
-        ));
-        let machines = [
-            (
-                MachineId::Local,
-                "This Mac",
-                vec![
-                    dana,
-                    account(2, Some("Side"), "sam@example.com", 5., 10 * minute),
-                ],
-            ),
-            (
-                MachineId::Remote(1),
-                "devbox1",
-                vec![
-                    with_third_party_pool(account(
-                        1,
-                        Some("Devbox"),
-                        "Dana@example.com",
-                        64.,
-                        minute,
-                    )),
-                    account(2, None, "kim@example.com", 12., minute),
-                ],
-            ),
-            (
-                MachineId::Remote(2),
-                "proton",
-                vec![account(3, None, "dana@example.com", 40., 30 * minute)],
-            ),
-        ];
-        let clients = machines
-            .into_iter()
-            .map(|(machine, label, accounts)| {
-                let client = ServerClient::new_for_test(
-                    machine,
-                    label.into(),
-                    SpacesSnapshot::default(),
-                    cx,
-                );
-                client
-                    .read(cx)
-                    .registry()
-                    .clone()
-                    .update(cx, |registry, cx| {
-                        registry.set_snapshot(
-                            RegistrySnapshot {
-                                agents: vec![mock_listing()],
-                                is_fetching: false,
-                                fetch_error: None,
-                            },
-                            cx,
-                        )
-                    });
-                client.update(cx, |client, cx| {
-                    let last_id = accounts.iter().map(|account| account.id.0).max();
-                    client.set_accounts_for_test(
-                        [(
-                            AgentId::new("mock"),
-                            AgentAccounts {
-                                accounts,
-                                last_id: last_id.unwrap_or_default(),
-                                ..AgentAccounts::default()
-                            },
-                        )]
-                        .into(),
-                        cx,
-                    );
-                    if machine != MachineId::Remote(2) {
-                        client.set_session_loaded_for_test(cx);
-                    }
-                });
-                client
-            })
-            .collect();
-        crate::machines::init_for_test(clients, cx);
+        set_up_machines(sam, cx);
     });
     let (view, cx) = cx.add_window_view(|_, cx| UsageView::new(cx));
     cx.simulate_resize(gpui::size(px(980.), px(2000.)));
     cx.run_until_parked();
     (view, cx)
+}
+
+/// The machines and their accounts `usage_sheet` reads, Sam's as given.
+fn set_up_machines(sam: Account, cx: &mut App) {
+    let minute = Duration::from_secs(60);
+    let dana = with_third_party_pool(account(
+        1,
+        Some("Work"),
+        "dana@example.com",
+        30.,
+        10 * minute,
+    ));
+    let machines = [
+        (MachineId::Local, "This Mac", vec![dana, sam]),
+        (
+            MachineId::Remote(1),
+            "devbox1",
+            vec![
+                with_third_party_pool(account(1, Some("Devbox"), "Dana@example.com", 64., minute)),
+                account(2, None, "kim@example.com", 12., minute),
+            ],
+        ),
+        (
+            MachineId::Remote(2),
+            "proton",
+            vec![account(3, None, "dana@example.com", 40., 30 * minute)],
+        ),
+    ];
+    let clients = machines
+        .into_iter()
+        .map(|(machine, label, accounts)| {
+            let client =
+                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            client
+                .read(cx)
+                .registry()
+                .clone()
+                .update(cx, |registry, cx| {
+                    registry.set_snapshot(
+                        RegistrySnapshot {
+                            agents: vec![mock_listing()],
+                            is_fetching: false,
+                            fetch_error: None,
+                        },
+                        cx,
+                    )
+                });
+            client.update(cx, |client, cx| {
+                let last_id = accounts.iter().map(|account| account.id.0).max();
+                client.set_accounts_for_test(
+                    [(
+                        AgentId::new("mock"),
+                        AgentAccounts {
+                            accounts,
+                            last_id: last_id.unwrap_or_default(),
+                            ..AgentAccounts::default()
+                        },
+                    )]
+                    .into(),
+                    cx,
+                );
+                if machine != MachineId::Remote(2) {
+                    client.set_session_loaded_for_test(cx);
+                }
+            });
+            client
+        })
+        .collect();
+    crate::machines::init_for_test(clients, cx);
 }
 
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
@@ -407,4 +443,83 @@ fn the_machine_filter_is_kept_in_the_app_settings(cx: &mut TestAppContext) {
     let written = serde_json::to_value(&settings).expect("settings serialize");
     let read: AppSettings = serde_json::from_value(written).expect("settings deserialize");
     assert_eq!(read.usage_filters, filters);
+}
+
+/// Every window takes a third of its row's windows area, so the columns line up whatever an
+/// account's window count; a fourth wraps under the first, in its column; and a window's
+/// name, what's left and when it resets never run into each other: the reset goes first.
+#[gpui::test]
+fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
+    let sam = with_four_windows(account(
+        2,
+        Some("Side"),
+        "sam@example.com",
+        5.,
+        Duration::from_secs(600),
+    ));
+    let (_view, cx) = usage_sheet_with(sam, cx);
+    let window = |cx: &mut VisualTestContext, row: &str, index: usize| {
+        bounds(cx, format!("{row}-window-{index}").leak())
+    };
+    let rows = [
+        ("usage-mock-local-1", 2),
+        ("usage-mock-local-2", 4),
+        ("usage-mock-remote-1-2", 1),
+    ];
+    // Laid out to half pixels.
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+    let sam = "usage-mock-local-2";
+    let first = window(cx, sam, 0);
+    let second = window(cx, sam, 1);
+    let third = window(cx, sam, 2);
+    let fourth = window(cx, sam, 3);
+    // Three columns of one width, the third ending at the row's content.
+    let column = second.left() - first.left();
+    assert!(near(third.left() - second.left(), column));
+    assert!(near(first.size.width, third.size.width));
+    assert!(third.right() <= bounds(cx, sam).right());
+    // The fourth wraps under the first.
+    assert_eq!(fourth.left(), first.left());
+    assert!(near(fourth.size.width, first.size.width));
+    assert!(fourth.top() >= first.bottom(), "{fourth:?} under {first:?}");
+    // Whatever their count, every row's windows share those columns.
+    for (row, count) in rows {
+        for index in 0..count {
+            let bounds = window(cx, row, index);
+            let column_start = [first, second, third][index % 3].left();
+            assert!(near(bounds.left(), column_start), "{row}'s window {index}");
+            assert!(
+                near(bounds.size.width, first.size.width),
+                "{row}'s window {index}"
+            );
+        }
+    }
+
+    let area = bounds(cx, "usage-mock-local-2-windows");
+    assert!(near(area.size.width / 3., column), "{area:?}");
+
+    for (row, count) in rows {
+        for index in 0..count {
+            let part = |cx: &mut VisualTestContext, part: &str| {
+                cx.debug_bounds(format!("{row}-window-{index}-{part}").leak())
+            };
+            let window = window(cx, row, index);
+            let label = part(cx, "label").expect("the window's name");
+            let left = part(cx, "left").expect("what's left");
+            let note = part(cx, "note").expect("when it resets");
+            assert!(
+                label.right() <= left.left(),
+                "{row} {index}: {label:?} {left:?}"
+            );
+            assert!(left.right() <= window.right(), "{row} {index}: {left:?}");
+            // Shown on the window's first line only beside them, inside the window.
+            if note.top() < left.bottom() {
+                assert!(
+                    note.left() >= left.right(),
+                    "{row} {index}: {note:?} {left:?}"
+                );
+                assert!(note.right() <= window.right(), "{row} {index}: {note:?}");
+            }
+        }
+    }
 }

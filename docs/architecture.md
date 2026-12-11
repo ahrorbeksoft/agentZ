@@ -681,11 +681,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the account with most left in its tightest window and when that resets ("Most left: Side
   · 78% Weekly · resets in 4d 23h"). Under the strip, a bordered group per agent (its logo,
   name, "3 accounts") with a row per account (`rows.rs`): the avatar, name (Rename's, else
-  the email), plan and email, its machines' tags, then each window side by side (its name,
-  suffixed with its pool for an account with pools — "5-hour · Claude and GPT models" —
-  since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
+  the email), plan and email, its machines' tags, then its windows in three columns, each a
+  third of the windows area, so they line up from row to row whatever an account's window
+  count, and a fourth (Antigravity's) wraps onto a second line in the same columns. Each has
+  its name, suffixed with its pool for an account with pools — "5-hour · Claude and GPT
+  models" — since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
   `usage_limits::render_bar`, and "resets in 2h" or, red with the flame, "runs out in
-  1h 42m"). A row's hover card (`hover_card.rs`, a
+  1h 42m", which is left out when it doesn't fit beside the name and what's left, so the
+  name stays whole. A row's hover card (`hover_card.rs`, a
   hoverable tooltip, so its buttons can be reached) has the account, its machines, "Read 2m
   ago on devbox1 at 14:05" from the newest of its machines' reads, whose windows it shows,
   then its limit resets with Use Reset (asking first in the shell's modal layer, then used on
