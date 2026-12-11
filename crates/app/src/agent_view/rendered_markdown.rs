@@ -20,7 +20,7 @@ use crate::attachment_image::{
     image_chip, message_images, web_image,
 };
 
-use super::images::HoveredImage;
+use super::images::{HoveredImage, render_unavailable_image};
 use super::{AgentView, ImagePlace, MarkdownKey};
 
 /// The most an image in a message's markdown takes, t3code's 30rem.
@@ -176,23 +176,10 @@ fn render_markdown_image(
                 Some(alt) => format!("Image unavailable · {alt}"),
                 None => "Image unavailable".to_string(),
             };
-            h_flex()
+            render_unavailable_image(label, cx)
                 .debug_selector(move || name)
                 .mr_1()
                 .mb_1()
-                .px_2()
-                .py_1()
-                .gap_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.element_background)
-                .child(
-                    Icon::new(IconName::Warning)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
                 .into_any_element()
         }
         None => div()

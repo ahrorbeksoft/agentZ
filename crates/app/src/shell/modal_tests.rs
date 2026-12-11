@@ -919,3 +919,18 @@ pub(super) fn demo_project(id: u64, path: &str) -> Project {
         repository: None,
     }
 }
+
+/// The sidebar giving the keys back, as a rename ends, puts them on the main area, where
+/// the shell's shortcuts work again.
+#[gpui::test]
+fn the_sidebar_gives_the_keys_back_to_the_main_area(cx: &mut TestAppContext) {
+    init_places(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.blur(cx));
+    let sidebar = shell.read_with(cx, |shell, _| shell.sidebar.clone());
+    sidebar.update(cx, |_, cx| cx.emit(crate::sidebar::SidebarEvent::FocusMain));
+    cx.run_until_parked();
+    let focus = shell.read_with(cx, |shell, _| shell.focus_handle.clone());
+    assert!(cx.update(|window, cx| focus.contains_focused(window, cx)));
+}

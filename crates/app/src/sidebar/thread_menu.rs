@@ -12,7 +12,7 @@ use super::parts::with_regenerate_title;
 use super::snoozing::SnoozeItem;
 use super::{RENAME_KEY_CONTEXT, Sidebar, SidebarEvent, ThreadCheckout};
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey, project_at};
-use crate::project_store::ProjectStore;
+use crate::project_store::{ProjectStore, RenameStart};
 use crate::project_switcher::compact_path;
 use crate::snooze;
 
@@ -43,6 +43,12 @@ impl Sidebar {
             input.select_all_text(cx);
         });
         self.renaming_thread = Some(thread_id);
+        self.rename_start = self.store(thread_id.machine, cx).and_then(|store| {
+            store
+                .read(cx)
+                .thread(thread_id.thread)
+                .map(RenameStart::new)
+        });
         let focus_handle = self.rename_input.focus_handle(cx);
         window.focus(&focus_handle, cx);
         // Clicking elsewhere ends the rename.
@@ -68,16 +74,30 @@ impl Sidebar {
         if is_unchanged {
             return;
         }
+        if let Some(start) = &mut self.rename_start {
+            start.note_renamed();
+        }
         store.update(cx, |store, cx| {
             store.set_custom_title(key.thread, title, cx)
         });
     }
 
     fn finish_renaming(&mut self, cx: &mut Context<Self>) {
+        self.rename_start = None;
         if self.renaming_thread.take().is_some() {
             self._rename_blur = None;
             cx.notify();
         }
+    }
+
+    /// Escape: the title goes back to what it was.
+    fn cancel_renaming(&mut self, cx: &mut Context<Self>) {
+        if let (Some(key), Some(start)) = (self.renaming_thread, self.rename_start.take())
+            && let Some(store) = self.store(key.machine, cx)
+        {
+            start.restore(&store, key.thread, cx);
+        }
+        self.finish_renaming(cx);
     }
 
     pub(super) fn render_rename_input(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -86,13 +106,15 @@ impl Sidebar {
             .flex_1()
             .min_w_0()
             .key_context(RENAME_KEY_CONTEXT)
-            .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| {
+            // The keys go back to the main area, as the header's rename gives them back to its
+            // thread, rather than to nothing.
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
                 this.finish_renaming(cx);
-                window.blur(cx);
+                cx.emit(SidebarEvent::FocusMain);
             }))
-            .on_action(cx.listener(|this, _: &menu::Cancel, window, cx| {
-                this.finish_renaming(cx);
-                window.blur(cx);
+            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
+                this.cancel_renaming(cx);
+                cx.emit(SidebarEvent::FocusMain);
             }))
             .child(self.rename_input.clone())
             .into_any_element()

@@ -136,8 +136,9 @@ impl Sidebar {
                 }
             }))
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
+                // Empty, Escape leaves the field, as the Workspaces search's does.
                 if this.search_query(cx).is_empty() {
-                    cx.propagate();
+                    cx.emit(SidebarEvent::FocusMain);
                 } else {
                     this.search.update(cx, |search, cx| search.set_text("", cx));
                 }

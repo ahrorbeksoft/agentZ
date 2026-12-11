@@ -431,3 +431,131 @@ impl Render for MarkdownView {
             .child(MarkdownElement::new(self.0.clone(), style))
     }
 }
+
+/// A screenshot tool call, opened, whose image is `size` when that's known.
+fn open_screenshot(
+    view: &Entity<AgentView>,
+    size: Option<agentz_protocol::thread::ImageSize>,
+    cx: &mut VisualTestContext,
+) {
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let Entry::ToolCall(mut screenshot) = tool_call(acp::ToolCallStatus::Completed) else {
+        panic!("a tool call");
+    };
+    screenshot.text.clear();
+    screenshot.images = vec![image_id()];
+    screenshot.image_sizes = vec![size];
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Take a screenshot".into()),
+                Entry::ToolCall(screenshot),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(view, cx);
+    let row = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("the tool call's row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// While a tool's image loads, it holds the room it will take, so the conversation doesn't
+/// open under it as it comes: its size fitted as it will draw (`a_tall_image_fits_whole`'s
+/// image), or a 16:9 slot when its size isn't known.
+#[gpui::test]
+fn a_tool_image_holds_its_room_while_it_loads(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    open_screenshot(
+        &view,
+        Some(agentz_protocol::thread::ImageSize {
+            width: 100,
+            height: 2000,
+            bytes: 2048,
+        }),
+        cx,
+    );
+    let image = cx.debug_bounds("tool-image-1-0").expect("the tool's image");
+    // As loaded, in its border.
+    assert_eq!(image.size.height, TOOL_IMAGE_SIZE.height + px(2.));
+    // Layout rounds it to the pixel, as it does the image.
+    let width = px(100. * 384. / 2000.) + px(2.);
+    assert!((image.size.width - width).abs() <= px(1.), "{image:?}");
+}
+
+#[gpui::test]
+fn a_tool_image_of_unknown_size_holds_a_slot_while_it_loads(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    open_screenshot(&view, None, cx);
+    let image = cx.debug_bounds("tool-image-1-0").expect("the tool's image");
+    assert_eq!(
+        image.size,
+        gpui::size(
+            TOOL_IMAGE_SIZE.width + px(2.),
+            TOOL_IMAGE_SIZE.width * (9. / 16.) + px(2.)
+        )
+    );
+}
+
+/// A tool's image that can't load says so, as a markdown image does, rather than drawing
+/// nothing.
+#[gpui::test]
+fn a_tool_image_that_cant_load_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    open_screenshot(&view, None, cx);
+    let image = cx.debug_bounds("tool-image-1-0").expect("the tool's image");
+    assert!(image.size.height > px(16.), "{image:?}");
+    assert!(image.size.width > px(64.), "{image:?}");
+}
+
+/// The images a turn viewed, with an image file read, laid out once its turn is open.
+fn open_viewed_image(holds: bool, cx: &mut TestAppContext) -> gpui::Bounds<Pixels> {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    if holds {
+        client.update(cx, |client, _| client.hold_unanswered_for_test());
+    }
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Check the cart page".into()),
+                viewed_tool_call("read", Read, Completed, &["shots/cart.png"], Vec::new()),
+                viewed_tool_call("code", Read, Completed, &["src/total.ts"], Vec::new()),
+                Entry::AgentMessage("The cart looks right.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    click_on("turn-head-1", cx);
+    cx.debug_bounds("viewed-image-1-0")
+        .expect("the image file read")
+}
+
+/// An image a turn viewed holds a slot as tall as most take while it loads, rather than a
+/// sliver that opens once it's there.
+#[gpui::test]
+fn a_viewed_image_holds_a_slot_while_it_loads(cx: &mut TestAppContext) {
+    let image = open_viewed_image(true, cx);
+    assert_eq!(image.size.height, px(162.));
+    assert!(
+        (image.size.width - px(160. * 16. / 9. + 2.)).abs() <= px(1.),
+        "{image:?}"
+    );
+}
+
+/// An image a turn viewed that can't load shows as a placeholder, rather than nothing.
+#[gpui::test]
+fn a_viewed_image_that_cant_load_is_a_placeholder(cx: &mut TestAppContext) {
+    let image = open_viewed_image(false, cx);
+    assert_eq!(image.size, gpui::size(px(64.), px(64.)));
+}

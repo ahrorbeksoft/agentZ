@@ -370,6 +370,7 @@ impl Shell {
                     this.open_project_settings(*project_id, window, cx)
                 }
                 SidebarEvent::CustomSnooze(thread) => this.open_custom_snooze(*thread, window, cx),
+                SidebarEvent::FocusMain => this.focus_main(window, cx),
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
             cx.observe_window_appearance(window, |_, _, cx| {

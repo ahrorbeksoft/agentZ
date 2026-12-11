@@ -511,6 +511,7 @@ pub struct AgentView {
     mention_kind: MentionKind,
     mention_matches: Vec<MentionMatch>,
     mention_index: usize,
+    mention_menu_scroll: crate::mention_menu::MenuScroll,
     /// The `@` whose menu the user closed.
     mention_dismissed_at: Option<usize>,
     /// The thread folder's files, for @, once asked for.
@@ -521,6 +522,7 @@ pub struct AgentView {
     _files_load: Task<()>,
     queue_expanded: bool,
     command_menu_index: usize,
+    command_menu_scroll: crate::mention_menu::MenuScroll,
     /// The composer text for which the user dismissed the slash-command menu.
     command_menu_dismissed_for: Option<SharedString>,
     /// The sent prompt Up put in the composer, and the draft it replaced.
@@ -573,6 +575,8 @@ pub struct AgentView {
     /// The header's title, while it's renamed in place.
     rename_input: Entity<TextInput>,
     renaming: bool,
+    /// The title the thread had as its rename started, which Escape goes back to.
+    rename_start: Option<crate::project_store::RenameStart>,
     _rename_blur: Option<Subscription>,
     /// The composer's handoff chip that shows what goes to the agent, by when its handoff was
     /// made.
@@ -689,6 +693,7 @@ impl AgentView {
                 TextInputEvent::Changed => {
                     // A removed chip's mention is kept, for undo to bring the chip back with it.
                     this.command_menu_index = 0;
+                    this.command_menu_scroll.reset();
                     this.save_unsent_text(cx);
                     cx.notify();
                 }
@@ -792,6 +797,7 @@ impl AgentView {
             mention_kind: MentionKind::Any,
             mention_matches: Vec::new(),
             mention_index: 0,
+            mention_menu_scroll: Default::default(),
             mention_dismissed_at: None,
             files: None,
             files_loading: false,
@@ -799,6 +805,7 @@ impl AgentView {
             _files_load: Task::ready(()),
             queue_expanded: true,
             command_menu_index: 0,
+            command_menu_scroll: Default::default(),
             command_menu_dismissed_for: None,
             prompt_history: None,
             subthread_changes: HashMap::default(),
@@ -824,6 +831,7 @@ impl AgentView {
             model_menu: PopoverMenuHandle::default(),
             rename_input,
             renaming: false,
+            rename_start: None,
             _rename_blur: None,
             expanded_handoff: None,
             synced_fork_rows: Vec::new(),

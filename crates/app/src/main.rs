@@ -13,6 +13,7 @@ mod controls;
 mod diagnostics;
 mod diff_panel;
 mod elicitation_card;
+mod form_fields;
 mod go_to_picker;
 mod image_assets;
 mod image_markup;

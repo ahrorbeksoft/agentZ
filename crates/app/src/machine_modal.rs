@@ -6,6 +6,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
+use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 
 const KEY_CONTEXT: &str = "MachineModal";
 
@@ -14,6 +15,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
+    form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 pub struct MachineModal {
@@ -63,6 +65,12 @@ impl MachineModal {
             error: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Tab and Shift-Tab go between the dialog's two fields.
+    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = [&self.target_input, &self.label_input].map(|input| input.focus_handle(cx));
+        form_fields::focus_next_field(&fields, forward, window, cx);
     }
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
@@ -164,6 +172,12 @@ impl Render for MachineModal {
             .overflow_hidden()
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
+                this.focus_next_field(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
+                this.focus_next_field(false, window, cx)
+            }))
             .child(
                 v_flex()
                     .px_4()
@@ -231,5 +245,47 @@ impl Render for MachineModal {
                         })),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    /// Tab and Shift-Tab go between the dialog's two fields, round, never leaving it.
+    #[gpui::test]
+    fn tab_goes_round_the_dialogs_fields(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+        });
+        let (modal, cx) = cx.add_window_view(|window, cx| MachineModal::new(None, window, cx));
+        cx.run_until_parked();
+        let focused = |cx: &mut gpui::VisualTestContext| {
+            modal.update_in(cx, |modal, window, cx| {
+                [&modal.target_input, &modal.label_input]
+                    .iter()
+                    .position(|input| input.focus_handle(cx).is_focused(window))
+            })
+        };
+        assert_eq!(focused(cx), Some(0));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(cx), Some(1));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(cx), Some(0));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused(cx), Some(1));
+        // Typing goes in the field Tab moved to.
+        cx.simulate_input("devbox");
+        assert_eq!(
+            modal.read_with(cx, |modal, cx| modal
+                .label_input
+                .read(cx)
+                .text()
+                .to_string()),
+            "devbox"
+        );
     }
 }

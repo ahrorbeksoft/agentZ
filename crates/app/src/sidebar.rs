@@ -21,6 +21,8 @@ mod drag_tests;
 mod emphasis;
 #[cfg(test)]
 mod emphasis_tests;
+#[cfg(test)]
+mod focus_tests;
 mod parts;
 mod search;
 mod shelves;
@@ -94,6 +96,9 @@ pub enum SidebarEvent {
     OpenProjectSettings(ProjectKey),
     /// The snooze menu's Custom…, which asks for how long.
     CustomSnooze(ThreadKey),
+    /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
+    /// empty search: nothing focused, no shortcut would work.
+    FocusMain,
 }
 
 /// An element id for a thread's row, unique across machines.
@@ -161,6 +166,8 @@ pub struct Sidebar {
     /// The row under the mouse.
     hovered_thread: Option<ThreadKey>,
     renaming_thread: Option<ThreadKey>,
+    /// The title the thread being renamed had, which Escape goes back to.
+    rename_start: Option<crate::project_store::RenameStart>,
     rename_input: Entity<TextInput>,
     _rename_blur: Option<Subscription>,
     thread_list: ListState,
@@ -237,6 +244,7 @@ impl Sidebar {
             details_delay: None,
             hovered_thread: None,
             renaming_thread: None,
+            rename_start: None,
             rename_input,
             _rename_blur: None,
             thread_list: ListState::new(0, gpui::ListAlignment::Top, px(400.)),

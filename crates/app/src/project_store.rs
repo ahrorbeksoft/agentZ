@@ -28,6 +28,9 @@ use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 
 mod attention;
+mod rename;
+
+pub use rename::RenameStart;
 
 /// What a thread needs from the user, as t3code's sidebar shows it. Ordered by priority, so a
 /// project shows the most pressing status of its threads.

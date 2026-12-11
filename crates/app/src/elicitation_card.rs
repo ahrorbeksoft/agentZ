@@ -21,6 +21,7 @@ use crate::agent_login::login_elicitation;
 use crate::controls::{
     ActionButton, ActionStyle, CONTROL_TEXT_SIZE, copy_to_clipboard, key_hint, link_host, spinner,
 };
+use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::thread_entity::AgentThread;
 use fields::one_line;
 use form::{Field, FormState};
@@ -33,6 +34,7 @@ const TEXT_FIELD_MAX_LINES: usize = 2;
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT))]);
+    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 /// Keeps one card per elicitation the thread is waiting on, in its order, keeping what the
@@ -230,6 +232,24 @@ impl ElicitationCard {
             }
         }
         cx.notify();
+    }
+
+    /// The form's text fields, in the order they show.
+    #[cfg(test)]
+    pub(crate) fn text_inputs_for_test(&self) -> Vec<Entity<TextInput>> {
+        let (Some(form), acp::ElicitationMode::Form(mode)) =
+            (&self.form, &self.elicitation.request.mode)
+        else {
+            return Vec::new();
+        };
+        mode.requested_schema
+            .properties
+            .keys()
+            .filter_map(|name| match form.fields.get(name) {
+                Some(Field::Text(input)) => Some(input.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn watch_blurs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -504,6 +524,10 @@ impl Render for ElicitationCard {
             .debug_selector(move || format!("elicitation-card-{id}"))
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
+            // Zed's elicitation card: Tab and Shift-Tab go through its fields in the window's
+            // Tab order.
+            .on_action(|_: &FocusNextField, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPreviousField, window, cx| window.focus_prev(cx))
             .w_full()
             .rounded(px(8.))
             .border_1()

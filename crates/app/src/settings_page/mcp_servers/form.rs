@@ -35,6 +35,20 @@ impl Pairs {
 }
 
 impl McpServerForm {
+    /// Its fields in the order they show, which Tab goes through.
+    pub(in super::super) fn fields(&self) -> Vec<&Entity<TextInput>> {
+        let mut fields = vec![&self.name];
+        let rows = if self.remote {
+            fields.push(&self.url);
+            &self.headers
+        } else {
+            fields.extend([&self.command, &self.args]);
+            &self.env
+        };
+        fields.extend(rows.iter().flat_map(|row| [&row.key, &row.value]));
+        fields
+    }
+
     /// What the form says, as the server keeps it. Rows without a name are left out, as Zed's
     /// form leaves them out.
     pub(super) fn server(&self, cx: &App) -> McpServer {

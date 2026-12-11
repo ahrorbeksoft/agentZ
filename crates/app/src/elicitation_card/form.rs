@@ -30,7 +30,8 @@ impl FormState {
         // Text wraps, as an answer may be a sentence or two; a number stays on one line.
         let text_input = |default: Option<String>, wraps: bool, cx: &mut App| {
             cx.new(|cx| {
-                let mut input = TextInput::new("", cx);
+                // Tab goes through the form's fields, its checkboxes too, as in Zed's.
+                let mut input = TextInput::new("", cx).tab_stop();
                 if wraps {
                     input = input.wrapping(TEXT_FIELD_MAX_LINES);
                 }

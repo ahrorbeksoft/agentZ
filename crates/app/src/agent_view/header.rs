@@ -12,7 +12,7 @@ use util::ResultExt as _;
 use crate::NewChat;
 use crate::machines::{Machines, ThreadKey};
 use crate::project_info::{render_project_icon, workspace_icon};
-use crate::project_store::ProjectStore;
+use crate::project_store::{ProjectStore, RenameStart};
 use crate::server_client::ServerClient;
 
 use super::checkout_pickers::render_folder_crumb;
@@ -361,7 +361,7 @@ impl AgentView {
                 cx.listener(|this, _: &menu::Confirm, window, cx| this.end_rename(window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &menu::Cancel, window, cx| this.end_rename(window, cx)),
+                cx.listener(|this, _: &menu::Cancel, window, cx| this.cancel_rename(window, cx)),
             )
             .px_1()
             .rounded_sm()
@@ -399,6 +399,13 @@ impl AgentView {
             input.select_all_text(cx);
         });
         self.renaming = true;
+        let (client, thread_id) = self.header_thread(cx);
+        self.rename_start = client
+            .read(cx)
+            .projects()
+            .read(cx)
+            .thread(thread_id)
+            .map(RenameStart::new);
         cx.notify();
         // A menu takes focus two frames after it opens, and gives it back as it closes: the
         // field takes it after both.
@@ -422,6 +429,7 @@ impl AgentView {
         // Clicking elsewhere ends it, as in the sidebar.
         self._rename_blur = Some(cx.on_blur(&focus_handle, window, |this, _, cx| {
             this.renaming = false;
+            this.rename_start = None;
             this._rename_blur = None;
             cx.notify();
         }));
@@ -440,13 +448,28 @@ impl AgentView {
             .thread(thread_id)
             .is_none_or(|thread| thread.title == title);
         if !is_unchanged {
+            if let Some(start) = &mut self.rename_start {
+                start.note_renamed();
+            }
             store.update(cx, |store, cx| store.set_custom_title(thread_id, title, cx));
         }
     }
 
-    /// Enter or Escape: the title is already saved, and typing goes back to the composer.
+    /// Escape: the title goes back to what it was.
+    fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(start) = self.rename_start.take() {
+            let (client, thread_id) = self.header_thread(cx);
+            let store = client.read(cx).projects().clone();
+            start.restore(&store, thread_id, cx);
+        }
+        self.end_rename(window, cx);
+    }
+
+    /// Enter, or after Escape: the title is saved as typed, and typing goes back to the
+    /// composer.
     fn end_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.renaming = false;
+        self.rename_start = None;
         self._rename_blur = None;
         window.focus(&self.focus_handle(cx), cx);
         cx.notify();

@@ -1,12 +1,13 @@
 //! The composer's @-mentions (Zed's, with t3code's menu as picked in `design/composer/`): what @
 //! finds as it's typed, artifacts, files and threads in groups, and what each mention sends.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 
 use agentz_protocol::artifacts::{Artifact, ArtifactId, ArtifactKind};
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::{FileListing, PromptPart};
-use gpui::{AnyElement, App, SharedString};
+use gpui::{AnyElement, App, Rems, ScrollHandle, SharedString, deferred};
 use projects::{Mentioned, Project, ThreadId};
 use serde::{Deserialize, Serialize};
 use ui::{ListItem, ListItemSpacing, prelude::*};
@@ -16,6 +17,73 @@ use crate::artifacts_list::artifact_icon;
 use crate::machines::MachineId;
 use crate::project_info::render_project_icon;
 use crate::search_text::{fold_search_text, fuzzy_match};
+
+/// About Zed's completion menu at its tallest, 12 rows; a longer list scrolls.
+const MENU_MAX_HEIGHT: Rems = rems(18.);
+
+/// Where a composer menu is scrolled, and the row it last scrolled to: moving the selection
+/// scrolls the row into view, while the wheel stays free to scroll elsewhere.
+#[derive(Default)]
+pub(crate) struct MenuScroll {
+    handle: ScrollHandle,
+    revealed: Cell<Option<usize>>,
+}
+
+impl MenuScroll {
+    /// A menu that closed, or whose rows changed, opens again at its top.
+    pub fn reset(&self) {
+        if self.revealed.take().is_some() {
+            self.handle.set_offset(Default::default());
+        }
+    }
+
+    /// How far it's scrolled.
+    #[cfg(test)]
+    pub fn offset(&self) -> gpui::Point<gpui::Pixels> {
+        self.handle.offset()
+    }
+
+    fn reveal(&self, child: usize) {
+        if self.revealed.replace(Some(child)) != Some(child) {
+            self.handle.scroll_to_item(child);
+        }
+    }
+}
+
+/// The menu @ and / open above the composer: t3code's width, but no wider than the composer
+/// in a narrow pane, at most [`MENU_MAX_HEIGHT`] tall, scrolled to its `selected` row (an
+/// index of `items`). It's drawn over what's around the composer, which would otherwise cover
+/// or clip it, and takes the mouse from what's under it.
+pub(crate) fn render_composer_menu_frame(
+    name: &'static str,
+    items: Vec<AnyElement>,
+    selected: Option<usize>,
+    scroll: &MenuScroll,
+    cx: &App,
+) -> AnyElement {
+    if let Some(selected) = selected {
+        scroll.reveal(selected);
+    }
+    deferred(
+        v_flex()
+            .id(name)
+            .debug_selector(move || name.into())
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .mb_1()
+            .w(rems(26.))
+            .max_w_full()
+            .max_h(MENU_MAX_HEIGHT)
+            .overflow_y_scroll()
+            .track_scroll(&scroll.handle)
+            .p_1()
+            .elevation_2(cx)
+            .occlude()
+            .children(items),
+    )
+    .into_any_element()
+}
 
 /// The most of each group the menu lists.
 const MAX_FILES: usize = 8;
@@ -366,6 +434,7 @@ pub(crate) fn render_mention_menu(
     matches: &[MentionMatch],
     selected: usize,
     loading_files: bool,
+    scroll: &MenuScroll,
     on_click: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> AnyElement {
@@ -377,6 +446,7 @@ pub(crate) fn render_mention_menu(
         )
     };
     let mut items: Vec<AnyElement> = Vec::new();
+    let mut selected_item = None;
     let mut last_group = None;
     for (index, found) in matches.iter().enumerate() {
         let group = match found.target {
@@ -390,6 +460,9 @@ pub(crate) fn render_mention_menu(
             last_group = Some(group);
         }
         let on_click = on_click.clone();
+        if index == selected {
+            selected_item = Some(items.len());
+        }
         let icon = match &found.target {
             MentionTarget::Project { machine, project } => {
                 render_project_icon(*machine, project, px(14.), cx)
@@ -442,16 +515,7 @@ pub(crate) fn render_mention_menu(
                 .into_any_element(),
         );
     }
-    v_flex()
-        .absolute()
-        .bottom_full()
-        .left_0()
-        .mb_1()
-        .w(rems(26.))
-        .p_1()
-        .elevation_2(cx)
-        .children(items)
-        .into_any_element()
+    render_composer_menu_frame("mention-menu", items, selected_item, scroll, cx)
 }
 
 #[cfg(test)]

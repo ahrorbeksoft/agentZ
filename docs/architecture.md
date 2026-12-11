@@ -953,7 +953,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   skill of its own by that name, naming the accounts when only some do. Add Skill is Add from
   Folder… (a folder on this Mac, sent in base64 up to 32 MB without `.git`, `.DS_Store` or
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
-  a new line in its content, `Request::CreateSkill`). The server writes a skill into a hidden
+  a new line in its content, `Request::CreateSkill`). Tab and Shift-Tab go round a form's
+  fields, as Zed's forms take them (`form_fields.rs`): this one, Add Custom Agent's, an MCP
+  server's and the Add Machine dialog's; an agent's form card goes through its fields and
+  checkboxes in the window's Tab order, as Zed's elicitation card does. The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
@@ -1433,7 +1436,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   user's word: agents change, and the options aren't wanted there). Where the panel would
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
   and the header's toggle floats it over the conversation as a card, which a click outside
-  closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
+  or Escape closes (Escape closes it first, without stopping the turn). The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
@@ -1547,7 +1550,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `server/prompt_requests.rs`; Zed's mentions
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and
   Threads: the thread folder's files and folders (`Request::ListFiles`, gitignored ones left
-  out, fuzzy-matched in the app) and the project's other threads. A pick becomes a chip, an
+  out, fuzzy-matched in the app) and the project's other threads. This menu and the slash
+  menu are drawn over everything around the composer (deferred, taking the mouse), no wider
+  than the composer and at most about Zed's dozen rows tall, scrolling to the selected row
+  (`MenuScroll`). A pick becomes a chip, an
   outlined box with the kind's icon and the name in the code font, which the cursor steps over
   and Backspace removes whole; hovering shows its path. Zed's + button (Add Context) types @
   narrowed to Files & Directories, Threads or Artifacts, or picks images. Pasting an image, or pasting or
@@ -1728,7 +1734,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
   turn is stopped, as Zed cancels them). An image a tool gave back has its name, size in
   pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
-  read from the image's header when it's kept). A tool call the agent lets the client cancel
+  read from the image's header when it's kept). While it loads it holds the room it will take,
+  that size fitted as it draws (or a 16:9 slot when it isn't known), and one that can't load
+  is "Image unavailable", so the conversation doesn't open under it; an image a turn viewed
+  likewise holds a 16:9 slot as tall as its thumbnails while it loads, and is a placeholder
+  when it can't. A tool call the agent lets the client cancel
   on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
   its Stop in the row is for a design round.
 - **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`; Zed's message queue): a
@@ -1934,7 +1944,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   thread's menu (Pin or Unpin where it can be pinned, Rename, Regenerate Title where
   titles can be, except on a draft, Archive, Delete…), and a double-click
   renames it in place, as you type, as the sidebar does (`TitleButton`: the second click closes
-  the menu the first opened; the field takes focus after the menu's delayed focus). Then
+  the menu the first opened; the field takes focus after the menu's delayed focus). Escape
+  takes a rename back to the title it started from, the user's own or the automatic one, as
+  t3code's does (`project_store::RenameStart`); Enter keeps it, and both give the keys back
+  to the thread (in the sidebar, to the main area, `SidebarEvent::FocusMain`, as does Escape
+  in its emptied search). Then
   the panel's toggle and then the terminal's (`design/thread-panel`, topic 2 A with B's
   Terminal; `design/thread-panel-2`, topic 1 A): a bottom-panel icon drawn as the panel's
   (`ThreadsBottomPanelOpen`/`Closed`), with a dot while something runs in the hidden drawer.
@@ -3810,6 +3824,8 @@ since a thread's workspace is its checkout.
 - **Closing** a pane, tab or workspace asks first while a terminal there runs something in
   front of its shell (`Pane::program`: a server, an agent CLI even at its prompt), naming it,
   as Ghostty does; idle shells and thread panes close at once (`SpacesView::confirm_close`).
+  Once the server closes it, a pane that had focus gives it to the pane in its place
+  (`SpacesView::sync`), so the keys keep working.
 - **Keys** (Mac-style, in the `Workspaces` context, all with Cmd so terminals never get them):
   Cmd-T, Cmd-}/Cmd-{, Cmd-1…9 (a tab by position), Cmd-D/Cmd-Shift-D, Cmd-W, Cmd-Shift-Enter,
   Cmd-Option-arrows, Cmd-Shift-N.
