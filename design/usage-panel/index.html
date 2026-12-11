@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usage in the Panel, Picker &amp; Sidebar Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="usage-panel" data-title="Usage in the Panel, Picker and Sidebar">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Usage in the Panel, Picker &amp; Sidebar <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>Your words: <i>“When the agent is selected, show all the usage data on the thread panel (5 hour, and weekly) of the current agent (or if agy is currently selected, like if Opus, Opus usage; if Gemini, Gemini usage).”</i> <i>“Improve the model selector to align with the new improvements.”</i> And of the sidebar’s three foot icons: <i>“make this larger and unify the stats and usage.”</i></p>
+<p>Nine topics in three sections: the <b>thread panel</b> (where usage sits, how windows are drawn, how the selected model’s pool is chosen, several accounts, unknown and used-up states), the <b>model picker</b> (usage per pool in the models list, what the rail’s % means), and the <b>sidebar foot</b> (a larger foot, Usage and Stats as one sheet).</p>
+<p>Today’s images are headless renders of the current build, in the test’s default light theme. The mocks are One Dark at real size and all use one set of data: Claude Agent (5-hour 63%, Weekly 28%, Weekly · Fable 93%), Google Antigravity (Gemini Models: 5-hour 78%, Weekly 34%; Claude and GPT models: 5-hour 100%, Weekly 50%), and Devin with three accounts (4%, used up, 61%). Click a card to see it 1:1.</p>`;
+</script>
+<script src="../planned-ui/mock-planned-ui.js"></script>
+<script src="../composer-subthreads/mock-composer-subthreads.js"></script>
+<script src="mock-usage-panel.js"></script>
+<script src="topics-panel.js"></script>
+<script src="topics-picker.js"></script>
+<script src="topics-sidebar.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
