@@ -365,24 +365,25 @@ impl AgentView {
     fn render_context_block(
         &self,
         inputs: &BlockInputs,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if inputs.is_new_thread {
             return None;
         }
-        inputs
-            .inspector
-            .update(cx, |inspector, cx| inspector.render_context_bar(cx))
+        let rem_size = window.rem_size();
+        inputs.inspector.update(cx, |inspector, cx| {
+            inspector.render_context_bar(rem_size, cx)
+        })
     }
 
     fn render_usage_block(
         &self,
         _: &BlockInputs,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_panel_usage(cx)
+        self.render_panel_usage(window.rem_size(), cx)
     }
 
     /// Open in the editor, under where the thread works. A chat has none.
@@ -404,7 +405,7 @@ impl AgentView {
     /// The thread's account's usage in the panel's foot, above Context
     /// (`design/thread-panel-2`, topic 4 A): the window the usage setting picks as a bar of
     /// what's left; a click opens the account's windows.
-    fn render_panel_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_panel_usage(&self, rem_size: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let window = self.gauged_window(cx)?;
         let agent_id = self.agent_id.clone()?;
         let account = self.store.read(cx).thread(self.thread_id)?.account;
@@ -432,6 +433,7 @@ impl AgentView {
             remaining,
             fill,
             format!("{left}% left").into(),
+            rem_size,
             cx,
         );
         Some(

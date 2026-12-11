@@ -1346,8 +1346,13 @@ the focused app with Unicode key events rather than replacing the clipboard.
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
-  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more
-  (`thread_inspector::inspector_width`), so the foot's rows keep their text, under the header and beside the conversation and the drawer, with a
+  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more, up to 360 px (text size
+  18, `MAX_INSPECTOR_WIDTH`), where it stays (`thread_inspector::inspector_width`;
+  `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 the foot's values
+  shorten, without their spaces and repeated unit ("6.9/8 GB", "839 GB/1.5 TB", "91k/200k";
+  `shortens_values`, `storage::format_bytes_of`, `context_value`), its label and value
+  columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
+  already cut them, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
