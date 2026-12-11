@@ -22,8 +22,8 @@ use ui::{
 use util::ResultExt as _;
 
 use crate::machines::{MachineId, Machines, Scope, ThreadKey};
-use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::sidebar::format_relative_time;
+use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
 
 const KEY_CONTEXT: &str = "ArtifactsList";
 

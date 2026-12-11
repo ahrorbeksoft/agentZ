@@ -29,6 +29,7 @@ mod machine_load_requests;
 mod mcp_over_acp;
 mod mcp_server_requests;
 mod message_edits;
+mod message_searches;
 mod model_preferences;
 mod native_subagents;
 mod prompt_requests;
@@ -364,6 +365,8 @@ pub(crate) struct Server {
     saved_transcripts: HashMap<ThreadId, u64>,
     /// Writes and removes transcripts off the event loop, in the order each thread changed.
     transcript_saver: crate::transcripts::TranscriptSaver,
+    /// The threads' messages as Go To's search last read them ([`message_searches`]).
+    message_index: std::sync::Arc<std::sync::Mutex<crate::message_search::MessageIndex>>,
     /// Writes and removes attachments off the event loop, in the order they changed.
     attachment_writer: AttachmentWriter,
     /// Transcripts that changed are saved soon.

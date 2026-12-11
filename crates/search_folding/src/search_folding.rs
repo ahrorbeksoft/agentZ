@@ -1,8 +1,10 @@
 //! Matching what's typed in a search, ignoring case and accents: t3code's `foldSearchText`
 //! (`packages/shared/src/path.ts`), so "tim" finds "tìm" and "strasse" finds "Straße", in
-//! either Unicode spelling of an accent. Marks on other scripts' letters stay.
+//! either Unicode spelling of an accent. Marks on other scripts' letters stay. The app's
+//! searches and the server's search of threads' messages fold alike.
 
 use std::iter;
+use std::ops::Range;
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use unicode_script::{Script, UnicodeScript as _};
@@ -12,7 +14,7 @@ const COMBINING_MARKS: std::ops::RangeInclusive<char> = '\u{300}'..='\u{36f}';
 
 /// t3code's `foldSearchText`: lowercase, with accented Latin letters as plain ones. Other
 /// scripts keep their marks, spelled decomposed so either spelling of them matches.
-pub(crate) fn fold_search_text(text: &str) -> String {
+pub fn fold_search_text(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
@@ -25,7 +27,7 @@ pub(crate) fn fold_search_text(text: &str) -> String {
 }
 
 /// Matching a text against what's typed, ignoring case and accents.
-pub(crate) trait SearchText {
+pub trait SearchText {
     /// Whether it holds `query`, both folded ([`fold_search_text`]).
     fn search_contains(&self, query: &str) -> bool;
     /// Whether it starts with `query`, both folded ([`fold_search_text`]).
@@ -44,7 +46,7 @@ impl SearchText for str {
 
 /// A subsequence match ignoring case and accents, with the byte positions of the characters
 /// of `candidate` that matched.
-pub(crate) fn fuzzy_match(query: &str, candidate: &str) -> Option<Vec<usize>> {
+pub fn fuzzy_match(query: &str, candidate: &str) -> Option<Vec<usize>> {
     let query: Vec<char> = fold_search_text(query).chars().collect();
     let mut positions = Vec::new();
     let mut matched = 0;
@@ -59,6 +61,37 @@ pub(crate) fn fuzzy_match(query: &str, candidate: &str) -> Option<Vec<usize>> {
         matched < query.len()
     });
     (matched == query.len()).then_some(positions)
+}
+
+/// Where in `text` the part of its folded form ([`fold_search_text`]) at `folded` comes from:
+/// the characters that folded into it, with the marks folding dropped after them.
+pub fn folded_range(text: &str, folded: Range<usize>) -> Range<usize> {
+    if text.is_ascii() {
+        return folded.start.min(text.len())..folded.end.min(text.len());
+    }
+    let mut start = None;
+    let mut end = text.len();
+    let mut offset = 0;
+    for_each_folded(text, |position, character| {
+        offset += character.len_utf8();
+        if start.is_none() && offset > folded.start {
+            start = Some(position);
+        }
+        if offset >= folded.end {
+            end = position;
+            return false;
+        }
+        true
+    });
+    let start = start.unwrap_or(text.len());
+    // Past the character the match ends in, and any marks of it folding dropped.
+    let last = end.max(start);
+    let end = text[last..]
+        .char_indices()
+        .skip(1)
+        .find(|(_, character)| !COMBINING_MARKS.contains(character))
+        .map_or(text.len(), |(offset, _)| last + offset);
+    start..end
 }
 
 /// Calls `each` with every character of the folded text and where in `text` the character it
@@ -161,5 +194,21 @@ mod tests {
             fuzzy_match("strasse", "Straße"),
             Some(vec![0, 1, 2, 3, 4, 6])
         );
+    }
+
+    /// Where a match in the folded text is in the text as written.
+    #[test]
+    fn folded_matches_map_back_to_the_text() {
+        let range = |text: &str, query: &str| {
+            let folded = fold_search_text(text);
+            let start = folded.find(query).expect("a match");
+            let range = folded_range(text, start..start + query.len());
+            text[range].to_string()
+        };
+        assert_eq!(range("Wire the Pay Button", "pay button"), "Pay Button");
+        assert_eq!(range("Le café ouvert", "cafe"), "café");
+        assert_eq!(range("Le cafe\u{301} ouvert", "cafe"), "cafe\u{301}");
+        assert_eq!(range("Die Straße hier", "strasse"), "Straße");
+        assert_eq!(range("Tìm kiếm", "kiem"), "kiếm");
     }
 }

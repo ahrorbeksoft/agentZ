@@ -6,8 +6,8 @@ use std::ops::Range;
 use agentz_protocol::thread::{Entry, ToolCall};
 use collections::HashSet;
 use gpui::{
-    AnyElement, App, Bounds, Context, Focusable, FollowMode, HighlightStyle, ListOffset, Pixels,
-    Point, StyledText, WeakEntity, Window, point,
+    AnyElement, App, Bounds, Context, Entity, Focusable, FollowMode, HighlightStyle, ListOffset,
+    Pixels, Point, StyledText, WeakEntity, Window, point,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
@@ -37,7 +37,40 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = match &self.find {
+        let input = self.open_find(cx);
+        input.update(cx, |input, cx| input.select_all_text(cx));
+        window.focus(&input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Go To's message: find on the query it matched, landing on its match in the message at
+    /// `entry` once the conversation has loaded (t3code's `openThreadFindOnQuery`).
+    pub(crate) fn find_at_message(
+        &mut self,
+        query: SharedString,
+        entry: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.open_find(cx);
+        if let Some(find) = &mut self.find {
+            find.land_on = Some(entry);
+        }
+        input.update(cx, |input, cx| input.set_text(query, cx));
+        self.search_thread(cx);
+        window.focus(&input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Find's query while it's open.
+    #[cfg(test)]
+    pub(crate) fn find_query_for_test(&self, cx: &App) -> Option<SharedString> {
+        Some(self.find.as_ref()?.input.read(cx).text().clone())
+    }
+
+    /// Find's query, opening the bar if it's closed.
+    fn open_find(&mut self, cx: &mut Context<Self>) -> Entity<TextInput> {
+        match &self.find {
             Some(find) => find.input.clone(),
             None => {
                 let input = cx.new(|cx| TextInput::new("Search this thread…", cx));
@@ -52,10 +85,7 @@ impl AgentView {
                 self.find = Some(ThreadFind::new(input.clone(), subscription));
                 input
             }
-        };
-        input.update(cx, |input, cx| input.select_all_text(cx));
-        window.focus(&input.focus_handle(cx), cx);
-        cx.notify();
+        }
     }
 
     pub(super) fn dismiss_thread_search(
@@ -169,7 +199,15 @@ impl AgentView {
                 .then(|| previous_index.filter(|index| *index < find.matches.len()))
                 .map(|index| index.unwrap_or(0))
         });
-        let shows_match = kept.is_none() && find.active.is_some();
+        let mut shows_match = kept.is_none() && find.active.is_some();
+        // Go To's message, once the conversation has matches to land on.
+        if find.land_on.is_some() && !find.matches.is_empty() {
+            if let Some(landing) = find.landing() {
+                find.active = Some(landing);
+                shows_match = true;
+            }
+            find.land_on = None;
+        }
         self.paint_find_matches(cx);
         if shows_match {
             self.reveal_find_match(cx);

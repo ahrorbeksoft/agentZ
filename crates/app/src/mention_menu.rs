@@ -16,7 +16,7 @@ use util::ResultExt as _;
 use crate::artifacts_list::artifact_icon;
 use crate::machines::MachineId;
 use crate::project_info::render_project_icon;
-use crate::search_text::{fold_search_text, fuzzy_match};
+use search_folding::{fold_search_text, fuzzy_match};
 
 /// About Zed's completion menu at its tallest, 12 rows; a longer list scrolls.
 const MENU_MAX_HEIGHT: Rems = rems(18.);

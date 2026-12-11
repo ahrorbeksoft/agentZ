@@ -2,11 +2,11 @@
 //! named as Zed names them ("workspaces: split right") with their keys, and runs the one
 //! chosen there.
 
-use crate::search_text::{fold_search_text, fuzzy_match};
 use gpui::{
     Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Window,
 };
+use search_folding::{fold_search_text, fuzzy_match};
 use text_input::{TextInput, TextInputEvent};
 use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 

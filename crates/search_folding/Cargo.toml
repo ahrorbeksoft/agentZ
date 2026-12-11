@@ -1,0 +1,18 @@
+[package]
+name = "search_folding"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lib]
+path = "src/search_folding.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Folding accents out of what's searched, as t3code's `foldSearchText` does.
+icu_normalizer.workspace = true
+unicode-script.workspace = true

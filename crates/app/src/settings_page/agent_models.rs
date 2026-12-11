@@ -21,8 +21,8 @@ use super::{
 };
 use crate::app_settings::AppSettingsStore;
 use crate::model_picker::{model_and_effort, select_choices};
-use crate::search_text::{SearchText as _, fold_search_text};
 use crate::server_client::ServerClient;
+use search_folding::{SearchText as _, fold_search_text};
 
 const TITLE: &str = "Models";
 

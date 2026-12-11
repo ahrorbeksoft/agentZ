@@ -19,7 +19,6 @@ use crate::agent_view::{
     SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
     ToggleRegex, ToggleWholeWord,
 };
-use crate::search_text::{SearchText as _, fold_search_text};
 use crate::spaces_view::{
     self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
     ClosePane, NewTab, NewWorkspace, NextTab, PreviousTab, SplitDown, SplitRight, ToggleZoom,
@@ -34,6 +33,7 @@ use crate::{
     ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidebar, ToggleTerminalDrawer,
     shell, sidebar, text_size,
 };
+use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "ShortcutSheet";
 

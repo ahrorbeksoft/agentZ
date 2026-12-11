@@ -17,8 +17,8 @@ use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
 use crate::machines::MachineId;
-use crate::search_text::{SearchText as _, fold_search_text};
 use crate::settings_page::rows::SettingsSelect as _;
+use search_folding::{SearchText as _, fold_search_text};
 
 impl SettingsPage {
     /// Settings › Agents: the installed agents, the ACP Registry, or one agent's page.

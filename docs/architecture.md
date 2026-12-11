@@ -166,6 +166,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
+| `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
 `tooling/bundle-mac.sh` makes `target/bundle/agentZ.app` with the icon
@@ -372,7 +373,26 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Go To** (`go_to_picker.rs`; `SpacesView::places`, `go_to_picker::thread_places`): Cmd-P
   lists the workspaces, tabs and panes, and the Agents view's threads, with its chats after
   them under Chats, the view on screen's first, filtered by name or where they are (a pane's workspace and tab). Choosing one shows
-  it in its view and focuses it. The palette, Go To, the shortcut sheet, Save Layout and Custom
+  it in its view and focuses it.
+- **Messages in Go To** (`go_to_picker/messages.rs`, `Request::SearchMessages`,
+  `agentz_server/src/message_search.rs` and `server/message_searches.rs`, `AgentView::find_at_message`;
+  `design/next-ideas` topic 1, t3code's `CommandPaletteThreadItems`): typing in Go To also searches
+  what the threads it lists said, on every machine at once, once a word of the query is three
+  characters long, after a 150 ms pause in typing. Each machine's server is asked about its
+  threads that the title matches don't show already (a title match isn't repeated below), and
+  answers its ten most recently written matching messages, the user's and the agents' (not
+  agentZ's notices or other agents' prompts), matched ignoring case and accents as Go To matches
+  titles. Under the title matches, Messages lists the ten newest of all machines' answers: the
+  thread's icon and title with its project · machine at the right, and under it "You:" or
+  "Agent:", a snippet (t3code's: from a few words before the match, up to 240 characters on one
+  line, Markdown read as its words) with the match in bold, and when the message was written
+  (the time today, the weekday this week, the date before). While machines answer, the foot says
+  "Searching messages…". Choosing a message opens its thread with Find on the query, its match
+  in that message current once the conversation has loaded (`ThreadFind::land_on`). The server
+  reads each thread's messages from its transcript once, off its loop (`spawn_blocking`), and
+  keeps them with their folded text until the file's size or time changes, so typing searches
+  memory; it waits for a queued save of a thread first, so a transcript is at most the 2 s its
+  saves wait behind the conversation. The palette, Go To, the shortcut sheet, Save Layout and Custom
   snooze are the shell's overlays (`Shell::overlay`): each one's key closes it, one replaces another, and
   focus goes back to what had it.
 - **Previews without Markdown** (`markdown_text.rs`; t3code's `markdownText`,
@@ -383,14 +403,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   bullets, heading marks, backticks, bold and italics go, but only where their delimiters hug
   words, so globs, products and snake_case stay. t3code's regular expressions look around
   their matches, which the `regex` crate can't, so they're scanned by hand.
-- **Accents in searches** (`search_text.rs`; t3code's `foldSearchText` in
+- **Accents in searches** (the `search_folding` crate; t3code's `foldSearchText` in
   `packages/shared/src/path.ts`): everything that matches typed text (the sidebar's and
   Workspaces' searches, the command palette, Go To, the shortcut sheet, the mention and slash
   command menus, the project, model, branch, checkout, artifact and icon pickers, and Settings'
   Search agents and model filter) ignores case and accents: Latin letters lose their marks
   (`fold_search_text`, with t3code's `LATIN_FOLDS` for ł, ø, ß and the like), so "tim" finds
   "tìm" and "strasse" "Straße", written composed or decomposed; other scripts keep their
-  marks, decomposed on both sides so either spelling matches. `search_text::fuzzy_match`
+  marks, decomposed on both sides so either spelling matches. `search_folding::fuzzy_match`
   lights up the original characters. Find in a thread and in a terminal keep Zed's exact
   matching, with its case switch.
 - **Developer diagnostics** (`diagnostics.rs`, Zed's, from GPUI's `profiler` feature, which the
@@ -1525,7 +1545,7 @@ the focused app with Unicode key events rather than replacing the clipboard.
   (`AgentSettingsChange::SetLastConfigOption`), which its next session starts from.
   Typing turns the first menu into one flat cross-agent list of matching models, each with
   its target's mark and name; matching stays fuzzy and accent-insensitive
-  (`search_text::fuzzy_match`). ↑, ↓ and Enter pick; → opens a submenu, ← closes it, and
+  (`search_folding::fuzzy_match`). ↑, ↓ and Enter pick; → opens a submenu, ← closes it, and
   Escape closes one menu at a time. Favorites are global now
   (`AppSettings::favorite_models`, topic 6 A), one ordered list of agent, model and
   the account of an agent with several; the old per-agent ones join it as settings load. A model row's star

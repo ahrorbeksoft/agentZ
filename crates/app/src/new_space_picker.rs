@@ -21,8 +21,8 @@ use ui::{
 use crate::machines::{MachineId, Machines};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_switcher::compact_path;
-use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::spaces_view::SpaceKey;
+use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
 
 const KEY_CONTEXT: &str = "NewSpacePicker";
 /// How many recently used workspaces the picker lists first.

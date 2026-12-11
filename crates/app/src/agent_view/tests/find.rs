@@ -246,3 +246,45 @@ fn find_shows_matches_out_of_view_and_in_the_plan(cx: &mut TestAppContext) {
     assert!(line.top() >= conversation.top());
     assert!(line.bottom() <= conversation.bottom());
 }
+
+/// Go To's message opens find on its query at that message, even before the conversation is
+/// there to search: its match becomes current once it is, and then find goes on as usual.
+#[gpui::test]
+fn find_lands_on_the_message_go_to_chose(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.find_at_message("Pay button".into(), 2, window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(find_state(&view, cx), Some((0, None)));
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Wire the pay button".into()),
+                Entry::AgentMessage("The pay button is wired.".into()),
+                Entry::UserMessage("Now test the pay button".into()),
+                Entry::AgentMessage("The pay button passes.".into()),
+            ],
+            cx,
+        );
+    });
+    cx.executor().advance_clock(RESCAN_DELAY);
+    cx.run_until_parked();
+    assert_eq!(find_state(&view, cx), Some((4, Some(2))));
+    assert_eq!(active_target(&view, cx), Some(FindTarget::Markdown((2, 0))));
+    let query = view.read_with(cx, |view, cx| {
+        view.find
+            .as_ref()
+            .map(|find| find.input.read(cx).text().clone())
+    });
+    assert_eq!(query.as_deref(), Some("Pay button"));
+
+    // Landed once: what streams in after keeps the current match.
+    thread.update(cx, |thread, cx| {
+        thread.push_entry_for_test(Entry::AgentMessage("Pay button done.".into()), cx)
+    });
+    cx.executor().advance_clock(RESCAN_DELAY);
+    cx.run_until_parked();
+    assert_eq!(find_state(&view, cx), Some((5, Some(2))));
+}

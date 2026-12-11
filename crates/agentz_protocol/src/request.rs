@@ -17,6 +17,7 @@ use crate::artifacts::{ArtifactId, ArtifactReply, ArtifactRequest, DesignSetting
 use crate::attachments::AttachmentId;
 use crate::diff::DiffScope;
 use crate::mcp_servers::McpServer;
+use crate::message_search::MessageSearch;
 use crate::skills::SkillFile;
 use crate::spaces::SpaceRequest;
 use crate::storage::{CleanupRules, StorageCache};
@@ -680,6 +681,10 @@ pub enum Request {
         model: String,
         price: Option<ModelPrice>,
     },
+
+    /// Go To's search of the messages in the threads' kept conversations
+    /// (`transcripts/<id>.json`): [`Response::MessageMatches`]. Read off the server's loop.
+    SearchMessages(MessageSearch),
 
     /// Answers [`Response::Ok`] at once, to show the connection still carries messages, as
     /// herdr's heartbeat does after the Mac wakes.

@@ -45,6 +45,16 @@ pub(crate) struct FindMatch {
     pub range: Range<usize>,
 }
 
+impl FindMatch {
+    /// The conversation's entry it's in; the plan section's steps are in none.
+    pub fn entry(&self) -> Option<usize> {
+        match self.target {
+            FindTarget::Markdown((entry, _)) | FindTarget::Title { entry, .. } => Some(entry),
+            FindTarget::PlanItem(_) => None,
+        }
+    }
+}
+
 /// Text to find matches in, with the parts of it that don't show, as a link's address.
 pub(crate) struct Searched {
     pub target: FindTarget,
@@ -61,6 +71,9 @@ pub(crate) struct ThreadFind {
     pub matches: Vec<FindMatch>,
     /// The current match, into `matches`.
     pub active: Option<usize>,
+    /// The message Go To opened the thread at: its match becomes the current one once the
+    /// conversation is there to search.
+    pub land_on: Option<usize>,
     /// Why the query isn't a regular expression.
     pub error: Option<SharedString>,
     /// The markdowns painted with matches, to clear.
@@ -85,6 +98,7 @@ impl ThreadFind {
             options: FindOptions::default(),
             matches: Vec::new(),
             active: None,
+            land_on: None,
             error: None,
             highlighted: Vec::new(),
             unparsed: HashSet::default(),
@@ -118,6 +132,20 @@ impl ThreadFind {
             None if forward => 0,
             None => count - 1,
         })
+    }
+
+    /// The match to land on for `land_on`: the first in its message, or else the first after
+    /// it (a message Find shows differently, as a link's text).
+    pub fn landing(&self) -> Option<usize> {
+        let entry = self.land_on?;
+        self.matches
+            .iter()
+            .position(|found| found.entry() == Some(entry))
+            .or_else(|| {
+                self.matches
+                    .iter()
+                    .position(|found| found.entry().is_some_and(|found| found > entry))
+            })
     }
 
     pub fn active_match(&self) -> Option<&FindMatch> {

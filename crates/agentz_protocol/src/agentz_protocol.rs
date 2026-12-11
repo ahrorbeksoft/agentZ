@@ -24,6 +24,7 @@ pub mod mac_permissions;
 mod machine;
 pub mod machine_load;
 pub mod mcp_servers;
+pub mod message_search;
 mod messages;
 pub mod models;
 mod prompts;

@@ -1,7 +1,10 @@
 //! Cmd-P: go to a workspace, a tab or a pane, or a thread in Agents, as herdr's Go To picker
 //! does. The view on screen's places come first; typing filters them by name or by where
-//! they are.
+//! they are, and searches what the threads said (`messages`), listed under them.
 
+mod messages;
+
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -17,9 +20,9 @@ use ui::{
 use crate::controls::AgentIcon;
 use crate::machines::{Machines, ProjectKey, ThreadKey};
 use crate::project_info::render_project_icon;
-use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::sidebar::thread_agent_icon;
 use crate::spaces_view::{PaneKey, SpaceKey, TabKey};
+use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
 
 const KEY_CONTEXT: &str = "GoToPicker";
 
@@ -32,12 +35,18 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Place {
     Space(SpaceKey),
     Tab(TabKey),
     Pane(PaneKey),
     Thread(ThreadKey),
+    /// A thread at one of its messages, with Find on the query that found it.
+    Message {
+        thread: ThreadKey,
+        entry: usize,
+        query: SharedString,
+    },
 }
 
 #[derive(Clone)]
@@ -121,6 +130,12 @@ pub struct GoToPicker {
     search: Entity<TextInput>,
     /// The places that match, by index, with where their names matched.
     matches: Vec<(usize, Vec<usize>)>,
+    /// The threads listed, whose messages are searched: their places, and the project and
+    /// machine their messages' rows name.
+    message_threads: HashMap<ThreadKey, (usize, SharedString)>,
+    /// What the threads said that matches, under the places (`messages`).
+    messages: messages::MessageResults,
+    /// Into the places that match, then the messages.
     selected_index: usize,
     scroll_handle: ScrollHandle,
     _subscription: Subscription,
@@ -147,11 +162,14 @@ impl GoToPicker {
             this.update_matches(cx);
         });
         window.focus(&search.focus_handle(cx), cx);
+        let message_threads = message_threads(&places, cx);
         let mut this = Self {
             places,
             on_choose: Rc::new(on_choose),
             search,
             matches: Vec::new(),
+            message_threads,
+            messages: Default::default(),
             selected_index: 0,
             scroll_handle: ScrollHandle::new(),
             _subscription: subscription,
@@ -172,16 +190,23 @@ impl GoToPicker {
                     .map(|positions| (index, positions))
             })
             .collect();
-        self.selected_index = self
-            .selected_index
-            .min(self.matches.len().saturating_sub(1));
+        self.search_messages(cx);
+        self.selected_index = self.selected_index.min(self.row_count().saturating_sub(1));
         self.scroll_handle.scroll_to_item(0);
         cx.notify();
     }
 
+    /// The places that match, then the messages.
+    fn row_count(&self) -> usize {
+        self.matches.len() + self.messages.rows.len()
+    }
+
     fn section(&self, index: usize) -> Option<&SharedString> {
-        let (place, _) = self.matches.get(index)?;
-        Some(&self.places[*place].section)
+        static MESSAGES: SharedString = SharedString::new_static("Messages");
+        match self.matches.get(index) {
+            Some((place, _)) => Some(&self.places[*place].section),
+            None => (index < self.row_count()).then_some(&MESSAGES),
+        }
     }
 
     fn starts_section(&self, index: usize) -> bool {
@@ -197,8 +222,8 @@ impl GoToPicker {
     }
 
     fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.matches.is_empty() {
-            self.selected_index = (self.selected_index + 1) % self.matches.len();
+        if self.row_count() > 0 {
+            self.selected_index = (self.selected_index + 1) % self.row_count();
             self.scroll_to_selection();
             cx.notify();
         }
@@ -210,19 +235,22 @@ impl GoToPicker {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.matches.is_empty() {
+        if self.row_count() > 0 {
             self.selected_index = self
                 .selected_index
                 .checked_sub(1)
-                .unwrap_or(self.matches.len() - 1);
+                .unwrap_or(self.row_count() - 1);
             self.scroll_to_selection();
             cx.notify();
         }
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((place, _)) = self.matches.get(self.selected_index) {
-            let place = self.places[*place].place;
+        let place = match self.matches.get(self.selected_index) {
+            Some((place, _)) => Some(self.places[*place].place.clone()),
+            None => self.message_place(self.selected_index - self.matches.len()),
+        };
+        if let Some(place) = place {
             self.choose(place, window, cx);
         }
     }
@@ -260,7 +288,7 @@ impl GoToPicker {
     fn render_match(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (place, positions) = self.matches.get(index)?;
         let entry = &self.places[*place];
-        let place = entry.place;
+        let place = entry.place.clone();
         Some(
             ListItem::new(("go-to-entry", index))
                 .inset(true)
@@ -283,7 +311,9 @@ impl GoToPicker {
                                 .truncate(),
                         ),
                 )
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(place, window, cx)))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.choose(place.clone(), window, cx)),
+                )
                 .into_any_element(),
         )
     }
@@ -292,8 +322,8 @@ impl GoToPicker {
 impl Render for GoToPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
-        let mut rows = Vec::with_capacity(self.matches.len() * 2);
-        for index in 0..self.matches.len() {
+        let mut rows = Vec::with_capacity(self.row_count() * 2);
+        for index in 0..self.row_count() {
             if self.starts_section(index)
                 && let Some(section) = self.section(index).cloned()
             {
@@ -306,8 +336,12 @@ impl Render for GoToPicker {
                         .into_any_element(),
                 );
             }
-            rows.extend(self.render_match(index, cx));
+            match index.checked_sub(self.matches.len()) {
+                None => rows.extend(self.render_match(index, cx)),
+                Some(message) => rows.extend(self.render_message(message, cx)),
+            }
         }
+        let is_searching = self.messages.waiting > 0;
 
         v_flex()
             .key_context(KEY_CONTEXT)
@@ -344,7 +378,7 @@ impl Render for GoToPicker {
                             .track_scroll(&self.scroll_handle)
                             .p_1()
                             .children(rows)
-                            .when(self.matches.is_empty(), |list| {
+                            .when(self.row_count() == 0 && !is_searching, |list| {
                                 list.child(
                                     div()
                                         .px_2()
@@ -355,5 +389,60 @@ impl Render for GoToPicker {
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
             )
+            .when(is_searching, |this| {
+                this.child(
+                    h_flex()
+                        .debug_selector(|| "go-to-searching".into())
+                        .justify_end()
+                        .px_3()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(divider)
+                        .child(
+                            Label::new("Searching messages…")
+                                .size(LabelSize::XSmall)
+                                .color(Color::Placeholder),
+                        ),
+                )
+            })
     }
+}
+
+/// The listed threads by key, with their places and where their messages' rows say they are:
+/// the project, and the machine when there are others.
+fn message_threads(places: &[PlaceEntry], cx: &App) -> HashMap<ThreadKey, (usize, SharedString)> {
+    let machines = Machines::global(cx);
+    let machines = machines.read(cx);
+    let has_remotes = machines.has_remotes();
+    let projects: HashMap<ThreadKey, SharedString> = machines
+        .active_threads(cx)
+        .into_iter()
+        .filter_map(|(machine, thread)| {
+            let store = machines.projects(machine, cx)?;
+            let store = store.read(cx);
+            let project = store.project(thread.project_id)?;
+            let key = ThreadKey {
+                machine,
+                thread: thread.id,
+            };
+            Some((key, machines.project_label(machine, project, cx)))
+        })
+        .collect();
+    places
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let Place::Thread(thread) = entry.place else {
+                return None;
+            };
+            let machine = has_remotes.then(|| machines.label(thread.machine, cx));
+            let detail = match (projects.get(&thread).cloned(), machine) {
+                (Some(project), Some(machine)) => format!("{project} · {machine}").into(),
+                (Some(project), None) => project,
+                (None, Some(machine)) => machine,
+                (None, None) => SharedString::default(),
+            };
+            Some((thread, (index, detail)))
+        })
+        .collect()
 }

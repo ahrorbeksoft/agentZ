@@ -17,8 +17,8 @@ use ui::{
 
 use crate::OpenFolder;
 use crate::project_info::render_project_icon;
-use crate::search_text::{SearchText as _, fold_search_text, fuzzy_match};
 use crate::sidebar::{render_chat_icon, render_status_dot};
+use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
 
 const KEY_CONTEXT: &str = "ProjectSwitcher";
 const ALL_PROJECTS_LABEL: &str = "All projects";

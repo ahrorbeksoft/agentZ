@@ -15,7 +15,7 @@ use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::{MachineId, ThreadKey};
-use crate::search_text::{SearchText as _, fold_search_text};
+use search_folding::{SearchText as _, fold_search_text};
 
 impl Sidebar {
     pub(super) fn search_query(&self, cx: &App) -> String {

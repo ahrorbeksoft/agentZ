@@ -14,8 +14,8 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::machines::{MachineId, Machines, ProjectKey};
-use crate::search_text::{SearchText as _, fold_search_text};
 use crate::server_client::ServerClient;
+use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "AddProjectModal";
 /// Typing fast shouldn't send the machine a listing request per keystroke.

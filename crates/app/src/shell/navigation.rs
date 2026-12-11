@@ -388,12 +388,33 @@ impl Shell {
             self.open_thread(thread, window, cx);
             return;
         }
+        if let Place::Message {
+            thread,
+            entry,
+            query,
+        } = place
+        {
+            // Where the thread opens: a task delegated to another machine opens there.
+            let thread = self.machines.read(cx).working_thread(thread, cx);
+            self.open_thread(thread, window, cx);
+            if self.active_thread == Some(thread)
+                && let Some(OpenThread {
+                    view: ThreadView::Agent(view),
+                    ..
+                }) = self.open_threads.get(&thread)
+            {
+                view.update(cx, |view, cx| {
+                    view.find_at_message(query, entry, window, cx)
+                });
+            }
+            return;
+        }
         self.set_view(MainView::Workspaces, window, cx);
         self.spaces_view.update(cx, |view, cx| match place {
             Place::Space(space) => view.activate_space(space, window, cx),
             Place::Tab(tab) => view.activate_tab(tab, window, cx),
             Place::Pane(pane) => view.focus_pane(pane, window, cx),
-            Place::Thread(_) => {}
+            Place::Thread(_) | Place::Message { .. } => {}
         });
     }
 

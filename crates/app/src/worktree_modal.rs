@@ -23,8 +23,8 @@ use crate::machines::{MachineId, Machines, project_at};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::project_switcher::compact_path;
-use crate::search_text::{SearchText as _, fold_search_text};
 use crate::sidebar::render_folder_icon;
+use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "WorktreeModal";
 /// The server's own prefix for branches it names.

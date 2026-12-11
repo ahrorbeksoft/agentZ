@@ -42,6 +42,8 @@ mod dictation;
 mod draft_tests;
 mod drafts;
 #[cfg(test)]
+mod go_to_tests;
+#[cfg(test)]
 mod modal_tests;
 mod modals;
 mod navigation;

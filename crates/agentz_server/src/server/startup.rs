@@ -242,6 +242,7 @@ impl Server {
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),
             transcript_saver,
+            message_index: Default::default(),
             attachment_writer,
             transcript_save_scheduled: false,
             restarts,

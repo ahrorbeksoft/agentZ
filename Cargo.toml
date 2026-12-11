@@ -50,6 +50,7 @@ members = [
     "crates/registry",
     "crates/reqwest_client",
     "crates/rope",
+    "crates/search_folding",
     "crates/settings_macros",
     "crates/text_input",
     "crates/theme_json",
@@ -106,6 +107,7 @@ sum_tree = { path = "crates/sum_tree" }
 syntax_theme = { path = "crates/syntax_theme" }
 paths = { path = "crates/paths" }
 projects = { path = "crates/projects" }
+search_folding = { path = "crates/search_folding" }
 registry = { path = "crates/registry" }
 reqwest_client = { path = "crates/reqwest_client" }
 rope = { path = "crates/rope" }

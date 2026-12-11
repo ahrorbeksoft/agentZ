@@ -12,7 +12,7 @@ use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
 use crate::project_info::render_project_icon;
 use crate::project_switcher::compact_path;
-use crate::search_text::{SearchText as _, fold_search_text};
+use search_folding::{SearchText as _, fold_search_text};
 
 const KEY_CONTEXT: &str = "NewThreadModal";
 

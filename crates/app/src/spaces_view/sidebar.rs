@@ -14,9 +14,9 @@ use super::{NewWorkspace, SEARCH_KEY_CONTEXT, SpaceKey, SpacesView};
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::MachineId;
 use crate::new_space_picker::NewSpacePicker;
-use crate::search_text::{SearchText as _, fold_search_text};
 use crate::sidebar::{SIDEBAR_WIDTH, render_sidebar_foot};
 use crate::slide_drag::render_raised_rows;
+use search_folding::{SearchText as _, fold_search_text};
 
 impl SpacesView {
     /// Every workspace in the order the list shows them: while a row is dragged, or after it's

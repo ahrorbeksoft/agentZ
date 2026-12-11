@@ -4,13 +4,13 @@
 
 use std::rc::Rc;
 
-use crate::search_text::{fold_search_text, fuzzy_match};
 use agentz_protocol::workspace::{GitBranch, ProjectGit};
 use anyhow::Result;
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Task, Window,
 };
+use search_folding::{fold_search_text, fuzzy_match};
 use text_input::{TextInput, TextInputEvent};
 use ui::{
     ButtonLike, CommonAnimationExt as _, Divider, HighlightedLabel, ListItem, ListItemSpacing,

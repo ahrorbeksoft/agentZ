@@ -4,7 +4,7 @@
 use agentz_protocol::accounts::LimitWindow;
 use agentz_protocol::models::FavoriteModel;
 
-use crate::search_text::fuzzy_match;
+use search_folding::fuzzy_match;
 
 use super::*;
 
@@ -322,7 +322,7 @@ impl ModelPicker {
     /// Every target's models matching the search, in the targets' order. The list is flat, as
     /// topic 4 A picked; each row carries its target's mark and name.
     pub(super) fn search_entries(&self, cx: &App) -> Vec<SearchEntry> {
-        let query = crate::search_text::fold_search_text(self.search.read(cx).text().trim());
+        let query = search_folding::fold_search_text(self.search.read(cx).text().trim());
         if query.is_empty() {
             return Vec::new();
         }

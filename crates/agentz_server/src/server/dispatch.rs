@@ -219,6 +219,11 @@ impl Server {
                 id,
                 request: Request::ReplacedEntries { thread_id, made_at },
             } => self.replaced_entries(client, id, thread_id, made_at),
+            Input::Request {
+                client,
+                id,
+                request: Request::SearchMessages(search),
+            } => self.search_messages(client, id, search),
             Input::Respond { client, id, result } => {
                 self.send(client, ServerMessage::Response { id, result })
             }
@@ -797,6 +802,7 @@ impl Server {
                 Err(anyhow!("Stats requests are handled separately"))
             }
             Request::CleanUpNow => Err(anyhow!("cleaning up is handled separately")),
+            Request::SearchMessages(_) => Err(anyhow!("searching messages is handled separately")),
             Request::CleanBuildOutput(_) => {
                 Err(anyhow!("cleaning build output is handled separately"))
             }

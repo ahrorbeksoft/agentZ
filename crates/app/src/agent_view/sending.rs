@@ -7,7 +7,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{App, Context, Focusable, Window};
 
 use super::{AcceptSlashCommand, AgentView};
-use crate::search_text::{SearchText as _, fold_search_text};
+use search_folding::{SearchText as _, fold_search_text};
 
 /// agentZ's command for a side question in a subchat (t3code's `/btw`).
 const BTW_COMMAND: &str = "btw";

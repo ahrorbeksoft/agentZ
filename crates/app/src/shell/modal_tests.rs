@@ -263,7 +263,7 @@ fn cmd_slash_shows_the_shortcuts_and_gives_focus_back(cx: &mut TestAppContext) {
 }
 
 /// A project with a thread, and its workspace with two tabs of one pane each.
-fn init_places(cx: &mut TestAppContext) {
+pub(super) fn init_places(cx: &mut TestAppContext) {
     use agentz_protocol::layout::{Node, PaneId};
     use agentz_protocol::spaces::{Pane, PaneContent, Space, SpaceId, Tab, TabId};
 

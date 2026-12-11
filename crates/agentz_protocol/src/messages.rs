@@ -14,6 +14,7 @@ use crate::artifacts::{ArtifactReply, ArtifactRequest, Artifacts};
 use crate::attachments::{AttachmentData, AttachmentId};
 use crate::diff::ThreadDiff;
 use crate::mcp_servers::McpServer;
+use crate::message_search::MessageMatch;
 use crate::skills::Skill;
 use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
@@ -160,6 +161,8 @@ pub enum Response {
     BuildOutputCleaned(u64),
     /// [`Request::UsageStats`]'s answer.
     UsageStats(UsageStats),
+    /// [`Request::SearchMessages`]'s answer, the most recently written first.
+    MessageMatches(Vec<MessageMatch>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
