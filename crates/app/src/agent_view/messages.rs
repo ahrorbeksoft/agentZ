@@ -452,18 +452,25 @@ impl AgentView {
                                 )
                             })
                             .child(
-                                h_flex().border_t_1().border_color(border).child(
-                                    IconButton::new(
-                                        ("compaction-summary-collapse", index),
-                                        IconName::ChevronUp,
-                                    )
-                                    .full_width()
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.toggle_compaction(index, cx);
-                                        },
-                                    )),
-                                ),
+                                h_flex()
+                                    .debug_selector(move || {
+                                        format!("compaction-summary-collapse-{index}")
+                                    })
+                                    .border_t_1()
+                                    .border_color(border)
+                                    .child(
+                                        IconButton::new(
+                                            ("compaction-summary-collapse", index),
+                                            IconName::ChevronUp,
+                                        )
+                                        .full_width()
+                                        .tooltip(Tooltip::text("Collapse Summary"))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.toggle_compaction(index, cx);
+                                            }),
+                                        ),
+                                    ),
                             )
                     }),
             )

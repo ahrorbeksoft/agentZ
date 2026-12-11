@@ -192,7 +192,7 @@ pub(super) fn render_stepper(
     let id = id.into();
     let value_id = format!("{id}-value");
     let colors = cx.theme().colors().clone();
-    let button = |button: StepperButton, icon: IconName| {
+    let button = |button: StepperButton, icon: IconName, tooltip: &'static str| {
         let StepperButton {
             id,
             disabled,
@@ -204,6 +204,7 @@ pub(super) fn render_stepper(
             .child(
                 IconButton::new(id, icon)
                     .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::text(tooltip))
                     .disabled(disabled)
                     .on_click(move |event, window, cx| on_click(event, window, cx)),
             )
@@ -218,7 +219,7 @@ pub(super) fn render_stepper(
         .border_1()
         .border_color(colors.border)
         .bg(colors.editor_background)
-        .child(button(decrease, IconName::Dash))
+        .child(button(decrease, IconName::Dash, "Decrease"))
         .child(
             div()
                 .debug_selector(move || value_id.clone())
@@ -227,7 +228,7 @@ pub(super) fn render_stepper(
                 .justify_center()
                 .child(Label::new(value)),
         )
-        .child(button(increase, IconName::Plus))
+        .child(button(increase, IconName::Plus, "Increase"))
         .into_any_element()
 }
 

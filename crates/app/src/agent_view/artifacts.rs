@@ -321,10 +321,11 @@ impl AgentView {
                 )
                 .child(
                     PopoverMenu::new(("artifact-card-menu", index))
-                        .trigger(
+                        .trigger_with_tooltip(
                             IconButton::new(("artifact-card-more", index), IconName::Ellipsis)
                                 .icon_size(IconSize::Small)
                                 .icon_color(Color::Muted),
+                            Tooltip::text("Artifact Options"),
                         )
                         .anchor(Anchor::TopRight)
                         .menu(move |window, cx| Some(menu(window, cx))),

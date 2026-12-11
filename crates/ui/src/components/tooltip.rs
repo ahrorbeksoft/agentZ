@@ -185,11 +185,20 @@ impl Tooltip {
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let selector = match &self.title {
+            Title::Str(title) => format!("tooltip-{title}"),
+            Title::Callback(_) => "tooltip".to_string(),
+        };
         tooltip_container(cx, |el, _| {
             el.child(
                 h_flex()
                     .gap_4()
-                    .child(div().max_w_72().child(self.title.clone()))
+                    .child(
+                        div()
+                            .debug_selector(move || selector)
+                            .max_w_72()
+                            .child(self.title.clone()),
+                    )
                     .when_some(self.key_binding.clone(), |this, key_binding| {
                         this.justify_between().child(key_binding)
                     }),

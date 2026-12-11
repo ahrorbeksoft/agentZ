@@ -560,6 +560,13 @@ fn settings_steppers_share_their_frame_and_buttons(cx: &mut TestAppContext) {
         .expect("its decrease button");
     let larger = cx.debug_bounds("larger-text").expect("its increase button");
 
+    // Icon-only stepper buttons say what they do under the pointer.
+    assert!(cx.debug_bounds("tooltip-Decrease").is_none());
+    cx.simulate_mouse_move(smaller.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Decrease").is_some());
+
     page.update_in(cx, |page, window, cx| {
         page.select(Section::Subthreads, window, cx)
     });

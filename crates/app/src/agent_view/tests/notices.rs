@@ -72,8 +72,25 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
+    // Tall enough that opening the summary keeps its collapse button inside the window.
+    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
+    cx.run_until_parked();
     click_on("compaction-1", cx);
     assert!(view.read_with(cx, |view, _| view.expanded_compactions.contains(&1)));
+
+    // The expanded summary's full-width icon button says it collapses it.
+    let compaction = cx.debug_bounds("compaction-1").expect("the compaction");
+    let collapse = cx
+        .debug_bounds("compaction-summary-collapse-1")
+        .expect("the collapse button")
+        .center();
+    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_none());
+    cx.simulate_mouse_move(collapse, None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_some());
+    cx.simulate_mouse_move(compaction.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
 
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(

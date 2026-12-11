@@ -378,6 +378,18 @@ fn a_row_opens_its_dialog_and_an_unpriced_model_sets_a_price(cx: &mut TestAppCon
     assert!(drawn(cx, "stats-details"));
     // opus is priced.
     assert!(!drawn(cx, "stats-set-price"));
+
+    // The dialog's icon-only close button says what it is under the pointer.
+    let dialog = cx.debug_bounds("stats-details").expect("the dialog");
+    let close = gpui::point(dialog.right() - px(24.), dialog.top() + px(24.));
+    assert!(cx.debug_bounds("tooltip-Close").is_none());
+    cx.simulate_mouse_move(close, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Close").is_some());
+    cx.simulate_mouse_move(dialog.center(), None, Modifiers::none());
+    cx.run_until_parked();
+
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!drawn(cx, "stats-details"));
