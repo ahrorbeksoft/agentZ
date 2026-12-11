@@ -450,21 +450,25 @@ impl AgentView {
             .severity(Severity::Error)
             .icon(IconName::XCircle)
             .title(title)
-            .actions_slot(div().debug_selector(|| "copy-error".into()).child(
-                CopyButton::new("copy-error", error_text)
-                    .icon_size(IconSize::Small)
-                    .tooltip_label("Copy Error Message"),
-            ))
-            .dismiss_action(div().debug_selector(|| "dismiss-error".into()).child(
-                IconButton::new("dismiss-error", IconName::Close)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
-                    .tooltip(Tooltip::text("Dismiss"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dismissed_errors.insert(key.clone());
-                        cx.notify();
-                    })),
-            ));
+            .actions_slot(
+                div().debug_selector(|| "copy-error".into()).child(
+                    CopyButton::new("copy-error", error_text)
+                        .icon_size(IconSize::Small)
+                        .tooltip_label("Copy Error Message"),
+                ),
+            )
+            .dismiss_action(
+                div().debug_selector(|| "dismiss-error".into()).child(
+                    IconButton::new("dismiss-error", IconName::Close)
+                        .icon_size(IconSize::Small)
+                        .icon_color(Color::Muted)
+                        .tooltip(Tooltip::text("Dismiss"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.dismissed_errors.insert(key.clone());
+                            cx.notify();
+                        })),
+                ),
+            );
         let callout = match description {
             Some(description) => callout.description(description),
             None => callout,

@@ -18,9 +18,7 @@ use text_input::TextInput;
 use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_login::login_elicitation;
-use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, key_hint, link_host, spinner,
-};
+use crate::controls::{ActionButton, ActionStyle, CONTROL_TEXT_SIZE, key_hint, link_host, spinner};
 use crate::thread_entity::AgentThread;
 use fields::one_line;
 use form::{Field, FormState};

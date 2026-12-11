@@ -248,11 +248,8 @@ impl AgentView {
                                             .tooltip_label("Copy Message")
                                             .custom_on_click(move |_, cx| {
                                                 view.update(cx, |this, cx| {
-                                                    if let Some(Entry::UserMessage(text)) = this
-                                                        .thread
-                                                        .read(cx)
-                                                        .entries()
-                                                        .get(index)
+                                                    if let Some(Entry::UserMessage(text)) =
+                                                        this.thread.read(cx).entries().get(index)
                                                     {
                                                         let item = this.copied_message(
                                                             without_handoff(text),

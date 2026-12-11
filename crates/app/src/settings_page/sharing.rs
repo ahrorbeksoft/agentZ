@@ -343,7 +343,11 @@ impl SettingsPage {
                                             .gap_6()
                                             .justify_between()
                                             .child(Label::new(label.clone()).truncate())
-                                            .child(Label::new(value.clone()).color(Color::Muted).truncate())
+                                            .child(
+                                                Label::new(value.clone())
+                                                    .color(Color::Muted)
+                                                    .truncate(),
+                                            )
                                             .into_any_element()
                                     };
                                     if entry.value.is_some() {

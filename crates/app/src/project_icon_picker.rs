@@ -29,8 +29,8 @@ use crate::project_info::{
     render_monogram,
 };
 use crate::search_text::{fold_search_text, fuzzy_match};
-use crate::theme_colors::dialog_footer_fill;
 use crate::server_client::ServerClient;
+use crate::theme_colors::dialog_footer_fill;
 
 const ICON_PICKER_KEY_CONTEXT: &str = "ProjectIconPicker";
 const IMAGE_PICKER_KEY_CONTEXT: &str = "ProjectImagePicker";

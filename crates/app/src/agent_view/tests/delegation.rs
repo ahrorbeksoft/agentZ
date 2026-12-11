@@ -496,7 +496,11 @@ fn a_task_folds_to_one_line(cx: &mut TestAppContext) {
     let header = cx
         .debug_bounds("folded-message-header-0")
         .expect("the folded header");
-    cx.simulate_mouse_move(gpui::point(px(-10.), px(-10.)), None, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        gpui::point(px(-10.), px(-10.)),
+        None,
+        gpui::Modifiers::none(),
+    );
     cx.run_until_parked();
     let before = painted_hovers(cx, "folded-message-header-0");
     cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
@@ -539,7 +543,11 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
     let header = cx
         .debug_bounds("subthread-permission-10")
         .expect("the permission header");
-    cx.simulate_mouse_move(gpui::point(px(-10.), px(-10.)), None, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        gpui::point(px(-10.), px(-10.)),
+        None,
+        gpui::Modifiers::none(),
+    );
     cx.run_until_parked();
     let before = painted_hovers(cx, "subthread-permission-10");
     cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
