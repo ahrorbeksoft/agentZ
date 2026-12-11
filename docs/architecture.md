@@ -1433,7 +1433,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   user's word: agents change, and the options aren't wanted there). Where the panel would
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
   and the header's toggle floats it over the conversation as a card, which a click outside
-  closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
+  or Escape closes (Escape closes it first, without stopping the turn). The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,

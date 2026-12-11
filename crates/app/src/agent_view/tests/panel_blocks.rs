@@ -224,3 +224,38 @@ fn a_block_drags_by_its_icon(cx: &mut TestAppContext) {
     assert_eq!(order.first().map(String::as_str), Some("branch"));
     assert!(bounds("inspector-branch", cx).bottom() <= bounds("inspector-machine", cx).top());
 }
+
+/// Escape while the panel floats over a narrow thread closes the panel, and only that: the
+/// turn goes on. Once it's closed, Escape stops the turn as before.
+#[gpui::test]
+fn escape_closes_the_floating_panel_before_it_stops_the_turn(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Run the tests".into())], cx);
+        thread.set_working_for_test(true, cx);
+    });
+    cx.simulate_resize(gpui::size(px(440.), px(700.)));
+    cx.run_until_parked();
+    click_on("thread-header-details", cx);
+    assert!(cx.debug_bounds("thread-inspector").is_some());
+    // The keys are in the composer, as after a click on the header's button.
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let stops = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| matches!(request, Request::Cancel(_)))
+            .count()
+    };
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-inspector").is_none());
+    assert_eq!(stops(cx), 0, "the turn goes on");
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(stops(cx), 1, "then Escape stops it");
+}
