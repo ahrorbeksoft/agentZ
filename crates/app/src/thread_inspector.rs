@@ -127,8 +127,8 @@ pub struct ThreadInspector {
     server_error: Option<SharedString>,
     /// How many rows each lineage group shows: t3code's six, then twelve more a click.
     shown_rows: HashMap<LineageGroup, usize>,
-    /// How many of the subthreads' tree's rows show, the same way.
-    shown_tree_rows: Option<usize>,
+    /// Whether the lineage's finished subthreads show under "Previous agents".
+    previous_expanded: bool,
     /// The family's subthreads at work, followed for their latest line.
     followed: lineage_tree::FollowedSubthreads,
     /// The lineage row whose card shows beside it, after hovering it for a moment.
@@ -178,7 +178,7 @@ impl ThreadInspector {
             stopping_servers: HashSet::default(),
             server_error: None,
             shown_rows: HashMap::default(),
-            shown_tree_rows: None,
+            previous_expanded: false,
             followed: HashMap::default(),
             card_row: None,
             card_delay: None,
