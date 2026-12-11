@@ -28,12 +28,9 @@ const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
 /// (`design/thread-narrow`, topic 2C).
 const COMPACT_HEADER_WIDTH: Pixels = px(480.);
 
-/// Narrower than this, the composer's agent shows only its icon (`design/thread-narrow`,
-/// topic 3B).
-const COMPACT_COMPOSER_WIDTH: Pixels = px(560.);
-/// Narrower than this, the composer's controls take their own line (`design/thread-narrow`,
-/// topic 3B), even where the redesigned footer is short enough to share one.
-const WRAPPED_COMPOSER_WIDTH: Pixels = px(400.);
+/// Narrower than this even the shortened chip can't leave the buttons room, so they take
+/// their own line as before.
+const WRAPPED_COMPOSER_WIDTH: Pixels = px(360.);
 /// Narrower or shorter than this, the new thread screen shrinks its headline and gaps and
 /// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
@@ -268,11 +265,7 @@ impl AgentView {
             || (self.view_height > px(0.) && self.view_height < COMPACT_NEW_THREAD_HEIGHT)
     }
 
-    pub(super) fn is_composer_compact(&self) -> bool {
-        self.is_narrower_than(COMPACT_COMPOSER_WIDTH)
-    }
-
-    /// Whether the composer's controls wrap onto their own line.
+    /// Whether even the shortened chip can't leave the composer's controls room.
     pub(super) fn wraps_composer_controls(&self) -> bool {
         self.is_narrower_than(WRAPPED_COMPOSER_WIDTH)
     }

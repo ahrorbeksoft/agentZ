@@ -107,8 +107,11 @@ impl AgentView {
         let view = cx.weak_entity();
         div()
             .debug_selector(|| "who-answers".into())
+            .min_w_0()
+            .flex_shrink_1()
             .child(
                 PopoverMenu::new("who-answers")
+                    .shrinkable_trigger()
                     .with_handle(self.model_menu.clone())
                     .menu(move |window, cx| {
                         if targets.is_empty() {
@@ -157,7 +160,8 @@ impl AgentView {
     }
 
     /// The chip: the agent's icon, then a bolt while Fast mode is on, the model and "· High",
-    /// or the agent's name where there's no model to name. Narrow, the icon alone.
+    /// or the agent's name where there's no model to name. The label is one truncating text,
+    /// so a narrow composer shortens the effort and settings before the model's name.
     fn render_who_answers_chip(
         &self,
         label: ModelChipLabel,
@@ -169,35 +173,46 @@ impl AgentView {
             fast,
             rest,
         } = label;
-        let is_compact = self.is_composer_compact();
+        let text = match rest {
+            Some(rest) => format!("{model_name} {rest}").into(),
+            None => model_name,
+        };
         ButtonLike::new("who-answers-trigger")
             .style(ButtonStyle::Subtle)
             .size(ButtonSize::Compact)
+            .flex_shrink()
             .disabled(disabled)
             .child(
                 h_flex()
                     .min_w_0()
                     .gap_1()
-                    .child(self.shown_agent_icon(cx).size(IconSize::XSmall))
-                    .when(!is_compact, |chip| {
-                        chip.when(fast, |chip| {
-                            chip.child(
-                                div().debug_selector(|| "who-answers-fast".into()).child(
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(self.shown_agent_icon(cx).size(IconSize::XSmall)),
+                    )
+                    .when(fast, |chip| {
+                        chip.child(
+                            div()
+                                .debug_selector(|| "who-answers-fast".into())
+                                .flex_none()
+                                .child(
                                     Icon::new(IconName::BoltFilled)
                                         .size(IconSize::XSmall)
                                         .color(Color::Muted),
                                 ),
-                            )
-                        })
-                        .child(control_label(model_name, !disabled, cx))
-                        .when_some(rest, |chip, rest| {
-                            chip.child(control_label(rest, !disabled, cx))
-                        })
+                        )
                     })
                     .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
+                        control_label(text, !disabled, cx)
+                            .debug_selector(|| "who-answers-label".into()),
+                    )
+                    .child(
+                        div().flex_none().child(
+                            Icon::new(IconName::ChevronDown)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        ),
                     ),
             )
     }

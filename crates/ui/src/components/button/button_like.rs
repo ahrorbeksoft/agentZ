@@ -490,6 +490,7 @@ pub struct ButtonLike {
     pub(super) active_background: Option<Hsla>,
     pub(super) width: Option<DefiniteLength>,
     pub(super) height: Option<Length>,
+    flex_shrink: bool,
     pub(super) layer: Option<ElevationIndex>,
     tab_index: Option<isize>,
     pub(super) size: ButtonSize,
@@ -528,6 +529,7 @@ impl ButtonLike {
             active_background: None,
             width: None,
             height: None,
+            flex_shrink: false,
             size: ButtonSize::Default,
             rounding: Some(ButtonLikeRounding::ALL),
             aria_label: None,
@@ -564,6 +566,13 @@ impl ButtonLike {
 
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.base = self.base.opacity(opacity);
+        self
+    }
+
+    /// Lets the button give up width in a flex row, truncating its contents instead of
+    /// moving the controls beside it. Buttons are fixed-size unless this is set.
+    pub fn flex_shrink(mut self) -> Self {
+        self.flex_shrink = true;
         self
     }
 
@@ -804,6 +813,9 @@ impl RenderOnce for ButtonLike {
             .font_ui(cx)
             .group("")
             .flex_none()
+            .when(self.flex_shrink, |this| {
+                this.flex_shrink_1().min_w_0().overflow_hidden()
+            })
             .h(self.height.unwrap_or(self.size.rems().into()))
             .when_some(self.width, |this, width| {
                 this.w(width).justify_center().text_center()

@@ -350,11 +350,11 @@ fn a_thread_on_another_machine_opens_over_ssh(cx: &mut TestAppContext) {
 }
 
 /// The agent and account are in the card, beside +; the machine is in the details card.
-/// Under 560 px they show only their icon and avatar (`design/thread-narrow`,
-/// topic 3B), and when the composer's controls wrap, they keep to the right, so Send stays
-/// in the corner.
+/// The footer stays one line in a 400 px side panel: the chip truncates its model and
+/// effort rather than Stop, Steer or Send changing size (`design/thread-narrow`,
+/// topic 3 B, narrowed by the side-panel audit).
 #[gpui::test]
-fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext) {
+fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let mut accounts = first_account(None);
     let work = accounts.add();
@@ -377,6 +377,7 @@ fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext
         {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
          "currentValue": "medium",
          "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}]},
+        {"id": "fast", "name": "Fast", "category": "other", "type": "boolean", "currentValue": true},
     ]))
     .expect("options");
     thread.update(cx, |thread, cx| {
@@ -397,27 +398,38 @@ fn a_narrow_composer_shows_icons_then_wraps_to_the_right(cx: &mut TestAppContext
     // The machine is in the details card, not in a strip under the composer.
     assert!(cx.debug_bounds("composer-strip").is_none());
 
-    let at_the_right = |cx: &mut VisualTestContext| {
-        let footer = bounds_of("composer-footer", cx);
-        let controls = bounds_of("composer-controls", cx);
-        assert!(
-            (footer.right() - controls.right()).abs() < px(1.),
-            "{footer:?} {controls:?}"
-        );
-        controls.top() > footer.top()
-    };
+    // The width of a subthread opened beside its parent. The model is still named and
+    // Stop stays on the row.
+    resize(400., cx);
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    cx.run_until_parked();
+    let footer = bounds_of("composer-footer", cx);
+    let chip = bounds_of("who-answers", cx);
+    let model = bounds_of("who-answers-label", cx);
+    let stop = bounds_of("stop-box", cx);
+    assert!(model.size.width > px(35.), "{model:?}");
+    assert!(model.right() <= chip.right(), "{model:?} {chip:?}");
+    assert!(
+        chip.right() <= bounds_of("composer-controls", cx).left(),
+        "{chip:?} overlaps the controls"
+    );
+    assert!(
+        (chip.center().y - stop.center().y).abs() < px(1.),
+        "{chip:?} {stop:?}"
+    );
+    assert!(footer.contains(&stop.center()), "{footer:?} {stop:?}");
 
-    resize(720., cx);
-    let agent = bounds_of("who-answers", cx).size.width;
-    assert!(!at_the_right(cx));
-
-    resize(520., cx);
-    assert!(bounds_of("who-answers", cx).size.width < agent);
-    assert!(!at_the_right(cx));
-
-    // Too narrow for one line, the controls wrap to a line of their own.
+    // Under a small pane's width even the shortened chip can't leave the buttons room,
+    // so they wrap to a line of their own, still at the right.
     resize(240., cx);
-    assert!(at_the_right(cx));
+    let footer = bounds_of("composer-footer", cx);
+    let chip = bounds_of("who-answers", cx);
+    let controls = bounds_of("composer-controls", cx);
+    assert!(controls.top() >= chip.bottom(), "{chip:?} {controls:?}");
+    assert!(
+        (footer.right() - controls.right()).abs() < px(1.),
+        "{footer:?} {controls:?}"
+    );
 }
 
 /// The foot's Context and usage bars line up: their labels, both ends of their tracks and

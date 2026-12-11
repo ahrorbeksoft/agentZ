@@ -143,6 +143,7 @@ pub struct PopoverMenu<M: ManagedView> {
     trigger_handle: Option<PopoverMenuHandle<M>>,
     on_open: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     full_width: bool,
+    shrinkable_trigger: bool,
 }
 
 impl<M: ManagedView> PopoverMenu<M> {
@@ -158,11 +159,19 @@ impl<M: ManagedView> PopoverMenu<M> {
             trigger_handle: None,
             on_open: None,
             full_width: false,
+            shrinkable_trigger: false,
         }
     }
 
     pub fn full_width(mut self, full_width: bool) -> Self {
         self.full_width = full_width;
+        self
+    }
+
+    /// Lets the trigger shrink in a flex row. Without this its automatic minimum width is
+    /// its content's full width, so a flexible trigger inside it can't give up width.
+    pub fn shrinkable_trigger(mut self) -> Self {
+        self.shrinkable_trigger = true;
         self
     }
 
@@ -414,6 +423,9 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                 let mut style = Style::default();
                 if self.full_width {
                     style.size = size(relative(1.).into(), Length::Auto);
+                }
+                if self.shrinkable_trigger {
+                    style.min_size.width = px(0.).into();
                 }
 
                 let layout_id = window.request_layout(

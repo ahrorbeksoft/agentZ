@@ -1446,13 +1446,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the subthread…" in one (topic 9 A). Every control in the footer (who answers, mode and the
   agent's other choices) has t3code's one neutral `ComposerControl` style
   (`ComposerControl.tsx`): no lines between them, muted icons, and a muted label that
-  brightens to the text under the pointer (`composer::control_label`); narrow, the chip is
-  the agent's icon alone. The chip's menu is the cascading model picker of
-  `design/model-picker/` (topics 1 C, 2 A
-  to 8 C): its first menu is search, focused as it opens, then the global favorites and
-  every installed agent, each account of one with several as its own row. The row carries
-  the agent's mark (white on the account's color there) and the account's usage at its
-  right, red under 10% left or its reset date once used up. Hovering a row opens the
+  brightens to the text under the pointer (`composer::control_label`). The chip's model,
+  effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
+  through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
+  before the model, and the side panel's footer stays one line while Stop, Steer and Send
+  keep their size. The chip's menu is the cascading model picker of `design/model-picker/`
+  (topics 1 C, 2 A to 8 C): its first menu is search, focused as it opens, then the global
+  favorites and every installed agent, each account of one with several as its own row.
+  The row carries the agent's mark (white on the account's color there) and the account's
+  usage at its right, red under 10% left or its reset date once used up. Hovering a row opens the
   target's models beside it, macOS-menu style; hovering a model or favorite opens the
   effort beside those, and clicking the model alone keeps its current effort. The target's
   models are the ones its account shows (`model_picker::{followed_preferences,
@@ -1984,10 +1986,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   narrow as 320 px (a small window, or the Changes panel beside it). Its panel floats from the
   header's toggle (Thread panel). In the header the title truncates, keeping at least 120 px,
   and the project's name shrinks only after it. At 360 px and under the project shows only its
-  icon. Under 480 px the artifacts pill leaves the header for "⋯", with the artifacts. Under
-  560 px the composer chip shows only the agent's icon, its name and model in the tooltip;
-  under 400 px the card's controls take their own line and keep to the right, so Send stays
-  in the corner.
+  icon. Under 480 px the artifacts pill leaves the header for "⋯", with the artifacts. In
+  the composer the chip's model, effort and settings truncate from the label's end, the
+  effort before the model. The 400 px subthread side panel's footer stays one line, so
+  Stop, Steer and Send keep their size and place at the right. Under 360 px the controls
+  take their own line and keep to the right.
 - **Switching agents** (`Request::SwitchAgent`, `Server::switch_agent` in
   `server/agent_switches.rs`, `ProjectStore::switch_agent_with_options`,
   `agentz_protocol::thread::switch_handoff`, `agent_view/model_picker_targets.rs`,

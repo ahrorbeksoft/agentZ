@@ -213,23 +213,24 @@ impl AgentView {
                                 window.focus(&this.composer.focus_handle(cx), cx);
                             })),
                     )
-                    // Zed's footer: when it's too narrow, the controls go to their own row as a
-                    // whole, at the right so Send stays in the corner, then wrap within it.
+                    // One line in a side panel: who answers gives up its text while the
+                    // settings and buttons keep theirs (`design/thread-narrow`, topic 3 B,
+                    // narrowed by the side-panel audit). Narrower still, the controls wrap
+                    // to their own line as before.
                     .child(
                         h_flex()
                             .debug_selector(|| "composer-footer".into())
                             .w_full()
                             .min_w_0()
                             .flex_none()
-                            .flex_wrap()
+                            .when(self.wraps_composer_controls(), |this| this.flex_wrap())
                             .justify_between()
                             .child(
                                 h_flex()
                                     .min_w_0()
                                     .when(self.wraps_composer_controls(), |this| {
-                                        this.w_full().flex_none()
+                                        this.w_full().flex_none().flex_wrap()
                                     })
-                                    .flex_wrap()
                                     .gap_0p5()
                                     .child(self.render_add_context_button(cx))
                                     .child(who_answers)
@@ -239,11 +240,13 @@ impl AgentView {
                             .child(
                                 h_flex()
                                     .debug_selector(|| "composer-controls".into())
-                                    // Fills what its line leaves, so it keeps to the right
-                                    // there.
+                                    // Fills what the left leaves, so it keeps to the right.
                                     .flex_grow_1()
+                                    .when(!self.wraps_composer_controls(), |this| {
+                                        this.flex_shrink_0()
+                                    })
+                                    .when(self.wraps_composer_controls(), |this| this.flex_wrap())
                                     .min_w_0()
-                                    .flex_wrap()
                                     .justify_end()
                                     .gap_1()
                                     // The mic (`agent_view/dictation.rs`, built apart) goes
