@@ -1,29 +1,24 @@
-//! The agent's session settings in the composer: the model chip and picker, effort
-//! levels and favorites, and the other settings the agent offers.
-
-use std::rc::Rc;
+//! The agent's session settings in the composer: its mode and other choices, the effort
+//! keys and favorites, and the who-answers chip's model label.
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::ModelPreferences;
-use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
+use gpui::{AnyElement, App, Context, Entity, Window};
 use projects::ThreadId;
 use ui::{
     ButtonLike, ContextMenu, IconPosition, PopoverMenu, Switch, ToggleState, Tooltip, prelude::*,
 };
-use util::ResultExt as _;
 
 use crate::model_picker::{
-    ModelPicker, current_choice_name, followed_preferences, is_fast_mode, is_hidden_option,
-    is_model_setting, model_and_effort, picker_models, select_choices,
+    current_choice_name, followed_preferences, is_fast_mode, is_hidden_option, is_model_setting,
+    model_and_effort, picker_models, select_choices,
 };
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
 
 use super::composer::control_label;
-use super::{
-    AgentView, AgentViewEvent, CycleFavoriteModels, CycleModeSelector, ToggleModelSelector,
-};
+use super::{AgentView, CycleFavoriteModels, CycleModeSelector, ToggleModelSelector};
 
 impl AgentView {
     /// t3code's Increase and Decrease Effort: the agent's reasoning effort one of the levels it
@@ -84,23 +79,18 @@ impl AgentView {
         )
     }
 
-    /// Zed's ToggleModelSelector: the model chip's picker opens, or closes.
+    /// Zed's ToggleModelSelector: the who-answers chip's menu opens, or closes.
     pub(super) fn toggle_model_selector(
         &mut self,
         _: &ToggleModelSelector,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (model, _) = model_and_effort(self.thread.read(cx).config_options());
-        if model.is_none() {
-            cx.propagate();
-            return;
-        }
         self.model_menu.toggle(window, cx);
     }
 
     /// The agent's favorite models the picker lists, in their order.
-    fn favorite_models(&self, cx: &App) -> Vec<acp::SessionConfigValueId> {
+    pub(super) fn favorite_models(&self, cx: &App) -> Vec<acp::SessionConfigValueId> {
         let (model, _) = model_and_effort(self.thread.read(cx).config_options());
         let Some(acp::SessionConfigKind::Select(select)) = model.map(|model| &model.kind) else {
             return Vec::new();
@@ -206,23 +196,17 @@ impl AgentView {
             .update(cx, |thread, cx| thread.set_mode(next_mode, cx));
     }
 
-    /// The agent's session settings (model, effort, mode, …) as Zed shows them: a muted
-    /// dropdown button per choice and a switch per on/off setting.
+    /// The agent's session settings but its model (mode, …) as Zed shows them, after the
+    /// who-answers chip: a muted dropdown button per choice and a switch per on/off setting.
     pub(super) fn render_session_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let thread = self.thread.read(cx);
         let mut controls = Vec::new();
         let (model_option, effort_option) = model_and_effort(thread.config_options());
         for option in thread.config_options() {
+            // The who-answers chip has the model, its effort and its other settings.
             if model_option.is_some_and(|model| model.id == option.id) {
-                controls.push(self.render_model_chip(
-                    option,
-                    effort_option,
-                    thread.config_options(),
-                    cx,
-                ));
                 continue;
             }
-            // The model's chip has the effort and the model's other settings.
             if model_option.is_some()
                 && (effort_option.is_some_and(|effort| effort.id == option.id)
                     || is_model_setting(option))
@@ -302,7 +286,7 @@ impl AgentView {
                                 ),
                                 setting_tooltip(tooltip_title, tooltip_description),
                             )
-                            .anchor(gpui::Anchor::BottomRight)
+                            .anchor(gpui::Anchor::BottomLeft)
                             .into_any_element(),
                     );
                 }
@@ -401,142 +385,17 @@ impl AgentView {
                         setting_control("session-mode-trigger".into(), current_name, cx),
                         Tooltip::text("Mode"),
                     )
-                    .anchor(gpui::Anchor::BottomRight)
+                    .anchor(gpui::Anchor::BottomLeft)
                     .into_any_element(),
             );
         }
         controls
     }
-
-    /// The model and its effort as one chip, "Opus 5.5 · High" (`design/composer-2`, topic
-    /// 2 A), opening a search over the models with the effort's row under them. Its tooltip
-    /// names the keys, as Zed's model selector's does (`design/model-visibility`, topic 12 A).
-    fn render_model_chip(
-        &self,
-        model: &acp::SessionConfigOption,
-        effort: Option<&acp::SessionConfigOption>,
-        options: &[acp::SessionConfigOption],
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let ModelChipLabel {
-            model_name,
-            fast,
-            rest,
-        } = model_chip_label(model, effort, options);
-        let show_cycle_row = self.favorite_models(cx).len() > 1;
-        let focus = self.composer.focus_handle(cx);
-        let tooltip = Tooltip::element(move |_, cx| {
-            v_flex()
-                .gap_1()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .justify_between()
-                        .child(Label::new("Change Model"))
-                        .child(ui::KeyBinding::for_action_in(
-                            &ToggleModelSelector,
-                            &focus,
-                            cx,
-                        )),
-                )
-                .when(show_cycle_row, |this| {
-                    this.child(
-                        h_flex()
-                            .pt_1()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(cx.theme().colors().border)
-                            .justify_between()
-                            .child(Label::new("Cycle Favorite Models"))
-                            .child(ui::KeyBinding::for_action_in(
-                                &CycleFavoriteModels,
-                                &focus,
-                                cx,
-                            )),
-                    )
-                })
-                .into_any_element()
-        });
-        let thread = self.thread.clone();
-        let model_option = model.id.clone();
-        let view = cx.weak_entity();
-        let (client, store, thread_id, agent_id) = (
-            self.client.clone(),
-            self.store.clone(),
-            self.thread_id,
-            self.agent_id.clone(),
-        );
-        div()
-            .debug_selector(|| "session-model".into())
-            .child(
-                PopoverMenu::new("session-model")
-                    .with_handle(self.model_menu.clone())
-                    // ⌥⌘/ opens it while the view is being updated, so the menu reads none of it.
-                    .menu(move |window, cx| {
-                        let thread = thread.clone();
-                        let model_option = model_option.clone();
-                        let preferences = thread_model_preferences(
-                            &client,
-                            &store,
-                            thread_id,
-                            agent_id.as_ref(),
-                            cx,
-                        );
-                        let manage_models = agent_id.clone().map(|agent_id| {
-                            let view = view.clone();
-                            Rc::new(move |_: &mut Window, cx: &mut App| {
-                                let agent_id = agent_id.clone();
-                                view.update(cx, |_, cx| {
-                                    cx.emit(AgentViewEvent::OpenAgentModels { agent_id })
-                                })
-                                .log_err();
-                            }) as Rc<dyn Fn(&mut Window, &mut App)>
-                        });
-                        Some(cx.new(|cx| {
-                            ModelPicker::new(
-                                thread,
-                                model_option,
-                                preferences,
-                                manage_models,
-                                window,
-                                cx,
-                            )
-                        }))
-                    })
-                    .trigger_with_tooltip(
-                        ButtonLike::new("session-model-trigger").child(
-                            h_flex()
-                                .gap_1()
-                                .when(fast, |chip| {
-                                    chip.child(
-                                        div().debug_selector(|| "session-model-fast".into()).child(
-                                            Icon::new(IconName::BoltFilled)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Muted),
-                                        ),
-                                    )
-                                })
-                                .child(control_label(model_name, true, cx))
-                                .when_some(rest, |chip, rest| {
-                                    chip.child(control_label(rest, true, cx))
-                                })
-                                .child(
-                                    Icon::new(IconName::ChevronDown)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Muted),
-                                ),
-                        ),
-                        tooltip,
-                    )
-                    .anchor(gpui::Anchor::BottomRight),
-            )
-            .into_any_element()
-    }
 }
 
-/// The model chip's label: a bolt while Fast mode is on (the user's pick over its name), the
-/// model, then "· High" and any other of the model's settings that are on, which show nowhere
-/// else once they're in its menu.
+/// The who-answers chip's model label: a bolt while Fast mode is on (the user's pick over
+/// its name), the model, then "· High" and any other of the model's settings that are on,
+/// which show nowhere else once they're in its menu.
 pub(super) struct ModelChipLabel {
     pub(super) model_name: SharedString,
     pub(super) fast: bool,
@@ -573,7 +432,7 @@ pub(super) fn model_chip_label(
 }
 
 /// The model choices the thread's account follows (`design/model-visibility`).
-fn thread_model_preferences(
+pub(super) fn thread_model_preferences(
     client: &Entity<ServerClient>,
     store: &Entity<ProjectStore>,
     thread_id: ThreadId,

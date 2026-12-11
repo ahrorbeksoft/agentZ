@@ -22,9 +22,11 @@ mod new_thread;
 mod notices;
 mod panel_blocks;
 mod permissions;
+mod steering;
 mod subagents;
 mod tool_calls;
 mod turn_marks;
+mod who_answers;
 mod work_groups;
 
 use std::ops::Range;
@@ -60,7 +62,7 @@ use crate::{OpenInEditor, ToggleTerminalDrawer};
 
 use super::drafts::UNSENT_TEXT_SAVE_DELAY;
 use super::format::{day_aware_time, format_duration};
-use super::handoffs::model_switch_label;
+use super::handoffs::{model_switch_label, turn_model_label, turn_model_tooltip};
 use super::header::MIN_HEADER_TITLE_WIDTH;
 use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed_work_images};
 use super::limit_notice::limit_notice_text;

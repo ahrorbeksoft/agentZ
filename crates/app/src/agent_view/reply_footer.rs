@@ -14,6 +14,7 @@ use crate::mention_menu::Mention;
 
 use super::AgentView;
 use super::format::{day_aware_time, one_line};
+use super::handoffs::{turn_model_label, turn_model_tooltip};
 
 /// How much of a reply a Reply chip names.
 const REPLY_CHIP_CHARACTERS: usize = 48;
@@ -49,6 +50,11 @@ impl AgentView {
         let ended_at = thread.turn_record(index).and_then(|turn| {
             let message = turn.entries_start.checked_sub(1)?;
             Some(thread.sent_time(message)? + turn.duration)
+        });
+        let turn_model = thread.turn_models(index).and_then(|(started, ended)| {
+            let label = turn_model_label(&started, &ended)?;
+            let tooltip = turn_model_tooltip(&started, &ended);
+            Some((label, tooltip))
         });
         let is_reading = self
             .reading_aloud
@@ -158,6 +164,34 @@ impl AgentView {
                         .color(Color::Muted),
                 )
             }))
+            .when_some(turn_model, |footer, (model, tooltip)| {
+                footer
+                    .when(ended_at.is_some(), |footer| {
+                        footer.child(
+                            div()
+                                .ml_1()
+                                .child(Label::new("·").size(LabelSize::Small).color(Color::Muted)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(("reply-footer-model", index))
+                            .debug_selector(move || format!("reply-footer-model-{index}"))
+                            .ml_1()
+                            .child(Label::new(model).size(LabelSize::Small).color(Color::Muted))
+                            .when_some(tooltip, |this, tooltip| {
+                                let tooltip = SharedString::from(tooltip);
+                                this.tooltip(Tooltip::element(move |_, _| {
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("reply-footer-model-tooltip-{index}")
+                                        })
+                                        .child(tooltip.clone())
+                                        .into_any_element()
+                                }))
+                            }),
+                    )
+            })
             .into_any_element()
     }
 

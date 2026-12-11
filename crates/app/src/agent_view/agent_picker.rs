@@ -1,17 +1,21 @@
-//! A new thread's agent picker: each agent with its accounts and options, and picking an
-//! agent or account.
+//! Who can answer, for the who-answers menu: each agent with its accounts and options, and
+//! picking an agent or account.
 
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId, LimitWindow};
 use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{Anchor, AnyElement, App, Context, Entity, Pixels, Point, WeakEntity, Window, point};
-use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use gpui::{Anchor, AnyElement, App, Context, Entity, Pixels, Point, WeakEntity, point};
+use ui::{ContextMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_icons::agent_icon;
 use crate::confirm_dialog::ConfirmRequest;
+use crate::model_picker::{AgentChoice, AgentChoices, ChoiceItem};
+use crate::project_store::ProjectStore;
+use crate::registry_store::AgentRegistryStore;
 use crate::server_client::ServerClient;
 use crate::settings_page::{
     AccountEntry, account_entries, account_entry, account_selector, render_entry_avatar,
@@ -19,260 +23,64 @@ use crate::settings_page::{
 use crate::thread_entity::AgentThread;
 use crate::usage_limits::shown_window;
 
-use super::composer::{ChipStyle, icon_picker_chip, picker_chip};
 use super::new_thread_choices::Starter;
 use super::subthreads::{render_working_dot, working_threads, working_tooltip};
 use super::usage::usage_left_label;
 use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
-    /// The agent, in the composer: a menu of the machine's installed agents. A new thread is
-    /// made again with the one picked; a sent thread goes on with it. An agent with two or more
-    /// accounts has them in a submenu that opens on hover (`design/chats-2`, topics 9 A and
-    /// 10 B), where picking one goes on with the agent on it; the agent's row picks as before.
-    pub(super) fn render_agent_picker(
+    /// Who can answer, for the top of the who-answers menu (`design/composer-subthreads`,
+    /// topic 1 A): the machine's installed agents, read as the menu opens. A new thread is made
+    /// again with the one picked; a sent thread goes on with it, from its next message when a
+    /// turn runs (topic 4 A). An agent with two or more accounts has them beside its row
+    /// (`design/chats-2`, topics 9 A and 10 B), where picking one goes on with the agent on
+    /// it; the agent's row picks as before.
+    pub(super) fn agent_choices_source(
         &self,
         picker: PickerFor,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let view = cx.weak_entity();
-        let registry = self.registry.clone();
-        let current_agent = self.agent_id.clone();
+        cx: &Context<Self>,
+    ) -> AgentChoicesSource {
         // A Workspaces draft sits in a workspace, beside its shells, and a chat has no folder
         // to open one in.
         let offers_terminal =
             picker == PickerFor::NewThread && !self.in_workspaces(cx) && !self.is_chat(cx);
-        let (id, trigger_id, accounts_id, disabled) = match picker {
-            PickerFor::NewThread => (
-                "new-thread-agent",
-                "new-thread-agent-trigger",
-                "new-thread-account",
-                self.replacing.is_some(),
-            ),
-            PickerFor::SentThread { can_switch } => (
-                "thread-agent",
-                "thread-agent-trigger",
-                "thread-account",
-                !can_switch,
-            ),
-        };
-        // Narrow, only its icon, with its name in the tooltip.
-        let is_compact = self.is_composer_compact();
-        let agent_name = self.agent_name(cx);
-        let store = self.store.clone();
-        let client = self.client.clone();
-        let thread_account = self
-            .store
-            .read(cx)
-            .thread(self.thread_id)
-            .and_then(|thread| thread.account);
-        // With two or more accounts, the tooltip names the thread's (`design/chats-2`, topic
-        // 11 A).
-        let account_name = self.agent_id.as_ref().and_then(|agent_id| {
-            let accounts = self.client.read(cx).accounts(agent_id);
-            (account_entries(&accounts).len() >= 2)
-                .then(|| account_entry(&accounts, thread_account).name)
-        });
-        let tooltip: SharedString = match account_name {
-            Some(account) => format!("{agent_name} · {account}").into(),
-            None if is_compact => agent_name.clone(),
-            None => "Change Agent".into(),
-        };
-        let menu = PopoverMenu::new(id)
-            .menu(move |window, cx| {
-                let installed: Vec<(AgentId, SharedString)> = {
-                    let registry = registry.read(cx);
-                    registry
-                        .agents()
-                        .iter()
-                        .filter(|agent| {
-                            agent.supports_current_platform()
-                                && matches!(
-                                    registry.install_state(agent.id()),
-                                    InstallState::Installed { .. }
-                                )
-                        })
-                        .map(|agent| (agent.id().clone(), agent.name().clone()))
-                        .collect()
-                };
-                // What's left of the account each would answer on: this thread's for its own
-                // agent, the agent's default for another (`design/composer-2`, topic 10 A).
-                let which = crate::app_settings::AppSettingsStore::global(cx)
-                    .read(cx)
-                    .settings()
-                    .usage_window;
-                let now = SystemTime::now();
-                let rows: Vec<AgentPickerRow> = installed
-                    .into_iter()
-                    .map(|(agent_id, name)| {
-                        let accounts = client.read(cx).accounts(&agent_id);
-                        let is_current = current_agent.as_ref() == Some(&agent_id);
-                        let account = if is_current {
-                            thread_account
-                        } else {
-                            accounts.new_thread_account()
-                        };
-                        let entry = account_entry(&accounts, account);
-                        let limit_window = (!entry.is_logged_out)
-                            .then(|| shown_window(&entry.windows, which, now).cloned())
-                            .flatten();
-                        let store = store.read(cx);
-                        let working = working_threads(store, &agent_id, None);
-                        let entries = account_entries(&accounts);
-                        let accounts = if entries.len() < 2 {
-                            Vec::new()
-                        } else {
-                            entries
-                                .into_iter()
-                                .map(|entry| {
-                                    let working =
-                                        working_threads(store, &agent_id, Some(entry.account));
-                                    (entry, working)
-                                })
-                                .collect()
-                        };
-                        AgentPickerRow {
-                            agent_id,
-                            name,
-                            is_current,
-                            working,
-                            limit_window,
-                            accounts,
-                        }
-                    })
-                    .collect();
-                let has_submenus = rows.iter().any(|row| !row.accounts.is_empty());
-                let view = view.clone();
-                Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                    for row in &rows {
-                        let render = {
-                            let row = row.clone();
-                            let chevron_room = has_submenus && row.accounts.is_empty();
-                            move |_: &mut Window, cx: &mut App| {
-                                render_agent_picker_row(id, &row, chevron_room, now, cx)
-                            }
-                        };
-                        let pick = {
-                            let view = view.clone();
-                            let agent_id = row.agent_id.clone();
-                            move |_: &mut Window, cx: &mut App| {
-                                let agent_id = agent_id.clone();
-                                view.update(cx, |view, cx| view.pick_agent(picker, agent_id, cx))
-                                    .log_err();
-                            }
-                        };
-                        if row.accounts.is_empty() {
-                            menu = menu.custom_entry(render, pick);
-                            continue;
-                        }
-                        let accounts = {
-                            let view = view.clone();
-                            let row = row.clone();
-                            move |mut menu: ContextMenu,
-                                  _: &mut Window,
-                                  _: &mut Context<ContextMenu>| {
-                                for (entry, working) in &row.accounts {
-                                    let account = entry.account;
-                                    let is_current = row.is_current && account == thread_account;
-                                    let entry = entry.clone();
-                                    let working = *working;
-                                    let view = view.clone();
-                                    let agent_id = row.agent_id.clone();
-                                    menu = menu.custom_entry(
-                                        move |_, cx| {
-                                            render_account_row(
-                                                accounts_id,
-                                                &entry,
-                                                working,
-                                                is_current,
-                                                now,
-                                                cx,
-                                            )
-                                        },
-                                        move |_, cx| {
-                                            let agent_id = agent_id.clone();
-                                            view.update(cx, |view, cx| {
-                                                view.pick_account(picker, agent_id, account, cx)
-                                            })
-                                            .log_err();
-                                        },
-                                    );
-                                }
-                                let view = view.clone();
-                                let agent_id = row.agent_id.clone();
-                                menu.separator().item(
-                                    ContextMenuEntry::new("Manage Accounts…")
-                                        .icon(IconName::Settings)
-                                        .icon_color(Color::Muted)
-                                        .handler(move |_, cx| {
-                                            view.update(cx, |_, cx| {
-                                                cx.emit(AgentViewEvent::OpenAgentAccounts {
-                                                    agent_id: agent_id.clone(),
-                                                })
-                                            })
-                                            .log_err();
-                                        }),
-                                )
-                            }
-                        };
-                        menu = menu.custom_submenu(row.name.clone(), render, pick, accounts);
-                    }
-                    menu = menu.separator();
-                    if offers_terminal {
-                        let view = view.clone();
-                        menu = menu.item(
-                            ContextMenuEntry::new("Terminal")
-                                .icon(IconName::Terminal)
-                                .icon_color(Color::Muted)
-                                .handler(move |_, cx| {
-                                    view.update(cx, |view, cx| {
-                                        view.change_new_thread_starter(Starter::Terminal, cx)
-                                    })
-                                    .log_err();
-                                }),
-                        );
-                    }
-                    menu.item(
-                        ContextMenuEntry::new("Manage Agents…")
-                            .icon(IconName::Settings)
-                            .icon_color(Color::Muted)
-                            .handler(move |_, cx| {
-                                view.update(cx, |_, cx| cx.emit(AgentViewEvent::OpenAgentSettings))
-                                    .log_err();
-                            }),
-                    )
-                }))
-            })
-            .trigger_with_tooltip(
-                if is_compact {
-                    icon_picker_chip(trigger_id, self.thread_agent_icon(cx)).disabled(disabled)
-                } else {
-                    picker_chip(
-                        trigger_id,
-                        self.thread_agent_icon(cx),
-                        agent_name,
-                        ChipStyle::Strip,
-                        !disabled,
-                        cx,
-                    )
-                },
-                Tooltip::text(tooltip),
-            )
-            .anchor(picker.menu_anchor())
-            .offset(picker.menu_offset());
-        div()
-            .debug_selector(move || id.into())
-            .child(menu)
-            .into_any_element()
+        let (agent_id, account) = self.shown_agent(cx).unzip();
+        AgentChoicesSource {
+            view: cx.weak_entity(),
+            picker,
+            registry: self.registry.clone(),
+            client: self.client.clone(),
+            store: self.store.clone(),
+            current_agent: agent_id,
+            current_account: account.flatten(),
+            offers_terminal,
+        }
+    }
+
+    /// The agent and account the composer shows: the one picked for the next message while a
+    /// turn runs, or the thread's.
+    pub(super) fn shown_agent(&self, cx: &App) -> Option<(AgentId, Option<AccountId>)> {
+        let thread = self.store.read(cx).thread(self.thread_id);
+        if let Some(next) = thread.and_then(|thread| thread.next_agent.as_ref()) {
+            return Some((AgentId::new(next.agent_id.clone()), next.account));
+        }
+        let agent_id = self.agent_id.clone()?;
+        Some((agent_id, thread.and_then(|thread| thread.account)))
     }
 
     /// An agent picked in the agent picker: a draft is made again with it, on its account for
     /// new threads, and a sent thread goes on with it.
-    fn pick_agent(&mut self, picker: PickerFor, agent_id: AgentId, cx: &mut Context<Self>) {
+    pub(super) fn pick_agent(
+        &mut self,
+        picker: PickerFor,
+        agent_id: AgentId,
+        cx: &mut Context<Self>,
+    ) {
         match picker {
             PickerFor::NewThread => self.change_new_thread_starter(Starter::Agent(agent_id), cx),
-            PickerFor::SentThread { .. } => {
-                if self.agent_id.as_ref() != Some(&agent_id) {
+            PickerFor::SentThread => {
+                let shown = self.shown_agent(cx).map(|(agent_id, _)| agent_id);
+                if shown.as_ref() != Some(&agent_id) {
                     self.switch_agent(agent_id, AccountChoice::Default, cx)
                 }
             }
@@ -281,7 +89,7 @@ impl AgentView {
 
     /// An account picked in an agent's submenu, `None` being the External one: the draft is
     /// made again, or the thread goes on, with that agent on it.
-    fn pick_account(
+    pub(super) fn pick_account(
         &mut self,
         picker: PickerFor,
         agent_id: AgentId,
@@ -290,13 +98,8 @@ impl AgentView {
     ) {
         match picker {
             PickerFor::NewThread => self.change_new_thread_account(agent_id, account, cx),
-            PickerFor::SentThread { .. } => {
-                let current = self
-                    .store
-                    .read(cx)
-                    .thread(self.thread_id)
-                    .map(|thread| thread.account);
-                if self.agent_id.as_ref() == Some(&agent_id) && current == Some(account) {
+            PickerFor::SentThread => {
+                if self.shown_agent(cx) == Some((agent_id.clone(), account)) {
                     return;
                 }
                 self.switch_agent(agent_id, AccountChoice::of(account), cx)
@@ -374,11 +177,10 @@ fn render_account_row(
 
 /// An agent in the agent picker: its icon, its name (and while it's working in threads, a dot
 /// that says how many), what's left of the account it would answer on, and a check on the
-/// thread's. `chevron_room` leaves a submenu's chevron's room after it, so the checks line up.
+/// thread's.
 fn render_agent_picker_row(
     picker: &'static str,
     row: &AgentPickerRow,
-    chevron_room: bool,
     now: SystemTime,
     cx: &App,
 ) -> AnyElement {
@@ -419,9 +221,6 @@ fn render_agent_picker_row(
                     .color(Color::Accent),
             )
         }))
-        .when(chevron_room, |row| {
-            row.child(div().flex_none().w(IconSize::Small.rems()))
-        })
         .when(working > 0, |row| {
             row.tooltip(Tooltip::text(working_tooltip(working)))
         })
@@ -429,7 +228,6 @@ fn render_agent_picker_row(
 }
 
 /// An installed agent in the agent picker.
-#[derive(Clone)]
 struct AgentPickerRow {
     agent_id: AgentId,
     name: SharedString,
@@ -439,33 +237,216 @@ struct AgentPickerRow {
     working: usize,
     /// What's left of the account it would answer on.
     limit_window: Option<LimitWindow>,
-    /// With two or more, its accounts, each with how many threads it's working in.
-    accounts: Vec<(AccountEntry, usize)>,
 }
 
 /// Which composer a picker is in: a new thread's, made again with what's picked, or a sent
-/// thread's, which goes on with it once it `can_switch`.
+/// thread's, which goes on with it.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum PickerFor {
     NewThread,
-    SentThread { can_switch: bool },
+    SentThread,
 }
 
 impl PickerFor {
-    /// A sent thread's strip is at the bottom of the thread, so its menus open upward; the
+    /// A sent thread's composer is at the bottom of the thread, so its menus open upward; the
     /// new thread screen's is in its middle, with room below.
-    fn menu_anchor(self) -> Anchor {
+    pub(super) fn menu_anchor(self) -> Anchor {
         match self {
             PickerFor::NewThread => Anchor::TopLeft,
-            PickerFor::SentThread { .. } => Anchor::BottomLeft,
+            PickerFor::SentThread => Anchor::BottomLeft,
         }
     }
 
-    fn menu_offset(self) -> Point<Pixels> {
+    pub(super) fn menu_offset(self) -> Point<Pixels> {
         match self {
             PickerFor::NewThread => point(px(0.), px(4.)),
-            PickerFor::SentThread { .. } => point(px(0.), px(-4.)),
+            PickerFor::SentThread => point(px(0.), px(-4.)),
         }
+    }
+}
+
+/// What the who-answers menu's agents are read from as it opens.
+#[derive(Clone)]
+pub(super) struct AgentChoicesSource {
+    view: WeakEntity<AgentView>,
+    picker: PickerFor,
+    registry: Entity<AgentRegistryStore>,
+    client: Entity<ServerClient>,
+    store: Entity<ProjectStore>,
+    /// The agent and account answering now, or next.
+    current_agent: Option<AgentId>,
+    current_account: Option<AccountId>,
+    offers_terminal: bool,
+}
+
+impl AgentChoicesSource {
+    pub(super) fn build(&self, cx: &App) -> AgentChoices {
+        let installed: Vec<(AgentId, SharedString)> = {
+            let registry = self.registry.read(cx);
+            registry
+                .agents()
+                .iter()
+                .filter(|agent| {
+                    agent.supports_current_platform()
+                        && matches!(
+                            registry.install_state(agent.id()),
+                            InstallState::Installed { .. }
+                        )
+                })
+                .map(|agent| (agent.id().clone(), agent.name().clone()))
+                .collect()
+        };
+        // What's left of the account each would answer on: this thread's for its own agent,
+        // the agent's default for another (`design/composer-2`, topic 10 A).
+        let which = crate::app_settings::AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .usage_window;
+        let now = SystemTime::now();
+        let (picker, view) = (self.picker, self.view.clone());
+        let (row_id, accounts_id) = match picker {
+            PickerFor::NewThread => ("new-thread-agent", "new-thread-account"),
+            PickerFor::SentThread => ("thread-agent", "thread-account"),
+        };
+        let store = self.store.read(cx);
+        let agents = installed
+            .into_iter()
+            .map(|(agent_id, name)| {
+                let accounts = self.client.read(cx).accounts(&agent_id);
+                let is_current = self.current_agent.as_ref() == Some(&agent_id);
+                let account = if is_current {
+                    self.current_account
+                } else {
+                    accounts.new_thread_account()
+                };
+                let entry = account_entry(&accounts, account);
+                let limit_window = (!entry.is_logged_out)
+                    .then(|| shown_window(&entry.windows, which, now).cloned())
+                    .flatten();
+                let entries = account_entries(&accounts);
+                let account_rows = if entries.len() < 2 {
+                    Vec::new()
+                } else {
+                    let mut rows: Vec<ChoiceItem> = entries
+                        .into_iter()
+                        .map(|entry| {
+                            let working = working_threads(store, &agent_id, Some(entry.account));
+                            let account = entry.account;
+                            let is_current = is_current && account == self.current_account;
+                            let view = view.clone();
+                            let agent_id = agent_id.clone();
+                            ChoiceItem {
+                                selector: format!(
+                                    "{accounts_id}-{}",
+                                    account_selector(entry.account)
+                                )
+                                .into(),
+                                render: Rc::new(move |_, cx| {
+                                    render_account_row(
+                                        accounts_id,
+                                        &entry,
+                                        working,
+                                        is_current,
+                                        now,
+                                        cx,
+                                    )
+                                }),
+                                pick: Rc::new(move |_, cx| {
+                                    let agent_id = agent_id.clone();
+                                    view.update(cx, |view, cx| {
+                                        view.pick_account(picker, agent_id, account, cx)
+                                    })
+                                    .log_err();
+                                }),
+                            }
+                        })
+                        .collect();
+                    let view = view.clone();
+                    let agent_id = agent_id.clone();
+                    rows.push(menu_item(
+                        format!("{accounts_id}-manage").into(),
+                        IconName::Settings,
+                        "Manage Accounts…",
+                        move |cx| {
+                            let agent_id = agent_id.clone();
+                            view.update(cx, |_, cx| {
+                                cx.emit(AgentViewEvent::OpenAgentAccounts { agent_id })
+                            })
+                            .log_err();
+                        },
+                    ));
+                    rows
+                };
+                let row = AgentPickerRow {
+                    agent_id: agent_id.clone(),
+                    name,
+                    is_current,
+                    working: working_threads(store, &agent_id, None),
+                    limit_window,
+                };
+                let view = view.clone();
+                AgentChoice {
+                    row: ChoiceItem {
+                        selector: format!("{row_id}-{}", agent_id.0).into(),
+                        render: Rc::new(move |_, cx| {
+                            render_agent_picker_row(row_id, &row, now, cx)
+                        }),
+                        pick: Rc::new(move |_, cx| {
+                            let agent_id = agent_id.clone();
+                            view.update(cx, |view, cx| view.pick_agent(picker, agent_id, cx))
+                                .log_err();
+                        }),
+                    },
+                    is_current,
+                    accounts: account_rows,
+                }
+            })
+            .collect();
+        let mut items = Vec::new();
+        if self.offers_terminal {
+            let view = view.clone();
+            items.push(menu_item(
+                "new-thread-terminal".into(),
+                IconName::Terminal,
+                "Terminal",
+                move |cx| {
+                    view.update(cx, |view, cx| {
+                        view.change_new_thread_starter(Starter::Terminal, cx)
+                    })
+                    .log_err();
+                },
+            ));
+        }
+        items.push(menu_item(
+            "manage-agents".into(),
+            IconName::Settings,
+            "Manage Agents…",
+            move |cx| {
+                view.update(cx, |_, cx| cx.emit(AgentViewEvent::OpenAgentSettings))
+                    .log_err();
+            },
+        ));
+        AgentChoices { agents, items }
+    }
+}
+
+/// An item of the menu with an icon, as the context menu's were.
+fn menu_item(
+    selector: SharedString,
+    icon: IconName,
+    label: &'static str,
+    pick: impl Fn(&mut App) + 'static,
+) -> ChoiceItem {
+    ChoiceItem {
+        selector,
+        render: Rc::new(move |_, _| {
+            h_flex()
+                .gap_1p5()
+                .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                .child(Label::new(label))
+                .into_any_element()
+        }),
+        pick: Rc::new(move |_, cx| pick(cx)),
     }
 }
 

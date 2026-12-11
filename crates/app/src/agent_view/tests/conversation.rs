@@ -256,6 +256,7 @@ fn a_model_switch_shows_a_divider_over_its_turn(cx: &mut TestAppContext) {
         agent: Some(agent.clone()),
         model: Some(model.into()),
         effort: None,
+        model_changes: Vec::new(),
         outcome: TurnOutcome::Completed,
         ended_at: None,
     };

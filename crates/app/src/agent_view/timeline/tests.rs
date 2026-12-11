@@ -54,6 +54,7 @@ fn lay_out_entries(
         turn_ends: &[],
         agent_updates: &[],
         steers: &[],
+        model_changes: &[],
     })
 }
 
@@ -206,6 +207,7 @@ fn hidden_thoughts_draw_no_row() {
         turn_ends: &[],
         agent_updates: &[],
         steers: &[],
+        model_changes: &[],
     });
     // The hidden thought doesn't widen the group's steps, and the run stays live while
     // working instead of flashing a separate `Row::Thinking` underneath.
@@ -252,6 +254,7 @@ fn steps_waiting_on_the_user_stay_in_view() {
         turn_ends: &[],
         agent_updates: &[],
         steers: &[],
+        model_changes: &[],
     });
     assert_eq!(
         timeline.rows,
@@ -283,6 +286,7 @@ fn turn_ends_and_updates_follow_their_turns() {
         turn_ends: &[(0, 8), (1, 9)],
         agent_updates: &[8, 9],
         steers: &[],
+        model_changes: &[],
     });
     assert_eq!(
         timeline.rows,
@@ -348,6 +352,7 @@ fn lay_out_steered(
         turn_ends: &[],
         agent_updates: &[],
         steers,
+        model_changes: &[],
     })
 }
 
@@ -559,4 +564,69 @@ fn interim_narration_is_a_progress_note() {
     assert!(!fold_replies::looks_like_interim_narration(
         "The cache is stale."
     ));
+}
+
+#[test]
+fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
+    let entries = [
+        Entry::UserMessage("speed up checkout".into()),
+        call("build"),
+        call("read"),
+    ];
+    let opened = HashSet::default();
+    let timeline = lay_out(&Inputs {
+        entries: &entries,
+        is_working: true,
+        thinks: true,
+        shows_thoughts: true,
+        keeps: &|_| false,
+        opened_turns: &opened,
+        opened_groups: &opened,
+        turn_ends: &[],
+        agent_updates: &[],
+        steers: &[],
+        model_changes: &[2],
+    });
+    assert_eq!(
+        timeline.rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            head(1, 1..1, true, true),
+            Row::Entry(1),
+            Row::ModelChange(2),
+            Row::Group(Group {
+                entries: 2..3,
+                is_open: false,
+                is_live: true,
+            }),
+            Row::Tail,
+        ]
+    );
+    // Before entry 2 arrives, the divider sits at the end of the running turn above Thinking.
+    let timeline = lay_out(&Inputs {
+        entries: &entries[..2],
+        is_working: true,
+        thinks: true,
+        shows_thoughts: true,
+        keeps: &|_| false,
+        opened_turns: &opened,
+        opened_groups: &opened,
+        turn_ends: &[],
+        agent_updates: &[],
+        steers: &[],
+        model_changes: &[2],
+    });
+    assert_eq!(
+        timeline.rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            head(1, 1..1, true, true),
+            Row::Entry(1),
+            Row::ModelChange(2),
+            Row::Thinking,
+            Row::Tail,
+        ]
+    );
 }

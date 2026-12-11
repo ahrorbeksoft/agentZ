@@ -72,6 +72,33 @@ impl AgentView {
         )
     }
 
+    /// t3code's model switch divider inside a running (or opened) turn where the user changed
+    /// the model or effort while it ran (`design/composer-subthreads`, topic 5 A).
+    pub(super) fn render_turn_model_change(&self, entry: usize, cx: &App) -> AnyElement {
+        let Some(change) = self.thread.read(cx).model_change_at(entry) else {
+            return div().into_any_element();
+        };
+        let Some(label) = model_switch_label(&change.from, &change.to) else {
+            return div().into_any_element();
+        };
+        let border = cx.theme().colors().border;
+        let line = || div().flex_1().min_w_4().h_px().bg(border);
+        h_flex()
+            .debug_selector(move || format!("turn-model-change-{entry}"))
+            .w_full()
+            .px_5()
+            .py_1p5()
+            .gap_3()
+            .child(line())
+            .child(
+                div()
+                    .flex_none()
+                    .child(Label::new(label).size(LabelSize::Small).color(Color::Muted)),
+            )
+            .child(line())
+            .into_any_element()
+    }
+
     fn render_switch_divider(
         &self,
         index: usize,
@@ -334,4 +361,48 @@ pub(super) fn model_switch_label(
         .join(" ")
     };
     Some(format!("{} → {}", describe(from), describe(to)))
+}
+
+/// A turn's model and effort, as the working row and tooltip name it ("Sonnet 5.5 · High").
+pub(super) fn format_model_choice(choice: &agentz_protocol::thread::ModelChoice) -> Option<String> {
+    let parts: Vec<&str> = [choice.model.as_deref(), choice.effort.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// What a finished reply's footer shows for its turn's model (`design/composer-subthreads`,
+/// topic 5 A): the model and effort it started on, or both sides ("Sonnet 5.5 → Opus 5.5")
+/// when the user changed it mid-turn.
+pub(super) fn turn_model_label(
+    started: &agentz_protocol::thread::ModelChoice,
+    ended: &agentz_protocol::thread::ModelChoice,
+) -> Option<String> {
+    if started == ended {
+        return format_model_choice(started);
+    }
+    let switch = model_switch_label(started, ended)?;
+    if started.model == ended.model
+        && let Some(model) = &started.model
+    {
+        return Some(format!("{model} · {switch}"));
+    }
+    Some(switch)
+}
+
+/// What a turn's model tooltip says: what it started on, and what it switched to when it
+/// changed mid-turn.
+pub(super) fn turn_model_tooltip(
+    started: &agentz_protocol::thread::ModelChoice,
+    ended: &agentz_protocol::thread::ModelChoice,
+) -> Option<String> {
+    let start = format_model_choice(started)?;
+    if started == ended {
+        return Some(start);
+    }
+    match format_model_choice(ended) {
+        Some(end) => Some(format!("Started on {start} · switched to {end}")),
+        None => Some(start),
+    }
 }

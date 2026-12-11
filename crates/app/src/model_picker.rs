@@ -4,7 +4,11 @@
 //! Settings › Agents › an agent › Models are left out, the favorites come first and the rest
 //! follow in the user's order (topics 2, 8 and 10). The agent's other model settings (ACP's
 //! `model_config` category, such as Claude Agent's Fast mode) follow, as the user asked,
-//! rather than in the composer's footer. The composer's "Opus 5.5 · High" chip opens it.
+//! rather than in the composer's footer. The composer's who-answers chip ("✻ Opus 5.5 ·
+//! High", `design/composer-subthreads` topic 1 A) opens it, with the agents and their accounts
+//! at its top (`agent_choices`) until the model picker round (`design/model-picker/`) redoes it.
+
+mod agent_choices;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -29,6 +33,9 @@ use crate::search_text::{fold_search_text, fuzzy_match};
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
 
+use agent_choices::OpenAccounts;
+pub(crate) use agent_choices::{AgentChoice, AgentChoices, ChoiceItem};
+
 const KEY_CONTEXT: &str = "ModelPicker";
 
 pub fn init(cx: &mut App) {
@@ -49,6 +56,20 @@ pub fn init(cx: &mut App) {
             Some("ModelPicker && effort_levels > TextInput"),
         ),
     ]);
+    // An agent's accounts open beside its row as the effort's levels do, with or without the
+    // search, which a menu of agents alone doesn't have.
+    for context in [
+        "ModelPicker && agent_row",
+        "ModelPicker && agent_row > TextInput",
+    ] {
+        cx.bind_keys([KeyBinding::new("right", menu::SelectChild, Some(context))]);
+    }
+    for context in [
+        "ModelPicker && agent_accounts",
+        "ModelPicker && agent_accounts > TextInput",
+    ] {
+        cx.bind_keys([KeyBinding::new("left", menu::SelectParent, Some(context))]);
+    }
 }
 
 /// The agent's model and effort settings, when it has them as choices.
@@ -280,9 +301,12 @@ impl Setting {
     }
 }
 
-/// A row the keys move through: a model, then Manage Models… and the effort's row.
+/// A row the keys move through: the agents and the items under them, a model, then Manage
+/// Models… and the effort's row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
+    Agent(usize),
+    AgentItem(usize),
     Model(usize),
     ManageModels,
     Effort,
@@ -296,13 +320,21 @@ struct OpenLevels {
 
 pub struct ModelPicker {
     thread: Entity<AgentThread>,
-    model_option: acp::SessionConfigId,
+    /// The agent's model setting; without one, the menu has only the agents.
+    model_option: Option<acp::SessionConfigId>,
     preferences: ModelPreferences,
     manage_models: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// The agents and accounts that can answer, over the models.
+    agents: Option<AgentChoices>,
+    /// An agent's accounts beside its row, while they're open.
+    accounts: Option<OpenAccounts>,
     search: Entity<TextInput>,
+    /// Focused in place of the search when there are no models to search.
+    focus_handle: FocusHandle,
     selected_index: usize,
     levels: Option<OpenLevels>,
-    /// Where the levels were drawn, so a click on them doesn't close the menu.
+    /// Where the levels or an agent's accounts were drawn, so a click on them doesn't close
+    /// the menu.
     levels_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -312,38 +344,59 @@ impl EventEmitter<DismissEvent> for ModelPicker {}
 
 impl Focusable for ModelPicker {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search.focus_handle(cx)
+        if self.model_option.is_some() {
+            self.search.focus_handle(cx)
+        } else {
+            self.focus_handle.clone()
+        }
     }
 }
 
 impl ModelPicker {
     /// `manage_models` opens the agent's Models tab in Settings, from the menu's Manage
-    /// Models….
+    /// Models…; `agents` lists who can answer over the models.
     pub fn new(
         thread: Entity<AgentThread>,
-        model_option: acp::SessionConfigId,
+        model_option: Option<acp::SessionConfigId>,
         preferences: ModelPreferences,
         manage_models: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+        agents: Option<AgentChoices>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextInput::new("Search models…", cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
-                this.selected_index = 0;
+                // The agents stay over the models, but a search is for one: Enter takes its
+                // first match, as it did before they shared the menu.
+                let entries = this.entries(cx);
+                this.selected_index = this
+                    .rows(&entries, cx)
+                    .iter()
+                    .position(|row| matches!(row, Row::Model(_)))
+                    .unwrap_or_default();
                 this.levels = None;
                 cx.notify();
             }),
             // The agent answers a change with its settings, which may offer other levels.
             cx.observe(&thread, |_, _, cx| cx.notify()),
         ];
-        window.focus(&search.focus_handle(cx), cx);
+        let focus_handle = cx.focus_handle();
+        if model_option.is_some() {
+            window.focus(&search.focus_handle(cx), cx);
+        } else {
+            window.focus(&focus_handle, cx);
+        }
+        let manage_models = manage_models.filter(|_| model_option.is_some());
         let mut this = Self {
             thread,
             model_option,
             preferences,
             manage_models,
+            agents,
+            accounts: None,
             search,
+            focus_handle,
             selected_index: 0,
             levels: None,
             levels_bounds: Rc::default(),
@@ -351,20 +404,29 @@ impl ModelPicker {
             _subscriptions: subscriptions,
         };
         let current = this.current_model(cx);
-        this.selected_index = this
-            .entries(cx)
+        let entries = this.entries(cx);
+        let current_row = match entries
             .iter()
             .position(|entry| Some(&entry.value) == current.as_ref())
+        {
+            Some(index) => Row::Model(index),
+            None => Row::Agent(this.current_agent_index().unwrap_or_default()),
+        };
+        this.selected_index = this
+            .rows(&entries, cx)
+            .iter()
+            .position(|row| *row == current_row)
             .unwrap_or_default();
         this
     }
 
     fn model_select<'a>(&self, cx: &'a App) -> Option<&'a acp::SessionConfigSelect> {
+        let model_option = self.model_option.as_ref()?;
         self.thread
             .read(cx)
             .config_options()
             .iter()
-            .find(|option| option.id == self.model_option)
+            .find(|option| option.id == *model_option)
             .and_then(|option| match &option.kind {
                 acp::SessionConfigKind::Select(select) => Some(select),
                 _ => None,
@@ -411,14 +473,18 @@ impl ModelPicker {
             .collect()
     }
 
-    /// The effort, when the agent has one.
+    /// The effort, when the agent has one. Without a model it's in the composer's footer.
     fn effort(&self, cx: &App) -> Option<Setting> {
+        self.model_option.as_ref()?;
         let (_, effort) = model_and_effort(self.thread.read(cx).config_options());
         effort.and_then(Setting::new)
     }
 
     /// The model's other settings, in the agent's order.
     fn settings(&self, cx: &App) -> Vec<Setting> {
+        if self.model_option.is_none() {
+            return Vec::new();
+        }
         self.thread
             .read(cx)
             .config_options()
@@ -429,8 +495,14 @@ impl ModelPicker {
     }
 
     fn rows(&self, entries: &[ModelEntry], cx: &App) -> Vec<Row> {
-        (0..entries.len())
-            .map(Row::Model)
+        let (agents, items) = self
+            .agents
+            .as_ref()
+            .map_or((0, 0), |agents| (agents.agents.len(), agents.items.len()));
+        (0..agents)
+            .map(Row::Agent)
+            .chain((0..items).map(Row::AgentItem))
+            .chain((0..entries.len()).map(Row::Model))
             .chain(self.manage_models.is_some().then_some(Row::ManageModels))
             .chain(self.effort(cx).is_some().then_some(Row::Effort))
             .collect()
@@ -455,23 +527,25 @@ impl ModelPicker {
     }
 
     /// The selected model's row, after the headings of its section and those before it.
-    fn scroll_to_selection(&self, entries: &[ModelEntry]) {
-        if self.selected_index >= entries.len() {
+    fn scroll_to_selection(&self, entries: &[ModelEntry], cx: &App) {
+        let Some(Row::Model(selected)) = self.selected_row(entries, cx) else {
             return;
-        }
+        };
         let mut heading = None;
         let mut headings = 0;
-        for entry in entries.iter().take(self.selected_index + 1) {
+        for entry in entries.iter().take(selected + 1) {
             if entry.heading.is_some() && entry.heading != heading {
                 heading = entry.heading.clone();
                 headings += 1;
             }
         }
-        self.scroll_handle
-            .scroll_to_item(self.selected_index + headings);
+        self.scroll_handle.scroll_to_item(selected + headings);
     }
 
     fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        if self.move_in_accounts(true, cx) {
+            return;
+        }
         if let Some(count) = self.keyboard_levels_count(cx) {
             if let Some(OpenLevels {
                 selected: Some(selected),
@@ -487,7 +561,8 @@ impl ModelPicker {
         if count > 0 {
             self.selected_index = (self.selected_index + 1) % count;
             self.levels = None;
-            self.scroll_to_selection(&entries);
+            self.accounts = None;
+            self.scroll_to_selection(&entries, cx);
             cx.notify();
         }
     }
@@ -498,6 +573,9 @@ impl ModelPicker {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.move_in_accounts(false, cx) {
+            return;
+        }
         if let Some(count) = self.keyboard_levels_count(cx) {
             if let Some(OpenLevels {
                 selected: Some(selected),
@@ -513,7 +591,8 @@ impl ModelPicker {
         if count > 0 {
             self.selected_index = self.selected_index.checked_sub(1).unwrap_or(count - 1);
             self.levels = None;
-            self.scroll_to_selection(&entries);
+            self.accounts = None;
+            self.scroll_to_selection(&entries, cx);
             cx.notify();
         }
     }
@@ -526,6 +605,9 @@ impl ModelPicker {
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_in_accounts(window, cx) {
+            return;
+        }
         if let Some(OpenLevels {
             selected: Some(selected),
         }) = self.levels
@@ -546,26 +628,33 @@ impl ModelPicker {
             }
             Some(Row::ManageModels) => self.manage_models(window, cx),
             Some(Row::Effort) => self.open_levels_for_keys(cx),
+            Some(Row::Agent(index)) => self.pick_agent(index, window, cx),
+            Some(Row::AgentItem(index)) => self.pick_agent_item(index, window, cx),
             None => {}
         }
     }
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        if self.levels.take().is_some() {
+        if self.accounts.take().is_some() || self.levels.take().is_some() {
             cx.notify();
             return;
         }
         cx.emit(DismissEvent);
     }
 
-    /// → on the effort's row.
+    /// → on the effort's row, or on an agent's with accounts.
     fn select_child(&mut self, _: &menu::SelectChild, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_levels_for_keys(cx);
+        let entries = self.entries(cx);
+        match self.selected_row(&entries, cx) {
+            Some(Row::Agent(index)) => self.open_accounts_for_keys(index, cx),
+            _ => self.open_levels_for_keys(cx),
+        }
     }
 
-    /// ← in the effort's levels.
+    /// ← in the effort's levels or an agent's accounts.
     fn select_parent(&mut self, _: &menu::SelectParent, _: &mut Window, cx: &mut Context<Self>) {
         self.levels = None;
+        self.accounts = None;
         cx.notify();
     }
 
@@ -580,20 +669,23 @@ impl ModelPicker {
 
     fn open_levels_on_hover(&mut self, cx: &mut Context<Self>) {
         if self.levels.is_none() {
+            self.accounts = None;
             self.levels = Some(OpenLevels { selected: None });
             cx.notify();
         }
     }
 
-    /// Hovering another row closes the levels, as a menu's submenu closes.
+    /// Hovering another row closes the levels or accounts, as a menu's submenu closes.
     fn close_levels_on_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if hovered && self.levels.take().is_some() {
+        if hovered && (self.levels.take().is_some() || self.accounts.take().is_some()) {
             cx.notify();
         }
     }
 
     fn choose(&mut self, value: acp::SessionConfigValueId, cx: &mut Context<Self>) {
-        let model_option = self.model_option.clone();
+        let Some(model_option) = self.model_option.clone() else {
+            return;
+        };
         self.thread.update(cx, |thread, cx| {
             thread.set_config_option(
                 model_option,
@@ -641,7 +733,7 @@ impl ModelPicker {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let on_levels = self.levels.is_some()
+        let on_levels = (self.levels.is_some() || self.accounts.is_some())
             && self
                 .levels_bounds
                 .get()
@@ -982,17 +1074,30 @@ impl Render for ModelPicker {
             .map(|setting| self.render_setting(setting, cx))
             .collect();
         let levels = self.render_levels(cx);
+        let agents = self.render_agent_choices(selected_row, window, cx);
+        let accounts = self.render_accounts(window, cx);
+        let has_models = self.model_option.is_some();
 
         let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add(KEY_CONTEXT);
-        match &self.levels {
-            Some(OpenLevels { selected: Some(_) }) => key_context.add("effort_levels"),
+        match (&self.levels, &self.accounts) {
+            (Some(OpenLevels { selected: Some(_) }), _) => key_context.add("effort_levels"),
+            (
+                _,
+                Some(OpenAccounts {
+                    selected: Some(_), ..
+                }),
+            ) => key_context.add("agent_accounts"),
             _ if selected_row == Some(Row::Effort) => key_context.add("effort_row"),
+            _ if matches!(selected_row, Some(Row::Agent(index)) if self.has_accounts(index)) => {
+                key_context.add("agent_row")
+            }
             _ => {}
         }
 
         div()
             .key_context(key_context)
+            .when(!has_models, |this| this.track_focus(&self.focus_handle))
             .relative()
             .on_mouse_down_out(cx.listener(Self::dismiss_on_mouse_down_out))
             .on_action(cx.listener(Self::select_next))
@@ -1007,58 +1112,61 @@ impl Render for ModelPicker {
                     .w(rems(18.))
                     .elevation_3(cx)
                     .overflow_hidden()
-                    .child(
-                        h_flex()
-                            .px_3()
-                            .py_1p5()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(divider)
-                            .child(
-                                Icon::new(IconName::MagnifyingGlass)
-                                    .size(IconSize::Small)
-                                    .color(Color::Muted),
-                            )
-                            .child(self.search.clone()),
-                    )
-                    .child(
-                        div()
-                            .id("model-picker-scroll")
-                            .child(
-                                v_flex()
-                                    .id("model-picker-entries")
-                                    .max_h(rems(16.))
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.scroll_handle)
-                                    .p_1()
-                                    .children(rows)
-                                    .when(entries.is_empty(), |list| {
-                                        list.child(
-                                            div().px_2().py_1p5().child(
-                                                Label::new("No matching models")
-                                                    .size(LabelSize::Small)
-                                                    .color(Color::Muted),
-                                            ),
-                                        )
-                                    }),
-                            )
-                            .vertical_scrollbar_for(&self.scroll_handle, window, cx),
-                    )
+                    .children(agents)
+                    .when(has_models, |menu| {
+                        menu.child(
+                            h_flex()
+                                .px_3()
+                                .py_1p5()
+                                .gap_2()
+                                .border_b_1()
+                                .border_color(divider)
+                                .when(self.agents.is_some(), |search| search.border_t_1())
+                                .child(
+                                    Icon::new(IconName::MagnifyingGlass)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .child(self.search.clone()),
+                        )
+                    })
+                    .when(has_models, |menu| {
+                        menu.child(
+                            div()
+                                .id("model-picker-scroll")
+                                .child(
+                                    v_flex()
+                                        .id("model-picker-entries")
+                                        .max_h(rems(16.))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.scroll_handle)
+                                        .p_1()
+                                        .children(rows)
+                                        .when(entries.is_empty(), |list| {
+                                            list.child(
+                                                div().px_2().py_1p5().child(
+                                                    Label::new("No matching models")
+                                                        .size(LabelSize::Small)
+                                                        .color(Color::Muted),
+                                                ),
+                                            )
+                                        }),
+                                )
+                                .vertical_scrollbar_for(&self.scroll_handle, window, cx),
+                        )
+                    })
                     .children(manage_models)
                     .children(effort)
                     .children(settings),
             )
-            // Beside the menu, to its left where there's room by the composer, along its
-            // bottom.
+            // Beside the menu, to its right, where the conversation leaves room by the
+            // composer's left corner: the levels along its bottom, an agent's accounts along
+            // its top.
             .when_some(levels, |this, levels| {
-                this.child(
-                    div()
-                        .absolute()
-                        .right_full()
-                        .bottom_0()
-                        .mr_1()
-                        .child(levels),
-                )
+                this.child(div().absolute().left_full().bottom_0().ml_1().child(levels))
+            })
+            .when_some(accounts, |this, accounts| {
+                this.child(div().absolute().left_full().top_0().ml_1().child(accounts))
             })
     }
 }

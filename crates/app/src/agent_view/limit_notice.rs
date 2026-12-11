@@ -124,9 +124,6 @@ impl AgentView {
         let waits = thread.is_working()
             || !thread.state.queued_messages.is_empty()
             || !thread.state.steering_messages.is_empty();
-        if waits {
-            self.queue_expanded = true;
-        }
         self.list_state.scroll_to_end();
         self.thread.update(cx, |thread, cx| {
             if waits {

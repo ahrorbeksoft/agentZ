@@ -64,7 +64,7 @@ fn a_thread_stopped_at_its_accounts_limit_shows_the_limit_notice(cx: &mut TestAp
     assert!(at_limit(&view, cx));
     assert!(cx.debug_bounds("limit-notice").is_some());
     assert!(cx.debug_bounds("limit-continue-at-reset").is_some());
-    assert!(cx.debug_bounds("thread-agent").is_some());
+    assert!(cx.debug_bounds("who-answers").is_some());
 
     // Closed, it comes back with the next turn's stop.
     let dismiss = cx
@@ -577,7 +577,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread").is_none());
     assert!(cx.debug_bounds("handoff-divider-2").is_some());
     assert!(cx.debug_bounds("handoff-divider-0").is_none());
-    assert!(cx.debug_bounds("thread-agent").is_some());
+    assert!(cx.debug_bounds("who-answers").is_some());
 
     let click = |selector: &'static str, cx: &mut VisualTestContext| {
         let bounds = cx
@@ -601,10 +601,10 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     };
     // The thread's own account changes nothing.
-    open_accounts("thread-agent", "thread-agent-mock", cx);
+    open_accounts("who-answers", "thread-agent-mock", cx);
     click("thread-account-1", cx);
     assert!(switched(&requests).is_empty());
-    open_accounts("thread-agent", "thread-agent-mock", cx);
+    open_accounts("who-answers", "thread-agent-mock", cx);
     click("thread-account-2", cx);
     assert_eq!(
         switched(&requests),
@@ -623,29 +623,35 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     on_work.threads[1].account = Some(work);
     store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
     cx.run_until_parked();
-    open_accounts("thread-agent", "thread-agent-mock", cx);
+    open_accounts("who-answers", "thread-agent-mock", cx);
     assert!(top("thread-account-1", cx) < top("thread-account-2", cx));
     dismiss_menu(cx);
     assert!(cx.debug_bounds("thread-account-1").is_none());
 
     // Another agent's account goes on with that agent on it; its row, on its default.
-    open_accounts("thread-agent", "thread-agent-codex", cx);
+    open_accounts("who-answers", "thread-agent-codex", cx);
     click("thread-account-2", cx);
-    open_accounts("thread-agent", "thread-agent-codex", cx);
+    open_accounts("who-answers", "thread-agent-codex", cx);
     click("thread-agent-codex", cx);
     assert_eq!(
         switched(&requests),
         vec![
             (ThreadId(2), codex.clone(), AccountChoice::Account(side)),
-            (ThreadId(2), codex, AccountChoice::Default),
+            (ThreadId(2), codex.clone(), AccountChoice::Default),
         ]
     );
 
-    // Not while the agent works.
+    // Also while the agent works: picking another agent schedules it for the next message.
+    requests.borrow_mut().clear();
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
     cx.run_until_parked();
-    click("thread-agent", cx);
-    assert!(cx.debug_bounds("thread-agent-mock").is_none());
+    click("who-answers", cx);
+    assert!(cx.debug_bounds("thread-agent-codex").is_some());
+    click("thread-agent-codex", cx);
+    assert_eq!(
+        switched(&requests),
+        vec![(ThreadId(2), codex, AccountChoice::Default)]
+    );
 }
 
 #[test]

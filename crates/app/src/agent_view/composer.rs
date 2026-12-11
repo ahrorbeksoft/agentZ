@@ -1,5 +1,6 @@
-//! The composer: the message editor, its strip of chips, who answers, and switching the
-//! thread's agent between turns.
+//! The composer: the message editor, its footer (`design/composer-subthreads`, topic 1 A: +,
+//! who answers and the mode at the left, the mic's place and Send at the right), the strip of
+//! chips under it, and switching the thread's agent.
 
 use std::time::Duration;
 
@@ -16,15 +17,9 @@ use util::ResultExt as _;
 use crate::controls::AgentIcon;
 use crate::machines::Machines;
 
-use super::agent_picker::PickerFor;
 use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
 
-/// t3code's Send is `h-9 w-9` (36 px) beside its 14 px text, and agentZ's UI text is 14 px too
-/// (`ComposerPrimaryActions.tsx`, PR #24865).
-const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(36.);
-/// t3code's Send grows 5% under the pointer (`hover:scale-105`).
-const SEND_BUTTON_HOVER_SCALE: f32 = 1.05;
 /// t3code's composer corners (`rounded-2xl`, `ComposerSurface.tsx`).
 const COMPOSER_RADIUS: gpui::Pixels = gpui::px(16.);
 
@@ -46,17 +41,6 @@ impl AgentView {
         self.agent_id = Some(agent_id.clone());
         self.login
             .update(cx, |login, cx| login.set_agent_id(Some(agent_id), cx));
-    }
-
-    /// Whether the composer offers to change a sent thread's agent and account, and whether
-    /// they can change now: between turns ([`Request::SwitchAgent`]). A task stays with the
-    /// agent it was given to.
-    fn agent_switch(&self, cx: &App) -> Option<bool> {
-        let thread = self.store.read(cx).thread(self.thread_id)?;
-        if thread.task.is_some() || thread.terminal.is_some() || self.agent_id.is_none() {
-            return None;
-        }
-        Some(!self.thread.read(cx).is_working() && self.switching_agent.is_none())
     }
 
     /// The thread goes on with `agent_id` on `account`, and its next message brings what they
@@ -105,9 +89,6 @@ impl AgentView {
     ) -> AnyElement {
         let who_answers = self.render_who_answers(style, cx);
         let thread = self.thread.read(cx);
-        let is_generating = thread.is_working();
-        let is_editor_empty = self.composer.read(cx).text().trim().is_empty();
-        let has_failed = matches!(thread.status(), ConnectionStatus::Failed(_));
         let needs_login = thread.status() == &ConnectionStatus::AuthRequired;
         // The agent's options come with its session, which opens only once the agent has
         // started, so until then their place says they're coming.
@@ -127,79 +108,7 @@ impl AgentView {
                         .color(Color::Muted),
                 )
         });
-
-        // Stop is Zed's, tinted red (`design/theme-colors`, topic 3); Send is t3code's round
-        // button in the theme's action color (`design/t3-colors`, topic 3), with its soft shadow
-        // in that color and its 5% grow under the pointer. Both sit in the same box, so the row
-        // keeps its height as one replaces the other, and Send grows over the box's edges
-        // without moving anything.
-        let send_button = if is_generating && is_editor_empty {
-            IconButton::new("stop-generation", IconName::Stop)
-                .icon_color(Color::Error)
-                .style(ButtonStyle::Tinted(ui::TintColor::Error))
-                .tooltip(Tooltip::text("Stop Generation"))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Cancel), cx))
-                .into_any_element()
-        } else {
-            let icon = if is_generating {
-                IconName::QueueMessage
-            } else {
-                IconName::Send
-            };
-            let can_send = !(is_editor_empty || has_failed || needs_login);
-            let action = if can_send {
-                crate::theme_colors::action_colors(cx)
-            } else {
-                crate::theme_colors::disabled_action_colors(cx)
-            };
-            div()
-                .id("send-message")
-                .debug_selector(|| "send-message".into())
-                .size(SEND_BUTTON_SIZE)
-                // Its box doesn't squeeze it back as it grows.
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(action.background)
-                .child(
-                    Icon::new(icon)
-                        .size(IconSize::Small)
-                        .color(Color::Custom(action.foreground)),
-                )
-                .when(can_send, |button| {
-                    button
-                        .shadow(crate::theme_colors::action_shadow(&action))
-                        .cursor_pointer()
-                        .hover(|style| {
-                            style
-                                .bg(action.hover)
-                                .size(SEND_BUTTON_SIZE * SEND_BUTTON_HOVER_SCALE)
-                        })
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(menu::Confirm), cx)
-                        })
-                })
-                .tooltip(Tooltip::text(if needs_login {
-                    "Log In to Send"
-                } else if is_editor_empty {
-                    "Type to Send"
-                } else if is_generating {
-                    "Queue and Send"
-                } else {
-                    "Send Message"
-                }))
-                .into_any_element()
-        };
-        let send_button = div()
-            .debug_selector(|| "send-box".into())
-            .size(SEND_BUTTON_SIZE)
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(send_button);
+        let send_controls = self.render_send_controls(window, cx);
         h_flex()
             .key_context({
                 let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
@@ -214,6 +123,7 @@ impl AgentView {
                 context
             })
             .on_action(cx.listener(Self::send))
+            .on_action(cx.listener(Self::queue_message_action))
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::select_next_command))
             .on_action(cx.listener(Self::accept_slash_command))
@@ -236,6 +146,8 @@ impl AgentView {
             // Before the composer moves its cursor: at its edges they recall prompts.
             .capture_action(cx.listener(Self::recall_previous_prompt))
             .capture_action(cx.listener(Self::recall_next_prompt))
+            // The send button says "Queue ⌘↵" while ⌘ is held.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .w_full()
             .justify_center()
             .child(
@@ -302,10 +214,15 @@ impl AgentView {
                             .child(
                                 h_flex()
                                     .min_w_0()
+                                    .when(self.wraps_composer_controls(), |this| {
+                                        this.w_full().flex_none()
+                                    })
                                     .flex_wrap()
                                     .gap_0p5()
                                     .child(self.render_add_context_button(cx))
-                                    .children(who_answers),
+                                    .child(who_answers)
+                                    .children(settings_loading)
+                                    .children(self.render_session_settings(cx)),
                             )
                             .child(
                                 h_flex()
@@ -317,13 +234,9 @@ impl AgentView {
                                     .flex_wrap()
                                     .justify_end()
                                     .gap_1()
-                                    // The details card has the context bar.
-                                    .when(self.inspector.is_none(), |this| {
-                                        this.children(self.render_context_usage(cx))
-                                    })
-                                    .children(settings_loading)
-                                    .children(self.render_session_settings(cx))
-                                    .child(send_button),
+                                    // The mic (`agent_view/dictation.rs`, built apart) goes
+                                    // here, just before Send.
+                                    .children(send_controls),
                             ),
                     ),
             )
@@ -356,28 +269,6 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// Who answers, in the card beside +, as the user asked: the agent, whose picker has its
-    /// accounts, and in a sent thread, the account's usage.
-    fn render_who_answers(&self, style: ComposerStyle, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut controls = Vec::new();
-        if style == ComposerStyle::Thread || self.is_fresh_fork(cx) {
-            match self.agent_switch(cx) {
-                Some(can_switch) => {
-                    let picker = PickerFor::SentThread { can_switch };
-                    controls.push(self.render_agent_picker(picker, cx));
-                }
-                None => controls.push(self.render_thread_agent_name(cx)),
-            }
-            // The thread's panel has the usage at its foot.
-            if self.inspector.is_none() {
-                controls.extend(self.render_usage_gauge(cx));
-            }
-        } else {
-            controls.push(self.render_agent_picker(PickerFor::NewThread, cx));
-        }
-        controls
-    }
-
     /// Under the composer's card (`design/composer-2`, topic 1 B, with the user's machine
     /// and branch, and who answers moved into the card on their word): where the thread works
     /// at the left (a draft's checkout, and the machine) and its branch at the right.
@@ -394,6 +285,13 @@ impl AgentView {
             left.push(self.render_machine_label("thread-machine", ChipStyle::Strip, cx));
             if !is_chat {
                 right.extend(self.render_strip_branch("thread-branch", ChipStyle::Strip, cx));
+            }
+            // A pane has no details card, so the context and the account's usage, which left
+            // the composer's footer for the mic (`design/composer-subthreads`, topic 1 A), are
+            // here.
+            if self.inspector.is_none() {
+                right.extend(self.render_context_usage(cx));
+                right.extend(self.render_usage_gauge(cx));
             }
         } else {
             match &self.replacing {
@@ -487,28 +385,6 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// A sent thread's agent when it can't change: a task's, or a terminal's.
-    fn render_thread_agent_name(&self, cx: &mut Context<Self>) -> AnyElement {
-        let agent_name = self.agent_name(cx);
-        h_flex()
-            .id("thread-agent-name")
-            .gap_1()
-            .px_1()
-            .child(self.thread_agent_icon(cx).size(IconSize::XSmall))
-            .map(|agent| {
-                if self.is_composer_compact() {
-                    agent.tooltip(Tooltip::text(agent_name))
-                } else {
-                    agent.child(
-                        Label::new(agent_name)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                }
-            })
-            .into_any_element()
-    }
-
     /// The machine the thread is on, where there's nothing to pick: a sent thread stays on
     /// its machine.
     pub(super) fn render_machine_label(
@@ -588,23 +464,6 @@ pub(super) fn picker_chip(
                 crate::thread_inspector::rows::row_chevron(IconName::ChevronDown),
             )),
     }
-}
-
-/// A picker's chip with only its icon, for a narrow composer.
-pub(super) fn icon_picker_chip(id: &'static str, icon: impl Into<AgentIcon>) -> ButtonLike {
-    ButtonLike::new(id)
-        .style(ButtonStyle::Subtle)
-        .size(ButtonSize::Compact)
-        .child(
-            h_flex()
-                .gap_1()
-                .child(icon.into().size(IconSize::XSmall).color(Color::Muted))
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                ),
-        )
 }
 
 /// A picker's chip when there's nothing else to pick.

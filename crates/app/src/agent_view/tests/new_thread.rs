@@ -31,7 +31,7 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
             .unwrap_or_else(|| panic!("{selector} is shown"))
     };
     let footer = bounds("composer-footer", cx);
-    let agent = bounds("new-thread-agent", cx);
+    let agent = bounds("who-answers", cx);
     assert!(footer.contains(&agent.center()));
     assert!(agent.left() < bounds("composer-controls", cx).left());
 
@@ -414,7 +414,7 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
     cx.update(|_, cx| install_agents(&client, &[("mock", "Mock")], cx));
     cx.run_until_parked();
     // With one account, its row has no submenu.
-    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    open_accounts("who-answers", "new-thread-agent-mock", cx);
     assert!(cx.debug_bounds("new-thread-account-1").is_none());
     dismiss_menu(cx);
 
@@ -482,7 +482,7 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
     };
 
     // In the order they were added.
-    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    open_accounts("who-answers", "new-thread-agent-mock", cx);
     let on_personal = cx
         .debug_bounds("new-thread-account-1")
         .expect("the first account is offered");
@@ -526,7 +526,7 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
     );
     // Another account makes the draft again with its plan.
     requests.borrow_mut().clear();
-    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    open_accounts("who-answers", "new-thread-agent-mock", cx);
     click("new-thread-account-1", cx);
     assert!(
         requests
@@ -552,8 +552,8 @@ fn the_agent_picker_picks_the_new_threads_account(cx: &mut TestAppContext) {
     // Manage Accounts… opens the agent's accounts, and there's no Add Account… beside it.
     store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
     cx.run_until_parked();
-    open_accounts("new-thread-agent", "new-thread-agent-mock", cx);
+    open_accounts("who-answers", "new-thread-agent-mock", cx);
     assert!(cx.debug_bounds("MENU_ITEM-Add Account…").is_none());
-    click("MENU_ITEM-Manage Accounts…", cx);
+    click("new-thread-account-manage", cx);
     assert_eq!(*events.borrow(), vec![mock]);
 }

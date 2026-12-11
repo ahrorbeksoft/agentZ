@@ -546,10 +546,14 @@ impl AgentView {
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);
+                    if !self.send_after_uploads {
+                        self.sends_to_queue = false;
+                    }
                 }
             }
             Err(error) => {
                 self.send_after_uploads = false;
+                self.sends_to_queue = false;
                 self.marked_chips.insert(chip, marked);
                 self.attachment_failed(format!("Couldn't mark up the image: {error:#}"), cx);
             }
