@@ -9,8 +9,8 @@ use gpui::{App, ClipboardItem, Context, SharedString, Window, px};
 
 use crate::{
     CHIP_END, CHIP_ICON_ROOM, CHIP_LABEL_MAX_CHARS, CharKind, Chip, ChipId, ChipPreview,
-    CopiedChip, MASK, Redo, SelectMode, Snapshot, TextInput, TextInputEvent, UNDO_GROUP_INTERVAL,
-    Undo,
+    CopiedChip, MASK, Redo, SelectMode, Snapshot, TextInput, TextInputEvent, UNDO_BYTES_LIMIT,
+    UNDO_GROUP_INTERVAL, UNDO_LIMIT, Undo,
 };
 
 impl TextInput {
@@ -412,6 +412,22 @@ impl TextInput {
         };
         if !joins_last {
             self.undo_stack.push(self.snapshot());
+            // Each snapshot keeps the whole text, so a long history of a long text (a pasted
+            // log) would grow without end: keep the latest edits, within a size.
+            let mut kept_bytes = 0;
+            let kept = self
+                .undo_stack
+                .iter()
+                .rev()
+                .take(UNDO_LIMIT)
+                .take_while(|snapshot| {
+                    kept_bytes += snapshot.content.len();
+                    kept_bytes <= UNDO_BYTES_LIMIT
+                })
+                .count()
+                .max(1);
+            let dropped = self.undo_stack.len() - kept;
+            self.undo_stack.drain(..dropped);
         }
         self.redo_stack.clear();
         self.last_edit_at = now;
