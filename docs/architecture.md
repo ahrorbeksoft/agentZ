@@ -1726,7 +1726,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
   turn is stopped, as Zed cancels them). An image a tool gave back has its name, size in
   pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
-  read from the image's header when it's kept). A tool call the agent lets the client cancel
+  read from the image's header when it's kept). While it loads it holds the room it will take,
+  that size fitted as it draws (or a 16:9 slot when it isn't known), and one that can't load
+  is "Image unavailable", so the conversation doesn't open under it; an image a turn viewed
+  likewise holds a 16:9 slot as tall as its thumbnails while it loads, and is a placeholder
+  when it can't. A tool call the agent lets the client cancel
   on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
   its Stop in the row is for a design round.
 - **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`,

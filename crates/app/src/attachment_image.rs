@@ -217,6 +217,14 @@ pub(crate) fn is_loading(source: &ImageSource, window: &mut Window, cx: &mut App
     }
 }
 
+/// Whether fetching the image failed, so it will never draw.
+pub(crate) fn failed_to_load(source: &ImageSource, window: &mut Window, cx: &mut App) -> bool {
+    match source {
+        ImageSource::Custom(load) => matches!(load(window, cx), Some(Err(_))),
+        _ => false,
+    }
+}
+
 pub(crate) fn is_online(machine: MachineId, cx: &App) -> bool {
     Machines::global(cx)
         .read(cx)

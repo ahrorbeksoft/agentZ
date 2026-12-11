@@ -18,7 +18,8 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::attachment_image::{
-    AttachmentImage, FileImage, ImageViewer, ViewedImage, is_loading, render_hover_preview,
+    AttachmentImage, FileImage, ImageViewer, ViewedImage, failed_to_load, is_loading,
+    render_hover_preview,
 };
 use crate::image_markup::{
     Mark, MarkedImage, MarkupEvent, draw_marks, marked_image, remember_marked_image,
@@ -49,6 +50,36 @@ const VIEWED_IMAGE_SIZE: gpui::Size<Pixels> = gpui::Size {
 const IMAGE_FILE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico", "tiff", "avif",
 ];
+
+/// An image of `size` fitted in `max` keeping its shape, as [`FittedImage`] draws it once
+/// it's loaded: the server's thumbnails are larger than `max`, so they fit to the same size.
+fn fitted_size(
+    size: agentz_protocol::thread::ImageSize,
+    max: gpui::Size<Pixels>,
+) -> gpui::Size<Pixels> {
+    let (width, height) = (px(size.width.max(1) as f32), px(size.height.max(1) as f32));
+    let scale = (max.width / width).min(max.height / height).min(1.);
+    gpui::size(width * scale, height * scale)
+}
+
+/// t3code's chip for an image that can't load, in the image's place.
+pub(super) fn render_unavailable_image(label: String, cx: &App) -> Div {
+    let colors = cx.theme().colors();
+    h_flex()
+        .px_2()
+        .py_1()
+        .gap_1p5()
+        .rounded_md()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.element_background)
+        .child(
+            Icon::new(IconName::Warning)
+                .size(IconSize::XSmall)
+                .color(Color::Muted),
+        )
+        .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+}
 
 /// An image link in a message under the mouse, whose thumbnail shows above it.
 pub(super) struct HoveredImage {
@@ -125,33 +156,47 @@ impl AgentView {
                 .border_1()
                 .border_color(border)
                 .overflow_hidden();
+            let placeholder = |frame: gpui::Stateful<Div>, icon: IconName| {
+                frame
+                    .size(px(64.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(background)
+                    .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                    .into_any_element()
+            };
             if image.pending {
                 // A running tool is still opening it, so its file may not be there yet.
-                thumbnails.push(
-                    frame
-                        .size(px(64.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(background)
-                        .child(
-                            Icon::new(IconName::Image)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .into_any_element(),
-                );
+                thumbnails.push(placeholder(frame, IconName::Image));
                 continue;
             }
             let thumbnail = source(image, true);
+            let shown = viewer_index;
+            viewer_index += 1;
             if is_loading(&thumbnail, window, cx) {
                 self.loading_images
                     .borrow_mut()
                     .insert((header, ImagePlace::Viewed(index)), thumbnail.clone());
+                // Its size is only known once it's here: a slot as tall as most images take,
+                // so the conversation doesn't jump open under the image as it loads.
+                let slot = gpui::size(
+                    VIEWED_IMAGE_SIZE.height * (16. / 9.),
+                    VIEWED_IMAGE_SIZE.height,
+                );
+                thumbnails.push(
+                    frame
+                        .bg(background)
+                        .child(div().w(slot.width).h(slot.height))
+                        .into_any_element(),
+                );
+                continue;
+            }
+            if failed_to_load(&thumbnail, window, cx) {
+                thumbnails.push(placeholder(frame, IconName::Warning));
+                continue;
             }
             let viewed = viewed.clone();
-            let shown = viewer_index;
-            viewer_index += 1;
             thumbnails.push(
                 frame
                     .cursor_zoom_in()
@@ -191,7 +236,9 @@ impl AgentView {
         let thumbnail = self
             .attachment_image(tool_call.images[image_index].clone(), cx)
             .thumbnail();
-        if is_loading(&thumbnail, window, cx) {
+        let size = tool_call.image_sizes.get(image_index).copied().flatten();
+        let is_loading = is_loading(&thumbnail, window, cx);
+        if is_loading {
             self.loading_images.borrow_mut().insert(
                 (entry_index, ImagePlace::Tool(image_index)),
                 thumbnail.clone(),
@@ -202,7 +249,6 @@ impl AgentView {
             .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned().into()));
         // What it is, dim under it: "cart.png · 1280 × 800 · 212 KB".
         let caption = {
-            let size = tool_call.image_sizes.get(image_index).copied().flatten();
             let mut parts: Vec<String> = file_name.iter().map(ToString::to_string).collect();
             if let Some(size) = size {
                 parts.push(format!("{} × {}", size.width, size.height));
@@ -212,30 +258,49 @@ impl AgentView {
         };
         let name = format!("tool-image-{entry_index}-{image_index}");
         let caption_name = format!("tool-image-caption-{entry_index}-{image_index}");
-        let colors = cx.theme().colors();
+        let image = if failed_to_load(&thumbnail, window, cx) {
+            render_unavailable_image("Image unavailable".to_string(), cx)
+                .debug_selector(move || name)
+                .into_any_element()
+        } else {
+            let colors = cx.theme().colors();
+            let frame = div()
+                .id(SharedString::from(name.clone()))
+                .debug_selector(move || name)
+                .rounded_md()
+                .border_1()
+                .border_color(colors.border)
+                .overflow_hidden();
+            if is_loading {
+                // Holds the room the image will take, as its size is known, or else a markdown
+                // image's 16:9 slot, so the conversation doesn't jump open as it loads.
+                let slot = size.map_or(
+                    gpui::size(TOOL_IMAGE_SIZE.width, TOOL_IMAGE_SIZE.width * (9. / 16.)),
+                    |size| fitted_size(size, TOOL_IMAGE_SIZE),
+                );
+                frame
+                    .bg(colors.element_background)
+                    .child(div().w(slot.width).h(slot.height))
+                    .into_any_element()
+            } else {
+                frame
+                    .cursor_zoom_in()
+                    .child(
+                        FittedImage::new(thumbnail, TOOL_IMAGE_SIZE)
+                            .map_image(|image| image.rounded(px(5.))),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let images = this.viewed_images(&images, file_name.clone(), cx);
+                        this.view_images(images, image_index, cx);
+                    }))
+                    .into_any_element()
+            }
+        };
         v_flex()
             .gap_1()
-            .child(
-                h_flex().child(
-                    div()
-                        .id(SharedString::from(name.clone()))
-                        .debug_selector(move || name)
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .overflow_hidden()
-                        .cursor_zoom_in()
-                        .child(
-                            FittedImage::new(thumbnail, TOOL_IMAGE_SIZE)
-                                .map_image(|image| image.rounded(px(5.))),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let images = this.viewed_images(&images, file_name.clone(), cx);
-                            this.view_images(images, image_index, cx);
-                        })),
-                ),
-            )
+            .child(h_flex().child(image))
             .children(caption.map(|caption| {
+                let colors = cx.theme().colors();
                 div()
                     .debug_selector(move || caption_name)
                     .font_ui(cx)

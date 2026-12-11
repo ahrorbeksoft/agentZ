@@ -218,6 +218,9 @@ pub struct ServerClient {
     /// Answers requests as the server would, for a test client.
     #[cfg(test)]
     answer_for_test: Option<Box<dyn Fn(&Request) -> Option<Response>>>,
+    /// Leaves the requests `answer_for_test` doesn't know unanswered, as a slow server would.
+    #[cfg(test)]
+    holds_unanswered_for_test: bool,
     /// The features a test client's server says it has, as a connection's welcome would.
     #[cfg(test)]
     capabilities_for_test: Vec<String>,
@@ -288,6 +291,8 @@ impl ServerClient {
                 sent_for_test: Default::default(),
                 #[cfg(test)]
                 answer_for_test: None,
+                #[cfg(test)]
+                holds_unanswered_for_test: false,
                 #[cfg(test)]
                 capabilities_for_test: Vec::new(),
                 #[cfg(test)]
@@ -560,6 +565,10 @@ impl ServerClient {
         {
             return futures::future::ready(Ok(response)).boxed();
         }
+        #[cfg(test)]
+        if self.holds_unanswered_for_test {
+            return futures::future::pending().boxed();
+        }
         match &self.connection {
             Some(connection) => connection.request(request).boxed(),
             None => {
@@ -733,6 +742,13 @@ impl ServerClient {
     #[cfg(test)]
     pub fn answer_for_test(&mut self, answer: impl Fn(&Request) -> Option<Response> + 'static) {
         self.answer_for_test = Some(Box::new(answer));
+    }
+
+    /// Leaves the requests it doesn't answer waiting, as a slow server would, in place of
+    /// failing them as unconnected.
+    #[cfg(test)]
+    pub fn hold_unanswered_for_test(&mut self) {
+        self.holds_unanswered_for_test = true;
     }
 
     /// Gives a test client's server a feature, as its welcome would.
