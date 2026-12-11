@@ -699,3 +699,49 @@ fn a_long_command_menu_scrolls_within_the_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(offset(cx), px(0.));
 }
+
+/// The header's rename sends the title as it's typed; Escape takes it back to the title the
+/// thread had (its automatic one here), and Enter keeps it. Both give the keys back to the
+/// thread.
+#[gpui::test]
+fn escape_takes_the_headers_rename_back(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let renames = |cx: &mut VisualTestContext| -> Vec<String> {
+        sent(&client, cx)
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::RenameThread { title, .. } => Some(title),
+                _ => None,
+            })
+            .collect()
+    };
+    let rename = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| view.start_rename(window, cx));
+        cx.run_until_parked();
+        let rename = view.read_with(cx, |view, _| view.rename_input.clone());
+        let focus = rename.read_with(cx, |rename, cx| rename.focus_handle(cx));
+        cx.update(|window, cx| window.focus(&focus, cx));
+    };
+    let view_has_focus = |cx: &mut VisualTestContext| {
+        let focus = view.read_with(cx, |view, cx| view.focus_handle(cx));
+        cx.update(|window, cx| focus.contains_focused(window, cx))
+    };
+
+    rename(cx);
+    cx.simulate_input("Mine");
+    cx.run_until_parked();
+    assert_eq!(renames(cx).last().map(String::as_str), Some("Mine"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(renames(cx).last().map(String::as_str), Some(""));
+    assert!(cx.debug_bounds("header-rename").is_none());
+    assert!(view_has_focus(cx));
+
+    rename(cx);
+    cx.simulate_input("Kept");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(renames(cx).last().map(String::as_str), Some("Kept"));
+    assert!(view_has_focus(cx));
+}

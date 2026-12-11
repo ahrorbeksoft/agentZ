@@ -1946,7 +1946,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   thread's menu (Pin or Unpin where it can be pinned, Rename, Regenerate Title where
   titles can be, except on a draft, Archive, Delete…), and a double-click
   renames it in place, as you type, as the sidebar does (`TitleButton`: the second click closes
-  the menu the first opened; the field takes focus after the menu's delayed focus). Then
+  the menu the first opened; the field takes focus after the menu's delayed focus). Escape
+  takes a rename back to the title it started from, the user's own or the automatic one, as
+  t3code's does (`project_store::RenameStart`); Enter keeps it, and both give the keys back
+  to the thread (in the sidebar, to the main area, `SidebarEvent::FocusMain`, as does Escape
+  in its emptied search). Then
   the panel's toggle and then the terminal's (`design/thread-panel`, topic 2 A with B's
   Terminal; `design/thread-panel-2`, topic 1 A): a bottom-panel icon drawn as the panel's
   (`ThreadsBottomPanelOpen`/`Closed`), with a dot while something runs in the hidden drawer.

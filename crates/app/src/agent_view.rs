@@ -589,6 +589,8 @@ pub struct AgentView {
     /// The header's title, while it's renamed in place.
     rename_input: Entity<TextInput>,
     renaming: bool,
+    /// The title the thread had as its rename started, which Escape goes back to.
+    rename_start: Option<crate::project_store::RenameStart>,
     _rename_blur: Option<Subscription>,
     /// The composer's handoff chip that shows what goes to the agent, by when its handoff was
     /// made.
@@ -846,6 +848,7 @@ impl AgentView {
             model_menu: PopoverMenuHandle::default(),
             rename_input,
             renaming: false,
+            rename_start: None,
             _rename_blur: None,
             expanded_handoff: None,
             synced_fork_rows: Vec::new(),
