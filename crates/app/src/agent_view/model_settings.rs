@@ -64,20 +64,17 @@ impl AgentView {
         });
     }
 
-    /// Zed's ToggleModelSelector: the who-answers chip's menu opens, or closes.
+    /// Zed's ToggleModelSelector: the who-answers chip's menu opens, or closes. After this
+    /// view's update, as a click opens it: the menu reads its targets from the view as it
+    /// opens, rather than on every frame.
     pub(super) fn toggle_model_selector(
         &mut self,
         _: &ToggleModelSelector,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.model_menu.toggle(window, cx);
-    }
-
-    /// How many global favorites resolve in this composer, for the chip's keys tooltip.
-    pub(super) fn favorite_models_count(&self, cx: &App) -> usize {
-        self.favorite_entries(super::agent_picker::PickerFor::SentThread, cx)
-            .len()
+        let menu = self.model_menu.clone();
+        window.defer(cx, move |window, cx| menu.toggle(window, cx));
     }
 
     /// Zed's CycleFavoriteModels, across agents: the next global favorite after the thread's

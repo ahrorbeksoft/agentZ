@@ -522,7 +522,8 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         serde_json::from_value::<Vec<acp::SessionConfigOption>>(serde_json::json!([
             {"id": "model", "name": "Model", "category": "model", "type": "select",
              "currentValue": "sonnet",
-             "options": [{"value": "sonnet", "name": "Sonnet 4.6"}]},
+             "options": [{"value": "sonnet", "name": "Sonnet 4.6"},
+                         {"value": "opus", "name": "Opus 5.5"}]},
         ]))
         .expect("options")
     };
@@ -621,15 +622,29 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
             })
             .collect::<Vec<_>>()
     };
-    // The thread's own account changes no agent: the model pick goes to its session.
+    // The thread's own account changes no agent: the model pick goes to its session, and
+    // picking the model it's on already sends nothing.
+    let model_sets = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::SetConfigOption { config_id, .. } if &*config_id.0 == "model"
+                )
+            })
+            .count()
+    };
     click("who-answers", cx);
     click("picker-target-mock-1", cx);
     click("picker-model-0-sonnet", cx);
     assert!(switched(&requests).is_empty());
-    assert!(sent(&client, cx).iter().any(|request| matches!(
-        request,
-        Request::SetConfigOption { config_id, .. } if &*config_id.0 == "model"
-    )));
+    assert_eq!(model_sets(cx), 0);
+    click("who-answers", cx);
+    click("picker-target-mock-1", cx);
+    click("picker-model-0-opus", cx);
+    assert!(switched(&requests).is_empty());
+    assert_eq!(model_sets(cx), 1);
 
     // Work is the second account tab, and picking its model switches to Work with it.
     click("who-answers", cx);

@@ -5,14 +5,13 @@
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::accounts::{AccountChoice, AccountId};
+use agentz_protocol::accounts::{AccountChoice, AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, InstallState};
 use gpui::{App, Context, Window};
 
 use crate::app_settings::AppSettingsStore;
 use crate::model_picker::{
-    FavoriteEntry, ModelChoices, PickerTarget, followed_preferences, model_and_effort,
-    picker_models, resolve_favorite_entries, session_start_options,
+    FavoriteEntry, ModelChoices, PickerTarget, TargetData, has_value, resolve_favorite_entries,
 };
 use crate::settings_page::{account_entries, account_entry};
 use crate::usage_limits::shown_window;
@@ -67,13 +66,15 @@ impl AgentView {
             .usage_window;
         let now = SystemTime::now();
         let offers_all = picker == PickerFor::NewThread || self.offers_agent_switch(cx);
+        let client = self.client.read(cx);
+        let no_accounts = AgentAccounts::default();
         let mut targets = Vec::new();
         for (agent_id, agent_name) in installed {
             if !offers_all && self.agent_id.as_ref() != Some(&agent_id) {
                 continue;
             }
-            let accounts = self.client.read(cx).accounts(&agent_id);
-            let entries = account_entries(&accounts);
+            let accounts = client.agent_accounts(&agent_id).unwrap_or(&no_accounts);
+            let entries = account_entries(accounts);
             let multi_account = entries.len() >= 2;
             let account_rows: Vec<_> = if multi_account {
                 entries
@@ -86,7 +87,7 @@ impl AgentView {
                 } else {
                     accounts.new_thread_account()
                 };
-                vec![account_entry(&accounts, account)]
+                vec![account_entry(accounts, account)]
             };
             for entry in account_rows {
                 let account = entry.account;
@@ -116,64 +117,50 @@ impl AgentView {
         targets
     }
 
-    /// A target's config options: live when it's this thread's session, otherwise the account's
-    /// last known ones, which is also what its next session starts from.
-    fn target_options(&self, target: &PickerTarget, cx: &App) -> Vec<acp::SessionConfigOption> {
-        if target.has_session {
-            return self.thread.read(cx).config_options().to_vec();
-        }
-        session_start_options(
-            &self
-                .client
-                .read(cx)
-                .account_settings(&target.agent_id, target.account),
-        )
-    }
-
-    fn target_models(
+    /// The global favorites resolved against `targets`, reading the data only of the
+    /// targets a favorite names the agent of, with that data by target.
+    fn favorite_entries(
         &self,
-        target: &PickerTarget,
+        targets: &[PickerTarget],
         cx: &App,
-    ) -> Vec<crate::model_picker::PickerModel> {
-        let options = self.target_options(target, cx);
-        let Some(model) = model_and_effort(&options).0 else {
-            return Vec::new();
-        };
-        let acp::SessionConfigKind::Select(select) = &model.kind else {
-            return Vec::new();
-        };
-        picker_models(
-            &select.options,
-            &followed_preferences(self.client.read(cx), &target.agent_id, target.account, cx),
-            Some(&select.current_value),
-        )
-    }
-
-    /// The global favorites resolved against the targets this composer can pick.
-    pub(super) fn favorite_entries(&self, picker: PickerFor, cx: &App) -> Vec<FavoriteEntry> {
-        let targets = self.model_picker_targets(picker, cx);
-        let favorites = AppSettingsStore::global(cx)
+    ) -> (Vec<FavoriteEntry>, Vec<Option<TargetData>>) {
+        let favorites = &AppSettingsStore::global(cx)
             .read(cx)
             .settings()
-            .favorite_models
-            .clone();
-        resolve_favorite_entries(&targets, favorites, |target_index| {
-            targets
-                .get(target_index)
-                .map(|target| self.target_models(target, cx))
-                .unwrap_or_default()
-        })
+            .favorite_models;
+        let data: Vec<Option<TargetData>> = targets
+            .iter()
+            .map(|target| {
+                favorites
+                    .iter()
+                    .any(|favorite| favorite.agent_id == target.agent_id)
+                    .then(|| TargetData::read(target, &self.thread, &self.client, cx))
+            })
+            .collect();
+        let entries = resolve_favorite_entries(targets, favorites, |target| {
+            data.get(target)
+                .and_then(Option::as_ref)
+                .map(|data| data.models.as_slice())
+        });
+        (entries, data)
     }
 
-    /// Sends an explicit model/effort pick to the session that is already on its target.
+    /// How many global favorites resolve in this composer, for the chip's keys tooltip.
+    pub(super) fn favorite_models_count(&self, cx: &App) -> usize {
+        let targets = self.model_picker_targets(PickerFor::SentThread, cx);
+        self.favorite_entries(&targets, cx).0.len()
+    }
+
+    /// Sends an explicit model/effort pick to the session that is already on its target,
+    /// leaving out what it has already: setting it again would only ask the agent again.
     fn set_session_choices(&mut self, choices: ModelChoices, cx: &mut Context<Self>) {
         self.thread.update(cx, |thread, cx| {
             for (config_id, value) in choices {
-                thread.set_config_option(
-                    acp::SessionConfigId::new(config_id),
-                    acp::SessionConfigOptionValue::value_id(value),
-                    cx,
-                );
+                let config_id = acp::SessionConfigId::new(config_id);
+                let value = acp::SessionConfigOptionValue::value_id(value);
+                if !has_value(thread.config_options(), &config_id, &value) {
+                    thread.set_config_option(config_id, value, cx);
+                }
             }
         });
     }
@@ -242,11 +229,12 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         let targets = self.model_picker_targets(picker, cx);
-        let entries = self.favorite_entries(picker, cx);
+        let (entries, data) = self.favorite_entries(&targets, cx);
         if entries.is_empty() {
             cx.propagate();
             return;
         }
+        let target_data = |target: usize| data.get(target).and_then(Option::as_ref);
         let index = match index {
             Some(index) => index,
             None => {
@@ -256,22 +244,12 @@ impl AgentView {
                         .position(|target| target.agent_id == shown.0 && target.account == shown.1)
                 });
                 let current_model = current_target
-                    .and_then(|target_index| targets.get(target_index))
-                    .and_then(|target| {
-                        let options = self.target_options(target, cx);
-                        let (model, _) = model_and_effort(&options);
-                        model.and_then(|model| match &model.kind {
-                            acp::SessionConfigKind::Select(select) => {
-                                Some(select.current_value.clone())
-                            }
-                            _ => None,
-                        })
-                    });
+                    .and_then(target_data)
+                    .and_then(|data| data.current_model.as_ref());
                 entries
                     .iter()
                     .position(|entry| {
-                        Some(entry.target) == current_target
-                            && current_model.as_ref() == Some(&entry.value)
+                        Some(entry.target) == current_target && current_model == Some(&entry.value)
                     })
                     .map_or(0, |index| (index + 1) % entries.len())
             }
@@ -283,16 +261,15 @@ impl AgentView {
         let Some(target) = targets.get(entry.target).cloned() else {
             return;
         };
-        let Some(model_option) = self.target_options(&target, cx).into_iter().find(|option| {
-            option.category == Some(acp::SessionConfigOptionCategory::Model)
-                && matches!(option.kind, acp::SessionConfigKind::Select(_))
-        }) else {
+        let Some(model_option) =
+            target_data(entry.target).and_then(|data| data.model_option.clone())
+        else {
             return;
         };
         self.pick_model_target(
             picker,
             target,
-            vec![(model_option.id.0.to_string(), entry.value.0.to_string())],
+            vec![(model_option.0.to_string(), entry.value.0.to_string())],
             cx,
         );
     }

@@ -1604,6 +1604,19 @@ the focused app with Unicode key events rather than replacing the clipboard.
   Favorites tab dragging rows orders them and ⌘1–⌘9 badges mark the first nine. Settings'
   Models tab keeps its stars writing the same list but has no favorites list of its own (topic
   8 C).
+  The picker reads each target's options once (`model_picker::TargetData`: its models,
+  current model, Effort and footer settings), resolves the favorites against that, and keeps
+  it until something it was read from changes: the thread's options
+  (`AgentThread::config_revision`, raised only when they change, not per streamed chunk), the
+  machine's agent settings or accounts (`ServerClient::settings_revision`) or the app settings
+  (favorites, model preferences). Search matches are found again only when the query changes,
+  and drawing, hovering and moving the selection only read the cache. The composer gathers
+  the targets as the menu opens and counts favorites as the chip's tooltip shows, not on every
+  frame, so ⌥⌘/ opens the menu after the view's update (`window.defer`). Picking what the
+  session has already (a model or a setting) sends nothing. On the server, a thread's message
+  updates its account's known options and MCP capabilities only when they differ from what's
+  kept (`server/thread_changes.rs`), so streaming doesn't copy and compare every account's
+  settings per chunk.
   ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the picker, ⌘1–⌘9 picks the favorite with that number,
   and ⌥⇥ cycles through every favorite across agents (Zed's `ToggleModelSelector` and
   `CycleFavoriteModels`, topic 12 A); the chip's tooltip names both, the second only with

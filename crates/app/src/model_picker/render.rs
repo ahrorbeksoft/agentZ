@@ -158,7 +158,7 @@ impl ModelPicker {
             .map(|index| self.render_rail_target(index, cx))
             .collect();
         let colors = cx.theme().colors();
-        let fav_count = self.favorite_entries(cx).len();
+        let fav_count = self.favorites.len();
         let fav_active = !self.search_active(cx) && self.active_tab == PickerTab::Favorites;
 
         let favorites_tab =
@@ -383,31 +383,24 @@ impl ModelPicker {
     fn render_favorite_row(
         &self,
         index: usize,
-        favorite: FavoriteEntry,
+        favorite: &FavoriteEntry,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let target = self.targets[favorite.target].clone();
+        let target = &self.targets[favorite.target];
         let model = favorite.value.clone();
         let target_index = favorite.target;
         let favorite_model = favorite.favorite.clone();
         let drop_target = favorite.favorite.clone();
         let drop_color = cx.theme().colors().drop_target_background;
         let is_current = target.is_current
-            && self
-                .model_and_effort_for(target_index, cx)
-                .is_some_and(|(option, _)| {
-                    matches!(
-                        &option.kind,
-                        acp::SessionConfigKind::Select(select) if select.current_value == model
-                    )
-                });
+            && self.target_data(target_index).current_model.as_ref() == Some(&model);
         let row = ListItem::new(("model-picker-favorite", index))
             .inset(true)
             .height(rems(ROW_HEIGHT))
             .spacing(ListItemSpacing::Dense)
             .toggle_state(is_selected)
-            .start_slot(self.target_icon(&target, cx))
+            .start_slot(self.target_icon(target, cx))
             .child(
                 h_flex()
                     .min_w_0()
@@ -444,7 +437,7 @@ impl ModelPicker {
             .on_drag(
                 DraggedFavorite {
                     favorite: favorite_model,
-                    name: favorite.name,
+                    name: favorite.name.clone(),
                 },
                 |dragged, _, _, cx| cx.new(|_| dragged.clone()),
             )
@@ -467,14 +460,14 @@ impl ModelPicker {
         &self,
         target: usize,
         index: usize,
-        model: PickerModel,
+        model: &PickerModel,
         is_current: bool,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let value = model.value.clone();
         let tooltip_name = model.name.clone();
-        let is_favorite = self.favorite_for(target, &value, cx).is_some();
+        let is_favorite = self.favorite_for(target, &value).is_some();
         let star = self.star_button(target, value.clone(), is_favorite, is_favorite, cx);
         let selector = format!("picker-model-{target}-{}", value.0);
         let row = ListItem::new(("model-picker-model", index))
@@ -488,7 +481,7 @@ impl ModelPicker {
                     .gap_1p5()
                     .child(
                         div().min_w_0().child(
-                            Label::new(model.name)
+                            Label::new(model.name.clone())
                                 .when(model.is_hidden, |label| label.color(Color::Placeholder))
                                 .truncate(),
                         ),
@@ -513,25 +506,18 @@ impl ModelPicker {
     fn render_search_match_row(
         &self,
         index: usize,
-        entry: SearchMatch,
+        entry: &SearchMatch,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let target_index = entry.target;
-        let target = self.targets[target_index].clone();
-        let model = entry.model;
-        let positions = entry.positions;
+        let target = &self.targets[target_index];
+        let model = &entry.model;
+        let positions = entry.positions.clone();
         let value = model.value.clone();
-        let is_favorite = self.favorite_for(target_index, &value, cx).is_some();
+        let is_favorite = self.favorite_for(target_index, &value).is_some();
         let is_current = target.is_current
-            && self
-                .model_and_effort_for(target_index, cx)
-                .is_some_and(|(option, _)| {
-                    matches!(
-                        &option.kind,
-                        acp::SessionConfigKind::Select(select) if select.current_value == value
-                    )
-                });
+            && self.target_data(target_index).current_model.as_ref() == Some(&value);
         let name_label = if positions.is_empty() {
             Label::new(model.name.clone())
                 .when(model.is_hidden, |label| label.color(Color::Placeholder))
@@ -548,7 +534,7 @@ impl ModelPicker {
             .height(rems(ROW_HEIGHT))
             .spacing(ListItemSpacing::Dense)
             .toggle_state(is_selected)
-            .start_slot(self.target_icon(&target, cx))
+            .start_slot(self.target_icon(target, cx))
             .child(
                 h_flex()
                     .min_w_0()
@@ -596,7 +582,7 @@ impl ModelPicker {
         let mut list_selector: Option<String> = None;
 
         if search_active {
-            let matches = self.search_all_models(cx);
+            let matches = &self.search_matches;
             if matches.is_empty() {
                 list_rows.push(
                     div()
@@ -612,7 +598,7 @@ impl ModelPicker {
                 );
             } else {
                 let selected = self.selected_index.min(matches.len() - 1);
-                for (index, entry) in matches.into_iter().enumerate() {
+                for (index, entry) in matches.iter().enumerate() {
                     list_rows.push(self.render_search_match_row(
                         index,
                         entry,
@@ -624,7 +610,7 @@ impl ModelPicker {
         } else {
             match self.active_tab {
                 PickerTab::Favorites => {
-                    let favorites = self.favorite_entries(cx);
+                    let favorites = &self.favorites;
                     if favorites.is_empty() {
                         list_rows.push(
                             div()
@@ -639,7 +625,7 @@ impl ModelPicker {
                         );
                     } else {
                         let selected = self.selected_index.min(favorites.len() - 1);
-                        for (index, favorite) in favorites.into_iter().enumerate() {
+                        for (index, favorite) in favorites.iter().enumerate() {
                             list_rows.push(self.render_favorite_row(
                                 index,
                                 favorite,
@@ -650,7 +636,8 @@ impl ModelPicker {
                     }
                 }
                 PickerTab::Target(target) => {
-                    let models = self.models_for_target(target, cx);
+                    let data = self.target_data(target);
+                    let models = &data.models;
                     if models.is_empty() {
                         list_rows.push(
                             div()
@@ -665,17 +652,10 @@ impl ModelPicker {
                         );
                     } else {
                         list_selector = Some(format!("picker-models-{target}"));
-                        let current = self.model_and_effort_for(target, cx).and_then(|(opt, _)| {
-                            match &opt.kind {
-                                acp::SessionConfigKind::Select(select) => {
-                                    Some(select.current_value.clone())
-                                }
-                                _ => None,
-                            }
-                        });
+                        let current = data.current_model.as_ref();
                         let selected = self.selected_index.min(models.len() - 1);
                         let mut heading: Option<Option<SharedString>> = None;
-                        for (index, model) in models.into_iter().enumerate() {
+                        for (index, model) in models.iter().enumerate() {
                             if model.group.is_some() && heading.as_ref() != Some(&model.group) {
                                 heading = Some(model.group.clone());
                                 list_rows.push(
@@ -683,7 +663,7 @@ impl ModelPicker {
                                         .into_any_element(),
                                 );
                             }
-                            let is_current = current.as_ref() == Some(&model.value);
+                            let is_current = current == Some(&model.value);
                             list_rows.push(self.render_model_row(
                                 target,
                                 index,

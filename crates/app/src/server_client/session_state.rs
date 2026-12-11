@@ -10,6 +10,7 @@ use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{ArtifactId, Artifacts, PageTheme};
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
+use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::skills::Skill;
 use agentz_protocol::spaces::{Pane, PaneAgentState, PaneContent, SpacesSnapshot};
 use agentz_protocol::storage::{CleanupRules, Storage, StorageCache};
@@ -140,6 +141,7 @@ impl ServerClient {
     ) {
         if agents != self.agent_settings {
             self.agent_settings = agents;
+            self.settings_revision += 1;
             cx.notify();
         }
     }
@@ -147,6 +149,35 @@ impl ServerClient {
     /// The agent's accounts. An agent with none of agentZ's has only the External one.
     pub fn accounts(&self, agent_id: &AgentId) -> AgentAccounts {
         self.accounts.get(agent_id).cloned().unwrap_or_default()
+    }
+
+    /// The agent's accounts, borrowed: [`Self::accounts`] without cloning every account's
+    /// settings. `None` while it has none.
+    pub fn agent_accounts(&self, agent_id: &AgentId) -> Option<&AgentAccounts> {
+        self.accounts.get(agent_id)
+    }
+
+    /// The account's own model preferences, if it keeps its own
+    /// ([`AgentSettings::models`]), borrowed.
+    pub fn own_model_preferences(
+        &self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) -> Option<&ModelPreferences> {
+        let settings = match account {
+            None => self.agent_settings.get(agent_id),
+            Some(id) => self
+                .accounts
+                .get(agent_id)
+                .and_then(|accounts| accounts.account(id))
+                .map(|account| &account.settings),
+        };
+        settings?.models.as_ref()
+    }
+
+    /// Raised whenever agents' settings or accounts change.
+    pub fn settings_revision(&self) -> u64 {
+        self.settings_revision
     }
 
     /// Every agent's accounts on the machine.
@@ -166,6 +197,7 @@ impl ServerClient {
     ) {
         if accounts != self.accounts {
             self.accounts = accounts;
+            self.settings_revision += 1;
             cx.notify();
         }
     }

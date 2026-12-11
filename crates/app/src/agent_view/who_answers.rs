@@ -100,9 +100,6 @@ impl AgentView {
         let disabled = picker == PickerFor::NewThread && self.replacing.is_some();
         let tooltip = self.who_answers_tooltip(next_agent.as_ref(), has_model, cx);
         let chip = self.render_who_answers_chip(label, disabled, cx);
-        // ⌥⌘/ opens the menu while this view is being updated, so everything the menu
-        // reads is gathered now; reading the view from the menu closure then would panic.
-        let targets = self.model_picker_targets(picker, cx);
         let thread = self.thread.clone();
         let client = self.client.clone();
         let view = cx.weak_entity();
@@ -115,10 +112,12 @@ impl AgentView {
                     .shrinkable_trigger()
                     .with_handle(self.model_menu.clone())
                     .menu(move |window, cx| {
+                        // Gathered as the menu opens, not on every frame. Nothing opens it
+                        // while this view is being updated (⌥⌘/ waits for the update's end).
+                        let targets = view.upgrade()?.read(cx).model_picker_targets(picker, cx);
                         if targets.is_empty() {
                             return None;
                         }
-                        let targets = targets.clone();
                         let thread = thread.clone();
                         let client = client.clone();
                         let view_for_pick = view.clone();
@@ -248,8 +247,8 @@ impl AgentView {
             ),
         };
         let account_name = agent_id.and_then(|agent_id| {
-            let accounts = self.client.read(cx).accounts(&agent_id);
-            (account_entries(&accounts).len() >= 2).then(|| account_entry(&accounts, account).name)
+            let accounts = self.client.read(cx).agent_accounts(&agent_id)?;
+            (account_entries(accounts).len() >= 2).then(|| account_entry(accounts, account).name)
         });
         let mut title: SharedString = match account_name {
             Some(account) => format!("{agent_name} · {account}").into(),
@@ -258,42 +257,51 @@ impl AgentView {
         if next_agent.is_some() {
             title = format!("{title}, from your next message").into();
         }
-        let show_cycle_row = has_model && self.favorite_models_count(cx) > 1;
         let focus = self.composer.focus_handle(cx);
-        Tooltip::element(move |_, cx| {
-            v_flex()
-                .gap_1()
-                .child(Label::new(title.clone()))
-                .when(has_model, |this| {
-                    this.child(
-                        h_flex()
-                            .pt_1()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(cx.theme().colors().border)
-                            .justify_between()
-                            .child(Label::new("Change Model"))
-                            .child(ui::KeyBinding::for_action_in(
-                                &ToggleModelSelector,
-                                &focus,
-                                cx,
-                            )),
-                    )
-                })
-                .when(show_cycle_row, |this| {
-                    this.child(
-                        h_flex()
-                            .gap_2()
-                            .justify_between()
-                            .child(Label::new("Cycle Favorite Models"))
-                            .child(ui::KeyBinding::for_action_in(
-                                &CycleFavoriteModels,
-                                &focus,
-                                cx,
-                            )),
-                    )
-                })
-                .into_any_element()
-        })
+        let view = cx.weak_entity();
+        // The favorites are counted as the tooltip shows, not on every frame of the composer.
+        move |window: &mut Window, cx: &mut App| {
+            let show_cycle_row = has_model
+                && view
+                    .upgrade()
+                    .is_some_and(|view| view.read(cx).favorite_models_count(cx) > 1);
+            let title = title.clone();
+            let focus = focus.clone();
+            Tooltip::element(move |_, cx| {
+                v_flex()
+                    .gap_1()
+                    .child(Label::new(title.clone()))
+                    .when(has_model, |this| {
+                        this.child(
+                            h_flex()
+                                .pt_1()
+                                .gap_2()
+                                .border_t_1()
+                                .border_color(cx.theme().colors().border)
+                                .justify_between()
+                                .child(Label::new("Change Model"))
+                                .child(ui::KeyBinding::for_action_in(
+                                    &ToggleModelSelector,
+                                    &focus,
+                                    cx,
+                                )),
+                        )
+                    })
+                    .when(show_cycle_row, |this| {
+                        this.child(
+                            h_flex()
+                                .gap_2()
+                                .justify_between()
+                                .child(Label::new("Cycle Favorite Models"))
+                                .child(ui::KeyBinding::for_action_in(
+                                    &CycleFavoriteModels,
+                                    &focus,
+                                    cx,
+                                )),
+                        )
+                    })
+                    .into_any_element()
+            })(window, cx)
+        }
     }
 }
