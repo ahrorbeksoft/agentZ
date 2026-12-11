@@ -24,6 +24,8 @@ use crate::server_client::ServerClient;
 use crate::settings_page::{account_entry, render_entry_avatar};
 use crate::sidebar::format_relative_time;
 
+/// At or under this much left, a bar turns red (critically low).
+pub(crate) const CRITICAL_PERCENT: u8 = 10;
 /// At or under this much left, a bar whose pace isn't known turns yellow.
 pub(crate) const LOW_PERCENT: u8 = 15;
 const LABEL_WIDTH: Pixels = px(140.);
@@ -69,18 +71,19 @@ pub(crate) fn is_resetting(window: &LimitWindow, now: SystemTime) -> bool {
     window.resets_at.is_some_and(|resets_at| resets_at <= now)
 }
 
-/// The bar's fill: red when used up or running out first, yellow when it will be close, the
-/// accent on course. Without a pace, yellow once it's low.
+/// 3-tier bar fill (`design/usage-stats-2` topic 3 A):
+/// - Red (`error`) strictly for critically low (`<= 10%`) or `Used up` (`0%`).
+/// - Amber (`warning`) for fast pace (`RunsOut` / `Close`) while quota is still above 10%.
+/// - Accent (`text_accent`) when healthy and on course.
 pub(crate) fn fill_color(window: &LimitWindow, now: SystemTime, cx: &App) -> Hsla {
     let status = cx.theme().status();
     let left = window.left_percent();
-    if left == 0 {
+    if left <= CRITICAL_PERCENT {
         return status.error;
     }
     match pace(window, now) {
         Some(Pace::OnCourse { .. }) => cx.theme().colors().text_accent,
-        Some(Pace::Close { .. }) => status.warning,
-        Some(Pace::RunsOut { .. }) => status.error,
+        Some(Pace::Close { .. } | Pace::RunsOut { .. }) => status.warning,
         None => limit_color(left, cx),
     }
 }
@@ -370,16 +373,11 @@ pub(crate) fn render_bar(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
-    let status = cx.theme().status();
     let resetting = is_resetting(window, now);
     let left = if resetting { 0 } else { window.left_percent() };
     let time_left = window.time_left(now).filter(|_| !resetting);
     let fill = fill_color(window, now, cx);
-    let track = if left == 0 && !resetting {
-        status.error.opacity(0.35)
-    } else {
-        colors.border
-    };
+    let track = colors.text.opacity(0.09);
     let summary = if resetting {
         "Resetting".to_string()
     } else {

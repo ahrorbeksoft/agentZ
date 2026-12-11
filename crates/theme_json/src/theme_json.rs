@@ -365,21 +365,13 @@ mod tests {
                     .map(|theme| theme.name.to_string()),
             );
         }
+        assert!(theme_names.iter().any(|name| name == "Neutral Dark"));
+        assert!(theme_names.iter().any(|name| name == "Warm Studio"));
+        assert!(theme_names.iter().any(|name| name == "Midnight Slate"));
+        assert!(theme_names.iter().any(|name| name == "Pure Black"));
+        assert!(theme_names.iter().any(|name| name == "Warm Paper"));
+        assert!(theme_names.iter().any(|name| name == "Clean Light"));
         assert!(theme_names.iter().any(|name| name == "One Dark"));
-        assert!(theme_names.iter().any(|name| name == "JetBrains Light"));
-        assert!(
-            theme_names
-                .iter()
-                .any(|name| name == "JetBrains Islands Dark")
-        );
-        assert!(theme_names.iter().any(|name| name == "Claude Vellum Light"));
-        assert!(
-            theme_names
-                .iter()
-                .any(|name| name == "One Dark Classic Atom")
-        );
-        assert!(theme_names.iter().any(|name| name == "T3 Code Dark"));
-        assert!(theme_names.iter().any(|name| name == "T3 Chat Light"));
-        assert_eq!(theme_names.len(), 25, "{theme_names:?}");
+        assert_eq!(theme_names.len(), 31, "{theme_names:?}");
     }
 }

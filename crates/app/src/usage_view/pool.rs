@@ -8,20 +8,23 @@ use std::time::SystemTime;
 use agentz_protocol::accounts::LimitWindow;
 
 use super::accounts::UsageAgent;
-use crate::usage_limits::is_resetting;
+use crate::usage_limits::{Pace, is_resetting, pace, windows_with_pool_labels};
 
 /// One window, as every account of the agent that reports it has it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PooledWindow {
-    /// As the agent names it ("5-hour", "Weekly").
+    /// As the agent names it ("5-hour", "Weekly", "Weekly · Gemini Models").
     pub(crate) label: String,
     /// What's left of all the accounts' allowance, in whole percent.
     pub(crate) left_percent: u8,
     /// How many accounts it's pooled over.
     pub(crate) accounts: usize,
+    /// Whether any member account is burning faster than pace.
+    pub(crate) fast_pace: bool,
 }
 
 /// The account to send work to: the one whose tightest window has most left.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MostLeft<'a> {
     pub(crate) account: usize,
@@ -39,34 +42,47 @@ pub(crate) fn left_now(window: &LimitWindow, now: SystemTime) -> u8 {
     }
 }
 
-/// The agent's windows pooled over its accounts, in the order the accounts list them. The
-/// accounts count alike: t3code weighs them by plan only for plans it knows the size of,
-/// which agentZ's readers don't name the same way.
+/// The agent's windows pooled over its accounts, in the order the accounts list them, keeping
+/// each model pool's qualifier (e.g. `Weekly · Gemini Models`).
 pub(crate) fn pooled_windows(agent: &UsageAgent, now: SystemTime) -> Vec<PooledWindow> {
-    let mut pools: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut pools: Vec<(String, Vec<(u8, bool)>)> = Vec::new();
     for account in &agent.accounts {
-        for window in &account.entry.windows {
+        let status_windows = windows_with_pool_labels(&account.newest_copy().read.status);
+        let windows = if status_windows.is_empty() {
+            account.entry.windows.clone()
+        } else {
+            status_windows
+        };
+        for window in &windows {
             let left = left_now(window, now);
+            let fast = !is_resetting(window, now)
+                && matches!(
+                    pace(window, now),
+                    Some(Pace::Close { .. } | Pace::RunsOut { .. })
+                );
             match pools.iter_mut().find(|(label, _)| *label == window.label) {
-                Some((_, members)) => members.push(left),
-                None => pools.push((window.label.clone(), vec![left])),
+                Some((_, members)) => members.push((left, fast)),
+                None => pools.push((window.label.clone(), vec![(left, fast)])),
             }
         }
     }
     pools
         .into_iter()
         .map(|(label, members)| {
-            let sum: u32 = members.iter().map(|left| u32::from(*left)).sum();
+            let sum: u32 = members.iter().map(|(left, _)| u32::from(*left)).sum();
+            let fast_pace = members.iter().any(|(_, fast)| *fast);
             PooledWindow {
                 label,
                 left_percent: (f64::from(sum) / members.len() as f64).round() as u8,
                 accounts: members.len(),
+                fast_pace,
             }
         })
         .collect()
 }
 
 /// The account with most left in its tightest window, the first of those alike.
+#[cfg(test)]
 pub(crate) fn most_left(agent: &UsageAgent, now: SystemTime) -> Option<MostLeft<'_>> {
     let mut best: Option<(u8, MostLeft)> = None;
     for (index, account) in agent.accounts.iter().enumerate() {
@@ -172,11 +188,13 @@ mod tests {
                     // 20, 90 and 100 (reset) left.
                     left_percent: 70,
                     accounts: 3,
+                    fast_pace: false,
                 },
                 PooledWindow {
                     label: "Weekly".into(),
                     left_percent: 57,
                     accounts: 3,
+                    fast_pace: false,
                 },
             ]
         );

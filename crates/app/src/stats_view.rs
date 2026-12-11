@@ -33,7 +33,7 @@ use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
     self, CloseSheet, Filter, MenuItem, machine_items, machine_state, render_filter_menu,
-    render_refresh_button, render_sheet_header,
+    render_refresh_button, render_sheet_header, render_usage_stats_tabs,
 };
 use body::StatsBody;
 pub use filters::{StatsFilters, StatsMetric, StatsRange};
@@ -44,6 +44,8 @@ pub fn init(cx: &mut App) {
 
 pub enum StatsViewEvent {
     Close,
+    /// Switch to the Limits tab (`UsageView`) in the same sheet.
+    OpenUsage,
 }
 
 pub struct StatsView {
@@ -120,12 +122,7 @@ impl StatsView {
         agents
     }
 
-    fn render_header(
-        &self,
-        filters: &StatsFilters,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let states: HashMap<MachineId, (SharedString, Color)> = Machines::global(cx)
             .read(cx)
             .clients()
@@ -159,9 +156,36 @@ impl StatsView {
             window,
             cx,
         );
-        let span = Label::new(filters.range.span_label(Local::now()))
-            .size(LabelSize::XSmall)
-            .color(Color::Placeholder)
+        let tabs = render_usage_stats_tabs(
+            true,
+            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::OpenUsage)),
+            |_, _, _| {},
+        );
+        let refresh = render_refresh_button(
+            "stats-refresh",
+            "Refresh Stats",
+            self.body.is_refreshing(cx),
+            cx.listener(|this, _, _, cx| {
+                let filters = Self::filters(cx);
+                this.body.refresh(&filters, cx);
+                cx.notify();
+            }),
+        );
+        render_sheet_header(
+            "Stats",
+            vec![machines, agents],
+            vec![tabs],
+            refresh,
+            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::Close)),
+            cx,
+        )
+    }
+
+    pub(super) fn render_toolbar(&self, filters: &StatsFilters, cx: &App) -> AnyElement {
+        let span = div()
+            .text_size(px(12.5))
+            .text_color(cx.theme().colors().text_placeholder)
+            .child(filters.range.span_label(Local::now()))
             .into_any_element();
         let ranges = StatsRange::ALL.map(|range| {
             ToggleButtonSimple::new(range.short_label(), move |_, _, cx| {
@@ -182,51 +206,36 @@ impl StatsView {
             .iter()
             .position(|metric| *metric == filters.metric)
             .unwrap_or_default();
-        let segments = |id: &'static str, group: AnyElement| {
-            div()
-                .debug_selector(move || id.to_string())
-                .child(group)
-                .into_any_element()
-        };
-        let refresh = render_refresh_button(
-            "stats-refresh",
-            "Refresh Stats",
-            self.body.is_refreshing(cx),
-            cx.listener(|this, _, _, cx| {
-                let filters = Self::filters(cx);
-                this.body.refresh(&filters, cx);
-                cx.notify();
-            }),
-        );
-        render_sheet_header(
-            "Stats",
-            vec![machines, agents],
-            vec![
-                external::render_external_switch(&self.body.store, filters.include_external, cx),
-                span,
-                segments(
-                    "stats-range",
+        h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
+            .child(
+                div().debug_selector(|| "stats-range".into()).child(
                     ToggleButtonGroup::single_row("stats-range", ranges)
                         .style(ToggleButtonGroupStyle::Outlined)
                         .label_size(LabelSize::Small)
                         .auto_width()
-                        .selected_index(range_index)
-                        .into_any_element(),
+                        .selected_index(range_index),
                 ),
-                segments(
-                    "stats-metric",
+            )
+            .child(span)
+            .child(div().flex_1())
+            .child(external::render_external_switch(
+                &self.body.store,
+                filters.include_external,
+                cx,
+            ))
+            .child(
+                div().debug_selector(|| "stats-metric".into()).child(
                     ToggleButtonGroup::single_row("stats-metric", metrics)
                         .style(ToggleButtonGroupStyle::Outlined)
                         .label_size(LabelSize::Small)
                         .auto_width()
-                        .selected_index(metric_index)
-                        .into_any_element(),
+                        .selected_index(metric_index),
                 ),
-            ],
-            refresh,
-            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::Close)),
-            cx,
-        )
+            )
+            .into_any_element()
     }
 }
 
@@ -234,9 +243,10 @@ impl Render for StatsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
         let filters = Self::filters(cx);
-        let header = self.render_header(&filters, window, cx);
+        let header = self.render_header(window, cx);
+        let toolbar = self.render_toolbar(&filters, cx);
         let merged = self.body.merged(&filters, cx);
-        let body = self.body.render(&filters, &merged, window, cx);
+        let body = self.body.render(&filters, &merged, toolbar, window, cx);
         let details = self
             .body
             .details

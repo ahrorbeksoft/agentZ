@@ -248,6 +248,7 @@ impl StatsBody {
         &self,
         filters: &StatsFilters,
         merged: &MergedStats,
+        toolbar: AnyElement,
         window: &mut Window,
         cx: &mut Context<StatsView>,
     ) -> AnyElement {
@@ -274,34 +275,41 @@ impl StatsBody {
         let page = v_flex()
             .id("stats-body")
             .size_full()
-            .px_6()
-            .py(px(18.))
-            .gap_6()
+            .px(px(26.))
+            .py(px(22.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(dim(div(), 0.55).child(render_tiles(&merged.total.agentz, cx)))
-            .child(dim(div(), 0.7).child(render_chart(
-                merged,
-                metric,
-                filters.range,
-                &names,
-                self.hovered_bar,
-                cx,
-            )))
-            .child(dim(div(), 0.55).child(render_share(
-                by_type,
-                type_segments(metric, &merged.total.agentz),
-                cx,
-            )))
-            .child(dim(div(), 0.7).child(render_breakdown(
-                filters.breakdown,
-                &lines,
-                merged,
-                metric,
-                empty,
-                cx,
-            )))
-            .child(Self::render_foot(merged, &names));
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(960.))
+                    .mx_auto()
+                    .gap(px(20.))
+                    .child(div().flex_none().child(toolbar))
+                    .child(dim(div(), 0.55).child(render_tiles(&merged.total.agentz, metric, cx)))
+                    .child(dim(div(), 0.7).child(render_chart(
+                        merged,
+                        metric,
+                        filters.range,
+                        &names,
+                        self.hovered_bar,
+                        cx,
+                    )))
+                    .child(dim(div(), 0.55).child(render_share(
+                        by_type,
+                        type_segments(metric, &merged.total.agentz),
+                        cx,
+                    )))
+                    .child(dim(div(), 0.7).child(render_breakdown(
+                        filters.breakdown,
+                        &lines,
+                        merged,
+                        metric,
+                        empty,
+                        cx,
+                    )))
+                    .child(Self::render_foot(merged, &names)),
+            );
         v_flex()
             .size_full()
             .children(self.render_partial_line(filters, cx))

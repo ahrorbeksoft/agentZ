@@ -1,20 +1,21 @@
-//! The chart across the Stats page (`design/usage-stats` topic 7 B, ccusage's daily bars;
-//! `design/composer-subthreads` topic 14 A): a bar a day, or an hour for the past 24 hours,
-//! its height the period's cost or tokens, stacked by agent in their colors, the agents its
-//! legend beside its title. Hovering a bar lists the period's agents with their figures.
+//! The chart across the Stats page (`design/usage-stats-2` topic 6 A): an elevated soft card
+//! holding taller rounded stacked bars per agent, clean round Y-axis gridlines, 4-hour X-axis
+//! ticks on 24 h (and ~6 ticks on multi-day ranges), and each agent's period total right in the
+//! legend.
 
-use gpui::{AnyElement, Context, relative};
+use gpui::{AnyElement, Context, FontWeight, relative};
 use ui::prelude::*;
 
 use super::StatsView;
 use super::filters::{StatsMetric, StatsRange};
 use super::format::{self, Names};
+use crate::theme_colors::{soft_card_bg, soft_card_shadow};
 use crate::usage_stats::{ChartBar, MergedStats};
 
-const CHART_HEIGHT: Pixels = px(210.);
+const CHART_HEIGHT: Pixels = px(250.);
 /// The y axis' labels' column, and the period labels' row under the bars.
-const AXIS_WIDTH: Pixels = px(40.);
-const TICKS_HEIGHT: Pixels = px(20.);
+const AXIS_WIDTH: Pixels = px(52.);
+const TICKS_HEIGHT: Pixels = px(24.);
 
 /// A bar's parts, bottom up: each agent, costliest first.
 fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usize, f64)> {
@@ -29,14 +30,61 @@ fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usiz
     parts
 }
 
-/// A gridline's figure. Under $10 it keeps its cents: whole dollars put "$2" on the line at
-/// $2.48, half of a $4.96 day, and "$0" on lines over a day of cents.
+/// Rounds a positive peak up to a clean 3-step ceiling (e.g. `276M` -> `300M`, `$42` -> `$45`)
+/// so Y-axis gridlines land on readable whole increments.
+fn nice_ceiling(peak: f64) -> f64 {
+    if peak <= 0. {
+        return 0.;
+    }
+    let step = peak / 3.;
+    let mag = 10f64.powf(step.log10().floor());
+    let norm = step / mag;
+    let nice_step = if norm <= 1. {
+        1.
+    } else if norm <= 1.5 {
+        1.5
+    } else if norm <= 2. {
+        2.
+    } else if norm <= 2.5 {
+        2.5
+    } else if norm <= 5. {
+        5.
+    } else {
+        10.
+    } * mag;
+    nice_step * 3.
+}
+
+/// A gridline's figure. Under $10 it keeps its cents; zero renders as "0".
 fn axis_label(metric: StatsMetric, value: f64) -> String {
+    if value <= 0. {
+        return "0".to_string();
+    }
     match metric {
         StatsMetric::Cost if value < 10. => format!("${value:.2}"),
         StatsMetric::Cost => format!("${value:.0}"),
         StatsMetric::Tokens => format::tokens(value.round() as u64),
     }
+}
+
+/// X-axis tick indexes: every 4 hours on 24 h (`00:00, 04:00, ..., 23:00`), or ~6 evenly spaced
+/// ticks across multi-day ranges.
+fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
+    if count == 0 {
+        return Vec::new();
+    }
+    if count == 1 {
+        return vec![0];
+    }
+    if range == StatsRange::Day && count == 24 {
+        return vec![0, 4, 8, 12, 16, 20, 23];
+    }
+    let steps = 5.min(count - 1);
+    let mut indexes: Vec<usize> = (0..=steps)
+        .map(|i| (i * (count - 1) + steps / 2) / steps)
+        .collect();
+    indexes.dedup();
+    indexes
 }
 
 pub(super) fn render_chart(
@@ -53,10 +101,11 @@ pub(super) fn render_chart(
         .iter()
         .map(|bar| parts(bar, merged, metric))
         .collect();
-    let peak = bars
+    let raw_peak = bars
         .iter()
         .map(|parts| parts.iter().map(|(_, value)| value).sum::<f64>())
         .fold(0., f64::max);
+    let ceiling = nice_ceiling(raw_peak);
     let looks: Vec<_> = merged
         .agents
         .iter()
@@ -69,32 +118,56 @@ pub(super) fn render_chart(
         (_, StatsMetric::Cost) => "Daily cost",
         (_, StatsMetric::Tokens) => "Daily tokens",
     };
-    let grid = [0.5f32, 1.].map(|fraction| {
+
+    let grid = [0.0f32, 1. / 3., 2. / 3., 1.0].map(|fraction| {
         let top = relative(1. - fraction);
+        let is_zero = fraction == 0.;
+        let line_color = if is_zero {
+            colors.text.opacity(0.18)
+        } else {
+            colors.border
+        };
         div().absolute().left_0().right_0().top(top).child(
             h_flex()
-                .gap_1()
+                .gap_2()
                 .child(
-                    div().w(AXIS_WIDTH).flex_none().mt(px(-8.)).child(
-                        Label::new(if peak > 0. {
-                            axis_label(metric, peak * fraction as f64)
-                        } else {
-                            String::new()
-                        })
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder),
-                    ),
+                    div()
+                        .w(AXIS_WIDTH)
+                        .flex_none()
+                        .mt(px(-8.))
+                        .flex()
+                        .justify_end()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(colors.text_placeholder)
+                                .child(if ceiling > 0. {
+                                    axis_label(metric, ceiling * fraction as f64)
+                                } else {
+                                    String::new()
+                                }),
+                        ),
                 )
-                .child(div().flex_1().h_px().bg(colors.border.opacity(0.5))),
+                .child(div().flex_1().h_px().bg(line_color)),
         )
     });
+
     let count = bars.len();
     let columns = bars.iter().enumerate().map(|(index, parts)| {
-        let segments = parts.iter().rev().map(|(agent, value)| {
+        let top_idx = parts.len().saturating_sub(1);
+        let segments = parts.iter().rev().enumerate().map(|(pos, (agent, value))| {
+            let is_top = pos == 0 && !parts.is_empty();
+            let _ = top_idx;
+            let height = if ceiling > 0. {
+                (*value / ceiling) as f32
+            } else {
+                0.
+            };
             div()
                 .w_full()
                 .flex_none()
-                .h(relative((*value / peak) as f32))
+                .h(relative(height))
+                .when(is_top, |bar| bar.rounded_t(px(3.5)))
                 .bg(looks[*agent].color)
         });
         div()
@@ -105,7 +178,9 @@ pub(super) fn render_chart(
             .flex()
             .flex_col()
             .justify_end()
-            .when(hovered == Some(index), |bar| bar.bg(colors.element_hover))
+            .when(hovered == Some(index), |bar| {
+                bar.bg(colors.ghost_element_hover)
+            })
             .on_hover(cx.listener(move |view, hovering: &bool, _, cx| {
                 let hovered = &mut view.body.hovered_bar;
                 if *hovering {
@@ -117,27 +192,26 @@ pub(super) fn render_chart(
             }))
             .children(segments)
     });
-    let ticks = {
-        let mut indexes = vec![0, count / 2, count.saturating_sub(1)];
-        indexes.dedup();
-        indexes
-            .into_iter()
-            .filter_map(|index| Some((index, merged.chart.get(index)?)))
-            .map(|(index, bar)| {
-                let label = Label::new(format::period_label(&bar.period))
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder);
-                let place = div().absolute().bottom_0().whitespace_nowrap();
-                if index + 1 == count && count > 1 {
-                    place.right_0().child(label)
-                } else {
-                    place
-                        .left(relative(index as f32 / count.max(1) as f32))
-                        .child(label)
-                }
-            })
-            .collect::<Vec<_>>()
-    };
+
+    let ticks = x_tick_indexes(count, range)
+        .into_iter()
+        .filter_map(|index| Some((index, merged.chart.get(index)?)))
+        .map(|(index, bar)| {
+            let label = div()
+                .text_size(px(12.))
+                .text_color(colors.text_placeholder)
+                .child(format::period_label(&bar.period));
+            let place = div().absolute().bottom_0().whitespace_nowrap();
+            if index + 1 == count && count > 1 {
+                place.right_0().child(label)
+            } else {
+                place
+                    .left(relative(index as f32 / count.max(1) as f32))
+                    .child(label)
+            }
+        })
+        .collect::<Vec<_>>();
+
     let popover = hovered
         .and_then(|index| Some((index, merged.chart.get(index)?)))
         .map(|(index, bar)| render_hover(index, count, bar, merged, metric, names, cx));
@@ -147,10 +221,11 @@ pub(super) fn render_chart(
         .relative()
         .w_full()
         .h(CHART_HEIGHT)
+        .pt(px(8.))
         .child(
             div()
                 .absolute()
-                .top_0()
+                .top(px(8.))
                 .left_0()
                 .right_0()
                 .bottom(TICKS_HEIGHT)
@@ -159,11 +234,11 @@ pub(super) fn render_chart(
         .child(
             h_flex()
                 .absolute()
-                .top_0()
-                .left(AXIS_WIDTH + px(4.))
+                .top(px(8.))
+                .left(AXIS_WIDTH + px(8.))
                 .right_0()
                 .bottom(TICKS_HEIGHT)
-                .gap(px(3.))
+                .gap(px(5.))
                 .items_end()
                 .children(columns)
                 .children(popover),
@@ -171,35 +246,59 @@ pub(super) fn render_chart(
         .child(
             div()
                 .absolute()
-                .left(AXIS_WIDTH + px(4.))
+                .left(AXIS_WIDTH + px(8.))
                 .right_0()
                 .bottom_0()
                 .h(TICKS_HEIGHT)
                 .children(ticks),
         );
+
     let legend = h_flex()
         .debug_selector(|| "stats-legend".into())
-        .gap_3()
+        .gap_4()
         .flex_wrap()
         .children(looks.iter().zip(&merged.agents).map(|(look, row)| {
             let selector = format!("stats-agent-{}", row.key);
+            let total = format::value_text(metric, format::value(metric, &row.figures.agentz));
             h_flex()
                 .debug_selector(move || selector)
-                .gap_1()
+                .gap_1p5()
                 .child(format::dot(look.color))
                 .child(
-                    Label::new(look.name.clone())
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
+                    div()
+                        .text_size(px(13.))
+                        .text_color(colors.text_muted)
+                        .child(look.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text)
+                        .child(total),
                 )
         }));
+
     v_flex()
         .w_full()
-        .gap_2()
+        .p(px(20.))
+        .gap(px(14.))
+        .rounded(px(14.))
+        .bg(soft_card_bg(cx))
+        .border_1()
+        .border_color(colors.border)
+        .shadow(soft_card_shadow(cx))
         .child(
             h_flex()
                 .gap_3()
-                .child(Label::new(title).weight(gpui::FontWeight::MEDIUM))
+                .flex_wrap()
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(colors.text)
+                        .child(title),
+                )
                 .child(div().flex_1())
                 .child(legend),
         )
@@ -236,7 +335,11 @@ fn render_hover(
                 .child(div().size(px(8.)).flex_none().rounded_sm().bg(look.color))
                 .child(Label::new(look.name).size(LabelSize::Small))
                 .child(div().flex_1().min_w(px(12.)))
-                .child(Label::new(format::value_text(metric, value)).size(LabelSize::Small)),
+                .child(
+                    Label::new(format::value_text(metric, value))
+                        .size(LabelSize::Small)
+                        .weight(FontWeight::SEMIBOLD),
+                ),
         );
     }
     let fraction = index as f32 / count.max(1) as f32;
@@ -244,9 +347,9 @@ fn render_hover(
         .debug_selector(|| "stats-chart-hover".into())
         .absolute()
         .top(px(8.))
-        .w(px(220.))
-        .p_2()
-        .rounded_md()
+        .w(px(230.))
+        .p_2p5()
+        .rounded_lg()
         .border_1()
         .border_color(colors.border)
         .bg(colors.elevated_surface_background)
@@ -260,11 +363,11 @@ fn render_hover(
                         format::period_label(&bar.period),
                         format::value_text(metric, total)
                     ))
-                    .size(LabelSize::Small),
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::SEMIBOLD),
                 )
                 .children(lines),
         );
-    // Beside the bar, on the side with room.
     if fraction < 0.5 {
         popover
             .left(relative((index + 1) as f32 / count.max(1) as f32))
@@ -281,9 +384,25 @@ mod tests {
 
     #[test]
     fn small_costs_keep_their_cents_on_the_axis() {
+        assert_eq!(axis_label(StatsMetric::Cost, 0.), "0");
         assert_eq!(axis_label(StatsMetric::Cost, 2.48), "$2.48");
         assert_eq!(axis_label(StatsMetric::Cost, 0.3), "$0.30");
         assert_eq!(axis_label(StatsMetric::Cost, 42.6), "$43");
         assert_eq!(axis_label(StatsMetric::Tokens, 98_400_000.), "98.4M");
+    }
+
+    #[test]
+    fn ceiling_rounds_to_clean_three_step_ticks() {
+        assert_eq!(nice_ceiling(276_000_000.), 300_000_000.);
+        assert_eq!(nice_ceiling(42.), 45.);
+        assert_eq!(nice_ceiling(0.), 0.);
+    }
+
+    #[test]
+    fn hourly_chart_has_four_hour_ticks() {
+        assert_eq!(
+            x_tick_indexes(24, StatsRange::Day),
+            vec![0, 4, 8, 12, 16, 20, 23]
+        );
     }
 }

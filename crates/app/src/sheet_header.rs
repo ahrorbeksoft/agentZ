@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
 use ui::{
-    ButtonLike, CommonAnimationExt as _, ContextMenu, DropdownMenu, DropdownStyle, Tooltip,
-    prelude::*,
+    ButtonLike, CommonAnimationExt as _, ContextMenu, DropdownMenu, DropdownStyle,
+    ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*,
 };
 
 use crate::machines::{MachineId, Machines};
@@ -17,8 +17,8 @@ use crate::server_client::MachineStatus;
 
 /// The sheets' key context, where Escape closes them.
 pub(crate) const KEY_CONTEXT: &str = "UsageSheet";
-/// The header's height, as t3code's Usage page's.
-const HEADER_HEIGHT: Pixels = px(48.);
+/// The header's height (`design/app-redesign` topic 6 B: comfortable 56 px sheet header).
+const HEADER_HEIGHT: Pixels = px(56.);
 
 actions!(
     sheet,
@@ -241,6 +241,31 @@ fn render_tick_row(
         .into_any_element()
 }
 
+/// `Limits | Activity & Cost` tab switch shared by the Usage and Stats sheets
+/// (`design/app-redesign` topic 6 B).
+pub(crate) fn render_usage_stats_tabs(
+    is_stats: bool,
+    on_limits: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    on_stats: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .debug_selector(|| "usage-sheet-tabs".into())
+        .child(
+            ToggleButtonGroup::single_row(
+                "usage-sheet-tabs",
+                [
+                    ToggleButtonSimple::new("Limits", on_limits),
+                    ToggleButtonSimple::new("Activity & Cost", on_stats),
+                ],
+            )
+            .style(ToggleButtonGroupStyle::Outlined)
+            .label_size(LabelSize::Small)
+            .auto_width()
+            .selected_index(usize::from(is_stats)),
+        )
+        .into_any_element()
+}
+
 /// The header: the view's name and its breadcrumb menus at the left, `controls` then ↻ and ×
 /// at the right.
 pub(crate) fn render_sheet_header(
@@ -256,9 +281,10 @@ pub(crate) fn render_sheet_header(
     h_flex()
         .h(HEADER_HEIGHT)
         .flex_none()
-        .pl(px(18.))
-        .pr(px(10.))
-        .gap_1()
+        .pl(px(22.))
+        .pr(px(14.))
+        .gap_1p5()
+        .bg(colors.panel_background)
         .border_b_1()
         .border_color(colors.border)
         .child(

@@ -741,78 +741,38 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `OpenUsage`) and Stats (a bar chart, `OpenStats`), each named by its tooltip with its key.
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
-  open_stats, close_usage_sheet}`; topic 2 B): each opens its own sheet of the Settings
-  sheet's size and behavior (the same `render_sheet`: dimmed window, a press outside, × or
-  Escape closes it, focus given back). One sheet shows at a time: opening another closes the
-  one open (`replace_sheet`) and keeps the focus to give back from before the first. Both
-  headers are `sheet_header.rs`'s (topics 15 A, 18 B): the view's name, then t3code's
-  breadcrumb menus of ticks (`render_filter_menu`: All, a line, each machine with its icon and
-  state, Connecting…, Can't be reached, Update required, or Reading… while Usage's ↻ waits on
-  it; or each installed agent), controls at the right, ↻ (spinning while it works) and ×. A
-  menu keeps what it leaves out (`Filter`, t3code's hidden providers), so a machine added later
-  shows; the picks are in the app's settings (`AppSettings::{usage_filters, stats_filters}`,
-  topic 18 D), so the sheets open as they were left.
-- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, strip, rows,
-  hover_card}.rs`; `design/usage-stats` topics 3 D, 4 A, 14 B, 17 A, and
-  `design/composer-subthreads` topic 13 C): every account agentZ keeps on the machines
-  shown, of each installed agent whose limits are read (`accounts.reads_usage`), grouped by
-  agent (by name). Each machine's server keeps its own accounts, so `usage_agents` merges
-  them as t3code's `accountKey` does: one row per agent, email (case aside) and plan, as Add
-  Account tells logins apart; one with no email is only itself. Accounts found logged out,
-  or with no window read, are left out. On top, a strip with a tile per agent
-  (`strip.rs`): its big figures are what it has left across all its accounts, a window each
-  ("48% Session left · 56% Weekly left"; the user's "big cards are total percentage"),
-  pooled as t3code's "All N accounts" row pools them (`pool.rs`: each window by its name
-  over the accounts that report it, a window past its reset counting as all left, every
-  account alike since agentZ's plan names don't give t3code's plan sizes), and under them
-  the account with most left in its tightest window and when that resets ("Most left: Side
-  · 78% Weekly · resets in 4d 23h"). Under the strip, a bordered group per agent (its logo,
-  name, "3 accounts") with a row per account (`rows.rs`): the avatar, name (Rename's, else
-  the email), plan and email, its machines' tags, then its windows in three columns, each a
-  third of the windows area, so they line up from row to row whatever an account's window
-  count, and a fourth (Antigravity's) wraps onto a second line in the same columns. Each has
-  its name, suffixed with its pool for an account with pools — "5-hour · Claude and GPT
-  models" — since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
-  `usage_limits::render_bar`, and "resets in 2h" or, red with the flame, "runs out in
-  1h 42m", which is left out when it doesn't fit beside the name and what's left, so the
-  name stays whole. A row's hover card (`hover_card.rs`, a
-  hoverable tooltip, so its buttons can be reached) has the account, its machines, "Read 2m
-  ago on devbox1 at 14:05" from the newest of its machines' reads, whose windows it shows,
-  then its limit resets with Use Reset (asking first in the shell's modal layer, then used on
-  the machine whose read has them) and its usage credits with Manage ↗. A click on a row
-  opens the account's agent page on its first machine (`UsageViewEvent::OpenAccount`). ↻
-  asks every logged-in account shown to be read again (`Request::RefreshUsage`) and spins
-  until each read comes in, fails, or a minute passes. A line under the header says "Usage is
-  partial while proton connects." (or reads its accounts), and in yellow which machines can't
-  be reached; a row's windows are dimmed while it's read again or when none of its machines
-  can be reached. The External login isn't here (topic 14 B). The limit timeline (below)
-  follows the groups. Every section keeps its height and the body scrolls.
+  open_stats, close_usage_sheet}`; `design/app-redesign` topic 6 B): both open in a focused
+  centered modal sheet capped at `1020 × 820` (`SHEET_MIN = 860 × 580`, `SHEET_MAX = 1020 × 820`;
+  the same `render_sheet`: dimmed window, a press outside, × or Escape closes it, focus given
+  back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
+  in the 56 px header to jump between them in place. One sheet shows at a time (`replace_sheet`).
+  Both headers are `sheet_header.rs`'s: the view's name, breadcrumb menus of ticks (`render_filter_menu`),
+  the tab switch, ↻ (spinning while it works) and ×.
+- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card}.rs`,
+  `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A): centered in a `960 px`
+  reading column of elevated soft cards (`theme_colors::{soft_card_bg, soft_card_shadow}`).
+  Each agent is one unified elevated card (`rows.rs`): its header holds the agent icon, name,
+  account count, and pooled remaining percentages (pooled with full pool qualifiers via
+  `pool.rs` and `windows_with_pool_labels`). Underneath sit spacious account rows (one row per
+  merged login across machines) whose recessed window meter cards adapt cleanly to the account's
+  window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 12 px rounded
+  3-tier bars (`usage_limits::fill_color`: Accent when on pace, Warning amber when burning ahead
+  of pace above 10%, Error red at `<= 10%` or `Used up` as a red pill over a neutral empty
+  track) and always-visible pace + reset footers. Underneath the cards sits the Limit windows
+  timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
+  total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
+  filled consistently with `% left` inside the visible bar, with a 244 px account column and
+  labels placed cleanly beside short bars.
 - **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
-  breakdown, details, format}.rs`; `design/usage-stats` topics 6 to 10 and 15 to 18, and
-  `design/composer-subthreads` topic 14 A): its header has "All machines ⌄" and "All agents
-  ⌄", "Include work outside agentZ" (a switch), the span ("Nov 11 – Dec 10"), the range
-  (24h, 7d, 30d, 90d, named Past 24 hours … in their tooltips, 30d first), Cost | Tokens (Cost
-  first) and ↻. What the header picks is one struct, `StatsFilters` (range, metric,
-  breakdown, machines, agents, `include_external`), kept in the app's settings. The switch
-  (`external.rs`) replaces the agent menu's switch per agent and External's second line
-  under every figure: on, every machine is asked to read the installed agents' own homes
-  (their use outside agentZ, and agentZ's threads from before it kept every login; its
-  tooltip names the folders the answers give, `UsageStats::external_homes`), and their
-  figures are added into every tile, bar and row (`MergedStats::with_external`); off, none is
-  read or shown. The body (`StatsBody`) owns a `UsageStatsStore`, asked as the sheet opens,
-  again when the range or the switch change (`sync`), and with `refresh` on ↻, which spins
-  while a machine is still asked or scanning. Its page (topic 14 A) is a row of tiles
-  (`figures.rs`: Cost with "API estimate ⓘ", whose tooltip says it isn't a bill and the share
-  of tokens nothing priced, Tokens, Sessions, Cache hit, t3code's `cacheHitRate`, and Cache
-  savings), then the chart across the whole width (`chart.rs`, topic 7 B): stacked bars a day
-  (an hour for 24h) in the agents' colors (the theme's accents, in the agent menu's order),
-  the agents its legend beside its title, whose hover lists the period's agents; then the
-  cost or tokens by type (t3code's share bar), and the Breakdown by Model, Agent, Account,
-  Machine, Project or Day (newest first), with a share bar, Cost, Share, Tokens and Cache hit
-  per row (`breakdown.rs`); with work outside agentZ included, each agent's is an Account row
-  of its own, "Outside agentZ", after the accounts. A row opens a dialog over the sheet
-  (`details.rs`, topic 10 A, t3code's `UsageModelDialog`): Cost, Tokens, Per 1M tokens and
-  Cache hit, Cost by type and Tokens by type; Escape closes it, not the sheet. A model with
+  breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A): header
+  carries "All machines ⌄", "All agents ⌄", `Limits | Activity & Cost`, ↻ and ×; the centered
+  `960 px` body opens with a clean toolbar (range `24h | 7d | 30d | 90d`, span, "Include work
+  outside agentZ" switch, `Cost | Tokens`), followed by an accented Hero primary card for the
+  active metric beside 4 elevated stat cards (`figures.rs`), a framed 250 px rounded stacked
+  bar chart with clean 3-step round Y-axis gridlines, 4-hour X-axis ticks on 24 h, and agent
+  totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (`14 px` bar + 4 stat
+  blocks with percentages), and a framed `Breakdown` table with a dedicated tracked `Share` bar
+  column and 52 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`).
   unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
   cache read and cache write tokens, or priced as another model, sent to each machine its
   row's figures come from, which are then asked again. Figures still coming are dimmed under
@@ -1164,43 +1124,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and a failure shows its step and error with Retry and no Use Local. With the deleted rule
   on, deleting a thread says its worktree or pasture goes too
   (`ProjectStore::workspace_removed_on_delete`).
-- **Themes** (`app_settings.rs`, `theme_json`, `theme_colors.rs`; `design/theme-colors`,
-  `design/t3-colors`): System/Light/Dark with one theme for each, Zed's. Bundled in
-  `assets/themes`, as Zed theme files: One and JetBrains (light and dark), JetBrains Islands,
-  Zed themes from the user's Zed (One Dark Classic Atom, One Dark Pro Night Flat, the Claude
-  ones), and t3code's built-in palettes, each dark and light: T3 Code, Ocean, Grove, Ember,
-  Iris and T3 Chat (`assets/themes/t3code/`). `assets/themes/src/t3code.py` converts those from
-  t3code's roles (`src/t3code-palettes.json`) to Zed's keys: the canvas is the thread (the
-  editor), the sidebar the docks (the panel), the chrome the title bar, the overlay surface the
-  popovers, the sidebar's row colors the ghost elements, the message surface the element
-  color; their syntax, terminal ANSI and player colors, which the palettes lack, are One's. It
-  also writes their action colors and composer outlines and highlights
-  (`theme_colors/t3code_colors.json`). Every other theme gets
-  t3code's quiet fills as it's applied (`theme_colors::quiet_fills`, before the picture's
-  see-through copy): hovered rows, elements (your message, filled buttons, code blocks) and
-  lines are the theme's text at 8%, selected and pressed ones at 11%, translucent over whatever
-  is under them, as t3code draws its own dark theme, since a Zed theme's element colors step
-  far from its surfaces and read as heavy blocks. Send is t3code's round button in the theme's
-  action color (`theme_colors::action_colors`: a t3code palette's own, else the accent with a
-  white icon, or black where white falls under 3:1); with nothing to send it's the text at 12%
-  with a muted icon, as t3code's. On a t3code palette the composer is the palette's surface
-  (`theme_colors::composer_background`), as t3code's composer has no fill of its own.
-  Color where it means something (t3code #25251): structure stays neutral, while action and
-  state take the action color: a switch that's on, a checked checkbox, a picked radio button
-  and a slider's fill (`theme_colors::control_accent`, which the app gives `ui` with
-  `ui::set_control_accent`, as t3code fills them with its `--primary`; a switch's knob on it is
-  the background, a slider's knob the background ringed in it, `slider.rs` after t3code's
-  `.settings-slider`). Settings › Appearance marks the picked theme with the accent check of
-  Zed's menus, which on a t3code palette is its focus color, as t3code's picked tile ring.
-  Keyboard focus, where a row takes it (a form's checkbox row and choice cards), is a neutral
-  2 px ring inside it in the theme's focus color (`theme_colors::focus_ring`, t3code's
-  `focus-visible:ring-2 ring-inset`), never a fill, so it doesn't look like a second pick.
-  Changes are added in the theme's created color, deleted in its deleted color and modified in
-  a muted blue (`theme_colors::diff_colors`, t3code's `--diff-modified-icon` in `index.css`:
-  the info color halfway to the muted text on a light theme, at 65% on a dark one), in the
-  diff panel, the inspector's Changes, tool calls, tasks and the project's git aside; a count
-  of `+0` or `−0` is muted (`diff_count_color`, as t3code's `GitActionsControl`). Light
-  themes' darker diff pair is the theme's own: no colors are hard-coded.
+- **Themes** (`app_settings.rs`, `theme_json`, `theme_colors.rs`, `settings_page/appearance.rs`;
+  `design/app-redesign` topics 1 A, 2 B): System/Light/Dark mode paired with 6 hand-tuned curated
+  surface themes (`assets/themes/curated/agentz.json`, built by `assets/themes/src/curated.py`)
+  — 4 dark (**Neutral Dark**, default; **Warm Studio**; **Midnight Slate**; **Pure Black**) and
+  2 light (**Warm Paper**, default; **Clean Light**) — plus an independent **Accent color**
+  picker (`AccentColor`: Blue, Terracotta, Emerald, Violet, Monochrome; `AppSettings::accent_color`),
+  shown in Settings › Appearance as visual surface cards and accent pills. `apply_surface_and_accent`
+  applies the chosen accent onto interactive tokens while keeping surface luminance steps, soft
+  8–9% hairlines, and readable secondary text consistent everywhere. Non-curated theme names from
+  older `settings.json` files resolve cleanly to the curated defaults. Send is a round button in
+  the accent color (`theme_colors::action_colors`) with readable foreground icon, switches and
+  sliders follow `control_accent`, keyboard focus draws a 2 px inset ring (`focus_ring`), and
+  diff colors stay semantic (`diff_colors`).
 - **Text size** (`text_size.rs`, `AppSettings::text_size`; `design/composer-subthreads`
   topic 17 A, Zed's Increase, Decrease and Reset UI Font Size): Cmd-+ (and Cmd-=) and Cmd--
   step every text in the app by a pixel, from 10 to 24 (14 at first), and Cmd-0 puts it back;

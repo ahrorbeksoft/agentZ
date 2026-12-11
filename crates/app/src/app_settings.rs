@@ -21,6 +21,10 @@ use util::ResultExt as _;
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode, Scope};
 use crate::shared_settings::{MachineSharing, SharedMachineSettings};
 use crate::stats_view::StatsFilters;
+use crate::theme_colors::{
+    AccentColor, CURATED_DARK_THEMES, CURATED_LIGHT_THEMES, DEFAULT_CURATED_DARK_THEME,
+    DEFAULT_CURATED_LIGHT_THEME,
+};
 use crate::usage_view::UsageFilters;
 use crate::window_background;
 
@@ -360,6 +364,8 @@ pub struct AppSettings {
     pub theme_mode: ThemeMode,
     pub light_theme: String,
     pub dark_theme: String,
+    /// Independent accent paired with the curated surface themes (`design/app-redesign` 2 B).
+    pub accent_color: AccentColor,
     pub window_background: WindowBackground,
     /// The picture Choose… copied for the window: its copies' name in the data directory.
     pub background_picture: Option<String>,
@@ -483,8 +489,9 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::default(),
-            light_theme: DEFAULT_LIGHT_THEME.to_string(),
-            dark_theme: DEFAULT_DARK_THEME.to_string(),
+            light_theme: DEFAULT_CURATED_LIGHT_THEME.to_string(),
+            dark_theme: DEFAULT_CURATED_DARK_THEME.to_string(),
+            accent_color: AccentColor::default(),
             window_background: WindowBackground::default(),
             background_picture: None,
             soften_background_picture: false,
@@ -712,14 +719,25 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
         ),
     };
     let (name, fallback) = if is_dark {
-        (&settings.dark_theme, DEFAULT_DARK_THEME)
+        let name = if CURATED_DARK_THEMES.contains(&settings.dark_theme.as_str()) {
+            settings.dark_theme.as_str()
+        } else {
+            DEFAULT_CURATED_DARK_THEME
+        };
+        (name, DEFAULT_DARK_THEME)
     } else {
-        (&settings.light_theme, DEFAULT_LIGHT_THEME)
+        let name = if CURATED_LIGHT_THEMES.contains(&settings.light_theme.as_str()) {
+            settings.light_theme.as_str()
+        } else {
+            DEFAULT_CURATED_LIGHT_THEME
+        };
+        (name, DEFAULT_LIGHT_THEME)
     };
     let registry = ThemeRegistry::global(cx);
     match registry.get(name).or_else(|_| registry.get(fallback)) {
         Ok(theme) => {
-            let theme = crate::theme_colors::quiet_fills(theme, cx);
+            let theme =
+                crate::theme_colors::apply_surface_and_accent(theme, settings.accent_color, cx);
             let (theme, picture_changed) = window_background::apply(theme, settings, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".

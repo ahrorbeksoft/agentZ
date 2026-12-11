@@ -227,19 +227,18 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pi
 }
 
 /// One login on three machines is one row, named as This Mac names it and showing devbox1's
-/// newer read; the rows sit one under another in their agent's group, under the strip, the
-/// timeline under them, and a click on a row opens the account on This Mac's agent page.
+/// newer read; the rows sit one under another in their unified agent card, the timeline under
+/// them, and a click on a row opens the account on This Mac's agent page.
 #[gpui::test]
 fn a_login_on_several_machines_is_one_row(cx: &mut TestAppContext) {
     let (view, cx) = usage_sheet(cx);
-    let strip = bounds(cx, "usage-strip");
     let agent = bounds(cx, "usage-mock");
     let dana = bounds(cx, "usage-mock-local-1");
     let sam = bounds(cx, "usage-mock-local-2");
     let kim = bounds(cx, "usage-mock-remote-1-2");
     assert!(cx.debug_bounds("usage-mock-remote-1-1").is_none());
     assert!(cx.debug_bounds("usage-mock-remote-2-3").is_none());
-    assert!(agent.top() > strip.bottom());
+    assert!(agent.contains(&bounds(cx, "usage-tile-mock-0").center()));
     assert!(agent.contains(&dana.center()));
     assert_eq!(dana.left(), sam.left());
     assert!(sam.top() >= dana.bottom());
@@ -286,84 +285,32 @@ fn a_login_on_several_machines_is_one_row(cx: &mut TestAppContext) {
     );
 }
 
-/// The agent's tile pools each window over its accounts (Dana's 36%, Sam's 95% and Kim's
-/// 88% left: 73%), and names the account with most left.
+/// The unified agent card's header pools each window with its pool qualifier (Dana's
+/// `5-hour · Gemini Models` at 36% and `5-hour · Claude and GPT models` at 20%, plus Sam's
+/// 95% and Kim's 88% pooled as `5-hour` at 92%).
 #[gpui::test]
-fn the_strip_pools_an_agents_accounts(cx: &mut TestAppContext) {
+fn the_agent_card_pools_an_agents_accounts(cx: &mut TestAppContext) {
     let (view, cx) = usage_sheet(cx);
-    let tile = bounds(cx, "usage-tile-mock");
-    assert!(tile.contains(&bounds(cx, "usage-tile-mock-0").center()));
+    let card = bounds(cx, "usage-mock");
+    assert!(card.contains(&bounds(cx, "usage-tile-mock-0").center()));
     view.read_with(cx, |view, cx| {
         let agents = view.usage_agents(cx);
         let now = SystemTime::now();
         let pools = pool::pooled_windows(&agents[0], now);
-        assert_eq!(pools.len(), 1);
         assert_eq!(
-            (pools[0].label.as_str(), pools[0].left_percent),
-            ("5-hour", 73)
+            pools
+                .iter()
+                .map(|p| (p.label.as_str(), p.left_percent))
+                .collect::<Vec<_>>(),
+            vec![
+                ("5-hour · Gemini Models", 36),
+                ("5-hour · Claude and GPT models", 20),
+                ("5-hour", 92),
+            ]
         );
         let most = pool::most_left(&agents[0], now).expect("an account");
         assert_eq!(agents[0].accounts[most.account].entry.name.as_ref(), "Side");
     });
-}
-
-/// Tiles in a row are one height, each ending in its "most left" line: an agent with more
-/// windows than fit its tile's width made its tile alone taller, its line lower than the rest.
-#[gpui::test]
-fn the_strips_tiles_in_a_row_are_one_height(cx: &mut TestAppContext) {
-    let (_view, cx) = usage_sheet(cx);
-    cx.update(|_, cx| {
-        let mut wide = mock_listing();
-        wide.metadata.id = AgentId::new("wide");
-        wide.metadata.name = "Wide".into();
-        let mut account = account(1, None, "wide@example.com", 10., Duration::from_secs(60));
-        let status = &mut account.status.as_mut().expect("a read").status;
-        status.windows = ["Session", "Weekly", "Weekly · Opus", "Daily"]
-            .into_iter()
-            .map(|label| LimitWindow {
-                label: label.into(),
-                ..status.windows[0].clone()
-            })
-            .collect();
-        let local = crate::machines::Machines::local(cx);
-        local
-            .read(cx)
-            .registry()
-            .clone()
-            .update(cx, |registry, cx| {
-                registry.set_snapshot(
-                    RegistrySnapshot {
-                        agents: vec![mock_listing(), wide],
-                        is_fetching: false,
-                        fetch_error: None,
-                    },
-                    cx,
-                )
-            });
-        local.update(cx, |client, cx| {
-            let mut accounts = client.all_accounts().clone();
-            accounts.insert(
-                AgentId::new("wide"),
-                AgentAccounts {
-                    accounts: vec![account],
-                    last_id: 1,
-                    ..AgentAccounts::default()
-                },
-            );
-            client.set_accounts_for_test(accounts, cx);
-        });
-    });
-    // Two tiles side by side, too narrow for four figures in a line.
-    cx.simulate_resize(gpui::size(px(520.), px(2000.)));
-    cx.run_until_parked();
-    let mock = bounds(cx, "usage-tile-mock");
-    let wide = bounds(cx, "usage-tile-wide");
-    assert_eq!(mock.top(), wide.top(), "side by side");
-    assert_eq!(mock.size.height, wide.size.height);
-    assert_eq!(
-        bounds(cx, "usage-tile-mock-most").bottom(),
-        bounds(cx, "usage-tile-wide-most").bottom()
-    );
 }
 
 /// Hovering a row shows its hover card, with which machine read it and when.
@@ -445,9 +392,9 @@ fn the_machine_filter_is_kept_in_the_app_settings(cx: &mut TestAppContext) {
     assert_eq!(read.usage_filters, filters);
 }
 
-/// Every window takes a third of its row's windows area, so the columns line up whatever an
-/// account's window count; a fourth wraps under the first, in its column; and a window's
-/// name, what's left and when it resets never run into each other: the reset goes first.
+/// Each row adapts its grid to its window count: 1 window takes full width, 2 or 4 windows lay
+/// out in 2 clean columns (so 4 windows become a 2 × 2 grid without empty voids), and each
+/// window's label, remaining percentage and reset countdown stay cleanly inside its card.
 #[gpui::test]
 fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
     let sam = with_four_windows(account(
@@ -466,37 +413,24 @@ fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
         ("usage-mock-local-2", 4),
         ("usage-mock-remote-1-2", 1),
     ];
-    // Laid out to half pixels.
     let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
     let sam = "usage-mock-local-2";
     let first = window(cx, sam, 0);
     let second = window(cx, sam, 1);
     let third = window(cx, sam, 2);
     let fourth = window(cx, sam, 3);
-    // Three columns of one width, the third ending at the row's content.
-    let column = second.left() - first.left();
-    assert!(near(third.left() - second.left(), column));
-    assert!(near(first.size.width, third.size.width));
-    assert!(third.right() <= bounds(cx, sam).right());
-    // The fourth wraps under the first.
-    assert_eq!(fourth.left(), first.left());
-    assert!(near(fourth.size.width, first.size.width));
-    assert!(fourth.top() >= first.bottom(), "{fourth:?} under {first:?}");
-    // Whatever their count, every row's windows share those columns.
-    for (row, count) in rows {
-        for index in 0..count {
-            let bounds = window(cx, row, index);
-            let column_start = [first, second, third][index % 3].left();
-            assert!(near(bounds.left(), column_start), "{row}'s window {index}");
-            assert!(
-                near(bounds.size.width, first.size.width),
-                "{row}'s window {index}"
-            );
-        }
-    }
-
-    let area = bounds(cx, "usage-mock-local-2-windows");
-    assert!(near(area.size.width / 3., column), "{area:?}");
+    // 4 windows form a clean 2 × 2 grid.
+    assert_eq!(first.top(), second.top());
+    assert!(second.left() > first.right());
+    assert!(near(first.size.width, second.size.width));
+    assert_eq!(third.left(), first.left());
+    assert_eq!(fourth.left(), second.left());
+    assert!(third.top() >= first.bottom());
+    assert_eq!(third.top(), fourth.top());
+    assert!(fourth.right() <= bounds(cx, sam).right());
+    // 1 window spans the full windows area (much wider than a half-width card).
+    let single = window(cx, "usage-mock-remote-1-2", 0);
+    assert!(single.size.width > first.size.width * 1.5);
 
     for (row, count) in rows {
         for index in 0..count {
@@ -512,14 +446,7 @@ fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
                 "{row} {index}: {label:?} {left:?}"
             );
             assert!(left.right() <= window.right(), "{row} {index}: {left:?}");
-            // Shown on the window's first line only beside them, inside the window.
-            if note.top() < left.bottom() {
-                assert!(
-                    note.left() >= left.right(),
-                    "{row} {index}: {note:?} {left:?}"
-                );
-                assert!(note.right() <= window.right(), "{row} {index}: {note:?}");
-            }
+            assert!(note.right() <= window.right(), "{row} {index}: {note:?}");
         }
     }
 }

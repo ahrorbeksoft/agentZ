@@ -13,9 +13,175 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, point, px};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, Appearance, Theme};
 use util::ResultExt as _;
+
+/// Default dark and light surfaces (`design/app-redesign` topic 2 B).
+pub const DEFAULT_CURATED_DARK_THEME: &str = "Neutral Dark";
+pub const DEFAULT_CURATED_LIGHT_THEME: &str = "Warm Paper";
+
+pub const CURATED_DARK_THEMES: &[&str] = &[
+    "Neutral Dark",
+    "Warm Studio",
+    "Midnight Slate",
+    "Pure Black",
+];
+
+pub const CURATED_LIGHT_THEMES: &[&str] = &["Warm Paper", "Clean Light"];
+
+/// Preview swatches for each curated surface card in Settings › Appearance.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceSwatch {
+    pub name: &'static str,
+    pub appearance: Appearance,
+    pub sidebar: &'static str,
+    pub canvas: &'static str,
+    pub card: &'static str,
+    pub text: &'static str,
+}
+
+pub const CURATED_SURFACES: &[SurfaceSwatch] = &[
+    SurfaceSwatch {
+        name: "Neutral Dark",
+        appearance: Appearance::Dark,
+        sidebar: "#131417",
+        canvas: "#191b1f",
+        card: "#232730",
+        text: "#f1f3f7",
+    },
+    SurfaceSwatch {
+        name: "Warm Studio",
+        appearance: Appearance::Dark,
+        sidebar: "#1c1b18",
+        canvas: "#24231f",
+        card: "#2f2d27",
+        text: "#f0eee8",
+    },
+    SurfaceSwatch {
+        name: "Midnight Slate",
+        appearance: Appearance::Dark,
+        sidebar: "#14161b",
+        canvas: "#1a1d24",
+        card: "#232834",
+        text: "#eef1f8",
+    },
+    SurfaceSwatch {
+        name: "Pure Black",
+        appearance: Appearance::Dark,
+        sidebar: "#000000",
+        canvas: "#0a0a0b",
+        card: "#151518",
+        text: "#f5f5f7",
+    },
+    SurfaceSwatch {
+        name: "Warm Paper",
+        appearance: Appearance::Light,
+        sidebar: "#f1efe9",
+        canvas: "#f9f8f5",
+        card: "#ffffff",
+        text: "#1c1b18",
+    },
+    SurfaceSwatch {
+        name: "Clean Light",
+        appearance: Appearance::Light,
+        sidebar: "#f4f5f7",
+        canvas: "#ffffff",
+        card: "#f8f9fb",
+        text: "#111827",
+    },
+];
+
+pub fn is_curated_theme(name: &str) -> bool {
+    CURATED_DARK_THEMES.contains(&name) || CURATED_LIGHT_THEMES.contains(&name)
+}
+
+/// Independent accent color paired with any curated surface (`design/app-redesign` topic 2 B).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentColor {
+    #[default]
+    Blue,
+    Terracotta,
+    Emerald,
+    Violet,
+    Monochrome,
+}
+
+impl AccentColor {
+    pub const ALL: [Self; 5] = [
+        Self::Blue,
+        Self::Terracotta,
+        Self::Emerald,
+        Self::Violet,
+        Self::Monochrome,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Terracotta => "Terracotta",
+            Self::Emerald => "Emerald",
+            Self::Violet => "Violet",
+            Self::Monochrome => "Monochrome",
+        }
+    }
+
+    /// Swatch dot color in Settings › Appearance.
+    pub fn swatch(self, appearance: Appearance) -> Hsla {
+        self.accent_hsla(appearance)
+    }
+
+    pub fn accent_hsla(self, appearance: Appearance) -> Hsla {
+        let hex = match (self, appearance) {
+            (Self::Blue, Appearance::Dark) => "#4f86f7",
+            (Self::Blue, Appearance::Light) => "#3b73f5",
+            (Self::Terracotta, Appearance::Dark) => "#d97757",
+            (Self::Terracotta, Appearance::Light) => "#c96442",
+            (Self::Emerald, Appearance::Dark) => "#4fb881",
+            (Self::Emerald, Appearance::Light) => "#1d8a55",
+            (Self::Violet, Appearance::Dark) => "#9b7cf6",
+            (Self::Violet, Appearance::Light) => "#7c5ce0",
+            (Self::Monochrome, Appearance::Dark) => "#e5e7eb",
+            (Self::Monochrome, Appearance::Light) => "#1c1b18",
+        };
+        parse_hex(hex)
+    }
+}
+
+pub fn parse_hex(hex: &str) -> Hsla {
+    Rgba::try_from(hex)
+        .log_err()
+        .map(Hsla::from)
+        .unwrap_or_else(gpui::white)
+}
+
+/// Elevated soft card surface and shadow (`design/usage-stats-2` topic 1 B).
+pub fn soft_card_bg(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match theme.appearance {
+        Appearance::Dark => theme.colors().elevated_surface_background,
+        Appearance::Light => theme.colors().elevated_surface_background,
+    }
+}
+
+pub fn soft_card_shadow(cx: &App) -> Vec<BoxShadow> {
+    match cx.theme().appearance {
+        Appearance::Dark => vec![
+            BoxShadow::new(px(0.), px(6.), gpui::black().opacity(0.22)).blur_radius(px(18.)),
+            BoxShadow {
+                color: gpui::white().opacity(0.06),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ],
+        Appearance::Light => {
+            vec![BoxShadow::new(px(0.), px(3.), gpui::black().opacity(0.06)).blur_radius(px(12.))]
+        }
+    }
+}
 
 /// The text's share of a hovered row, your message and a line, as t3code's dark sidebar
 /// (`color-mix(… foreground 8%, transparent)`).
@@ -234,27 +400,73 @@ pub fn composer_shadow(cx: &App) -> Vec<BoxShadow> {
 #[derive(Default)]
 struct QuietTheme {
     source: Option<Arc<Theme>>,
+    accent: Option<AccentColor>,
     theme: Option<Arc<Theme>>,
 }
 
 impl Global for QuietTheme {}
 
-/// `theme` with t3code's quiet fills, or itself for one of t3code's palettes. The same copy is
-/// kept while the theme stays, so applying the settings again doesn't change the theme.
-pub fn quiet_fills(theme: Arc<Theme>, cx: &mut App) -> Arc<Theme> {
-    if is_t3code_palette(&theme) {
+/// `theme` with t3code's quiet fills (for non-curated Zed themes) and the user's chosen
+/// accent applied on curated surfaces. Cached by `(source, accent)` so re-applying unchanged
+/// settings keeps pointer identity.
+pub fn apply_surface_and_accent(
+    theme: Arc<Theme>,
+    accent: AccentColor,
+    cx: &mut App,
+) -> Arc<Theme> {
+    let curated = is_curated_theme(theme.name.as_ref());
+    if !curated && is_t3code_palette(&theme) {
         return theme;
     }
     let state = cx.default_global::<QuietTheme>();
-    if let (Some(source), Some(quiet)) = (&state.source, &state.theme)
+    if let (Some(source), Some(saved_accent), Some(cached)) =
+        (&state.source, state.accent, &state.theme)
         && Arc::ptr_eq(source, &theme)
+        && saved_accent == accent
     {
-        return quiet.clone();
+        return cached.clone();
     }
-    let quiet = Arc::new(quiet(&theme));
+    let next = if curated {
+        with_accent(&theme, accent)
+    } else {
+        quiet(&theme)
+    };
+    let next = Arc::new(next);
     state.source = Some(theme);
-    state.theme = Some(quiet.clone());
-    quiet
+    state.accent = Some(accent);
+    state.theme = Some(next.clone());
+    next
+}
+
+/// Kept for tests that check quiet fills on legacy Zed themes.
+#[cfg(test)]
+pub fn quiet_fills(theme: Arc<Theme>, cx: &mut App) -> Arc<Theme> {
+    if is_curated_theme(theme.name.as_ref()) || is_t3code_palette(&theme) {
+        return theme;
+    }
+    apply_surface_and_accent(theme, AccentColor::Blue, cx)
+}
+
+/// Applies `accent` onto a curated theme's interactive tokens while leaving surfaces and
+/// readability contrast untouched.
+fn with_accent(theme: &Theme, accent: AccentColor) -> Theme {
+    let mut theme = theme.clone();
+    let color = accent.accent_hsla(theme.appearance);
+    let colors = &mut theme.styles.colors;
+    colors.text_accent = color;
+    colors.icon_accent = color;
+    colors.border_focused = color;
+    colors.border_selected = color;
+    colors.panel_focused_border = color;
+    colors.pane_focused_border = color;
+    colors.link_text_hover = color;
+    colors.drop_target_background = color.opacity(0.16);
+    if let Some(player) = theme.styles.player.0.first_mut() {
+        player.cursor = color;
+        player.background = color;
+        player.selection = color.opacity(0.25);
+    }
+    theme
 }
 
 /// Rows, elements (your message, filled buttons) and lines as the theme's text over whatever is
@@ -414,6 +626,30 @@ mod tests {
             assert_eq!(ring[0].spread_radius, px(2.));
             assert_eq!(ring[0].blur_radius, px(0.));
             assert_eq!(ring[0].color, cx.theme().colors().border_focused);
+        });
+    }
+
+    #[gpui::test]
+    fn curated_surfaces_and_accents_apply_cleanly(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let registry = theme::ThemeRegistry::global(cx);
+            for swatch in CURATED_SURFACES {
+                let base = registry
+                    .get(swatch.name)
+                    .unwrap_or_else(|_| panic!("{} isn't loaded", swatch.name));
+                assert_eq!(base.appearance, swatch.appearance);
+                for accent in AccentColor::ALL {
+                    let themed = apply_surface_and_accent(base.clone(), accent, cx);
+                    assert_eq!(
+                        themed.colors().text_accent,
+                        accent.accent_hsla(swatch.appearance),
+                        "{} with {:?}",
+                        swatch.name,
+                        accent
+                    );
+                }
+            }
         });
     }
 

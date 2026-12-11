@@ -7,13 +7,14 @@
 use std::collections::BTreeSet;
 
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, Context, Hsla};
+use gpui::{AnyElement, Context, FontWeight, Hsla, relative};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
 
 use super::StatsView;
 use super::filters::{StatsBreakdown, StatsMetric};
 use super::format::{self, Names};
 use crate::machines::MachineId;
+use crate::theme_colors::{soft_card_bg, soft_card_shadow};
 use crate::usage_stats::{AccountKey, Figures, MergedStats, ModelKey, ProjectKey, Row};
 
 /// A row of the breakdown, and what its dialog shows.
@@ -144,8 +145,6 @@ pub(super) fn line_share(line: &Line, merged: &MergedStats, metric: StatsMetric)
     )
 }
 
-const SHARE_BAR_WIDTH: f32 = 180.;
-
 pub(super) fn render_breakdown(
     breakdown: StatsBreakdown,
     lines: &[Line],
@@ -155,6 +154,7 @@ pub(super) fn render_breakdown(
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
+    let status = cx.theme().status().clone();
     let switch = ToggleButtonGroup::single_row(
         "stats-breakdown-switch",
         StatsBreakdown::ALL.map(|breakdown| {
@@ -172,151 +172,215 @@ pub(super) fn render_breakdown(
             .position(|each| *each == breakdown)
             .unwrap_or_default(),
     );
-    let peak = lines
-        .iter()
-        .map(|line| format::value(metric, &line.figures))
-        .fold(0., f64::max);
-    let cell = |width: f32, text: SharedString, color: Color| {
-        div()
-            .w(px(width))
-            .flex_none()
-            .flex()
-            .justify_end()
-            .child(Label::new(text).size(LabelSize::Small).color(color))
+    let cell = |width: f32, text: SharedString, color: Hsla, bold: bool| {
+        div().w(px(width)).flex_none().flex().justify_end().child(
+            div()
+                .text_size(px(14.))
+                .font_weight(if bold {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(color)
+                .child(text),
+        )
     };
     let head = h_flex()
-        .h(px(26.))
+        .h(px(38.))
+        .px(px(20.))
         .border_b_1()
         .border_color(colors.border)
         .child(
             div()
-                .w(px(26.))
+                .w(px(32.))
                 .flex_none()
-                .child(Label::new("#").size(LabelSize::XSmall).color(Color::Muted)),
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.text_placeholder)
+                .child("#"),
         )
         .child(
-            div().flex_1().child(
-                Label::new(breakdown.label())
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            ),
+            div()
+                .flex_1()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.text_placeholder)
+                .child(breakdown.label()),
+        )
+        .child(
+            div()
+                .w(px(176.))
+                .flex_none()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.text_placeholder)
+                .child("Share"),
         )
         .children(
-            [
-                (90., "Cost"),
-                (60., "Share"),
-                (76., "Tokens"),
-                (76., "Cache hit"),
-            ]
-            .map(|(width, label)| {
+            [(98., "Cost"), (88., "Tokens"), (82., "Cache hit")].map(|(width, label)| {
                 div().w(px(width)).flex_none().flex().justify_end().child(
-                    Label::new(label)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text_placeholder)
+                        .child(label),
                 )
             }),
         );
-    let rows =
-        lines.iter().enumerate().map(|(index, line)| {
-            let value = format::value(metric, &line.figures);
-            let share = line_share(line, merged, metric);
-            let unpriced = line.figures.cost_usd == 0. && line.figures.unpriced_tokens > 0;
-            let bar = div()
-                .mt_1()
-                .h(px(2.))
-                .rounded_sm()
-                .w(px((value / peak.max(f64::MIN_POSITIVE)) as f32 * SHARE_BAR_WIDTH).max(px(4.)))
-                .bg(line.color);
-            let opened = line.clone();
-            h_flex()
-                .id(("stats-row", index))
-                .debug_selector(move || format!("stats-row-{index}"))
-                .h(px(40.))
-                .border_b_1()
-                .border_color(colors.border.opacity(0.5))
-                .cursor_pointer()
-                .hover(|row| row.bg(colors.element_hover))
-                .on_click(cx.listener(move |view, _, window, cx| {
+    let rows = lines.iter().enumerate().map(|(index, line)| {
+        let value = format::value(metric, &line.figures);
+        let share = line_share(line, merged, metric);
+        let share_frac = (share / 100.).clamp(0., 1.) as f32;
+        let unpriced = line.figures.cost_usd == 0. && line.figures.unpriced_tokens > 0;
+        let opened = line.clone();
+        let hit_rate = line.figures.cache_hit_rate();
+        h_flex()
+            .id(("stats-row", index))
+            .debug_selector(move || format!("stats-row-{index}"))
+            .h(px(52.))
+            .px(px(20.))
+            .when(index > 0, |row| {
+                row.border_t_1().border_color(colors.border)
+            })
+            .cursor_pointer()
+            .hover(|row| row.bg(colors.ghost_element_hover))
+            .on_click(
+                cx.listener(move |view, _, window, cx| {
                     view.open_details(opened.clone(), window, cx)
-                }))
-                .child(
-                    div().w(px(26.)).flex_none().child(
-                        Label::new((index + 1).to_string())
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    ),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .children(
-                                    line.icon
-                                        .clone()
-                                        .map(|icon| icon.size(IconSize::Small).color(Color::Muted)),
-                                )
-                                .child(
-                                    Label::new(line.name.clone())
-                                        .size(LabelSize::Small)
-                                        .truncate(),
-                                )
-                                .when(
-                                    matches!(
-                                        breakdown,
-                                        StatsBreakdown::Agent | StatsBreakdown::Machine
-                                    ),
-                                    |name| {
-                                        name.child(
-                                            Label::new(format::sessions(line.figures.sessions))
-                                                .size(LabelSize::XSmall)
-                                                .color(Color::Placeholder),
-                                        )
-                                    },
-                                ),
-                        )
-                        .when(value > 0., |name| name.child(bar)),
-                )
-                .child(if unpriced {
-                    cell(90., "Unpriced".into(), Color::Warning)
-                } else {
-                    cell(
-                        90.,
-                        format::money(line.figures.cost_usd).into(),
-                        Color::Default,
+                }),
+            )
+            .child(
+                div()
+                    .w(px(32.))
+                    .flex_none()
+                    .text_size(px(13.))
+                    .text_color(colors.text_placeholder)
+                    .child((index + 1).to_string()),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_3()
+                    .gap_2p5()
+                    .children(
+                        line.icon
+                            .clone()
+                            .map(|icon| icon.size(IconSize::Small).color(Color::Muted)),
                     )
-                })
-                .child(cell(
-                    60.,
-                    if value > 0. {
-                        format::percent(share).into()
-                    } else {
-                        "—".into()
-                    },
-                    Color::Muted,
-                ))
-                .child(cell(
-                    76.,
-                    format::tokens(line.figures.tokens.total()).into(),
-                    Color::Muted,
-                ))
-                .child(cell(
-                    76.,
-                    line.figures
-                        .cache_hit_rate()
-                        .map_or("—".to_string(), format::percent)
-                        .into(),
-                    Color::Muted,
-                ))
-        });
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(line.name.clone()),
+                    )
+                    .when(
+                        matches!(
+                            breakdown,
+                            StatsBreakdown::Model | StatsBreakdown::Agent | StatsBreakdown::Machine
+                        ),
+                        |name| {
+                            name.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.5))
+                                    .text_color(colors.text_placeholder)
+                                    .child(format::sessions(line.figures.sessions)),
+                            )
+                        },
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w(px(176.))
+                    .flex_none()
+                    .pr_4()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(9.))
+                            .rounded_full()
+                            .bg(colors.text.opacity(0.09))
+                            .overflow_hidden()
+                            .when(value > 0., |track| {
+                                track.child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(share_frac.max(0.02)))
+                                        .rounded_full()
+                                        .bg(line.color),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w(px(38.))
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .text_size(px(13.))
+                            .text_color(colors.text_muted)
+                            .child(if value > 0. {
+                                format::percent(share)
+                            } else {
+                                "—".to_string()
+                            }),
+                    ),
+            )
+            .child(if unpriced {
+                cell(98., "Unpriced".into(), status.warning, true)
+            } else {
+                cell(
+                    98.,
+                    format::money(line.figures.cost_usd).into(),
+                    colors.text,
+                    true,
+                )
+            })
+            .child(cell(
+                88.,
+                format::tokens(line.figures.tokens.total()).into(),
+                colors.text_muted,
+                false,
+            ))
+            .child(cell(
+                82.,
+                hit_rate.map_or("—".to_string(), format::percent).into(),
+                if hit_rate.is_some() {
+                    status.success
+                } else {
+                    colors.text_placeholder
+                },
+                hit_rate.is_some(),
+            ))
+    });
     v_flex()
         .debug_selector(|| "stats-breakdown".into())
+        .rounded(px(14.))
+        .bg(soft_card_bg(cx))
+        .border_1()
+        .border_color(colors.border)
+        .shadow(soft_card_shadow(cx))
+        .overflow_hidden()
         .child(
             h_flex()
-                .mb_2()
-                .child(Label::new("Breakdown").weight(gpui::FontWeight::MEDIUM))
+                .px(px(20.))
+                .py(px(16.))
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(colors.text)
+                        .child("Breakdown"),
+                )
                 .child(div().flex_1())
                 .child(
                     div()

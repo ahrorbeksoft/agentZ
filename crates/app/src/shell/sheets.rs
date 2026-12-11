@@ -21,8 +21,8 @@ use crate::{OpenStats, OpenUsage};
 pub(super) const SHEET_INSET: Pixels = px(24.);
 /// The share of the window under the title bar a sheet takes, between its least and most.
 const SHEET_SHARE: f32 = 0.85;
-pub(super) const SHEET_MIN: Size<Pixels> = size(px(980.), px(620.));
-pub(super) const SHEET_MAX: Size<Pixels> = size(px(1280.), px(860.));
+pub(super) const SHEET_MIN: Size<Pixels> = size(px(860.), px(580.));
+pub(super) const SHEET_MAX: Size<Pixels> = size(px(1020.), px(820.));
 
 /// A sheet's size in the space under the title bar: its share of it between [`SHEET_MIN`] and
 /// [`SHEET_MAX`], never closer than [`SHEET_INSET`] to the edges.
@@ -168,6 +168,7 @@ impl Shell {
         let subscription =
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 UsageViewEvent::Close => this.close_usage_sheet(window, cx),
+                UsageViewEvent::OpenStats => this.open_stats(&OpenStats, window, cx),
                 UsageViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)
                 }
@@ -192,6 +193,7 @@ impl Shell {
         let subscription =
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 StatsViewEvent::Close => this.close_usage_sheet(window, cx),
+                StatsViewEvent::OpenUsage => this.open_usage(&OpenUsage, window, cx),
             });
         self.show_usage_sheet(UsageSheet::Stats(view), subscription, window, cx);
     }

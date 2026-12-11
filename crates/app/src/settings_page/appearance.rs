@@ -1,8 +1,8 @@
 //! Settings › Appearance: the theme, the text size, reduced motion, and the window's
 //! background and picture.
 
-use gpui::{AnyElement, App, Context, PathPromptOptions, Window};
-use theme::{Appearance, ThemeRegistry};
+use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, Window};
+use theme::Appearance;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
@@ -15,6 +15,10 @@ use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::slider::Slider;
 use crate::text_size;
+use crate::theme_colors::{
+    AccentColor, CURATED_SURFACES, DEFAULT_CURATED_DARK_THEME, DEFAULT_CURATED_LIGHT_THEME,
+    SurfaceSwatch, parse_hex,
+};
 use crate::window_background;
 
 /// Text size's description, with its shortcuts written as the app's key bindings show them:
@@ -65,79 +69,196 @@ impl SettingsPage {
             ThemeMode::Light => "Light",
             ThemeMode::Dark => "Dark",
         };
-        let themes = ThemeRegistry::global(cx).list();
-        let theme_menu = |appearance: Appearance, window: &mut Window, cx: &mut App| {
-            let current = match appearance {
-                Appearance::Light => settings.light_theme.clone(),
-                Appearance::Dark => settings.dark_theme.clone(),
-            };
-            let mut names: Vec<SharedString> = themes
-                .iter()
-                .filter(|theme| theme.appearance == appearance)
-                .map(|theme| theme.name.clone())
-                .collect();
-            names.sort();
-            let app_settings = self.app_settings.clone();
-            let menu = ContextMenu::build(window, cx, {
-                let current = current.clone();
-                move |mut menu, _, _| {
-                    for name in names {
-                        let app_settings = app_settings.clone();
-                        let is_current = *name == *current;
-                        menu = menu.toggleable_entry(
-                            name.clone(),
-                            is_current,
-                            IconPosition::End,
-                            None,
-                            move |_, cx| {
-                                let name = name.to_string();
-                                app_settings.update(cx, |store, cx| {
-                                    store.update(
-                                        |settings| match appearance {
-                                            Appearance::Light => settings.light_theme = name,
-                                            Appearance::Dark => settings.dark_theme = name,
-                                        },
-                                        cx,
-                                    )
-                                })
-                            },
-                        );
-                    }
-                    menu
-                }
-            });
-            (current, menu)
+        let active_dark = if CURATED_SURFACES
+            .iter()
+            .any(|s| s.appearance == Appearance::Dark && s.name == settings.dark_theme)
+        {
+            settings.dark_theme.as_str()
+        } else {
+            DEFAULT_CURATED_DARK_THEME
         };
-        let (light_theme, light_menu) = theme_menu(Appearance::Light, window, cx);
-        let (dark_theme, dark_menu) = theme_menu(Appearance::Dark, window, cx);
+        let active_light = if CURATED_SURFACES
+            .iter()
+            .any(|s| s.appearance == Appearance::Light && s.name == settings.light_theme)
+        {
+            settings.light_theme.as_str()
+        } else {
+            DEFAULT_CURATED_LIGHT_THEME
+        };
+        let accent = settings.accent_color;
+        let current_appearance = cx.theme().appearance;
+        let render_surface_card = |swatch: &SurfaceSwatch, is_selected: bool| {
+            let app_settings = self.app_settings.clone();
+            let name = swatch.name;
+            let appearance = swatch.appearance;
+            let accent_hsla = accent.accent_hsla(appearance);
+            let border = if is_selected {
+                accent_hsla
+            } else {
+                cx.theme().colors().border
+            };
+            let sidebar = parse_hex(swatch.sidebar);
+            let canvas = parse_hex(swatch.canvas);
+            let card = parse_hex(swatch.card);
+            let text = parse_hex(swatch.text);
+            let id =
+                SharedString::from(format!("surface-{}", name.to_lowercase().replace(' ', "-")));
+            v_flex()
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
+                .flex_1()
+                .min_w(px(140.))
+                .p_3()
+                .gap_2()
+                .rounded_lg()
+                .bg(canvas)
+                .border_2()
+                .border_color(border)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    app_settings.update(cx, |store, cx| {
+                        store.update(
+                            |settings| match appearance {
+                                Appearance::Dark => settings.dark_theme = name.to_string(),
+                                Appearance::Light => settings.light_theme = name.to_string(),
+                            },
+                            cx,
+                        )
+                    });
+                })
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .size(px(14.))
+                                .rounded_sm()
+                                .bg(sidebar)
+                                .border_1()
+                                .border_color(text.opacity(0.18)),
+                        )
+                        .child(
+                            div()
+                                .size(px(14.))
+                                .rounded_sm()
+                                .bg(card)
+                                .border_1()
+                                .border_color(text.opacity(0.18)),
+                        )
+                        .child(div().size(px(14.)).rounded_sm().bg(accent_hsla))
+                        .child(div().flex_1())
+                        .when(is_selected, |row| {
+                            row.child(
+                                Icon::new(IconName::Check)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(text)
+                        .child(name),
+                )
+                .into_any_element()
+        };
+        let dark_cards = h_flex().gap_2p5().flex_wrap().children(
+            CURATED_SURFACES
+                .iter()
+                .filter(|s| s.appearance == Appearance::Dark)
+                .map(|swatch| render_surface_card(swatch, swatch.name == active_dark)),
+        );
+        let light_cards = h_flex().gap_2p5().flex_wrap().children(
+            CURATED_SURFACES
+                .iter()
+                .filter(|s| s.appearance == Appearance::Light)
+                .map(|swatch| render_surface_card(swatch, swatch.name == active_light)),
+        );
+        let accent_pills = h_flex()
+            .gap_2()
+            .flex_wrap()
+            .children(AccentColor::ALL.map(|option| {
+                let selected = option == accent;
+                let swatch = option.swatch(current_appearance);
+                let app_settings = self.app_settings.clone();
+                let id = SharedString::from(format!("accent-{}", option.label().to_lowercase()));
+                h_flex()
+                    .id(id.clone())
+                    .debug_selector(move || id.to_string())
+                    .px_3()
+                    .py_1p5()
+                    .gap_2()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if selected {
+                        swatch
+                    } else {
+                        cx.theme().colors().border
+                    })
+                    .bg(if selected {
+                        swatch.opacity(0.16)
+                    } else {
+                        cx.theme().colors().surface_background
+                    })
+                    .cursor_pointer()
+                    .hover(|pill| pill.bg(cx.theme().colors().ghost_element_hover))
+                    .on_click(move |_, _, cx| {
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.accent_color = option, cx)
+                        });
+                    })
+                    .child(div().size(px(11.)).rounded_full().bg(swatch))
+                    .child(
+                        Label::new(option.label())
+                            .size(LabelSize::Small)
+                            .weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            }),
+                    )
+            }));
         let theme_section = render_section(
             "Theme",
             vec![
                 render_row_with_reset(
                     "Mode",
-                    "Follow macOS, or always use the light or dark theme.",
+                    "Follow macOS, or always use the light or dark surface.",
                     DropdownMenu::new("theme-mode", mode_label, mode_menu)
                         .settings_select()
                         .into_any_element(),
                     reset_app_setting!(self, cx, theme_mode),
                     cx,
                 ),
+                v_flex()
+                    .px(px(14.))
+                    .py_3()
+                    .gap_2()
+                    .child(
+                        Label::new("Dark surface")
+                            .size(LabelSize::Small)
+                            .weight(FontWeight::MEDIUM),
+                    )
+                    .child(dark_cards)
+                    .into_any_element(),
+                v_flex()
+                    .px(px(14.))
+                    .py_3()
+                    .gap_2()
+                    .child(
+                        Label::new("Light surface")
+                            .size(LabelSize::Small)
+                            .weight(FontWeight::MEDIUM),
+                    )
+                    .child(light_cards)
+                    .into_any_element(),
                 render_row_with_reset(
-                    "Light theme",
-                    "Used when the appearance is light.",
-                    DropdownMenu::new("light-theme", light_theme, light_menu)
-                        .settings_select()
-                        .into_any_element(),
-                    reset_app_setting!(self, cx, light_theme),
-                    cx,
-                ),
-                render_row_with_reset(
-                    "Dark theme",
-                    "Used when the appearance is dark.",
-                    DropdownMenu::new("dark-theme", dark_theme, dark_menu)
-                        .settings_select()
-                        .into_any_element(),
-                    reset_app_setting!(self, cx, dark_theme),
+                    "Accent color",
+                    "Personalize active indicators and buttons without changing surface contrast.",
+                    accent_pills.into_any_element(),
+                    reset_app_setting!(self, cx, accent_color),
                     cx,
                 ),
             ],

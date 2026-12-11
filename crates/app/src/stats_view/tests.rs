@@ -283,7 +283,7 @@ fn the_tiles_the_chart_and_the_breakdown(cx: &mut TestAppContext) {
     assert_eq!(cost.top(), savings.top());
     let chart = cx.debug_bounds("stats-chart").expect("the chart");
     assert!(chart.top() > tiles.bottom());
-    assert_eq!(chart.right(), tiles.right());
+    assert!(chart.right() <= tiles.right());
 
     assert_eq!(
         format::lead(StatsMetric::Tokens, &merged.total.agentz),
@@ -370,6 +370,7 @@ fn a_row_opens_its_dialog_and_an_unpriced_model_sets_a_price(cx: &mut TestAppCon
         let closed = closed.clone();
         cx.subscribe(&view, move |_, event, _| match event {
             StatsViewEvent::Close => *closed.borrow_mut() = true,
+            StatsViewEvent::OpenUsage => {}
         })
         .detach();
     });

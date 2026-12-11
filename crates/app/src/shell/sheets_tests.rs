@@ -22,17 +22,18 @@ pub(super) fn assert_fills_the_window(sheet: gpui::Bounds<Pixels>, backdrop: gpu
     assert_eq!(sheet.center(), backdrop.center());
 }
 
-/// 85% of the window, between the old fixed size and 1280 × 860, and never past its edges.
+/// 85% of the window, between SHEET_MIN (860 × 580) and SHEET_MAX (1020 × 820), never past its
+/// edges (`design/app-redesign` topic 6 B).
 #[test]
 fn sheets_grow_with_the_window_within_bounds() {
     use gpui::size;
-    // A 1440 × 900 window's space under the title bar.
+    // A 1440 × 900 window's space under the title bar caps width at 1020 px.
     assert_eq!(
         sheet_size(size(px(1440.), px(860.))),
-        size(px(1224.), px(731.))
+        size(px(1020.), px(731.))
     );
     assert_eq!(sheet_size(size(px(3000.), px(2000.))), SHEET_MAX);
-    assert_eq!(sheet_size(size(px(1100.), px(700.))), SHEET_MIN);
+    assert_eq!(sheet_size(size(px(1000.), px(660.))), SHEET_MIN);
     assert_eq!(
         sheet_size(size(px(800.), px(500.))),
         size(px(800.) - SHEET_INSET * 2., px(500.) - SHEET_INSET * 2.)
@@ -71,6 +72,21 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     assert!(sheet.contains(&bounds(cx, "close-usage").center()));
     assert!(cx.debug_bounds("usage-machines").is_some());
     assert!(cx.debug_bounds("usage-refresh").is_some());
+    // Clicking "Activity & Cost" in the sheet's header tabs switches to Stats in place.
+    let tabs = bounds(cx, "usage-sheet-tabs");
+    cx.simulate_click(
+        point(tabs.left() + tabs.size.width * 0.75, tabs.center().y),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(shown_sheet(&shell, cx), Some("stats"));
+    let tabs = bounds(cx, "usage-sheet-tabs");
+    cx.simulate_click(
+        point(tabs.left() + tabs.size.width * 0.25, tabs.center().y),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(shown_sheet(&shell, cx), Some("usage"));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(shown_sheet(&shell, cx), None);

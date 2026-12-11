@@ -1,20 +1,25 @@
-//! The figures at the top of the Stats page (`design/composer-subthreads` topic 14 A, t3code's
-//! figures as tiles): a row of tiles, Cost with "API estimate ⓘ", Tokens, Sessions, Cache
-//! hit and Cache savings; and the cost or tokens by type (t3code's `UsageShareBar`), which
-//! the model dialog draws too.
+//! The figures at the top of the Stats sheet (`design/usage-stats-2` topics 5 A, 7 A): an
+//! accented Hero primary card for the active metric (`Cost` or `Tokens`) beside four elevated
+//! stat cards, and the 4-color `Tokens by type` / `Cost by type` breakdown card with a 14 px
+//! segmented bar and 4 stat blocks with percentages.
 
-use gpui::{AnyElement, App, Hsla, relative};
+use gpui::{AnyElement, App, FontWeight, Hsla, relative};
 use ui::{Tooltip, prelude::*};
 
 use super::filters::StatsMetric;
 use super::format;
+use crate::theme_colors::{parse_hex, soft_card_bg, soft_card_shadow};
 use crate::usage_stats::Figures;
 
-/// A tile's narrowest, before the row wraps.
-const TILE_MIN_WIDTH: Pixels = px(150.);
+/// Secondary tile's narrowest, before the row wraps.
+const TILE_MIN_WIDTH: Pixels = px(140.);
+const HERO_MIN_WIDTH: Pixels = px(215.);
 
-/// The tiles, of every figure shown (with work outside agentZ when it's included).
-pub(super) fn render_tiles(figures: &Figures, cx: &App) -> AnyElement {
+/// Accented Hero primary card + 4 elevated stat cards (`design/usage-stats-2` topic 5 A).
+pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    let status = cx.theme().status();
+    let accent = colors.text_accent;
     let unpriced = format::share(
         figures.unpriced_tokens as f64,
         figures.tokens.total() as f64,
@@ -29,163 +34,284 @@ pub(super) fn render_tiles(figures: &Figures, cx: &App) -> AnyElement {
     } else {
         "Costs at published API prices, not your bill.".into()
     };
-    let estimate = h_flex()
-        .gap_1()
+    let estimate_info = div()
+        .id("stats-estimate-info")
         .child(
-            Label::new("API estimate")
-                .size(LabelSize::XSmall)
-                .color(Color::Placeholder),
+            Icon::new(IconName::Info)
+                .size(IconSize::XSmall)
+                .color(Color::Muted),
+        )
+        .tooltip(Tooltip::text(estimate_note))
+        .into_any_element();
+
+    let cost_text = format::money(figures.cost_usd);
+    let tokens_text = format::tokens(figures.tokens.total());
+    let sessions_text = format::grouped(figures.sessions);
+    let hit_text = figures
+        .cache_hit_rate()
+        .map_or("—".to_string(), format::percent);
+    let savings_text = format::money(figures.cache_savings_usd);
+
+    let (
+        hero_selector,
+        hero_label,
+        hero_value,
+        hero_sub,
+        second_selector,
+        second_label,
+        second_value,
+        second_sub,
+    ) = match metric {
+        StatsMetric::Cost => (
+            "stats-total",
+            "Estimated cost",
+            cost_text,
+            format!("{tokens_text} tokens · API rates"),
+            "stats-tokens",
+            "Tokens",
+            tokens_text,
+            "All models".to_string(),
+        ),
+        StatsMetric::Tokens => (
+            "stats-tokens",
+            "Tokens processed",
+            tokens_text,
+            format!("≈ {cost_text} API estimate"),
+            "stats-total",
+            "Cost (API est.)",
+            cost_text,
+            "Published rates".to_string(),
+        ),
+    };
+
+    let hero = v_flex()
+        .debug_selector(move || hero_selector.to_string())
+        .flex_grow(1.5)
+        .flex_shrink_0()
+        .min_w(HERO_MIN_WIDTH)
+        .px(px(18.))
+        .py(px(16.))
+        .gap_1()
+        .rounded(px(14.))
+        .bg(soft_card_bg(cx))
+        .border_1()
+        .border_color(accent.opacity(0.45))
+        .shadow(soft_card_shadow(cx))
+        .child(
+            h_flex()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(accent)
+                        .child(hero_label),
+                )
+                .child(estimate_info),
         )
         .child(
             div()
-                .id("stats-estimate-info")
-                .child(
-                    Icon::new(IconName::Info)
-                        .size(IconSize::XSmall)
-                        .color(Color::Placeholder),
-                )
-                .tooltip(Tooltip::text(estimate_note)),
+                .text_size(px(32.))
+                .line_height(px(36.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(colors.text)
+                .child(hero_value),
         )
-        .into_any_element();
-    let hit = figures
-        .cache_hit_rate()
-        .map_or("—".to_string(), format::percent);
-    let tiles = [
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(colors.text_muted)
+                .child(hero_sub),
+        );
+
+    let secondary_tiles = [
         (
-            "stats-total",
-            "Cost",
-            format::money(figures.cost_usd),
-            Some(estimate),
-        ),
-        (
-            "stats-tokens",
-            "Tokens",
-            format::tokens(figures.tokens.total()),
-            None,
+            second_selector,
+            second_label,
+            second_value,
+            second_sub,
+            colors.text,
         ),
         (
             "stats-sessions",
             "Sessions",
-            format::grouped(figures.sessions),
-            None,
+            sessions_text,
+            "Active runs".to_string(),
+            colors.text,
         ),
-        ("stats-cache-hit", "Cache hit", hit, None),
+        (
+            "stats-cache-hit",
+            "Cache hit",
+            hit_text,
+            format!("{} cached", format::tokens(figures.tokens.cache_read)),
+            status.success,
+        ),
         (
             "stats-cache-savings",
             "Cache savings",
-            format::money(figures.cache_savings_usd),
-            None,
+            savings_text,
+            "vs uncached input".to_string(),
+            status.success,
         ),
     ];
-    let colors = cx.theme().colors();
+
     h_flex()
         .debug_selector(|| "stats-tiles".into())
         .flex_wrap()
         .items_stretch()
         .gap_3()
-        .children(tiles.into_iter().map(|(selector, label, value, under)| {
-            v_flex()
-                .debug_selector(move || selector.to_string())
-                .flex_1()
-                .min_w(TILE_MIN_WIDTH)
-                .px_3()
-                .py_2p5()
-                .rounded_lg()
-                .border_1()
-                .border_color(colors.border)
-                .child(render_figure(label, value, px(20.), cx))
-                .children(under)
-        }))
+        .child(hero)
+        .children(
+            secondary_tiles
+                .into_iter()
+                .map(|(selector, label, value, sub, value_color)| {
+                    v_flex()
+                        .debug_selector(move || selector.to_string())
+                        .flex_1()
+                        .min_w(TILE_MIN_WIDTH)
+                        .px(px(16.))
+                        .py(px(16.))
+                        .gap_1()
+                        .rounded(px(14.))
+                        .bg(soft_card_bg(cx))
+                        .border_1()
+                        .border_color(colors.border)
+                        .shadow(soft_card_shadow(cx))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.text_placeholder)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(24.))
+                                .line_height(px(30.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(value_color)
+                                .child(value),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(colors.text_placeholder)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(sub),
+                        )
+                }),
+        )
         .into_any_element()
 }
 
-/// A figure: its label over its value (the mock's `usFigure`).
+/// A figure: its label over its value (used by the Breakdown details dialog too).
 pub(super) fn render_figure(label: &str, value: String, size: Pixels, cx: &App) -> AnyElement {
     v_flex()
+        .gap_0p5()
         .child(
-            Label::new(label.to_string())
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
+            div()
+                .text_size(px(12.5))
+                .text_color(cx.theme().colors().text_muted)
+                .child(label.to_string()),
         )
         .child(
             div()
                 .text_size(size)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(cx.theme().colors().text)
                 .child(value),
         )
         .into_any_element()
 }
 
-/// A share bar's part: its name, value, the text after its name, and its shade.
+/// A share bar's part: its name, value, formatted text, and distinct muted color.
 pub(super) struct Segment {
     pub name: &'static str,
     pub value: f64,
     pub text: String,
-    pub shade: f32,
+    pub color: Hsla,
 }
 
-/// t3code's type segments, shaded in the text's color as its `TYPE_COLORS`.
+/// Distinct muted colors for token/cost types (`design/usage-stats-2` topic 7 A):
+/// Soft Blue = Cache read, Teal = Input, Amber = Cache write, Purple = Output, Slate = Other.
 pub(super) fn type_segments(metric: StatsMetric, figures: &Figures) -> Vec<Segment> {
-    let segment = |name, value: f64, shade| Segment {
+    let segment = |name, value: f64, hex: &str| Segment {
         name,
         value,
         text: format::value_text(metric, value),
-        shade,
+        color: parse_hex(hex),
     };
     match metric {
         StatsMetric::Cost => {
             let cost = &figures.cost_by_type;
             let other = figures.cost_usd - cost.total();
             vec![
-                segment("Input", cost.input, 0.6),
-                segment("Cache read", cost.cache_read, 0.3),
-                segment("Cache write", cost.cache_write, 0.72),
-                segment("Output", cost.output, 1.),
+                segment("Cache read", cost.cache_read, "#6eb4f7"),
+                segment("Input", cost.input, "#5ec2cc"),
+                segment("Cache write", cost.cache_write, "#e5bc69"),
+                segment("Output", cost.output, "#b988e8"),
                 // The part of a cost an agent reported only as a total.
-                segment("Other", if other >= 0.005 { other } else { 0. }, 0.44),
+                segment("Other", if other >= 0.005 { other } else { 0. }, "#94a3b8"),
             ]
         }
         StatsMetric::Tokens => {
             let tokens = &figures.tokens;
             vec![
-                segment("Input", tokens.input as f64, 0.6),
-                segment("Cache read", tokens.cache_read as f64, 0.3),
-                segment("Cache write", tokens.cache_write as f64, 0.72),
-                segment("Output", tokens.output as f64, 1.),
+                segment("Cache read", tokens.cache_read as f64, "#6eb4f7"),
+                segment("Input", tokens.input as f64, "#5ec2cc"),
+                segment("Cache write", tokens.cache_write as f64, "#e5bc69"),
+                segment("Output", tokens.output as f64, "#b988e8"),
             ]
         }
     }
 }
 
-/// t3code's `UsageShareBar`: a label, a bar split by kind, and each kind's figure under it.
+/// Elevated 4-color token/cost mix card (`design/usage-stats-2` topic 7 A): a 14 px rounded
+/// segmented bar over 4 recessed stat blocks showing value and percentage share.
 pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> AnyElement {
-    let text: Hsla = cx.theme().colors().text;
+    let colors = cx.theme().colors();
     let segments: Vec<Segment> = segments
         .into_iter()
         .filter(|segment| segment.value > 0.)
         .collect();
     let total: f64 = segments.iter().map(|segment| segment.value).sum();
     v_flex()
-        .gap_1p5()
+        .p(px(20.))
+        .gap(px(14.))
+        .rounded(px(14.))
+        .bg(soft_card_bg(cx))
+        .border_1()
+        .border_color(colors.border)
+        .shadow(soft_card_shadow(cx))
         .child(
-            Label::new(label.to_string())
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(colors.text)
+                .child(label.to_string()),
         )
         .child(
             h_flex()
-                .h(px(8.))
+                .h(px(14.))
                 .w_full()
-                .gap(px(2.))
-                .rounded_sm()
+                .gap(px(3.))
+                .rounded_full()
                 .overflow_hidden()
-                .bg(cx.theme().colors().element_background)
+                .bg(colors.text.opacity(0.08))
                 .children(segments.iter().map(|segment| {
+                    let fraction = if total > 0. {
+                        (segment.value / total) as f32
+                    } else {
+                        0.
+                    };
                     div()
                         .h_full()
-                        .w(relative((segment.value / total) as f32))
-                        .bg(text.opacity(segment.shade))
+                        .min_w(px(6.))
+                        .w(relative(fraction))
+                        .rounded(px(3.))
+                        .bg(segment.color)
                 })),
         )
         .child(
@@ -193,20 +319,56 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                 .gap_3()
                 .flex_wrap()
                 .children(segments.iter().map(|segment| {
-                    h_flex()
+                    let pct = if total > 0. {
+                        segment.value / total * 100.
+                    } else {
+                        0.
+                    };
+                    let pct_text = if pct > 0. && pct < 1. {
+                        format!("{pct:.1}% of total")
+                    } else {
+                        format!("{}% of total", pct.round() as u8)
+                    };
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(160.))
+                        .px(px(14.))
+                        .py(px(12.))
                         .gap_1()
+                        .rounded(px(11.))
+                        .bg(colors.editor_background)
+                        .border_1()
+                        .border_color(colors.border)
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .size(px(10.))
+                                        .rounded(px(3.))
+                                        .flex_none()
+                                        .bg(segment.color),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(colors.text_muted)
+                                        .child(segment.name),
+                                ),
+                        )
                         .child(
                             div()
-                                .size(px(7.))
-                                .rounded_full()
-                                .bg(text.opacity(segment.shade)),
+                                .text_size(px(19.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(colors.text)
+                                .child(segment.text.clone()),
                         )
                         .child(
-                            Label::new(segment.name)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(colors.text_placeholder)
+                                .child(pct_text),
                         )
-                        .child(Label::new(segment.text.clone()).size(LabelSize::XSmall))
                 })),
         )
         .into_any_element()

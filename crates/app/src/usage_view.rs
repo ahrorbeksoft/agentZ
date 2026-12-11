@@ -14,7 +14,6 @@ mod accounts;
 mod hover_card;
 mod pool;
 mod rows;
-mod strip;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +41,7 @@ use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
     self, CloseSheet, MachineFilter, Reach, join_names, machine_items, machine_reach,
     machine_state, render_filter_menu, render_refresh_button, render_sheet_header,
+    render_usage_stats_tabs,
 };
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
 use accounts::{
@@ -63,6 +63,8 @@ pub struct UsageFilters {
 
 pub enum UsageViewEvent {
     Close,
+    /// Switch to the Activity & Cost tab (`StatsView`) in the same sheet.
+    OpenStats,
     /// Ask before using a limit reset, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// The account's agent's page in Settings, on the machine that names it.
@@ -423,6 +425,11 @@ impl UsageView {
             window,
             cx,
         );
+        let tabs = render_usage_stats_tabs(
+            false,
+            |_, _, _| {},
+            cx.listener(|_, _, _, cx| cx.emit(UsageViewEvent::OpenStats)),
+        );
         let refresh = render_refresh_button(
             "usage-refresh",
             "Refresh Usage",
@@ -432,7 +439,7 @@ impl UsageView {
         render_sheet_header(
             "Usage",
             vec![menu],
-            Vec::new(),
+            vec![tabs],
             refresh,
             cx.listener(|_, _, _, cx| cx.emit(UsageViewEvent::Close)),
             cx,
@@ -529,8 +536,10 @@ impl UsageView {
             ];
         }
         let now = SystemTime::now();
-        let mut sections = vec![strip::render_strip(agents, now, cx)];
-        sections.extend(agents.iter().map(|agent| self.render_agent(agent, now, cx)));
+        let mut sections: Vec<AnyElement> = agents
+            .iter()
+            .map(|agent| self.render_agent(agent, now, cx))
+            .collect();
         sections.push(self.render_timeline(agents, now, cx));
         sections
     }
@@ -634,16 +643,22 @@ impl Render for UsageView {
                         v_flex()
                             .id("usage-body")
                             .size_full()
-                            .px_6()
-                            .py(px(18.))
-                            .gap_4()
+                            .px(px(26.))
+                            .py(px(24.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            // Each its own height, not shrunk to fit the sheet: the body
-                            // scrolls.
-                            .children(
-                                body.into_iter()
-                                    .map(|section| v_flex().flex_none().child(section)),
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .max_w(px(960.))
+                                    .mx_auto()
+                                    .gap(px(20.))
+                                    // Each its own height, not shrunk to fit the sheet: the body
+                                    // scrolls.
+                                    .children(
+                                        body.into_iter()
+                                            .map(|section| v_flex().flex_none().child(section)),
+                                    ),
                             ),
                     )
                     .vertical_scrollbar_for(&self.scroll, window, cx),

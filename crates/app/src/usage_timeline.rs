@@ -14,15 +14,15 @@ use gpui::{AnyElement, App, Hsla, canvas, relative};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::settings_page::{AccountEntry, render_entry_avatar};
+use crate::theme_colors::{soft_card_bg, soft_card_shadow};
 use crate::usage_limits::{
-    Pace, fill_color, format_countdown, format_duration, is_resetting, pace, pace_projection,
+    CRITICAL_PERCENT, Pace, fill_color, format_countdown, format_duration, is_resetting, pace,
+    pace_projection,
 };
 
-const HEAD_WIDTH: Pixels = px(168.);
-const LANE_HEIGHT: Pixels = px(46.);
-/// A lane whose current window's words don't fit in its bar puts them above it.
-const TALL_LANE_HEIGHT: Pixels = px(52.);
-const AVATAR_SIZE: Pixels = px(16.);
+const HEAD_WIDTH: Pixels = px(244.);
+const LANE_HEIGHT: Pixels = px(56.);
+const AVATAR_SIZE: Pixels = px(20.);
 const HOUR: Duration = Duration::from_secs(3600);
 /// A bar narrower than this has no words of its own.
 const NEXT_LABEL_ROOM: Pixels = px(92.);
@@ -30,7 +30,8 @@ const NEXT_LABEL_ROOM: Pixels = px(92.);
 /// The two views, as CLIProxyAPI's Weekly and 5-hour switch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TimelineZoom {
-    /// Two weeks from today, a cell a day, each account's longest window that fits.
+    /// 7-day rolling view starting 2 days ago (9 days total), so active weekly windows have room
+    /// (`design/usage-stats-2` topic 4 A).
     #[default]
     Weekly,
     /// Three days from today, a cell per 6 hours, and only windows five hours long, whatever
@@ -41,8 +42,15 @@ pub(crate) enum TimelineZoom {
 impl TimelineZoom {
     fn days(self) -> u64 {
         match self {
-            Self::Weekly => 14,
+            Self::Weekly => 9,
             Self::FiveHour => 3,
+        }
+    }
+
+    fn past_days(self) -> u64 {
+        match self {
+            Self::Weekly => 2,
+            Self::FiveHour => 0,
         }
     }
 
@@ -55,8 +63,8 @@ impl TimelineZoom {
 
     fn words(self) -> &'static str {
         match self {
-            Self::Weekly => "two weeks",
-            Self::FiveHour => "three days",
+            Self::Weekly => "7-day rolling · filled with what's left",
+            Self::FiveHour => "three days · filled with what's left",
         }
     }
 }
@@ -75,19 +83,23 @@ pub(crate) struct TimelineAccount {
     pub(crate) entry: AccountEntry,
 }
 
-/// What the view shows: from today's midnight, the zoom's days.
+/// What the view shows: from `first_day`'s midnight, the zoom's days.
 #[derive(Clone, Copy, Debug)]
 struct Span {
     start: SystemTime,
     end: SystemTime,
     today: NaiveDate,
+    first_day: NaiveDate,
 }
 
 impl Span {
     fn new(zoom: TimelineZoom, now: SystemTime) -> Self {
         let today = DateTime::<Local>::from(now).date_naive();
+        let first_day = today
+            .checked_sub_days(Days::new(zoom.past_days()))
+            .unwrap_or(today);
         // A clock change at midnight has no midnight; the view then starts at the hour.
-        let start = today
+        let start = first_day
             .and_hms_opt(0, 0, 0)
             .and_then(|midnight| midnight.and_local_timezone(Local).earliest())
             .map(SystemTime::from)
@@ -96,6 +108,7 @@ impl Span {
             start,
             end: start + HOUR * (zoom.days() * 24) as u32,
             today,
+            first_day,
         }
     }
 
@@ -121,7 +134,7 @@ impl Span {
     }
 
     fn last_day(&self, zoom: TimelineZoom) -> NaiveDate {
-        self.today
+        self.first_day
             .checked_add_days(Days::new(zoom.days() - 1))
             .unwrap_or(self.today)
     }
@@ -140,18 +153,21 @@ struct AxisCell {
 
 /// The axis's cells. The view's first day and a month's first day name their month; with
 /// 6-hour cells each day does, its other parts their hour.
-fn axis_cells(zoom: TimelineZoom, today: NaiveDate) -> Vec<AxisCell> {
+fn axis_cells(zoom: TimelineZoom, first_day: NaiveDate, today: NaiveDate) -> Vec<AxisCell> {
     let per_day = 24 / zoom.cell_hours();
     (0..zoom.days() * per_day)
         .map(|index| {
             let day = index / per_day;
             let hour = (index % per_day) * zoom.cell_hours();
-            let date = today.checked_add_days(Days::new(day)).unwrap_or(today);
+            let date = first_day
+                .checked_add_days(Days::new(day))
+                .unwrap_or(first_day);
+            let is_today = date == today;
             if hour > 0 {
                 return AxisCell {
                     weekday: None,
                     label: format!("{hour:02}:00"),
-                    today: day == 0,
+                    today: is_today,
                     weekend: false,
                     minor: true,
                 };
@@ -164,7 +180,7 @@ fn axis_cells(zoom: TimelineZoom, today: NaiveDate) -> Vec<AxisCell> {
                 } else {
                     date.day().to_string()
                 },
-                today: day == 0,
+                today: is_today,
                 weekend: zoom == TimelineZoom::Weekly
                     && matches!(date.weekday(), Weekday::Sat | Weekday::Sun),
                 minor: false,
@@ -173,8 +189,8 @@ fn axis_cells(zoom: TimelineZoom, today: NaiveDate) -> Vec<AxisCell> {
         .collect()
 }
 
-/// The window an account's lane draws: CLIProxyAPI's `pickLaneWindow`, its longest that fits
-/// the two weeks, or the one five hours long. A window without a length can't be placed.
+/// The window an account's lane draws: its longest that fits the view, breaking ties by the
+/// tightest remaining quota (so Claude shows Weekly 28% instead of Weekly · Fable 93%).
 fn lane_window(windows: &[LimitWindow], zoom: TimelineZoom) -> Option<&LimitWindow> {
     let fits = |window: &&LimitWindow| match (zoom, window.length) {
         (_, None) => false,
@@ -182,10 +198,11 @@ fn lane_window(windows: &[LimitWindow], zoom: TimelineZoom) -> Option<&LimitWind
         (TimelineZoom::Weekly, Some(length)) => length <= HOUR * (14 * 24),
         (TimelineZoom::FiveHour, Some(length)) => length == HOUR * 5,
     };
-    windows
-        .iter()
-        .filter(fits)
-        .max_by_key(|window| window.length)
+    windows.iter().filter(fits).max_by(|a, b| {
+        a.length
+            .cmp(&b.length)
+            .then_with(|| b.left_percent().cmp(&a.left_percent()))
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -331,7 +348,7 @@ impl UsageTimeline<'_> {
     pub(crate) fn render(self, cx: &App) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let span = Span::new(self.zoom, self.now);
-        let cells = axis_cells(self.zoom, span.today);
+        let cells = axis_cells(self.zoom, span.first_day, span.today);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut any_lane = false;
         let mut any_tick = false;
@@ -374,9 +391,11 @@ impl UsageTimeline<'_> {
         });
         v_flex()
             .debug_selector(|| "usage-timeline".into())
-            .rounded_lg()
+            .rounded(px(14.))
+            .bg(soft_card_bg(cx))
             .border_1()
             .border_color(colors.border)
+            .shadow(soft_card_shadow(cx))
             .overflow_hidden()
             .child(self.render_head(&span, cx))
             .child(self.render_axis(&cells, cx))
@@ -388,31 +407,38 @@ impl UsageTimeline<'_> {
             .into_any_element()
     }
 
-    fn render_head(&self, span: &Span, _cx: &App) -> AnyElement {
+    fn render_head(&self, span: &Span, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors();
         let range = format!(
-            "{} – {} · from today · {}",
-            span.today.format("%b %-d"),
+            "{} – {} · {}",
+            span.first_day.format("%b %-d"),
             span.last_day(self.zoom).format("%b %-d"),
             self.zoom.words()
         );
         let on_weekly = self.on_zoom.clone();
         let on_five_hour = self.on_zoom.clone();
         h_flex()
-            .px_3p5()
-            .pt_3()
-            .pb_2p5()
+            .px(px(20.))
+            .py(px(16.))
             .gap_3()
-            .items_start()
+            .items_center()
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(Label::new("Limit windows").weight(gpui::FontWeight::MEDIUM))
                     .child(
-                        Label::new(range)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder),
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(colors.text)
+                            .child("Limit windows"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(colors.text_placeholder)
+                            .child(range),
                     ),
             )
             .child(
@@ -527,43 +553,30 @@ impl UsageTimeline<'_> {
         let visible_width =
             |bar: &Bar| track_width * (span.fraction(bar.to) - span.fraction(bar.from)).max(0.);
         let label = current_label(window, now);
-        // CLIProxyAPI's measure: about 6 px a character, and the bar's padding.
-        let room = px(label.chars().count() as f32 * 6. + 18.);
-        let label_above = bars
+        // Estimate label width (~7 px per char + padding) to decide inside vs beside bar.
+        let room = px(label.chars().count() as f32 * 7. + 22.);
+        let label_beside = bars
             .iter()
             .find(|bar| bar.current)
             .is_some_and(|bar| visible_width(bar) < room);
-        let (bar_top, bar_height) = if label_above {
-            (px(24.), px(18.))
-        } else {
-            (px(12.), px(22.))
-        };
-        let mut track = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h(if label_above {
-                TALL_LANE_HEIGHT
-            } else {
-                LANE_HEIGHT
-            })
-            .child(
-                h_flex()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .children(cells.iter().map(|cell| {
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .border_l_1()
-                            .border_color(grid_line(cell, &colors))
-                            .when(cell.weekend, |cell| cell.bg(colors.text.opacity(0.018)))
-                            .when(cell.today, |cell| cell.bg(accent.opacity(0.05)))
-                    })),
-            );
+        let (bar_top, bar_height) = (px(15.), px(26.));
+        let mut track = div().relative().flex_1().min_w_0().h(LANE_HEIGHT).child(
+            h_flex()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .children(cells.iter().map(|cell| {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .border_l_1()
+                        .border_color(grid_line(cell, &colors))
+                        .when(cell.weekend, |cell| cell.bg(colors.text.opacity(0.018)))
+                        .when(cell.today, |cell| cell.bg(accent.opacity(0.05)))
+                })),
+        );
         if span.contains(now) {
             track = track.child(
                 div()
@@ -615,28 +628,29 @@ impl UsageTimeline<'_> {
                 .px_2()
                 .border_1();
             if bar.current {
-                let visible_from = bar.from.max(span.start);
-                let visible = bar.to.max(visible_from).duration_since(visible_from);
-                let length = bar.to.duration_since(bar.from).unwrap_or_default();
-                let used = window.used_percent.clamp(0., 100.) / 100.;
-                let fill_at = bar.from + length.mul_f64(used);
-                let fill = match visible {
-                    Ok(visible) if !visible.is_zero() => (fill_at
-                        .duration_since(visible_from)
-                        .unwrap_or_default()
-                        .as_secs_f64()
-                        / visible.as_secs_f64())
-                    .clamp(0., 1.) as f32,
-                    _ => 0.,
+                let left_pct = if is_resetting(window, now) {
+                    0
+                } else {
+                    window.left_percent()
+                };
+                // Fill the visible bar proportionally with % left so it matches the meters above
+                // and never clips off-screen (`design/usage-stats-2` topic 4 A).
+                let fill = f32::from(left_pct) / 100.;
+                let label_color = if left_pct <= CRITICAL_PERCENT && !is_resetting(window, now) {
+                    cx.theme().status().error
+                } else {
+                    colors.text
                 };
                 let tooltip = window_tooltip(window, now);
                 let selector = format!("{key}-current");
+                let end = (left + width).min(1.);
                 track = track.child(
                     element
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)
-                        .bg(current_color.opacity(0.13))
-                        .border_color(current_color.opacity(0.6))
+                        .rounded(px(8.))
+                        .bg(colors.text.opacity(0.05))
+                        .border_color(current_color.opacity(0.7))
                         .when(fill > 0., |bar| {
                             bar.child(
                                 div()
@@ -645,18 +659,22 @@ impl UsageTimeline<'_> {
                                     .top_0()
                                     .bottom_0()
                                     .w(relative(fill))
-                                    .rounded_full()
-                                    .bg(current_color.opacity(0.52)),
+                                    .rounded(px(7.))
+                                    .bg(current_color.opacity(0.36)),
                             )
                         })
-                        .when(!label_above, |bar| {
+                        .when(!label_beside, |bar| {
                             bar.child(
-                                div().relative().min_w_0().child(
-                                    Label::new(label.clone())
-                                        .size(LabelSize::XSmall)
-                                        .single_line()
-                                        .truncate(),
-                                ),
+                                div()
+                                    .relative()
+                                    .min_w_0()
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(label_color)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(label.clone()),
                             )
                         })
                         .tooltip(Tooltip::element(move |_, _| {
@@ -675,13 +693,24 @@ impl UsageTimeline<'_> {
                                 .into_any_element()
                         })),
                 );
-                if label_above {
+                if label_beside {
                     track = track.child(
-                        div().absolute().top(px(5.)).left(relative(left)).child(
-                            Label::new(label.clone())
-                                .size(LabelSize::XSmall)
-                                .single_line(),
-                        ),
+                        div()
+                            .absolute()
+                            .top(bar_top)
+                            .h(bar_height)
+                            .left(relative(end))
+                            .ml(px(10.))
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(label_color)
+                                    .whitespace_nowrap()
+                                    .child(label.clone()),
+                            ),
                     );
                 }
             } else {
@@ -770,14 +799,19 @@ impl UsageTimeline<'_> {
                     .child(
                         h_flex()
                             .min_w_0()
-                            .gap_1p5()
+                            .gap_2()
                             .child(render_entry_avatar(entry, AVATAR_SIZE, cx))
                             .child(
-                                div().flex_1().min_w_0().child(
-                                    Label::new(entry.name.clone())
-                                        .size(LabelSize::Small)
-                                        .truncate(),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(colors.text)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(entry.name.clone()),
                             )
                             .child(
                                 div().flex_none().visible_on_hover(group).child(
@@ -788,12 +822,15 @@ impl UsageTimeline<'_> {
                             ),
                     )
                     .child(
-                        div().pl(AVATAR_SIZE + px(6.)).min_w_0().child(
-                            Label::new(detail)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder)
-                                .truncate(),
-                        ),
+                        div()
+                            .pl(AVATAR_SIZE + px(8.))
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .text_color(colors.text_placeholder)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(detail),
                     ),
             )
             .child(track)
@@ -879,7 +916,7 @@ fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
                         .bg(accent.opacity(0.3))
                         .border_1()
                         .border_color(accent.opacity(0.55)),
-                    "current window, filled with what’s used",
+                    "current window, filled with what’s left",
                 ))
                 .child(swatch(
                     div()
@@ -941,9 +978,19 @@ mod tests {
         assert_eq!(label(TimelineZoom::Weekly), Some("Weekly"));
         assert_eq!(label(TimelineZoom::FiveHour), Some("5-hour"));
 
-        let claude = vec![window("Session", 26., Some(2), 5)];
+        let claude = vec![
+            window("Weekly", 72., Some(24), 168),
+            window("Weekly · Fable", 7., Some(24), 168),
+        ];
         assert_eq!(
-            lane_window(&claude, TimelineZoom::FiveHour).map(|window| window.label.as_str()),
+            lane_window(&claude, TimelineZoom::Weekly).map(|window| window.label.as_str()),
+            Some("Weekly")
+        );
+
+        let claude_session = vec![window("Session", 26., Some(2), 5)];
+        assert_eq!(
+            lane_window(&claude_session, TimelineZoom::FiveHour)
+                .map(|window| window.label.as_str()),
             Some("Session")
         );
         let daily = vec![window("Daily", 0., None, 24)];
@@ -972,9 +1019,8 @@ mod tests {
                 current: true
             })
         );
-        assert_eq!(drawn.len(), 3);
+        assert_eq!(drawn.len(), 2);
         assert_eq!(drawn[1].from, resets_at);
-        assert_eq!(drawn[2].from, resets_at + HOUR * 168);
         assert!(drawn.iter().skip(1).all(|bar| !bar.current));
         assert!(drawn.last().is_some_and(|bar| bar.from < span.end));
 
@@ -984,22 +1030,23 @@ mod tests {
     #[test]
     fn the_axis_names_days_and_hours() {
         let today = NaiveDate::from_ymd_opt(2025, 10, 9).expect("a date");
-        let weekly = axis_cells(TimelineZoom::Weekly, today);
-        assert_eq!(weekly.len(), 14);
-        assert_eq!(weekly[0].weekday.as_deref(), Some("Thu"));
-        assert_eq!(weekly[0].label, "Oct 9");
-        assert!(weekly[0].today);
-        assert_eq!(weekly[1].label, "10");
-        assert!(weekly[2].weekend && weekly[3].weekend && !weekly[4].weekend);
+        let first_day = today.checked_sub_days(Days::new(2)).expect("two days back");
+        let weekly = axis_cells(TimelineZoom::Weekly, first_day, today);
+        assert_eq!(weekly.len(), 9);
+        assert_eq!(weekly[0].weekday.as_deref(), Some("Tue"));
+        assert_eq!(weekly[0].label, "Oct 7");
+        assert!(!weekly[0].today && weekly[2].today);
+        assert_eq!(weekly[2].label, "9");
+        assert!(weekly[4].weekend && weekly[5].weekend && !weekly[6].weekend);
 
-        let month_end = NaiveDate::from_ymd_opt(2025, 10, 25).expect("a date");
-        let labels: Vec<String> = axis_cells(TimelineZoom::Weekly, month_end)
+        let month_end = NaiveDate::from_ymd_opt(2025, 10, 29).expect("a date");
+        let labels: Vec<String> = axis_cells(TimelineZoom::Weekly, month_end, month_end)
             .into_iter()
             .map(|cell| cell.label)
             .collect();
-        assert_eq!(labels[6..8], ["31".to_string(), "Nov 1".to_string()]);
+        assert_eq!(labels[2..4], ["31".to_string(), "Nov 1".to_string()]);
 
-        let five_hour = axis_cells(TimelineZoom::FiveHour, today);
+        let five_hour = axis_cells(TimelineZoom::FiveHour, today, today);
         assert_eq!(five_hour.len(), 12);
         let labels: Vec<&str> = five_hour[..5]
             .iter()
