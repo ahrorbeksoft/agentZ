@@ -15,6 +15,10 @@ use crate::dictation::{self, ErrorCode, HelperEvent, HelperInput, ListenOptions,
 use crate::machines::ThreadKey;
 use crate::sound::{self, Sound};
 
+/// As t3code's `HOLD_THRESHOLD_MS`: letting ⌘⇧D go before this leaves voice input on;
+/// after it, letting go finishes.
+pub(crate) const SHORTCUT_HOLD: Duration = Duration::from_millis(300);
+
 /// Where a dictation is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum DictationPhase {
@@ -67,6 +71,13 @@ struct DictationTarget {
     view: WeakEntity<AgentView>,
 }
 
+/// The composer shortcut's first key-down, held until one of its keys comes up. Keeping it in
+/// the session rather than the composer is what makes key repeats indistinguishable from a
+/// second press: a second press is impossible until the first has come up and cleared this.
+struct ShortcutHold {
+    started: Instant,
+}
+
 struct ActiveDictation {
     input: HelperInput,
     placement: Placement,
@@ -92,6 +103,7 @@ pub struct DictationSession {
     language: Option<String>,
     /// Send was pressed while dictating: send once the words are in.
     send_when_done: bool,
+    shortcut_hold: Option<ShortcutHold>,
 }
 
 struct GlobalDictationSession(Entity<DictationSession>);
@@ -113,6 +125,7 @@ pub fn init(cx: &mut App) {
         heard: None,
         language: None,
         send_when_done: false,
+        shortcut_hold: None,
     });
     cx.set_global(GlobalDictationSession(session));
 }
@@ -177,6 +190,44 @@ impl DictationSession {
             self.phase,
             DictationPhase::Idle | DictationPhase::Error { .. }
         )
+    }
+
+    /// ⌘⇧D as t3code binds it: the first key-down starts and is remembered, a later key-down
+    /// finishes, and a repeated key-down while the first is still held does nothing. What
+    /// letting go does is decided in [`Self::release_thread_shortcut`].
+    pub(crate) fn press_thread_shortcut(
+        view: Entity<AgentView>,
+        start: ThreadDictationStart,
+        cx: &mut App,
+    ) {
+        Self::global(cx).update(cx, |session, cx| {
+            if session.shortcut_hold.is_some() {
+                return;
+            }
+            if session.is_active() {
+                session.finish_active(cx);
+                return;
+            }
+            session.start_thread(view, start, cx);
+            if session.active.is_some() {
+                session.shortcut_hold = Some(ShortcutHold {
+                    started: Instant::now(),
+                });
+            }
+        });
+    }
+
+    /// One of ⌘⇧D's keys came up. Under 300 ms it was a tap, which toggles voice input on;
+    /// past it, it was push-to-talk and finishes now.
+    pub(crate) fn release_thread_shortcut(cx: &mut App) {
+        Self::global(cx).update(cx, |session, cx| {
+            let Some(hold) = session.shortcut_hold.take() else {
+                return;
+            };
+            if hold.started.elapsed() >= SHORTCUT_HOLD {
+                session.finish_active(cx);
+            }
+        });
     }
 
     /// Starts listening into `view`'s composer, at its cursor and in place of its selection.

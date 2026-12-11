@@ -225,6 +225,8 @@ impl AgentView {
             .on_action(cx.listener(Self::cycle_mode))
             .on_action(cx.listener(Self::paste_raw))
             .on_action(cx.listener(Self::toggle_dictation))
+            .on_key_up(cx.listener(Self::dictation_key_up))
+            .on_modifiers_changed(cx.listener(Self::dictation_modifiers_changed))
             // Only while there's a queue, so the command palette lists them only then.
             .when(
                 !self.thread.read(cx).state.queued_messages.is_empty(),

@@ -100,12 +100,24 @@ impl AgentView {
         DictationSession::finish(cx);
     }
 
+    /// ⌘⇧D down. The session decides whether this first press starts, finishes, or is the
+    /// key repeat of a press still held.
     pub(super) fn toggle_dictation(
         &mut self,
         _: &ToggleDictation,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let session = DictationSession::global(cx);
+        if !session.read(cx).is_active() && !self.dictation_available(cx) {
+            return;
+        }
+        let start = self.thread_dictation_start(cx);
+        DictationSession::press_thread_shortcut(cx.entity(), start, cx);
+    }
+
+    /// The mic is a click, not a held chord: it toggles immediately and has no key-up coming.
+    fn click_dictation(&mut self, cx: &mut Context<Self>) {
         let session = DictationSession::global(cx);
         if session.read(cx).is_active() {
             DictationSession::finish(cx);
@@ -116,6 +128,30 @@ impl AgentView {
         }
         let start = self.thread_dictation_start(cx);
         DictationSession::start_thread_dictation(cx.entity(), start, cx);
+    }
+
+    /// The letter half of ⌘⇧D came up.
+    pub(super) fn dictation_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "d" {
+            DictationSession::release_thread_shortcut(cx);
+        }
+    }
+
+    /// A modifier half of ⌘⇧D came up; macOS reports that as a flags change, not a key-up.
+    pub(super) fn dictation_modifiers_changed(
+        &mut self,
+        event: &gpui::ModifiersChangedEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !event.modifiers.platform || !event.modifiers.shift {
+            DictationSession::release_thread_shortcut(cx);
+        }
     }
 
     /// Send while this composer's dictation is running: finish first, then send once the words
@@ -173,9 +209,7 @@ impl AgentView {
                             )
                         }
                     })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_dictation(&ToggleDictation, window, cx)
-                    }));
+                    .on_click(cx.listener(|this, _, _, cx| this.click_dictation(cx)));
                 if permission_blocker.is_some() {
                     div()
                         .debug_selector(|| "dictation-blocked".into())

@@ -56,6 +56,14 @@ fn run_until(
     panic!("never {what}");
 }
 
+/// ⌘⇧D down and up, as a tap; GPUI's `simulate_keystrokes` sends only the key-down.
+fn tap_dictation(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("cmd-shift-d");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("cmd-shift-d").expect("the dictation keystroke parses"),
+    });
+}
+
 fn composer_text(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string())
 }
@@ -95,7 +103,7 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("dictation-blocked").is_some());
-    cx.simulate_keystrokes("cmd-shift-d");
+    tap_dictation(cx);
     cx.run_until_parked();
     cx.update(|_, cx| {
         assert_eq!(
@@ -113,7 +121,7 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     cx.run_until_parked();
 
     // t3code's shortcut starts it, and the words heard appear at the cursor.
-    cx.simulate_keystrokes("cmd-shift-d");
+    tap_dictation(cx);
     run_until(&view, cx, "listened", |_, cx| {
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
     });
@@ -138,7 +146,7 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     });
 
     // Stopping puts the final words in place of the partial ones.
-    cx.simulate_keystrokes("cmd-shift-d");
+    tap_dictation(cx);
     run_until(&view, cx, "finished", |_, cx| {
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
     });
@@ -269,4 +277,46 @@ fn dictation_cues_follow_their_setting(cx: &mut TestAppContext) {
         cx.update(|_, cx| crate::sound::take_played_for_test(cx)),
         []
     );
+}
+
+/// Holding ⌘⇧D for 300 ms or more is push-to-talk: its key repeat doesn't stop it, and letting
+/// go finishes. A quicker tap is the toggle the long test above uses.
+#[gpui::test]
+fn holding_the_dictation_shortcut_finishes_on_release(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    let composer = view.read_with(cx, |view, _| view.composer.clone());
+    composer.update(cx, |composer, cx| composer.set_text("", cx));
+    let focus = composer.read_with(cx, |composer, cx| composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.update(|_, cx| {
+        dictation::set_support_for_test(
+            Support::Available,
+            Some(fake_helper(directory.path(), false)),
+            cx,
+        )
+    });
+
+    cx.simulate_keystrokes("cmd-shift-d");
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    // The letter's repeat while the chord stays down is not a second tap.
+    cx.simulate_keystrokes("cmd-shift-d");
+    assert_eq!(
+        cx.update(|_, cx| DictationSession::global(cx).read(cx).phase().clone()),
+        DictationPhase::Listening
+    );
+    std::thread::sleep(Duration::from_millis(320));
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("cmd-shift-d").expect("the dictation keystroke parses"),
+    });
+    run_until(&view, cx, "finished", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+    assert_eq!(composer_text(&view, cx), "Hello world.");
 }
