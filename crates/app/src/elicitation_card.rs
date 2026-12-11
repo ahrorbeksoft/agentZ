@@ -448,7 +448,7 @@ impl ElicitationCard {
                 div()
                     .debug_selector(move || format!("elicitation-copy-link-{id}"))
                     .child(
-                        CopyButton::new(("elicitation-copy-link", id), url.clone())
+                        CopyButton::new(("elicitation-copy-link", id), url)
                             .icon_size(IconSize::XSmall)
                             .tooltip_label("Copy Link"),
                     ),

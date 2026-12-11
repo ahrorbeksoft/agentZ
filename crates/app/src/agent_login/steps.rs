@@ -180,7 +180,7 @@ impl AgentLogin {
         let host = link_host(&url);
         let must_open = wait.must_open;
         let wait = std::rc::Rc::new(wait);
-        let copy_link = CopyButton::new("login-terminal-copy-link", url.clone())
+        let copy_link = CopyButton::new("login-terminal-copy-link", url)
             .icon_size(IconSize::XSmall)
             .tooltip_label("Copy Link");
         let open_label = match (&host, must_open) {

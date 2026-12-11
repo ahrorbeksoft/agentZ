@@ -222,7 +222,7 @@ pub(super) fn render_stepper(
         .child(button(decrease, IconName::Dash, "Decrease"))
         .child(
             div()
-                .debug_selector(move || value_id.clone())
+                .debug_selector(move || value_id)
                 .min_w(px(16.))
                 .flex()
                 .justify_center()
