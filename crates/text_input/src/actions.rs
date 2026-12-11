@@ -7,7 +7,7 @@ use gpui::{
     Axis, Bounds, Context, EntityInputHandler as _, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollEvent, ScrollReach, Window, point, px,
 };
-use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_segmentation::GraphemeCursor;
 
 use crate::{
     Backspace, CURSOR_BLINK_INTERVAL, ChipId, Copy, Cut, Delete, Down, End, Home, Left, Newline,
@@ -517,7 +517,7 @@ impl TextInput {
     }
 
     /// The boundary before an offset: a chip's start from its end.
-    fn previous_boundary(&self, offset: usize) -> usize {
+    pub(super) fn previous_boundary(&self, offset: usize) -> usize {
         if let Some(chip) = self
             .chips
             .iter()
@@ -525,15 +525,22 @@ impl TextInput {
         {
             return chip.range.start;
         }
-        self.content
-            .grapheme_indices(true)
-            .rev()
-            .find_map(|(index, _)| (index < offset).then_some(index))
+        // From the offset, rather than through the whole text, as each arrow and backspace
+        // does it.
+        let content = self.content.as_str();
+        let mut offset = offset.min(content.len());
+        while !content.is_char_boundary(offset) {
+            offset += 1;
+        }
+        GraphemeCursor::new(offset, content.len(), true)
+            .prev_boundary(content, 0)
+            .ok()
+            .flatten()
             .unwrap_or(0)
     }
 
     /// The boundary after an offset: a chip's end from its start.
-    fn next_boundary(&self, offset: usize) -> usize {
+    pub(super) fn next_boundary(&self, offset: usize) -> usize {
         if let Some(chip) = self
             .chips
             .iter()
@@ -541,9 +548,15 @@ impl TextInput {
         {
             return chip.range.end;
         }
-        self.content
-            .grapheme_indices(true)
-            .find_map(|(index, _)| (index > offset).then_some(index))
-            .unwrap_or(self.content.len())
+        let content = self.content.as_str();
+        let mut offset = offset.min(content.len());
+        while !content.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        GraphemeCursor::new(offset, content.len(), true)
+            .next_boundary(content, 0)
+            .ok()
+            .flatten()
+            .unwrap_or(content.len())
     }
 }

@@ -6,7 +6,7 @@ use agentz_protocol::terminal::{
 use super::colors::{is_app_chosen_exact_color, rgb_for_index};
 use super::grid_layout::{
     BackgroundRegion, LayoutPoint, collect_block_element_regions, merge_background_regions,
-    run_cells, sextant_char_to_filled_bits,
+    merge_background_rows, run_cells, sextant_char_to_filled_bits,
 };
 use super::overlays::{character_at, match_rects, selection_rects};
 use super::*;
@@ -58,6 +58,52 @@ fn test_background_region_merge() {
     );
 }
 
+/// The one-pass merge of background rows gives what Zed's merge gives, in the same order, for
+/// spans as the layout builds them: each cell extends the span before it on its row.
+#[test]
+fn background_rows_merge_as_zeds_merge_does() {
+    let colors = [gpui::red(), gpui::blue(), gpui::green()];
+    let mut seed = 7u32;
+    let mut random = move |range: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % range
+    };
+    for _ in 0..200 {
+        let mut spans: Vec<BackgroundRegion> = Vec::new();
+        let lines = 1 + random(8) as i32;
+        for line in 0..lines {
+            // Some rows have nothing on a background, which breaks the rows above from below.
+            if random(5) == 0 {
+                continue;
+            }
+            let mut column = 0;
+            while column < 24 {
+                let width = 1 + random(4) as i32;
+                let color = random(4);
+                if let Some(&color) = colors.get(color as usize) {
+                    for col in column..column + width {
+                        match spans.last_mut() {
+                            Some(last)
+                                if last.color == color
+                                    && last.start_line == line
+                                    && last.end_col + 1 == col =>
+                            {
+                                last.end_col = col;
+                            }
+                            _ => spans.push(BackgroundRegion::new(line, col, color)),
+                        }
+                    }
+                }
+                column += width;
+            }
+        }
+        assert_eq!(
+            merge_background_rows(spans.clone()),
+            merge_background_regions(spans)
+        );
+    }
+}
+
 #[test]
 fn test_is_app_chosen_exact_color() {
     assert!(is_app_chosen_exact_color(TerminalColor::Rgb(1, 2, 3)));
@@ -101,17 +147,17 @@ fn frame(lines: Vec<TerminalLine>) -> TerminalFrame {
 #[test]
 fn wide_and_combining_runs_are_one_cell() {
     let wide = run(2, "漢", TerminalStyle::WIDE);
-    let cells = run_cells(&wide);
+    let cells: Vec<_> = run_cells(&wide).collect();
     assert_eq!(cells.len(), 1);
     assert_eq!((cells[0].column, cells[0].columns), (2, 2));
 
     let combining = run(0, "e\u{301}", TerminalStyle::COMBINING);
-    let cells = run_cells(&combining);
+    let cells: Vec<_> = run_cells(&combining).collect();
     assert_eq!(cells.len(), 1);
     assert_eq!(cells[0].text, "e\u{301}");
 
     let plain = run(3, "ab", 0);
-    let cells = run_cells(&plain);
+    let cells: Vec<_> = run_cells(&plain).collect();
     assert_eq!(
         cells
             .iter()
@@ -235,4 +281,113 @@ fn matches_in_the_history_show_once_scrolled_to() {
         rects,
         [Bounds::new(point(px(20.), px(0.)), size(px(30.), px(20.)))]
     );
+}
+
+/// A busy 200×60 screen: on each row, runs of five cells in many colors, most on a colored
+/// background whose spans repeat down the screen, with block characters and wide ones.
+fn busy_frame() -> TerminalFrame {
+    let lines = (0..60u16)
+        .map(|row| {
+            let mut runs = Vec::new();
+            for index in 0..40u16 {
+                let column = index * 5;
+                let (text, flags) = match index % 9 {
+                    7 => ("█▀▄▌▐".to_string(), 0),
+                    8 => ("漢".to_string(), TerminalStyle::WIDE),
+                    _ => (format!("r{:02}c{}", row % 100, index % 10), 0),
+                };
+                let background = if index % 4 == 0 {
+                    TerminalColor::BACKGROUND
+                } else {
+                    TerminalColor::Indexed(((index / 2 + row / 6) % 16) as u8)
+                };
+                runs.push(TerminalRun {
+                    column,
+                    text,
+                    style: TerminalStyle {
+                        foreground: TerminalColor::Indexed(((index + row) % 16) as u8),
+                        background,
+                        flags: flags
+                            | if index % 5 == 0 {
+                                TerminalStyle::BOLD
+                            } else {
+                                0
+                            },
+                    },
+                });
+            }
+            TerminalLine {
+                runs,
+                links: Vec::new(),
+            }
+        })
+        .collect();
+    TerminalFrame {
+        columns: 200,
+        ..frame(lines)
+    }
+}
+
+/// Times laying out a busy screen, copying its frame and applying a one-line change, and
+/// writes the layout out to compare before and after a change (`LAYOUT_DUMP`). Run with
+/// `--ignored --nocapture`.
+#[gpui::test]
+#[ignore]
+fn layout_benchmark(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let theme = cx.theme().clone();
+        let grid_style = GridStyle {
+            font: gpui::font("Lilex"),
+            minimum_contrast: MINIMUM_CONTRAST,
+        };
+        let frame = busy_frame();
+        let link = HoveredLink {
+            url: "https://example.com".into(),
+            explicit: false,
+            parts: vec![(3, 10..30), (4, 0..12)],
+        };
+        let link_color = gpui::blue();
+        let layout = layout_grid(
+            &frame,
+            0..60,
+            &grid_style,
+            &theme,
+            Some((&link, link_color)),
+        );
+        if let Ok(path) = std::env::var("LAYOUT_DUMP") {
+            std::fs::write(path, format!("{layout:#?}")).expect("dump");
+        }
+        let iterations = 50;
+        let started = std::time::Instant::now();
+        for _ in 0..iterations {
+            std::hint::black_box(layout_grid(
+                &frame,
+                0..60,
+                &grid_style,
+                &theme,
+                Some((&link, link_color)),
+            ));
+        }
+        let per_layout = started.elapsed() / iterations;
+        let started = std::time::Instant::now();
+        for _ in 0..iterations {
+            std::hint::black_box(frame.clone());
+        }
+        let per_clone = started.elapsed() / iterations;
+        let mut copy = frame.clone();
+        let change = TerminalFrame {
+            full: false,
+            lines: vec![(5, frame.lines[6].1.clone())],
+            ..frame.clone()
+        };
+        let started = std::time::Instant::now();
+        for _ in 0..iterations {
+            copy.apply(change.clone());
+        }
+        let per_apply = started.elapsed() / iterations;
+        println!(
+            "layout_grid: {per_layout:?}; frame clone: {per_clone:?}; apply one line: {per_apply:?}"
+        );
+    });
 }

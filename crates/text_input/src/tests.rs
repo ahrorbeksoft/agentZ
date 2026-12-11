@@ -6,6 +6,8 @@ use gpui::{
 use super::*;
 use crate::element::runs_for;
 
+mod performance;
+
 struct Host(Entity<TextInput>);
 
 impl Render for Host {

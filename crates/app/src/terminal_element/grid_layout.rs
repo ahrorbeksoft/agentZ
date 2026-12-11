@@ -2,6 +2,7 @@
 //! rectangles, and block characters drawn as rectangles so they tile.
 
 use agentz_protocol::terminal::{TerminalColor, TerminalFrame, TerminalRun, TerminalStyle};
+use collections::HashMap;
 use gpui::{
     App, Bounds, Font, Hitbox, Hsla, Pixels, Point, TextRun, UnderlineStyle, Window, fill, point,
     px, size,
@@ -197,11 +198,11 @@ impl LayoutRect {
 /// Represents a rectangular region with a specific color on a logical grid.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct BackgroundRegion {
-    start_line: i32,
-    start_col: i32,
-    end_line: i32,
-    end_col: i32,
-    color: Hsla,
+    pub(super) start_line: i32,
+    pub(super) start_col: i32,
+    pub(super) end_line: i32,
+    pub(super) end_col: i32,
+    pub(super) color: Hsla,
 }
 
 impl BackgroundRegion {
@@ -270,6 +271,52 @@ pub(super) fn merge_background_regions(regions: Vec<BackgroundRegion>) -> Vec<Ba
     merged
 }
 
+/// Merges background spans into rectangles as [`merge_background_regions`] does, in one pass.
+/// A row's spans are whole already, since each cell extends the span before it, so all that's
+/// left to merge is spans of the same columns and color on consecutive rows; each rectangle
+/// keeps the place of its top span, so they're painted in the same order.
+pub(super) fn merge_background_rows(spans: Vec<BackgroundRegion>) -> Vec<BackgroundRegion> {
+    let mut merged: Vec<BackgroundRegion> = Vec::with_capacity(spans.len());
+    // The rectangles reaching the row above and this row, left to right.
+    let mut above: Vec<usize> = Vec::new();
+    let mut here: Vec<usize> = Vec::new();
+    let mut next_above = 0;
+    let mut line = None;
+    for span in spans {
+        if line != Some(span.start_line) {
+            above.clear();
+            if line.is_some_and(|line| line + 1 == span.start_line) {
+                std::mem::swap(&mut above, &mut here);
+            }
+            here.clear();
+            next_above = 0;
+            line = Some(span.start_line);
+        }
+        while above
+            .get(next_above)
+            .is_some_and(|index| merged[*index].start_col < span.start_col)
+        {
+            next_above += 1;
+        }
+        match above.get(next_above).copied() {
+            Some(index)
+                if merged[index].start_col == span.start_col
+                    && merged[index].end_col == span.end_col
+                    && merged[index].color == span.color =>
+            {
+                merged[index].end_line = span.end_line;
+                here.push(index);
+                next_above += 1;
+            }
+            _ => {
+                here.push(merged.len());
+                merged.push(span);
+            }
+        }
+    }
+    merged
+}
+
 /// One grid cell of a run: a character with the zero-width characters that combine with it.
 pub(super) struct LayoutCell<'a> {
     pub(super) column: u16,
@@ -277,23 +324,24 @@ pub(super) struct LayoutCell<'a> {
     pub(super) columns: u16,
 }
 
-pub(super) fn run_cells(run: &TerminalRun) -> Vec<LayoutCell<'_>> {
-    if run.style.has(TerminalStyle::WIDE) || run.style.has(TerminalStyle::COMBINING) {
-        return vec![LayoutCell {
-            column: run.column,
-            text: &run.text,
-            columns: run.columns() as u16,
-        }];
-    }
-    run.text
-        .char_indices()
-        .enumerate()
-        .map(|(index, (offset, character))| LayoutCell {
-            column: run.column.saturating_add(index as u16),
-            text: &run.text[offset..offset + character.len_utf8()],
-            columns: 1,
-        })
-        .collect()
+pub(super) fn run_cells(run: &TerminalRun) -> impl Iterator<Item = LayoutCell<'_>> {
+    let whole = run.style.has(TerminalStyle::WIDE) || run.style.has(TerminalStyle::COMBINING);
+    let one = whole.then(|| LayoutCell {
+        column: run.column,
+        text: &run.text,
+        columns: run.columns() as u16,
+    });
+    let each = (!whole).then(|| {
+        run.text
+            .char_indices()
+            .enumerate()
+            .map(|(index, (offset, character))| LayoutCell {
+                column: run.column.saturating_add(index as u16),
+                text: &run.text[offset..offset + character.len_utf8()],
+                columns: 1,
+            })
+    });
+    one.into_iter().chain(each.into_iter().flatten())
 }
 
 pub struct GridStyle {
@@ -317,6 +365,7 @@ pub fn layout_grid(
     let mut block_element_regions = Vec::new();
     let mut background_regions: Vec<BackgroundRegion> = Vec::new();
     let mut current_batch: Option<BatchedTextRun> = None;
+    let mut contrast_cache = HashMap::default();
 
     for (display_line, row) in rows.enumerate() {
         let display_line = display_line as i32;
@@ -333,9 +382,13 @@ pub fn layout_grid(
             } else {
                 (style.foreground, style.background)
             };
+            let background = (bg != TerminalColor::BACKGROUND).then(|| convert_color(bg, theme));
+            // A run's cells share their style, but for the contrast decorative characters
+            // skip: worked out once for each kind it has, not for every cell.
+            let mut text_style = None;
+            let mut decorative_style = None;
             for cell in run_cells(run) {
-                if bg != TerminalColor::BACKGROUND {
-                    let color = convert_color(bg, theme);
+                if let Some(color) = background {
                     for column in cell.column..cell.column.saturating_add(cell.columns) {
                         let col = column as i32;
                         if let Some(last_region) = background_regions.last_mut()
@@ -359,18 +412,36 @@ pub fn layout_grid(
                     continue;
                 }
                 let first_char = cell.text.chars().next().unwrap_or(' ');
-                let mut cell_style = cell_style(first_char, style, fg, bg, theme, grid_style);
+                let decorative = is_decorative_character(first_char);
+                let slot = if decorative {
+                    &mut decorative_style
+                } else {
+                    &mut text_style
+                };
+                let run_style: &TextRun = slot.get_or_insert_with(|| {
+                    cell_style(
+                        decorative,
+                        style,
+                        fg,
+                        bg,
+                        theme,
+                        grid_style,
+                        &mut contrast_cache,
+                    )
+                });
                 // Zed's link style for the link under the mouse.
-                if let Some((link, color)) = link
-                    && link.covers(row, cell.column)
-                {
-                    cell_style.color = color;
-                    cell_style.underline = Some(UnderlineStyle {
-                        color: Some(color),
-                        thickness: px(1.0),
-                        wavy: false,
-                    });
-                }
+                let linked =
+                    link.filter(|(link, _)| link.covers(row, cell.column))
+                        .map(|(_, color)| TextRun {
+                            color,
+                            underline: Some(UnderlineStyle {
+                                color: Some(color),
+                                thickness: px(1.0),
+                                wavy: false,
+                            }),
+                            ..run_style.clone()
+                        });
+                let cell_style = linked.as_ref().unwrap_or(run_style);
                 let cell_point = LayoutPoint::new(display_line, cell.column as i32);
                 if collect_block_element_regions(
                     cell_point,
@@ -386,7 +457,7 @@ pub fn layout_grid(
 
                 match current_batch.as_mut() {
                     Some(batch)
-                        if batch.can_append(&cell_style)
+                        if batch.can_append(cell_style)
                             && batch.start_point.line == cell_point.line
                             && batch.start_point.column + batch.cell_count as i32
                                 == cell_point.column =>
@@ -397,8 +468,11 @@ pub fn layout_grid(
                         if let Some(batch) = current_batch.take() {
                             batched_runs.push(batch);
                         }
-                        current_batch =
-                            Some(BatchedTextRun::new(cell_point, cell.text, cell_style));
+                        current_batch = Some(BatchedTextRun::new(
+                            cell_point,
+                            cell.text,
+                            linked.unwrap_or_else(|| run_style.clone()),
+                        ));
                     }
                 }
             }
@@ -409,7 +483,7 @@ pub fn layout_grid(
     }
 
     let mut rects = Vec::new();
-    for region in merge_background_regions(background_regions) {
+    for region in merge_background_rows(background_regions) {
         for line in region.start_line..=region.end_line {
             rects.push(LayoutRect {
                 point: LayoutPoint::new(line, region.start_col),

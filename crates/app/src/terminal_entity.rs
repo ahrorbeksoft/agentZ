@@ -1,6 +1,8 @@
 //! The app's copy of a terminal on the server: the last frame it sent, kept whole by applying
 //! the changes that follow. Its actions are requests, as the thread copy's are.
 
+use std::rc::Rc;
+
 use agentz_protocol::terminal::{
     TerminalFrame, TerminalInput, TerminalKey, TerminalMatches, TerminalModes, TerminalRange,
     TerminalScroll, TerminalSelectionUpdate,
@@ -46,8 +48,9 @@ pub struct Terminal {
     /// The server of the terminal's machine.
     client: Entity<ServerClient>,
     key: TerminalKey,
-    /// `None` until the server has answered the subscription.
-    frame: Option<TerminalFrame>,
+    /// `None` until the server has answered the subscription. Shared with the element that
+    /// draws it, which would otherwise copy every row on each frame.
+    frame: Option<Rc<TerminalFrame>>,
     /// Frames that arrived while the first one was on its way.
     queued_frames: Option<Vec<TerminalFrame>>,
     /// Why the terminal can't be shown: it failed to start, or the server closed it.
@@ -110,7 +113,12 @@ impl Terminal {
     }
 
     pub fn frame(&self) -> Option<&TerminalFrame> {
-        self.frame.as_ref()
+        self.frame.as_deref()
+    }
+
+    /// The frame, to keep while drawing it.
+    pub fn shared_frame(&self) -> Option<Rc<TerminalFrame>> {
+        self.frame.clone()
     }
 
     pub fn error(&self) -> Option<&SharedString> {
@@ -146,7 +154,7 @@ impl Terminal {
                     for queued in this.queued_frames.take().unwrap_or_default() {
                         frame.apply(queued);
                     }
-                    this.frame = Some(frame);
+                    this.frame = Some(Rc::new(frame));
                     this.error = None;
                     let palette = terminal_palette(cx);
                     this.input(TerminalInput::Palette(palette), cx);
@@ -168,7 +176,8 @@ impl Terminal {
         match (&mut self.queued_frames, &mut self.frame) {
             (Some(queued), _) => queued.push(frame),
             (None, Some(current)) => {
-                current.apply(frame);
+                // The element lets go of the frame once it's drawn, so this doesn't copy it.
+                Rc::make_mut(current).apply(frame);
                 cx.notify();
             }
             (None, None) => {}

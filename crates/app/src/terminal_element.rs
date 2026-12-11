@@ -297,7 +297,7 @@ impl Element for TerminalElement {
                 let line_height = metrics.line_height;
                 let cell_width = metrics.cell_width;
                 let gutter = cell_width;
-                let frame = self.terminal.read(cx).frame().cloned();
+                let frame = self.terminal.read(cx).shared_frame();
 
                 let mut grid_size = bounds.size;
                 grid_size.width -= gutter;
