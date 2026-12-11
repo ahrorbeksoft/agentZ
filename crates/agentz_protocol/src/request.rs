@@ -241,9 +241,16 @@ pub enum Request {
         scope: DiffScope,
     },
     /// Puts the thread's files back as they were before the scope's changes: before its latest
-    /// turn, or before its first. Later checkpoints are dropped. Answers with the new
-    /// [`Response::ThreadDiff`].
+    /// turn, or before its first. The reverted checkpoints leave the active refs but stay with
+    /// the pre-revert checkpoint for [`Request::UndoRevert`] until the thread's next turn.
+    /// Answers with the new [`Response::ThreadDiff`].
     RestoreCheckpoint {
+        thread_id: ThreadId,
+        scope: DiffScope,
+    },
+    /// Takes back the last revert, whose pre-revert checkpoint the server keeps until the
+    /// thread's next turn. Answers with the scope's new [`Response::ThreadDiff`].
+    UndoRevert {
         thread_id: ThreadId,
         scope: DiffScope,
     },

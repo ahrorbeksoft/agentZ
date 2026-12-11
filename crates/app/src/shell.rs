@@ -18,7 +18,7 @@ use crate::app_settings::{AppSettingsStore, is_sidebar_hidden};
 use crate::artifacts_list::ArtifactsList;
 use crate::confirm_dialog::ConfirmDialog;
 use crate::diagnostics;
-use crate::diff_panel::DiffPanel;
+use crate::diff_panel::{DiffPanel, UndoRevert};
 use crate::go_to_picker::Place;
 use crate::machine_modal::MachineModal;
 use crate::new_thread_modal::NewThreadModal;
@@ -200,7 +200,7 @@ pub struct Shell {
     diff_layouts: HashMap<ThreadKey, DiffLayout>,
     /// The active thread's changes while shown. Only one, so hidden threads don't reload theirs.
     diff_panel: Option<Entity<DiffPanel>>,
-    _diff_panel_events: Option<Subscription>,
+    _diff_panel_events: Option<Vec<Subscription>>,
     should_move_window: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -389,6 +389,9 @@ impl Shell {
                 {
                     this.sidebar
                         .update(cx, |sidebar, _| sidebar.release_undo_shortcut());
+                    if let Some(panel) = &this.diff_panel {
+                        panel.update(cx, |panel, _| panel.release_undo_shortcut());
+                    }
                 }
             }),
             cx.subscribe_in(&sidebar, window, |this, _, event, window, cx| match event {
@@ -574,6 +577,14 @@ impl Render for Shell {
             );
         // Beside the thread, or filling its area when full screen.
         let diff_panel = self.diff_panel.clone();
+        let undo_revert_available = self
+            .diff_panel
+            .as_ref()
+            .is_some_and(|panel| panel.read(cx).can_undo_revert());
+        let undo_revert_notice = self
+            .diff_panel
+            .as_ref()
+            .is_some_and(|panel| panel.read(cx).has_undo_notice());
         let diff_layout = self.diff_layout();
         let is_diff_full_screen = diff_layout.is_full_screen && diff_panel.is_some();
         let border = cx.theme().colors().border;
@@ -634,6 +645,39 @@ impl Render for Shell {
                                     .update(cx, |sidebar, cx| sidebar.undo_thread_actions(cx));
                             }
                         }))
+                },
+            )
+            // A revert's Undo Revert lasts until the thread's next turn; its toast's Cmd-Z
+            // reaches into text fields until another key is pressed, as the sidebar undo's does.
+            .when(
+                self.view == MainView::Agents && undo_revert_available,
+                |shell| {
+                    shell.on_action(cx.listener(|this, _: &UndoRevert, window, cx| {
+                        let undone = this.diff_panel.as_ref().is_some_and(|panel| {
+                            panel.update(cx, |panel, cx| panel.undo_revert(window, cx))
+                        });
+                        if undone {
+                            cx.stop_propagation();
+                        }
+                    }))
+                },
+            )
+            .when(
+                self.view == MainView::Agents && undo_revert_notice,
+                |shell| {
+                    shell.capture_action(cx.listener(|this, _: &text_input::Undo, window, cx| {
+                        let claims = this
+                            .diff_panel
+                            .as_ref()
+                            .is_some_and(|panel| panel.read(cx).undo_claims_shortcut());
+                        if claims && let Some(panel) = &this.diff_panel {
+                            let undone =
+                                panel.update(cx, |panel, cx| panel.undo_revert(window, cx));
+                            if undone {
+                                cx.stop_propagation();
+                            }
+                        }
+                    }))
                 },
             )
             .on_action(cx.listener(Self::toggle_shortcuts))

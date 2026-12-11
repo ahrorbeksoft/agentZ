@@ -26,6 +26,8 @@ mod messages;
 pub(crate) const REF_ROOT: &str = "refs/agentz/checkpoints";
 /// Where each user message's turn started from ([`messages`]).
 const MESSAGE_REF_ROOT: &str = "refs/agentz/messages";
+/// Where a revert keeps what it took away until the thread's next turn.
+const REVERT_UNDO_REF_ROOT: &str = "refs/agentz/revert-undo";
 /// Git's empty tree, what an unborn branch's working tree is compared with.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// t3code's limit. Larger patches are cut short.
@@ -53,6 +55,8 @@ pub(crate) struct Checkpoints {
     prefix: String,
     /// The refs of the checkpoints messages' turns started from, by entry ([`messages`]).
     message_prefix: String,
+    /// The refs the latest revert keeps for Undo Revert.
+    undo_prefix: String,
 }
 
 /// A diff between two checkpoints, as git prints it.
@@ -66,6 +70,8 @@ pub(crate) struct RawDiff {
     /// Lines added and removed, counted by git when the patch was cut short, since the patch
     /// then misses some.
     pub totals: Option<(u32, u32)>,
+    /// The last revert can still be undone.
+    pub undo_revert: bool,
 }
 
 impl Checkpoints {
@@ -78,11 +84,22 @@ impl Checkpoints {
             cwd,
             prefix: format!("{REF_ROOT}/{machine}/{}", thread_id.0),
             message_prefix: format!("{MESSAGE_REF_ROOT}/{machine}/{}", thread_id.0),
+            undo_prefix: format!("{REVERT_UNDO_REF_ROOT}/{machine}/{}", thread_id.0),
         }
     }
 
     fn turn_ref(&self, turn: u32) -> String {
         format!("{}/{turn}", self.prefix)
+    }
+
+    /// The folder as it was just before the latest revert.
+    fn revert_undo_ref(&self) -> String {
+        format!("{}/pre-revert", self.undo_prefix)
+    }
+
+    /// A reverted turn's own checkpoint, kept to put its diff back too.
+    fn revert_undo_turn_ref(&self, turn: u32) -> String {
+        format!("{}/turns/{turn}", self.undo_prefix)
     }
 
     /// Takes the baseline before the first turn, and a checkpoint after every turn.
@@ -108,6 +125,10 @@ impl Checkpoints {
     async fn try_on_turn(&self, point: TurnPoint) -> Result<()> {
         if !is_repository(&self.cwd).await {
             return Ok(());
+        }
+        if matches!(point, TurnPoint::Starting { .. }) {
+            // A new turn is the point past which the last revert can't be taken back.
+            self.clear_revert_undo().await?;
         }
         match (point, self.latest().await?) {
             (TurnPoint::Starting { .. }, None) => self.capture(0).await,
@@ -142,15 +163,20 @@ impl Checkpoints {
         };
         let turn_ref = self.turn_ref(turn);
         let message = format!("agentZ checkpoint {turn_ref}");
-        let mut commit_tree = Vec::from(DURABLE_WRITE);
-        commit_tree.extend(["commit-tree", tree.as_str(), "-m", &message]);
-        let commit = git(&self.cwd, &commit_tree, &AUTHOR).await?;
-        let commit = commit.trim();
-        anyhow::ensure!(!commit.is_empty(), "git commit-tree printed no commit");
+        let commit = self.commit_tree(&tree, &message).await?;
         let mut update_ref = Vec::from(DURABLE_WRITE);
-        update_ref.extend(["update-ref", &turn_ref, commit]);
+        update_ref.extend(["update-ref", &turn_ref, &commit]);
         git(&self.cwd, &update_ref, &[]).await?;
         Ok(())
+    }
+
+    async fn commit_tree(&self, tree: &str, message: &str) -> Result<String> {
+        let mut commit_tree = Vec::from(DURABLE_WRITE);
+        commit_tree.extend(["commit-tree", tree, "-m", message]);
+        let commit = git(&self.cwd, &commit_tree, &AUTHOR).await?;
+        let commit = commit.trim().to_string();
+        anyhow::ensure!(!commit.is_empty(), "git commit-tree printed no commit");
+        Ok(commit)
     }
 
     /// The folder as it is now, untracked files included, as a tree written with a private
@@ -223,11 +249,13 @@ impl Checkpoints {
             finished_turns: Vec::new(),
             base_ref: None,
             totals: None,
+            undo_revert: false,
         };
         if !is_repository(&self.cwd).await {
             diff.status = DiffStatus::NotRepository;
             return Ok(diff);
         }
+        diff.undo_revert = self.has_revert_undo().await?;
         diff.finished_turns = self.finished_turns().await?;
         diff.turns = diff.finished_turns.last().map_or(0, |turn| turn.number);
         let range = match scope {
@@ -359,7 +387,9 @@ impl Checkpoints {
     }
 
     /// Puts the folder back as it was at the scope's first checkpoint, and drops the later ones,
-    /// so the restored turns no longer count. t3code's `restoreCheckpoint`: ignored files stay.
+    /// so the restored turns no longer count. What the revert takes away stays under
+    /// `refs/agentz/revert-undo` until the thread's next turn, so Undo Revert can bring back both
+    /// the files and the turns' checkpoints. t3code's `restoreCheckpoint`: ignored files stay.
     pub(crate) async fn restore(&self, scope: DiffScope) -> Result<()> {
         let turns = match self.latest().await? {
             None | Some(0) => anyhow::bail!("no turn has finished yet"),
@@ -376,20 +406,125 @@ impl Checkpoints {
                 anyhow::bail!("only the latest turn or all of them can be reverted")
             }
         };
-        let commit = git(
+        self.clear_revert_undo().await?;
+        let mut reverted = Vec::new();
+        for turn in target + 1..=turns {
+            let commit = self.commit_at(&self.turn_ref(turn)).await?;
+            reverted.push((turn, commit));
+        }
+        let Some(tree) = self.snapshot_tree().await? else {
+            anyhow::bail!("a sparse checkout can't keep the pre-revert checkpoint")
+        };
+        let undo_ref = self.revert_undo_ref();
+        let message = format!("agentZ pre-revert {undo_ref}");
+        let pre_revert = self.commit_tree(&tree, &message).await?;
+
+        // Write the undo refs first: should putting the files back fail, clearing them leaves no
+        // undo for a revert that never happened.
+        self.update_ref(&undo_ref, &pre_revert).await?;
+        for (turn, commit) in &reverted {
+            self.update_ref(&self.revert_undo_turn_ref(*turn), commit)
+                .await?;
+        }
+        let target_commit = self.commit_at(&self.turn_ref(target)).await?;
+        if let Err(error) = self.put_back(&target_commit).await {
+            // The revert never happened, so its undo must not be offered either.
+            if let Err(cleanup) = self.clear_revert_undo().await {
+                log::error!("failed to clear an unused revert checkpoint: {cleanup:#}");
+            }
+            return Err(error);
+        }
+        // Once the files are back, keep the undo refs even if dropping a reverted ref fails:
+        // Undo Revert can still put the folder back as it was.
+        for turn in target + 1..=turns {
+            git(&self.cwd, &["update-ref", "-d", &self.turn_ref(turn)], &[]).await?;
+        }
+        Ok(())
+    }
+
+    /// Brings back the folder as it was just before the latest revert, and the reverted turns'
+    /// checkpoint refs with it.
+    pub(crate) async fn undo_restore(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.has_revert_undo().await?,
+            "there's no reverted turn to bring back"
+        );
+        let pre_revert = self.commit_at(&self.revert_undo_ref()).await?;
+        let refs = git(
             &self.cwd,
             &[
-                "rev-parse",
-                "--verify",
-                &format!("{}^{{commit}}", self.turn_ref(target)),
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("{}/turns/", self.undo_prefix),
             ],
             &[],
         )
         .await?;
-        self.put_back(commit.trim()).await?;
-        for turn in target + 1..=turns {
-            git(&self.cwd, &["update-ref", "-d", &self.turn_ref(turn)], &[]).await?;
+        let mut turns = Vec::new();
+        for name in refs.lines() {
+            let Some(turn) = name
+                .rsplit('/')
+                .next()
+                .and_then(|number| number.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            turns.push((turn, self.commit_at(name).await?));
         }
+        turns.sort_by_key(|(turn, _)| *turn);
+        self.put_back(&pre_revert).await?;
+        for (turn, commit) in turns {
+            self.update_ref(&self.turn_ref(turn), &commit).await?;
+        }
+        self.clear_revert_undo().await
+    }
+
+    async fn has_revert_undo(&self) -> Result<bool> {
+        let refs = git(
+            &self.cwd,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &self.revert_undo_ref(),
+            ],
+            &[],
+        )
+        .await?;
+        let undo_ref = self.revert_undo_ref();
+        Ok(refs.lines().any(|name| name == undo_ref))
+    }
+
+    async fn clear_revert_undo(&self) -> Result<()> {
+        let refs = git(
+            &self.cwd,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("{}/", self.undo_prefix),
+            ],
+            &[],
+        )
+        .await?;
+        for name in refs.lines() {
+            git(&self.cwd, &["update-ref", "-d", name], &[]).await?;
+        }
+        Ok(())
+    }
+
+    async fn commit_at(&self, reference: &str) -> Result<String> {
+        let commit = git(
+            &self.cwd,
+            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+            &[],
+        )
+        .await?;
+        Ok(commit.trim().to_string())
+    }
+
+    async fn update_ref(&self, reference: &str, commit: &str) -> Result<()> {
+        let mut update_ref = Vec::from(DURABLE_WRITE);
+        update_ref.extend(["update-ref", reference, commit]);
+        git(&self.cwd, &update_ref, &[]).await?;
         Ok(())
     }
 
@@ -451,6 +586,7 @@ impl Checkpoints {
                 "--format=%(refname)",
                 &format!("{}/", self.prefix),
                 &format!("{}/", self.message_prefix),
+                &format!("{}/", self.undo_prefix),
             ],
             &[],
         )
@@ -712,6 +848,86 @@ mod tests {
             DiffStatus::NoTurns
         );
         assert!(checkpoints.restore(DiffScope::All).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn undo_restore_brings_back_a_revert_until_the_next_turn() {
+        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
+            return;
+        }
+        let repository = repository().await;
+        let cwd = repository.path();
+        let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(4));
+
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
+        std::fs::write(cwd.join("notes.txt"), "new\n").expect("a file");
+        checkpoints.on_turn(TurnPoint::Ended).await;
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
+        std::fs::remove_file(cwd.join("README.md")).expect("a deletion");
+        std::fs::write(cwd.join("other.txt"), "other\n").expect("another file");
+        checkpoints.on_turn(TurnPoint::Ended).await;
+
+        checkpoints
+            .restore(DiffScope::LatestTurn)
+            .await
+            .expect("the revert");
+        assert!(!cwd.join("other.txt").exists());
+        assert!(
+            checkpoints
+                .diff(DiffScope::LatestTurn)
+                .await
+                .expect("a diff")
+                .undo_revert,
+            "the pre-revert checkpoint is kept"
+        );
+
+        checkpoints.undo_restore().await.expect("undo restore");
+        assert!(!cwd.join("README.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("other.txt")).expect("the restored file"),
+            "other\n"
+        );
+        assert_eq!(checkpoints.latest().await.expect("refs"), Some(2));
+        assert!(
+            !checkpoints
+                .diff(DiffScope::LatestTurn)
+                .await
+                .expect("a diff")
+                .undo_revert,
+            "the undo checkpoint is spent"
+        );
+
+        checkpoints
+            .restore(DiffScope::LatestTurn)
+            .await
+            .expect("reverting again keeps undo again");
+        assert!(
+            checkpoints
+                .diff(DiffScope::LatestTurn)
+                .await
+                .expect("a diff")
+                .undo_revert
+        );
+        checkpoints
+            .on_turn(TurnPoint::Starting { message: None })
+            .await;
+        assert!(
+            !checkpoints
+                .diff(DiffScope::LatestTurn)
+                .await
+                .expect("a diff")
+                .undo_revert,
+            "the next turn drops it"
+        );
+        assert!(checkpoints.undo_restore().await.is_err());
+        assert_eq!(
+            run(cwd, &["for-each-ref", "refs/agentz/revert-undo"]).await,
+            ""
+        );
     }
 
     #[tokio::test]

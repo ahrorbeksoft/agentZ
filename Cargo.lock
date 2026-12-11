@@ -460,6 +460,7 @@ dependencies = [
  "regex",
  "registry",
  "reqwest_client",
+ "scheduler",
  "search_folding",
  "serde",
  "serde_json",

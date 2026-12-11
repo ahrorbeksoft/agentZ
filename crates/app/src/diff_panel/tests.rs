@@ -32,6 +32,7 @@ diff --git a/b.txt b/b.txt
         base_ref: None,
         added: 0,
         removed: 0,
+        undo_revert: false,
     };
     let collapsed = HashSet::from_iter(["b.txt".to_string()]);
     let numbers: Vec<(Option<u32>, Option<u32>)> = build_rows(&diff, &collapsed)
@@ -87,6 +88,7 @@ deleted file mode 100644
         base_ref: None,
         added: 0,
         removed: 0,
+        undo_revert: false,
     };
     let snapshot = projects::ProjectsSnapshot {
         projects: vec![projects::Project {
@@ -155,4 +157,269 @@ deleted file mode 100644
         }]
     );
     assert!(panel.read_with(cx, |panel, _| panel.collapsed.is_empty()));
+}
+
+struct DiffPanelHarness {
+    panel: Entity<DiffPanel>,
+}
+
+impl Render for DiffPanelHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .key_context(crate::shell::KEY_CONTEXT)
+            .size_full()
+            .child(self.panel.clone())
+    }
+}
+
+fn ready_diff(patch: &str, undo_revert: bool) -> ThreadDiff {
+    ThreadDiff {
+        status: DiffStatus::Ready,
+        turns: 1,
+        files: agentz_protocol::diff::parse_patch(patch),
+        truncated: false,
+        restore: RestoreAvailability::Available,
+        finished_turns: Vec::new(),
+        base_ref: None,
+        added: 0,
+        removed: 0,
+        undo_revert,
+    }
+}
+
+fn test_client(cx: &mut gpui::TestAppContext) -> Entity<ServerClient> {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            crate::machines::MachineId::Local,
+            "This Mac".into(),
+            agentz_protocol::spaces::SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    })
+}
+
+fn patch_for(paths: &[&str]) -> String {
+    paths
+        .iter()
+        .map(|path| {
+            format!(
+                "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n"
+            )
+        })
+        .collect()
+}
+
+/// Before the first answer, the panel is already shaped as files: four pulsing header
+/// placeholders rather than a centred Loading label.
+#[gpui::test]
+fn the_first_load_shows_file_header_skeletons(cx: &mut gpui::TestAppContext) {
+    let client = test_client(cx);
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+
+    for selector in [
+        "diff-loading-header-0",
+        "diff-loading-header-1",
+        "diff-loading-header-2",
+        "diff-loading-header-3",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+}
+
+/// The review keys mark the file at the top viewed, move through files without marking them,
+/// and move back; the current file is the highlighted one.
+#[gpui::test]
+fn review_keys_mark_viewed_and_move_between_files(cx: &mut gpui::TestAppContext) {
+    let diff = ready_diff(&patch_for(&["a.txt", "b.txt", "c.txt"]), false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+    panel.update_in(cx, |panel, window, cx| {
+        window.focus(&panel.focus_handle(cx), cx)
+    });
+
+    cx.simulate_keystrokes("alt-down");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.viewed.contains_key("a.txt"));
+        assert!(panel.collapsed.contains("a.txt"));
+        assert_eq!(panel.current_file.as_deref(), Some("b.txt"));
+    });
+    assert!(cx.debug_bounds("diff-file-current-1").is_some());
+
+    cx.simulate_keystrokes("shift-alt-down");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(!panel.viewed.contains_key("b.txt"));
+        assert_eq!(panel.current_file.as_deref(), Some("c.txt"));
+    });
+
+    cx.simulate_keystrokes("alt-up");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.current_file.as_deref(), Some("b.txt"));
+    });
+
+    cx.simulate_keystrokes("alt-down");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.viewed.contains_key("b.txt"));
+        assert_eq!(panel.current_file.as_deref(), Some("c.txt"));
+    });
+    assert!(cx.debug_bounds("diff-file-current-2").is_some());
+}
+
+/// Revert sends its request at once, the toast offers Undo, and once the toast times out the
+/// header's Undo Revert and its key still work while the server keeps the checkpoint.
+#[gpui::test]
+fn revert_is_immediate_and_undo_outlives_the_toast(cx: &mut gpui::TestAppContext) {
+    let before = ready_diff(&patch_for(&["a.txt"]), false);
+    let reverted = ready_diff("", true);
+    let undone = ready_diff(&patch_for(&["a.txt"]), false);
+    let client = test_client(cx);
+    let requests: Rc<std::cell::RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let before = before.clone();
+        let reverted = reverted.clone();
+        let undone = undone.clone();
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            if matches!(
+                request,
+                Request::RestoreCheckpoint { .. } | Request::UndoRevert { .. }
+            ) {
+                requests.borrow_mut().push(request.clone());
+            }
+            match request {
+                Request::ThreadDiff { .. } => Some(Response::ThreadDiff(before.clone())),
+                Request::RestoreCheckpoint { .. } => Some(Response::ThreadDiff(reverted.clone())),
+                Request::UndoRevert { .. } => Some(Response::ThreadDiff(undone.clone())),
+                _ => None,
+            }
+        });
+    });
+    let panel = cx.update(|cx| cx.new(|cx| DiffPanel::new(client.clone(), ThreadId(2), cx)));
+    let harness_panel = panel.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| DiffPanelHarness {
+        panel: harness_panel,
+    });
+    cx.run_until_parked();
+    panel.update_in(cx, |panel, window, cx| {
+        window.focus(&panel.focus_handle(cx), cx)
+    });
+
+    let revert = cx.debug_bounds("diff-restore").expect("the revert button");
+    cx.simulate_click(revert.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::RestoreCheckpoint { .. })),
+        "revert is sent without a prompt"
+    );
+    assert!(cx.debug_bounds("diff-undo-notice").is_some());
+    assert!(cx.debug_bounds("diff-header-undo-revert").is_some());
+
+    let undo = cx
+        .debug_bounds("diff-undo-revert")
+        .expect("the toast's Undo");
+    cx.simulate_click(undo.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::UndoRevert { .. }))
+    );
+    assert!(cx.debug_bounds("diff-undo-notice").is_none());
+    assert!(cx.debug_bounds("diff-header-undo-revert").is_none());
+
+    let revert = cx
+        .debug_bounds("diff-restore")
+        .expect("revert is back after undo");
+    cx.simulate_click(revert.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-undo-notice").is_some());
+
+    // While the toast shows, Cmd-Z is its Undo even though the panel is what has focus.
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| matches!(request, Request::UndoRevert { .. }))
+            .count(),
+        2
+    );
+    assert!(cx.debug_bounds("diff-undo-notice").is_none());
+
+    let revert = cx
+        .debug_bounds("diff-restore")
+        .expect("revert is back after the key undo");
+    cx.simulate_click(revert.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let notice = cx.debug_bounds("diff-undo-notice").expect("the toast");
+
+    // Hovering holds the toast still; leaving it counts down only what was left.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    cx.simulate_mouse_move(notice.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("diff-undo-notice").is_some(),
+        "hovering pauses the toast"
+    );
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(1.), gpui::px(1.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("diff-undo-notice").is_some(),
+        "only the time before the hover has counted"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-undo-notice").is_none());
+    assert!(
+        cx.debug_bounds("diff-header-undo-revert").is_some(),
+        "the header keeps Undo Revert after the toast is gone"
+    );
+    assert!(panel.read_with(cx, |panel, _| panel.can_undo_revert()));
+
+    cx.simulate_keystrokes("secondary-z");
+    cx.run_until_parked();
+    assert_eq!(
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| matches!(request, Request::UndoRevert { .. }))
+            .count(),
+        3,
+        "the header's key still undoes after the toast"
+    );
+    assert!(cx.debug_bounds("diff-header-undo-revert").is_none());
 }
