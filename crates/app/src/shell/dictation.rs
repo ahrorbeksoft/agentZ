@@ -1,7 +1,7 @@
 //! The app-wide dictation's presence while its thread is out of sight.
 
 use gpui::{AnyElement, Context, px};
-use ui::{Tooltip, prelude::*};
+use ui::{Tooltip, control_accent, prelude::*};
 
 use super::{MainView, Shell};
 use crate::dictation::session::{DictationSession, LEVEL_HISTORY};
@@ -48,6 +48,7 @@ impl Shell {
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
         let levels = session.levels().to_vec();
         let colors = cx.theme().colors();
+        let accent = control_accent(cx);
         let error = cx.theme().status().error;
         let border = colors.border;
         let panel = colors.elevated_surface_background;
@@ -72,7 +73,7 @@ impl Shell {
             .gap_1()
             .px(px(3.))
             .rounded_full()
-            .bg(colors.ghost_element_background)
+            .bg(colors.element_background)
             .child(
                 IconButton::new("dictation-away-cancel", IconName::Close)
                     .icon_size(IconSize::XSmall)
@@ -84,17 +85,30 @@ impl Shell {
                     }),
             )
             .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(error))
-            .child(Label::new(time).size(LabelSize::Small))
+            .child(Label::new(time).size(LabelSize::Small).color(Color::Muted))
             .child(wave)
             .child(
-                IconButton::new("dictation-away-finish", IconName::Check)
-                    .icon_size(IconSize::XSmall)
-                    .icon_color(Color::Accent)
+                div()
+                    .id("dictation-away-finish")
+                    .debug_selector(|| "dictation-away-finish".into())
+                    .cursor_pointer()
+                    .w(px(28.))
+                    .h(px(28.))
+                    .rounded_full()
+                    .bg(accent.fill)
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .tooltip(Tooltip::text("Finish voice input"))
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();
                         DictationSession::finish(cx);
-                    }),
+                    })
+                    .child(
+                        Icon::new(IconName::Check)
+                            .size(IconSize::XSmall)
+                            .color(Color::Custom(accent.mark)),
+                    ),
             );
         Some(
             div()
@@ -113,6 +127,7 @@ impl Shell {
                         .p(px(3.))
                         .rounded_full()
                         .bg(panel)
+                        .shadow_lg()
                         .border_1()
                         .border_color(border)
                         .child(
@@ -120,12 +135,16 @@ impl Shell {
                                 .id("dictation-pill-thread")
                                 .debug_selector(|| "dictation-pill-thread".into())
                                 .cursor_pointer()
+                                .max_w(px(240.))
                                 .px_2()
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_thread(target, window, cx)
                                 }))
                                 .child(
-                                    Label::new(title).size(LabelSize::Small).color(Color::Muted),
+                                    Label::new(title)
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .truncate(),
                                 ),
                         )
                         .child(control),

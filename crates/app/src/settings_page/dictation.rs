@@ -1,8 +1,8 @@
 //! Settings › Dictation (`design/dictation`, topic 8 A): what finishing does, its sounds, the
 //! languages and microphone or their automatic choices, the push-to-talk key and mode, and the
-//! two privacy permissions with Open System Settings.
+//! privacy permissions with Open System Settings.
 
-use gpui::{AnyElement, Context, Keystroke, Window};
+use gpui::{AnyElement, App, Context, Keystroke, Window, px};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
@@ -111,19 +111,32 @@ fn microphone_label(settings: &DictationSettings, inventory: &Inventory) -> Shar
     }
 }
 
-/// The composer shortcut, as the mock shows it; ⌘⇧D always works beside the optional key.
-fn shortcut_control() -> AnyElement {
-    let keystroke = gpui::Keystroke {
-        modifiers: gpui::Modifiers {
-            shift: true,
-            platform: true,
-            ..Default::default()
-        },
-        key: "d".into(),
-        key_char: None,
+/// The composer shortcut, as the mock's key caps show it; ⌘⇧D always works beside the
+/// optional key.
+fn shortcut_control(cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    let border = colors.border;
+    let background = colors.elevated_surface_background;
+    let cap = move |key: &'static str| {
+        div()
+            .h(px(18.))
+            .min_w(px(18.))
+            .px_1()
+            .rounded_xs()
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Label::new(key).size(LabelSize::XSmall).color(Color::Muted))
     };
-    let keystroke = gpui::KeybindingKeystroke::from_keystroke(keystroke);
-    ui::KeyBinding::from_keystrokes(std::rc::Rc::from(vec![keystroke]), false).into_any_element()
+    h_flex()
+        .gap_1()
+        .child(cap("⌘"))
+        .child(cap("⇧"))
+        .child(cap("D"))
+        .into_any_element()
 }
 
 fn permission_control(
@@ -238,7 +251,7 @@ impl SettingsPage {
                     render_row(
                         "Shortcut",
                         "Tap to toggle voice input, or hold it for 300 ms or more to talk until you let go.",
-                        shortcut_control(),
+                        shortcut_control(cx),
                         cx,
                     ),
                     self.render_push_key_row(&settings, window, cx),

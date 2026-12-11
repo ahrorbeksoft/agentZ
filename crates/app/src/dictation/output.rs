@@ -26,9 +26,7 @@ unsafe extern "C" {
 #[cfg(target_os = "macos")]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGEventSourceFlagsState(
-        state_id: core_graphics::event_source::CGEventSourceStateID,
-    ) -> u64;
+    fn CGEventSourceFlagsState(state_id: core_graphics::event_source::CGEventSourceStateID) -> u64;
 }
 
 /// Waits out the push-to-talk chord before typing, as Dictator does; otherwise the final words
@@ -55,7 +53,6 @@ fn wait_for_modifiers() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
-
 
 #[cfg(target_os = "macos")]
 #[derive(Debug, PartialEq, Eq)]

@@ -260,10 +260,10 @@ impl AgentView {
                     .shadow(vec![
                         BoxShadow::new(px(0.), px(0.), error.opacity(0.18 + level * 0.16))
                             .spread_radius(px(1.5 + level * 3.5))
-                            .blur_radius(px(1.)),
+                            .blur_radius(px(0.)),
                         BoxShadow::new(px(0.), px(0.), error.opacity(0.07 + level * 0.08))
                             .spread_radius(px(4. + level * 5.))
-                            .blur_radius(px(2.)),
+                            .blur_radius(px(0.)),
                     ])
                     .child(
                         IconButton::new("dictation", IconName::Mic)

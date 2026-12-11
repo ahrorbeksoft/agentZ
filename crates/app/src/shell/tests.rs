@@ -368,7 +368,10 @@ echo '{"event":"done","text":"Hello world.","language":"en-US"}'
     });
     cx.run_until_parked();
 
-    cx.update(|_, cx| crate::dictation::session::DictationSession::finish(cx));
+    let finish = cx
+        .debug_bounds("dictation-away-finish")
+        .expect("the away pill can finish in place");
+    cx.simulate_click(finish.center(), gpui::Modifiers::default());
     until(cx, "finished", &|cx| {
         crate::dictation::session::DictationSession::global(cx)
             .read(cx)

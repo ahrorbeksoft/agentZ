@@ -61,7 +61,7 @@ pub(crate) fn show(cx: &mut App) {
         state.opening = true;
         state.generation
     };
-    let width = px(360.);
+    let width = px(460.);
     let height = px(42.);
     let display_bounds = cx
         .primary_display()
