@@ -66,6 +66,7 @@ mod usage_limits;
 mod usage_stats;
 mod usage_timeline;
 mod usage_view;
+mod waiting_list;
 mod welcome;
 mod window_background;
 mod window_decorations;
@@ -187,6 +188,7 @@ fn init_for_test(cx: &mut App) {
     agent_icons::init(cx);
     text_input::init(cx);
     artifacts_list::init(cx);
+    waiting_list::init(cx);
     thread_inspector::init(cx);
     agent_login::init(cx);
     elicitation_card::init(cx);
@@ -301,6 +303,7 @@ fn main() {
             text_input::init(cx);
             project_switcher::init(cx);
             artifacts_list::init(cx);
+            waiting_list::init(cx);
             new_thread_modal::init(cx);
             new_space_picker::init(cx);
             branch_picker::init(cx);

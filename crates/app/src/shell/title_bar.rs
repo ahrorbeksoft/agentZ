@@ -16,6 +16,7 @@ use crate::machines::{Machines, Scope};
 use crate::project_info::render_project_icon;
 use crate::project_switcher::{ProjectSwitcher, render_machine_icons};
 use crate::server_client::MachineStatus;
+use crate::waiting_list::{WaitingList, WaitingTrigger};
 use crate::window_decorations::{RoundedTopCorners as _, Side};
 use crate::{ToggleProjectSwitcher, ToggleSidebar, window_decorations};
 
@@ -100,6 +101,43 @@ impl Shell {
             )
     }
 
+    /// The Waiting button (`design/next-ideas`, topic 3 B): hidden while nothing waits, and
+    /// warning-colored as every attention state. Its list opens threads without closing.
+    fn render_waiting_button(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = cx.entity().downgrade();
+        // Keeps a press on the button from starting a window drag.
+        div()
+            .debug_selector(|| "waiting-button".into())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                PopoverMenu::new("waiting-list")
+                    .menu(move |window, cx| {
+                        let shell = shell.clone();
+                        let open_thread = move |key, window: &mut Window, cx: &mut App| {
+                            shell
+                                .update(cx, |shell, cx| {
+                                    shell.open_thread(key, window, cx);
+                                    shell.active_thread.and_then(|active| {
+                                        shell
+                                            .open_threads
+                                            .get(&active)
+                                            .map(|open| open.view.focus_handle(cx))
+                                    })
+                                })
+                                .ok()
+                                .flatten()
+                        };
+                        Some(cx.new(|cx| WaitingList::new(open_thread, window, cx)))
+                    })
+                    .trigger(
+                        WaitingTrigger::new("waiting-list-trigger", count)
+                            .tooltip(Tooltip::text("Waiting for you")),
+                    )
+                    .anchor(gpui::Anchor::TopRight)
+                    .offset(gpui::point(px(0.), px(4.))),
+            )
+    }
+
     pub(super) fn render_title_bar(
         &self,
         window: &Window,
@@ -118,6 +156,7 @@ impl Shell {
             .and_then(|group| render_machine_icons(group, cx));
         // Shown once anything has been published, anywhere.
         let artifact_count = machines.scoped_artifact_count(cx);
+        let waiting_count = machines.waiting_for_user(cx).len();
         let (scope_icon, scope_label): (AnyElement, SharedString) = match scope_group
             .as_ref()
             .and_then(|group| Some((group, group.primary()?)))
@@ -342,6 +381,9 @@ impl Shell {
                 |title_bar, count| title_bar.child(self.render_artifacts_button(count, cx)),
             )
             .child(div().flex_1())
+            .when(waiting_count > 0, |title_bar| {
+                title_bar.child(self.render_waiting_button(waiting_count, cx))
+            })
             .children(self.render_connection_status(cx))
             .child(
                 // Keeps a press on the tabs from starting a window drag. Outlined in the
