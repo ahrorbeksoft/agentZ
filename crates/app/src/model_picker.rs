@@ -311,6 +311,9 @@ pub struct ModelPicker {
     clearing_search: bool,
     pub(super) selected_index: usize,
     pub(super) models: Option<OpenModels>,
+    /// Once the user clicks an agent/account row, hover stops switching targets so diagonal
+    /// mouse movement across other rows can't lose the chosen models menu.
+    pinned_target: bool,
     pub(super) setting: Option<OpenSetting>,
     /// Where the menus beside the first were drawn, so a click on them doesn't close them.
     pub(super) submenu_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
@@ -380,6 +383,7 @@ impl ModelPicker {
             clearing_search: false,
             selected_index: 0,
             models: None,
+            pinned_target: false,
             setting: None,
             submenu_bounds: Rc::default(),
             row_bounds: Rc::default(),
@@ -740,12 +744,29 @@ impl ModelPicker {
         cx.notify();
     }
 
+    pub(super) fn hover_target(
+        &mut self,
+        target: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pinned_target {
+            return;
+        }
+        self.open_target(target, window, cx);
+    }
+
     pub(super) fn select_target(
         &mut self,
         target: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pinned_target = true;
+        self.open_target(target, window, cx);
+    }
+
+    fn open_target(&mut self, target: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.models.as_ref().map(|open| open.target) != Some(target) {
             self.clear_search(cx);
             self.models = (!self.models_for_target(target, cx).is_empty()).then_some(OpenModels {

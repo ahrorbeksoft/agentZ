@@ -293,17 +293,25 @@ fn hovering_opens_models_effort_and_settings_in_a_cascade(cx: &mut TestAppContex
         )],
         cx,
     );
-    // Drifting the pointer across another agent or a favorite never drops the open models menu;
-    // clicking another agent switches to its models.
-    hover("picker-target-codex-1", cx);
-    assert!(cx.debug_bounds("picker-models-0").is_some());
-    assert!(cx.debug_bounds("picker-models-1").is_none());
+    // Hovering a favorite never closes the open models menu.
     hover("picker-favorite-0", cx);
     assert!(cx.debug_bounds("picker-models-0").is_some());
 
-    click_selector("picker-target-codex-1", cx);
+    // Hovering another agent previews its models until one is clicked/selected.
+    hover("picker-target-codex-1", cx);
     assert!(cx.debug_bounds("picker-models-1").is_some());
     assert!(cx.debug_bounds("picker-models-0").is_none());
+
+    // Once clicked, hover stops switching targets so diagonal pointer drift never loses the menu;
+    // clicking another agent switches to that one instead.
+    click_selector("picker-target-codex-1", cx);
+    hover("picker-target-mock-1", cx);
+    assert!(cx.debug_bounds("picker-models-1").is_some());
+    assert!(cx.debug_bounds("picker-models-0").is_none());
+
+    click_selector("picker-target-mock-1", cx);
+    assert!(cx.debug_bounds("picker-models-0").is_some());
+    assert!(cx.debug_bounds("picker-models-1").is_none());
 }
 
 /// A switch in another target's menu is written to that account's last choices, since the

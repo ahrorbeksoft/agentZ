@@ -413,6 +413,11 @@ impl ModelPicker {
             )
             .end_slot(h_flex().gap_1p5().children(usage).child(chevron()))
             .when_some(tooltip, |row, tooltip| row.tooltip(Tooltip::text(tooltip)))
+            .on_hover(cx.listener(move |this, hovered, window, cx| {
+                if *hovered {
+                    this.hover_target(index, window, cx);
+                }
+            }))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.select_target(index, window, cx)),
             );

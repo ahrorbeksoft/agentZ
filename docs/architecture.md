@@ -1647,9 +1647,9 @@ the focused app with Unicode key events rather than replacing the clipboard.
   badge carries the agent's logo, and hovering shows the full agent and account in a tooltip),
   with the account's usage at its right, red under 10% left or its reset date once used up.
   Opening the picker opens the current target's models menu beside it right away with its
-  pinned search field focused; clicking another target (or selecting it with Enter/→) switches
-  the models menu to that target and clears the search, so drifting diagonally across other
-  agents or favorites never loses the open models list. The models menu adapts in width between 220 px and
+  pinned search field focused; hovering another target previews its models, and clicking a
+  target locks selection to click-only so drifting diagonally across other agents or favorites
+  never loses the open models list. The models menu adapts in width between 220 px and
   280 px (`min_w`/`max_w`), truncating long names with a tooltip, and scrolls only the model
   rows (`max_h` ~8 rows) while keeping search pinned at top and the bottom settings pinned
   below: `Effort` as a select row opening its choices beside it, `Fast mode` and other on/off
