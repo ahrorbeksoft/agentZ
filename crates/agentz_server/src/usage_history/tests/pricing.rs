@@ -45,6 +45,12 @@ fn finds_models_by_their_names_as_agents_write_them() {
         cost("anthropic/claude-sonnet-4-5", short, Speed::Standard),
         0.3
     ));
+    // Routers' prefixes and effort suffixes price as the base model rather than as zero.
+    assert!(close(input("devin/claude-opus-5-5"), 6.0));
+    assert!(close(input("claude-opus-5-5-high"), 6.0));
+    assert!(close(input("grok-4.7-build"), 0.3));
+    assert!(close(input("grok-4.7-build-fast"), 0.3));
+    assert!(close(input("gemini-4-neon-xhigh"), 0.4));
     // Family names and placeholders aren't priced; a model without an output price isn't
     // listed, rather than priced too low.
     assert!(table.lookup("opus").is_none());
@@ -52,6 +58,27 @@ fn finds_models_by_their_names_as_agents_write_them() {
     assert!(table.lookup("no-output-model").is_none());
     assert!(table.is_unlisted("swe-2"));
     assert!(!table.is_unlisted("sonnet"));
+}
+
+#[test]
+fn bare_names_merge_resellers_complementary_prices() {
+    let table = RateTable::parse(&serde_json::json!({
+        "reseller-a/merged-model": {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 2e-6,
+            "input_cost_per_token_priority": 2e-6,
+            "output_cost_per_token_priority": 4e-6
+        },
+        "reseller-b/merged-model": {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 2e-6
+        }
+    }));
+    let rate = table.lookup("merged-model").expect("the merged alias");
+    assert!(close(
+        price(Some(rate), false, &MILLION_INPUT, Speed::Fast, 1, None).cost,
+        2.0
+    ));
 }
 
 #[test]
