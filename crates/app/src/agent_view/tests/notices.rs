@@ -80,11 +80,16 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
 
     // The expanded summary's full-width icon button says it collapses it.
     let compaction = cx.debug_bounds("compaction-1").expect("the compaction");
+    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_none());
+    // The completed summary appends to the empty markdown made while the compaction ran.
+    // Let that coalesced append and parse finish before pointing at the strip it moves.
+    cx.executor()
+        .advance_clock(super::super::entries::MARKDOWN_APPEND_DELAY);
+    cx.run_until_parked();
     let collapse = cx
         .debug_bounds("compaction-summary-collapse-1")
         .expect("the collapse button")
         .center();
-    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_none());
     cx.simulate_mouse_move(collapse, None, gpui::Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
