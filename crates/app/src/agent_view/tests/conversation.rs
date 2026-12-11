@@ -629,3 +629,70 @@ fn a_request_out_of_view_has_a_pill_to_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("permission-buttons-1").is_some());
     assert!(cx.debug_bounds("waiting-pill").is_none());
 }
+
+/// Scrolled up, sending a message, or steering one into the turn, goes back to the end and
+/// follows the reply as it comes.
+fn send_from_up_the_conversation(steers: bool, cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let mut entries = vec![Entry::UserMessage("Go".into())];
+    entries.extend((0..80).map(|index| Entry::AgentMessage(format!("Message {index}"))));
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries.clone(), cx);
+        if steers {
+            thread.set_working_for_test(true, cx);
+            thread.update_state_for_test(|state| state.supports_steering = true, cx);
+        }
+    });
+    cx.run_until_parked();
+    for _ in 0..10 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(400.), px(300.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(120.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    assert!(!view.read_with(cx, |view, _| view.list_state.is_following_tail()));
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("Next");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(sent(&client, cx).iter().any(|request| matches!(
+        request,
+        Request::Prompt { .. } | Request::SteerMessage { .. }
+    )));
+    // The reply comes in, longer and longer.
+    entries.push(Entry::UserMessage("Next".into()));
+    for words in 1..=6 {
+        entries.truncate(82);
+        entries.push(Entry::AgentMessage("More words. ".repeat(words * 40)));
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(entries.clone(), cx)
+        });
+        cx.run_until_parked();
+        assert!(
+            view.read_with(cx, |view, _| view.list_state.is_following_tail()),
+            "steers: {steers}"
+        );
+    }
+    let composer = cx.debug_bounds("composer").expect("the composer");
+    let reply = cx
+        .debug_bounds("conversation-row-83")
+        .expect("the reply in view");
+    assert!(reply.bottom() <= composer.top(), "steers: {steers}");
+    assert!(cx.debug_bounds("scroll-to-end").is_none());
+}
+
+#[gpui::test]
+fn sending_from_up_the_conversation_follows_the_reply(cx: &mut TestAppContext) {
+    send_from_up_the_conversation(false, cx);
+}
+
+#[gpui::test]
+fn steering_from_up_the_conversation_follows_the_reply(cx: &mut TestAppContext) {
+    send_from_up_the_conversation(true, cx);
+}
