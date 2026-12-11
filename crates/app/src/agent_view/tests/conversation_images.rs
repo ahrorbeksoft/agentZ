@@ -562,3 +562,128 @@ fn a_viewed_image_that_cant_load_is_a_placeholder(cx: &mut TestAppContext) {
     let image = open_viewed_image(false, cx);
     assert_eq!(image.size, gpui::size(px(64.), px(64.)));
 }
+
+/// Viewed images show immediately during a running turn (matching t3code's active work rows):
+/// a placeholder while the read runs, then the thumbnail as soon as the read finishes, without
+/// waiting for the turn to end or a steer to split the run.
+#[gpui::test]
+fn viewed_images_show_while_a_turn_is_running(cx: &mut TestAppContext) {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ImageFile { .. } | Request::Attachment { .. } => Some(
+                Response::AttachmentData(agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TALL_PNG.into(),
+                }),
+            ),
+            _ => None,
+        })
+    });
+    // While the read is still running in a live group, a pending placeholder shows right away.
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Inspect the screenshot".into()),
+                viewed_tool_call("read", Read, InProgress, &["shots/live.png"], Vec::new()),
+            ],
+            cx,
+        );
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+    let live = cx.debug_bounds("work-live-1").expect("the live work line");
+    let pending = cx
+        .debug_bounds("viewed-image-1-0")
+        .expect("pending viewed image shows during a live turn");
+    assert_eq!(pending.size, gpui::size(px(64.), px(64.)));
+    assert!(pending.top() >= live.bottom(), "under the live line");
+
+    // Once the read completes (still inside the same running turn), the thumbnail loads and
+    // opens in the viewer on click.
+    let mut read_by_input = ToolCall::new(
+        acp::ToolCallId::new("read-2"),
+        "read_file".into(),
+        Read,
+        Completed,
+    );
+    read_by_input.raw_input = Some("{\"Path\": \"shots/second.png\"}".into());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Inspect the screenshot".into()),
+                viewed_tool_call("read", Read, Completed, &["shots/live.png"], Vec::new()),
+                Entry::ToolCall(read_by_input),
+                viewed_tool_call("code", Read, InProgress, &["src/lib.rs"], Vec::new()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let first = cx
+        .debug_bounds("viewed-image-1-0")
+        .expect("completed viewed image shows while turn is still working");
+    let second = cx
+        .debug_bounds("viewed-image-1-1")
+        .expect("read_file with capitalized Path input is recognized as viewed");
+    assert_ne!(first.size, gpui::size(px(64.), px(64.)));
+    assert!(second.left() > first.left());
+
+    cx.simulate_click(first.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        viewer_caption(&view, cx).as_deref(),
+        Some("live.png · 1 of 2")
+    );
+}
+
+/// A single-step work run renders as `Row::Entry` instead of `Row::Group` and still shows its
+/// viewed image strip underneath (hiding it only when the tool call's own screenshot card is
+/// opened so it isn't shown twice).
+#[gpui::test]
+fn a_single_step_image_read_shows_its_viewed_image(cx: &mut TestAppContext) {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ImageFile { .. } | Request::Attachment { .. } => Some(
+                Response::AttachmentData(agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TINY_PNG.into(),
+                }),
+            ),
+            _ => None,
+        })
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Check the screenshot".into()),
+                viewed_tool_call("shot", Other, Completed, &[], vec![image_id()]),
+                Entry::AgentMessage("Looks good.".into()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    click_on("turn-head-1", cx);
+    let row = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("single-step tool call renders as Row::Entry");
+    let thumb = cx
+        .debug_bounds("viewed-image-1-0")
+        .expect("single-step tool call still shows its viewed image");
+    assert!(thumb.top() >= row.bottom());
+
+    // Expanding the tool call shows its own screenshot card instead of duplicating the strip.
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    settle_motion(cx);
+    assert!(cx.debug_bounds("tool-image-1-0").is_some());
+    assert!(cx.debug_bounds("viewed-image-1-0").is_none());
+}

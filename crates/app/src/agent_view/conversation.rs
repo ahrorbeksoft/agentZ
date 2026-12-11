@@ -107,13 +107,26 @@ impl AgentView {
                     return div().into_any_element();
                 };
                 let element = self.render_entry(entry_index, &entry, is_last, window, cx);
+                // A single-step work run renders as `Row::Entry` instead of `Row::Group`, so
+                // render its viewed images here too (unless its own image card is already open).
+                let images = match &entry {
+                    Entry::ToolCall(tool_call)
+                        if !((self.toggled_tool_calls.contains(&tool_call.id)
+                            || self.awaits_confirmation(entry_index, cx))
+                            && !tool_call.images.is_empty()) =>
+                    {
+                        self.render_viewed_images(entry_index..entry_index + 1, window, cx)
+                    }
+                    _ => None,
+                };
                 let dividers = self.render_fork_dividers(entry_index, cx);
-                if dividers.is_empty() {
+                if images.is_none() && dividers.is_empty() {
                     element
                 } else {
                     v_flex()
                         .w_full()
                         .child(element)
+                        .children(images.map(|images| div().mx_5().pb_1().child(images)))
                         .children(dividers)
                         .into_any_element()
                 }

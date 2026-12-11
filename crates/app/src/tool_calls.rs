@@ -437,10 +437,19 @@ pub fn file_path(tool_call: &ToolCall) -> Option<PathBuf> {
         return None;
     }
     let input = raw_input(tool_call)?;
-    ["file_path", "path", "filePath", "absolute_path"]
-        .iter()
-        .find_map(|key| text_in(input.get(*key)))
-        .map(PathBuf::from)
+    [
+        "file_path",
+        "path",
+        "filePath",
+        "absolute_path",
+        "Path",
+        "AbsolutePath",
+        "TargetFile",
+        "File",
+    ]
+    .iter()
+    .find_map(|key| text_in(input.get(*key)))
+    .map(PathBuf::from)
 }
 
 /// The icon Zed's file icons give the file's type (`file_icons::FileIcons::get_icon`): by its

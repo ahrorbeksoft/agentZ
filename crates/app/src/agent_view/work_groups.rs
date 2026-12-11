@@ -194,9 +194,10 @@ impl AgentView {
             self.content_motion(&motion_key, group.is_open),
             v_flex().w_full().children(steps),
         );
-        let images = (!group.is_live)
-            .then(|| self.render_viewed_images(group.entries.clone(), window, cx))
-            .flatten();
+        // Show viewed images as soon as a tool opens them, including during a live running
+        // turn (t3code's `appendActiveWorkRows`): `viewed_work_images` marks running reads
+        // pending so they don't wait for the turn to end or a steer to split the run.
+        let images = self.render_viewed_images(group.entries.clone(), window, cx);
         v_flex()
             .w_full()
             .pb_1()
