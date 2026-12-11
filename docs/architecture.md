@@ -62,7 +62,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   starts when a client opens the thread or something is sent to it. It stops when the thread is
   deleted, or once it has had nothing to do (no turn, question, login, queued message, unfinished
   task or running command in its terminals), sent nothing, and no client has had the thread
-  open for 30 minutes, 3 seconds for an archived thread (t3code's idle release). What it sends
+  open for 30 minutes, 3 seconds for an archived thread (t3code's idle release). A
+  subscription a client only keeps (`Request::UnwatchThread`, Kept threads) doesn't count as
+  open. What it sends
   counts because agents work after their turns (Claude Agent's background tasks); ACP has no
   other sign of it, so work that stays silent that long is stopped. Opening the thread again
   starts it and loads its session. Each agent runs in its own process group, killed whole, so
@@ -1737,7 +1739,9 @@ the focused app with Unicode key events rather than replacing the clipboard.
   the input as JSON behind a small "Input" line at its end (Zed's "View Raw Input"), left out
   for commands, edits and calls with an image; long lines stay on one line and scroll
   sideways. A call awaiting permission stays open. Every
-  tool's text shows as it was printed, in the buffer font with no colors (`as_code_block`):
+  tool's text shows as it was printed, in the buffer font with no colors (`as_code_block`,
+  which finds the fence's length by jumping between backticks: a long thread's outputs add up
+  to megabytes, fenced as its view opens):
   Claude fences some of it, but most agents send it bare, and as markdown a `git diff` lost its
   lines and indentation, its `---` became a dash and its `-` lines bullets. A subagent's report,
   a plan, a fetched page's notes and reported findings are the texts drawn as markdown. Rows are
@@ -2400,14 +2404,32 @@ the focused app with Unicode key events rather than replacing the clipboard.
   half a second after typing pauses, and as the view closes) and comes back when it's opened,
   with its chips (`Thread::unsent_mentions`: files, folders, threads and uploaded images by
   their place in the text), as t3code keeps composer drafts; a discard from elsewhere empties the composer
-  (`AgentView::follow_discarded_unsent_text`). The shell closes the view of any thread it moves
-  away from (other views keep threads open; its queue stays on the server), so the server can
+  (`AgentView::follow_discarded_unsent_text`). The shell keeps the view of any thread it moves
+  away from hidden, saving what's typed, and tells the server it's no longer open there (Kept
+  threads; other views keep threads open; its queue stays on the server), so the server can
   stop idle agents; it deletes a draft with nothing typed once no
   client has had it open for 3 seconds (60 after it's made, or found at start, for a far
   client to open it). Quitting counts as leaving; Settings and Workspaces don't. A draft with
   text stays, as a draft row in the sidebar. The first message makes it a thread
   (`ThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
   keeps it, and dropping the context makes it an ordinary draft.
+- **Kept threads** (`shell/kept_threads.rs`, `AgentView::set_kept`, `AgentThread::{add_view,
+  set_view_kept}`, `server/thread_watching.rs`): switching threads is instant, as in t3code.
+  Leaving a thread keeps its view hidden, with its rows, parsed markdown and scroll position,
+  for the 8 threads left most recently (`KEPT_THREADS`); older ones close. A kept view saves
+  what's typed, hides its terminals so they stop streaming, and once no view shows the thread
+  its `AgentThread` tells the server `Request::UnwatchThread`: the subscription stays, so the
+  conversation keeps following the thread, but the server no longer counts it as open (Agent
+  lifetimes, Drafts). Going back sends `Request::WatchThread`, which starts the agent if it was
+  stopped meanwhile; the server holds that client's updates while the restarted thread reads
+  its transcript (`Client::catching_up`), then compares the client's copy whole and sends only
+  what changed, so nothing loads and no row is built again. Any restart of a thread's agent
+  (switching its agent or account) holds its subscribers so too, rather than sending them an
+  empty conversation and then all of it. A thread only kept when the server comes back
+  subscribes again when it's shown; a snapshot keeps the revisions of the entries it didn't
+  change, so views redo only those. A draft (not a fork) shows the new thread screen while its
+  agent starts, never "Loading…", and one made again with another agent or account takes over
+  the screen's repository and panel (`ComposerDraft::screen`), so the switch doesn't flash.
 - **No thread open** (`Shell::open_pending_draft`, `Shell::open_draft_after_archiving`,
   `Shell::render_no_thread`; t3code's index route, picked in `design/empty-states/`): the
   Agents view drops into a draft rather than stay empty. At launch, once this Mac's session

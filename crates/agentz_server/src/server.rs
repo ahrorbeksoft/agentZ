@@ -46,6 +46,7 @@ mod subthread_limit;
 mod terminal_requests;
 mod thread_changes;
 mod thread_markdown;
+mod thread_watching;
 mod title_requests;
 mod tools;
 mod usage_reads;
@@ -161,6 +162,12 @@ struct Client {
     watches_storage: bool,
     /// What the client has been sent of each thread it subscribed to.
     threads: HashMap<ConnectionId, ThreadView>,
+    /// The subscriptions the client keeps without showing them
+    /// ([`agentz_protocol::Request::UnwatchThread`]): they don't count as open.
+    unwatched: HashSet<ConnectionId>,
+    /// Subscriptions shown again whose copy is brought up to date as a whole, once their
+    /// thread has read its transcript ([`agentz_protocol::Request::WatchThread`]).
+    catching_up: HashSet<ConnectionId>,
     /// And of each terminal it watches.
     terminals: HashMap<TerminalKey, TerminalFrame>,
     /// It's sent the machine's load ([`Request::SubscribeMachineLoad`]).

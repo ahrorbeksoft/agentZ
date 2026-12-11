@@ -134,6 +134,18 @@ impl AgentView {
 
     /// What was typed in a thread this one replaced, with its chips and their marks.
     pub(crate) fn set_composer_draft(&mut self, draft: ComposerDraft, cx: &mut Context<Self>) {
+        if let Some(screen) = draft.screen {
+            if let Some(git) = screen.git
+                && self.draft_git.is_none()
+            {
+                self.draft_git = Some(git);
+                // Not asked for again.
+                self._draft_git_load = Some(Task::ready(()));
+            }
+            self.is_inspector_open = screen.is_inspector_open;
+            self.is_inspector_floating = screen.is_inspector_floating;
+            cx.notify();
+        }
         self.restore_prompt(&draft.prompt, cx);
         if draft.marks.is_empty() {
             return;
@@ -250,6 +262,19 @@ impl AgentView {
 pub struct ComposerDraft {
     pub(super) prompt: Vec<PromptPart>,
     pub(super) marks: Vec<(AttachmentId, Vec<Mark>)>,
+    /// How the new thread screen was laid out, so the thread made in its place shows the same
+    /// screen at once.
+    pub(super) screen: Option<NewThreadScreen>,
+}
+
+/// What the new thread screen had loaded or was set to, beyond the composer.
+#[derive(Clone, Debug)]
+pub(super) struct NewThreadScreen {
+    /// The project's repository, for the checkout picker, when the new thread is in the same
+    /// project: otherwise its picker would show the checkout alone until it's read again.
+    pub(super) git: Option<agentz_protocol::workspace::ProjectGit>,
+    pub(super) is_inspector_open: bool,
+    pub(super) is_inspector_floating: bool,
 }
 
 #[cfg(test)]
@@ -258,6 +283,7 @@ impl ComposerDraft {
         Self {
             prompt: PromptPart::text(text),
             marks: Vec::new(),
+            screen: None,
         }
     }
 }

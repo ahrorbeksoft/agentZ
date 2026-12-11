@@ -215,10 +215,10 @@ fn deleting_the_open_thread_opens_the_next_in_its_project(cx: &mut TestAppContex
     assert_eq!(active_thread(&shell, cx), Some(8));
 }
 
-/// Leaving a thread closes its view, so the server can stop its agent once it's idle. Its
-/// queued messages wait on the server.
+/// Leaving a thread keeps its view, hidden, and tells the server it's no longer open there,
+/// so it can stop its agent once it's idle. Its queued messages wait on the server.
 #[gpui::test]
-fn leaving_a_thread_closes_its_view(cx: &mut TestAppContext) {
+fn leaving_a_thread_keeps_its_view_hidden(cx: &mut TestAppContext) {
     let (store, _) = init_for_drafts(cx);
     cx.update(install_mock_agent);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
@@ -226,20 +226,16 @@ fn leaving_a_thread_closes_its_view(cx: &mut TestAppContext) {
         store.set_snapshot(demo_snapshot(&[], &[]), cx)
     });
     cx.run_until_parked();
-    let open_threads = |shell: &Entity<Shell>, cx: &mut gpui::VisualTestContext| {
-        shell.read_with(cx, |shell, _| {
-            let mut threads: Vec<u64> = shell.open_threads.keys().map(|key| key.thread.0).collect();
-            threads.sort();
-            threads
-        })
-    };
     shell.update_in(cx, |shell, window, cx| {
         shell.open_thread(local_thread(5), window, cx)
     });
     shell.update_in(cx, |shell, window, cx| {
         shell.open_thread(local_thread(7), window, cx)
     });
-    assert_eq!(open_threads(&shell, cx), [7]);
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.is_kept(local_thread(5), cx), Some(true));
+        assert_eq!(shell.is_kept(local_thread(7), cx), Some(false));
+    });
 }
 
 #[gpui::test]

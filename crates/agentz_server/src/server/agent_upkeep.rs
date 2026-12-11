@@ -69,11 +69,17 @@ impl Server {
         }
     }
 
-    /// The threads some client has open.
+    /// The threads some client has open: subscribed to, and not only kept
+    /// ([`agentz_protocol::Request::UnwatchThread`]).
     pub(super) fn watched_threads(&self) -> HashSet<ThreadId> {
         self.clients
             .values()
-            .flat_map(|client| client.threads.keys())
+            .flat_map(|client| {
+                client
+                    .threads
+                    .keys()
+                    .filter(|connection| !client.unwatched.contains(connection))
+            })
             .filter_map(|connection| match connection {
                 ConnectionId::Thread(thread_id) => Some(*thread_id),
                 ConnectionId::LoginSession(_) => None,

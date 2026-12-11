@@ -43,6 +43,15 @@ pub enum Request {
     /// [`Event::Thread`]s. Subscribing to a thread starts its agent if it isn't running.
     SubscribeThread(ConnectionId),
     UnsubscribeThread(ConnectionId),
+    /// The client keeps its subscription to the connection, and its copy of the conversation,
+    /// but no longer shows it: the thread no longer counts as open there, so its agent stops
+    /// once idle and an empty draft is removed, as after [`Request::UnsubscribeThread`].
+    /// [`Event::Thread`]s still come, so the copy stays current.
+    UnwatchThread(ConnectionId),
+    /// The client shows the connection it unwatched again: its agent starts if it was
+    /// stopped meanwhile, and what changed since the client's copy comes as an
+    /// [`Event::Thread`], held while a restarted thread reads its transcript.
+    WatchThread(ConnectionId),
 
     /// The folders matching a path being typed, as t3code's `filesystem.browse`: the folder's
     /// own entries after a trailing `/`, otherwise its siblings starting with the last segment.

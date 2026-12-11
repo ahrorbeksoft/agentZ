@@ -76,6 +76,7 @@ mod tasks;
 mod terminal_threads;
 mod terminals;
 mod thread_tools;
+mod thread_watching;
 mod threads;
 mod titles;
 mod turns;

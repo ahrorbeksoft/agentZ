@@ -383,7 +383,8 @@ echo '{"event":"stopped"}'
             .phase()
             == &crate::dictation::session::DictationPhase::Idle
     });
-    shell.read_with(cx, |shell, _| {
-        assert!(!shell.open_threads.contains_key(&first));
+    // Finished, it's kept as any thread left is.
+    shell.read_with(cx, |shell, cx| {
+        assert_eq!(shell.is_kept(first, cx), Some(true));
     });
 }

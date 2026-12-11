@@ -293,14 +293,18 @@ impl AgentView {
                                 },
                                 cx,
                             );
+                            let is_kept = self.is_kept;
                             let view = cx.new(|cx| {
-                                TerminalView::new(
+                                let mut view = TerminalView::new(
                                     terminal,
                                     TerminalMode::Inline {
                                         max_lines: TOOL_TERMINAL_MAX_LINES,
                                     },
                                     cx,
-                                )
+                                );
+                                // A kept view's terminals don't stream until it's shown.
+                                view.set_hidden(is_kept, cx);
+                                view
                             });
                             self.tool_terminals.insert(terminal_id.clone(), view);
                         }

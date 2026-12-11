@@ -39,6 +39,7 @@ mod format;
 mod handoffs;
 mod header;
 mod images;
+mod keeping;
 mod layout;
 mod limit_notice;
 mod mentions;
@@ -414,6 +415,8 @@ pub struct AgentView {
     /// the workspace has shells beside it, and no changes, which the shell shows only beside
     /// the Agents view's thread.
     is_in_pane: bool,
+    /// Kept hidden by the shell, to show again at once (`keeping.rs`).
+    is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
     thread: Entity<AgentThread>,
@@ -719,8 +722,14 @@ impl AgentView {
             ),
         ];
         // What's typed is saved as the view closes, when the user leaves the thread.
-        cx.on_release(|this, cx| this.save_unsent_text_now(cx))
-            .detach();
+        cx.on_release(|this, cx| {
+            this.save_unsent_text_now(cx);
+            let kept = this.is_kept;
+            this.thread
+                .update(cx, |thread, cx| thread.remove_view(kept, cx));
+        })
+        .detach();
+        thread.update(cx, |thread, cx| thread.add_view(false, cx));
         subscriptions.push(cx.subscribe(
             &composer,
             |this, _, event: &TextInputEvent, cx| match event {
@@ -770,6 +779,7 @@ impl AgentView {
             title,
             is_archived: false,
             is_in_pane: false,
+            is_kept: false,
             is_diff_open: false,
             client,
             store,
