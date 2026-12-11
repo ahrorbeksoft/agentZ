@@ -94,6 +94,39 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 }
 
+/// A row's "· model" sits on its title's baseline: both are one size, as the subthread card's
+/// header has them, so centering them together doesn't lift the smaller one.
+#[gpui::test]
+fn a_subthread_rows_model_sits_on_its_titles_baseline(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Delegate it".into()),
+                mcp_call(
+                    "agentz___delegate_tasks",
+                    r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
+                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
+                            {"taskId": 11, "childThreadId": 11}]}"#,
+                ),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    for id in [10, 11] {
+        let title = cx
+            .debug_bounds(format!("subthread-batch-title-{id}").leak())
+            .expect("the title");
+        let model = cx
+            .debug_bounds(format!("subthread-batch-model-{id}").leak())
+            .expect("the model");
+        assert_eq!(model.top(), title.top(), "row {id}");
+        assert_eq!(model.size.height, title.size.height, "row {id}");
+    }
+}
+
 /// Thread 2's subthreads 10 (running) and 11 (done), and copies of 10 for each of `more`.
 fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnapshot {
     let mut snapshot = subthreads_snapshot(&[10]);
