@@ -3828,6 +3828,8 @@ since a thread's workspace is its checkout.
 - **Closing** a pane, tab or workspace asks first while a terminal there runs something in
   front of its shell (`Pane::program`: a server, an agent CLI even at its prompt), naming it,
   as Ghostty does; idle shells and thread panes close at once (`SpacesView::confirm_close`).
+  Once the server closes it, a pane that had focus gives it to the pane in its place
+  (`SpacesView::sync`), so the keys keep working.
 - **Keys** (Mac-style, in the `Workspaces` context, all with Cmd so terminals never get them):
   Cmd-T, Cmd-}/Cmd-{, Cmd-1…9 (a tab by position), Cmd-D/Cmd-Shift-D, Cmd-W, Cmd-Shift-Enter,
   Cmd-Option-arrows, Cmd-Shift-N.

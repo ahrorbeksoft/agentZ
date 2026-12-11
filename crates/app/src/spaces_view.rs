@@ -477,10 +477,17 @@ impl SpacesView {
                 tab: *tab,
             })
         });
+        // A closed pane's view goes with it, and focus with it if it had it: the window would
+        // be left with nothing focused, where no shortcut works until something is clicked.
+        let mut dropped_focus = false;
         self.panes.retain(|key, open| {
-            live_panes
+            let is_live = live_panes
                 .get(key)
-                .is_some_and(|pane| pane.content == open.content)
+                .is_some_and(|pane| pane.content == open.content);
+            if !is_live && open.view.focus_handle(cx).contains_focused(window, cx) {
+                dropped_focus = true;
+            }
+            is_live
         });
 
         if !self
@@ -560,6 +567,10 @@ impl SpacesView {
         }
 
         self.apply_pending_focus(window, cx);
+        // Focus goes to the pane that takes the closed one's place, as Zed's does.
+        if dropped_focus && self.pending_focus.is_none() {
+            self.focus_active(window, cx);
+        }
         self.mark_visible_seen(window, cx);
         cx.notify();
     }

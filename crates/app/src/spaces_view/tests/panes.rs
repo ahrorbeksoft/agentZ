@@ -290,3 +290,51 @@ fn panes_say_where_they_are_within_their_workspace() {
     let label = |path, display| pane_folder_label(&space, &folder(path, display));
     assert_eq!(label("/Users/me/docs", "~/docs"), "~/docs");
 }
+
+/// Closing the focused pane gives focus to the pane that takes its place, so the keys keep
+/// working; the window was left with nothing focused.
+#[gpui::test]
+fn closing_the_focused_pane_focuses_the_next(cx: &mut TestAppContext) {
+    let mut state = spaces();
+    for pane in &mut state.spaces[0].tabs[0].panes {
+        pane.content = new_shell();
+    }
+    let (view, client, cx) = sidebar_with(state.clone(), cx);
+    let key = |id: u64| PaneKey {
+        machine: MachineId::Local,
+        pane: PaneId(id),
+    };
+    view.update_in(cx, |view, window, cx| view.focus_pane(key(3), window, cx));
+    cx.run_until_parked();
+    let is_focused = |id: u64, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.panes
+                .get(&key(id))
+                .is_some_and(|open| open.view.focus_handle(cx).contains_focused(window, cx))
+        })
+    };
+    assert!(is_focused(3, cx));
+
+    // The server closes it, as Cmd-W asks.
+    let tab = &mut state.spaces[0].tabs[0];
+    tab.root = Node::Split {
+        direction: Direction::Vertical,
+        ratio: 0.5,
+        first: Box::new(Node::Pane(PaneId(4))),
+        second: Box::new(Node::Pane(PaneId(5))),
+    };
+    tab.panes.retain(|pane| pane.id != PaneId(3));
+    client.update(cx, |client, cx| client.set_spaces_for_test(state, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.focused_pane(cx)),
+        Some(key(4))
+    );
+    assert!(is_focused(4, cx), "the pane in its place has the keys");
+    // And they work: Cmd-W closes it in turn.
+    cx.simulate_keystrokes(crate::platform_keys("cmd-w", "ctrl-shift-w"));
+    assert_eq!(
+        sent_space_requests(&client, cx),
+        [Request::Spaces(SpaceRequest::ClosePane(PaneId(4)))]
+    );
+}
