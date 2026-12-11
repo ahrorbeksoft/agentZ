@@ -2,6 +2,7 @@
 //! durations, times and model switch labels.
 
 use super::*;
+use crate::agent_view::format::humanize_token_count;
 
 struct Shimmer {
     renders: std::rc::Rc<std::cell::Cell<usize>>,

@@ -24,7 +24,6 @@ use ui::{Tooltip, prelude::*};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
-use crate::thread_entity::AgentThread;
 use lineage::LineageGroup;
 pub(crate) use lineage::compact_elapsed;
 
@@ -136,7 +135,6 @@ enum GitOutcome {
 pub struct ThreadInspector {
     client: Entity<ServerClient>,
     store: Entity<ProjectStore>,
-    thread: Entity<AgentThread>,
     thread_id: ThreadId,
     open_menu: Option<InspectorMenu>,
     branches: Option<Branches>,
@@ -173,27 +171,18 @@ pub struct ThreadInspector {
 impl EventEmitter<ThreadInspectorEvent> for ThreadInspector {}
 
 impl ThreadInspector {
-    pub fn new(
-        client: Entity<ServerClient>,
-        thread: Entity<AgentThread>,
-        thread_id: ThreadId,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(client: Entity<ServerClient>, thread_id: ThreadId, cx: &mut Context<Self>) -> Self {
         let store = client.read(cx).projects().clone();
         let branch_input = cx.new(|cx| TextInput::new("New branch name", cx));
         let commit_input = cx.new(|cx| TextInput::new("Commit message", cx));
-        let subscriptions = vec![
-            cx.observe(&store, |this, _, cx| {
-                this.load_base_changes(cx);
-                this.sync_followed_subthreads(cx);
-                cx.notify();
-            }),
-            cx.observe(&thread, |_, _, cx| cx.notify()),
-        ];
+        let subscriptions = vec![cx.observe(&store, |this, _, cx| {
+            this.load_base_changes(cx);
+            this.sync_followed_subthreads(cx);
+            cx.notify();
+        })];
         let mut this = Self {
             client,
             store,
-            thread,
             thread_id,
             open_menu: None,
             branches: None,

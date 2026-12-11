@@ -76,7 +76,7 @@ mod workspace_setup;
 
 pub(crate) use drafts::ComposerDraft;
 use drafts::{UnsentDraft, unsent_prompt};
-pub(crate) use format::{diff_stat, format_elapsed, humanize_token_count};
+pub(crate) use format::{diff_stat, format_elapsed};
 use images::{ComposerImage, HoveredImage};
 pub(crate) use thread_panel::{ChangeStat, load_change_stat, render_changes_button};
 use timeline::Row;

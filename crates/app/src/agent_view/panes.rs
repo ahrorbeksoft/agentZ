@@ -26,9 +26,8 @@ pub(super) struct DraggedDrawerEdge;
 impl AgentView {
     pub(super) fn make_inspector(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        let thread = self.thread.clone();
         let thread_id = self.thread_id;
-        let inspector = cx.new(|cx| ThreadInspector::new(client, thread, thread_id, cx));
+        let inspector = cx.new(|cx| ThreadInspector::new(client, thread_id, cx));
         // The panel draws the inspector's sections, so it's drawn again as they change.
         let observation = cx.observe(&inspector, |_, _, cx| cx.notify());
         let events = cx.subscribe(&inspector, |this, _, event, cx| match event {
