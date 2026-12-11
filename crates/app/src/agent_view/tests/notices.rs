@@ -114,9 +114,9 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     });
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.run_until_parked();
-    // The context is a bar in the details card, not a ring in the composer, and with the
-    // agent's compact command, a click on it opens a menu that compacts.
-    assert!(cx.debug_bounds("context-usage").is_none());
+    // The context is a bar in the details card and a ring in the composer's footer, and
+    // with the agent's compact command, a click on the bar opens a menu that compacts.
+    assert!(cx.debug_bounds("context-usage").is_some());
     let bar = cx
         .debug_bounds("inspector-context")
         .expect("the context bar");

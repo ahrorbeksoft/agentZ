@@ -1399,8 +1399,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
   panel's context bar opens a menu with Compact Context, which sends `/compact` (a click
-  alone compacted too easily by accident; in a workspace pane, which has no panel, the
-  composer's context ring opens the same menu); otherwise they only have their
+  alone compacted too easily by accident; the composer's context ring opens the same
+  menu); otherwise they only have their
   tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
@@ -1555,15 +1555,16 @@ the focused app with Unicode key events rather than replacing the clipboard.
   who-answers chip ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), then
   the 28 px mode chip with a status icon (tinted accent in Plan mode) and any other session
   settings. While the session starts, "Loading options…" stands where its choices go. The
-  footer's right has the matched 30 px circular mic button (`render_dictation_control` in
+  footer's right has Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
+  back in the footer on the user's word of December 12, 2026; hover for tokens and cost),
+  the matched 30 px circular mic button (`render_dictation_control` in
   `agent_view/dictation.rs`, expanding into a compact soft-red live-bars pill with a stop
   square while listening), then the 30 px Send / Stop controls. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
   its composer is the card alone; in a
   workspace pane, which has no panel, the strip under the card (`render_composer_strip`) says
-  where the thread works and carries the context ring and usage gauge the footer no longer
-  has, and on its new thread screen has the checkout and machine pickers at the left and the
+  where the thread works and carries the usage gauge the footer no longer has, and on its new thread screen has the checkout and machine pickers at the left and the
   branch at the right. A sent thread's picker menus open upward. The activity bar sits on
   the card's top edge as a tab. The card is t3code's composer (`ComposerSurface.tsx`, PR
   #24865): 16 px corners, a faint outline (`theme_colors::composer_outline`: white at 5% on a
