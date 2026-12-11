@@ -3,7 +3,7 @@
 //! `crate::dictation::session` needs to write into this composer. The session owns the helper,
 //! so dictation keeps running when this view leaves the screen.
 
-use gpui::{AnyElement, App, BoxShadow, Context, Entity, Focusable, KeyBinding, Window, px};
+use gpui::{AnyElement, App, Context, Entity, Focusable, KeyBinding, Window, px};
 use ui::{SpinnerLabel, Tooltip, prelude::*};
 
 use crate::dictation::insertion::Placement;
@@ -174,7 +174,9 @@ impl AgentView {
         } else {
             DictationPhase::Idle
         };
+        let colors = cx.theme().colors();
         let focus = self.composer.focus_handle(cx);
+        let button_size = super::send_button::SEND_BUTTON_SIZE;
         let button = match &phase {
             DictationPhase::Idle | DictationPhase::Error { .. } => {
                 let icon = if permission_blocker.is_some() {
@@ -182,10 +184,24 @@ impl AgentView {
                 } else {
                     IconName::Mic
                 };
-                let button = IconButton::new("dictation", icon)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
-                    .disabled(active_elsewhere || permission_blocker.is_some())
+                let disabled = active_elsewhere || permission_blocker.is_some();
+                let button = div()
+                    .id("dictation")
+                    .debug_selector(|| "dictation-button".into())
+                    .size(button_size)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(colors.element_background.opacity(0.45))
+                    .when(disabled, |button| button.opacity(0.45))
+                    .when(!disabled, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.element_hover))
+                            .on_click(cx.listener(|this, _, _, cx| this.click_dictation(cx)))
+                    })
                     .tooltip(move |window, cx| {
                         if active_elsewhere {
                             Tooltip::text("Voice input is already listening")(window, cx)
@@ -200,7 +216,7 @@ impl AgentView {
                             )
                         }
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.click_dictation(cx)));
+                    .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted));
                 if permission_blocker.is_some() {
                     div()
                         .debug_selector(|| "dictation-blocked".into())
@@ -215,7 +231,13 @@ impl AgentView {
                 div()
                     .id("dictation")
                     .debug_selector(|| "dictation-preparing".into())
-                    .px_1()
+                    .size(button_size)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(colors.element_background.opacity(0.45))
                     .child(
                         SpinnerLabel::new()
                             .size(LabelSize::Small)
@@ -235,42 +257,53 @@ impl AgentView {
                     seconds / 60,
                     seconds % 60
                 );
-                // The ring is a shadow so it can swell outside the button without moving
-                // Send, which would break the spec's "nothing else changes".
+                // Compact soft-red pill with live audio level bars + stop square
+                // (`design/model-picker-3`, topic 8 A).
                 let error = cx.theme().status().error;
-                let level = session.level();
+                let level = session.level().clamp(0.0, 1.0);
+                let bars = [0.45_f32, 0.9, 0.65, 1.0, 0.5].into_iter().map(|weight| {
+                    let height = px(4. + (10. * weight * (0.25 + 0.75 * level)));
+                    div().w(px(2.)).h(height).rounded_full().bg(error)
+                });
                 div()
+                    .id("dictation")
                     .debug_selector(|| "dictation-listening".into())
+                    .h(button_size)
+                    .px_2p5()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .rounded_full()
-                    .bg(error)
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(0.), error.opacity(0.18 + level * 0.16))
-                            .spread_radius(px(1.5 + level * 3.5))
-                            .blur_radius(px(0.)),
-                        BoxShadow::new(px(0.), px(0.), error.opacity(0.07 + level * 0.08))
-                            .spread_radius(px(4. + level * 5.))
-                            .blur_radius(px(0.)),
-                    ])
+                    .bg(error.opacity(0.18))
+                    .border_1()
+                    .border_color(error.opacity(0.35))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(error.opacity(0.26)))
+                    .tooltip(move |_, cx| {
+                        Tooltip::for_action_in(tooltip.clone(), &ToggleDictation, &focus, cx)
+                    })
+                    .on_click(cx.listener(|_, _, _, cx| DictationSession::finish(cx)))
                     .child(
-                        IconButton::new("dictation", IconName::Mic)
-                            .icon_size(IconSize::Small)
-                            .icon_color(Color::Custom(gpui::white()))
-                            .tooltip(move |_, cx| {
-                                Tooltip::for_action_in(
-                                    tooltip.clone(),
-                                    &ToggleDictation,
-                                    &focus,
-                                    cx,
-                                )
-                            })
-                            .on_click(cx.listener(|_, _, _, cx| DictationSession::finish(cx))),
+                        h_flex()
+                            .h(px(14.))
+                            .items_center()
+                            .gap(px(2.))
+                            .children(bars),
                     )
+                    .child(div().size(px(7.)).rounded(px(1.5)).bg(error))
                     .into_any_element()
             }
             DictationPhase::Finishing => div()
                 .id("dictation")
                 .debug_selector(|| "dictation-finishing".into())
-                .px_1()
+                .size(button_size)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(colors.element_background.opacity(0.45))
                 .child(
                     SpinnerLabel::new()
                         .size(LabelSize::Small)

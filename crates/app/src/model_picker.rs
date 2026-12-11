@@ -1,15 +1,14 @@
-//! Every agent's models in one cascading picker (`design/model-picker`, `design/model-picker-2`):
-//! the who-answers chip opens a short first menu with the global favorites and each agent (each
-//! account of one with several, named by account only). The current agent's models menu opens
-//! beside it right away with a pinned search bar, independently scrolling models list, and a
-//! pinned bottom section holding Effort, Fast mode, other model settings, and Manage Models….
+//! Every agent's models in one unified 2-column popover (`design/model-picker-3`):
+//! a narrow vertical rail on the left (Favorites + each agent/account with its usage pill),
+//! and a main pane on the right with cross-agent search, scrollable models, a segmented
+//! Effort pill bar, and a compact footer toolbar (`Standard | Fast`, `Ultracode`, `Manage…`).
 //!
-//! `data` resolves targets, favorites, filtering and settings; `render` draws the menus.
+//! `data` resolves targets, favorites, cross-agent search and settings; `render` draws the
+//! unified popover card.
 
 mod data;
 mod render;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -18,8 +17,8 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSettings, select_offers};
 use agentz_protocol::models::{self, FavoriteModel, ModelPreferences};
 use gpui::{
-    App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    KeyContext, MouseDownEvent, Pixels, ScrollHandle, Subscription, Window,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    KeyContext, MouseDownEvent, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
@@ -34,8 +33,7 @@ const KEY_CONTEXT: &str = "ModelPicker";
 
 pub fn init(cx: &mut App) {
     // `menu` is the context a TextInput gives its owner's menu keys at the input's own depth.
-    // Without it the input's ←/→ would outrank the cascade's, however the picker's context is
-    // arranged around it.
+    // Without it the input's ←/→ would outrank tab stepping when search is empty.
     cx.bind_keys([
         KeyBinding::new("up", menu::SelectPrevious, Some(text_input::MENU_CONTEXT)),
         KeyBinding::new("down", menu::SelectNext, Some(text_input::MENU_CONTEXT)),
@@ -79,8 +77,7 @@ pub(crate) fn is_model_setting(option: &acp::SessionConfigOption) -> bool {
     )
 }
 
-/// Whether a setting is Fast mode, which Claude Agent and Codex name so, and which the model's
-/// chip and menu mark with a bolt.
+/// Whether a setting is Fast mode, which Claude Agent and Codex name so.
 pub(crate) fn is_fast_mode(option: &acp::SessionConfigOption) -> bool {
     if !matches!(option.kind, acp::SessionConfigKind::Boolean(_)) {
         return false;
@@ -183,10 +180,8 @@ pub(crate) struct PickerModel {
     pub is_hidden: bool,
 }
 
-/// The models a target's menu lists, in the user's order inside the agent's groups. Hidden
-/// models are left out except `keep` (the one in use), as `design/model-visibility` decided;
-/// favorites are no longer repeated at the top here because the first menu lists them across
-/// agents (`design/model-picker`, topic 6 A).
+/// The models a target's tab lists, in the user's order inside the agent's groups. Hidden
+/// models are left out except `keep` (the one in use).
 pub(crate) fn picker_models(
     options: &acp::SessionConfigSelectOptions,
     preferences: &ModelPreferences,
@@ -214,8 +209,7 @@ pub(crate) fn picker_models(
 
 /// The options an account's next session starts from, shown for a target whose session
 /// doesn't exist yet: what it last offered, with its last picks and Settings' defaults over
-/// them. `last_config_options` alone isn't enough: the menu would otherwise keep showing the
-/// older value the agent reported.
+/// them.
 pub(crate) fn session_start_options(settings: &AgentSettings) -> Vec<acp::SessionConfigOption> {
     let mut options = settings.known_config_options.clone();
     for option in &mut options {
@@ -245,59 +239,25 @@ fn set_config_value(option: &mut acp::SessionConfigOption, value: &acp::SessionC
     }
 }
 
-/// What picking a model carries to the thread's next session: the model first, then its
-/// effort when one was picked. They are strings because they travel in the projects' state
-/// and in requests to the server.
+/// What picking a model carries to the thread's next session.
 pub(crate) type ModelChoices = projects::ConfigValueChoices;
 
 pub(crate) type PickModel = Rc<dyn Fn(PickerTarget, ModelChoices, &mut Window, &mut App) + 'static>;
 pub(crate) type ManageModels = Rc<dyn Fn(AgentId, &mut Window, &mut App) + 'static>;
 
 /// What the picker needs from the composer: who can answer, and what picking or managing one
-/// does there. The composer owns drafts and sent-thread switches; the picker owns the menus.
+/// does there.
 pub(crate) struct ModelPickerInput {
     pub targets: Vec<PickerTarget>,
     pub pick_model: PickModel,
     pub manage_models: ManageModels,
 }
 
-/// A row the keys move through in the first menu: a favorite, or an agent or account.
+/// Which tab in the left rail is active.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum PickerRow {
-    Favorite(usize),
+pub(super) enum PickerTab {
+    Favorites,
     Target(usize),
-}
-
-/// The agent or account whose models are open beside the first menu.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct OpenModels {
-    pub target: usize,
-    /// The row the keys are on once → or typing entered the models menu; hovering or initial
-    /// preview opens it without one so ↑/↓ still move in the first menu.
-    pub selected: Option<usize>,
-}
-
-/// A row of an agent's models menu the keys can be on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum ModelsMenuRow {
-    Model(usize),
-    Setting(usize),
-    Manage,
-}
-
-/// A row whose painted bounds can anchor the next cascade menu.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum RowKey {
-    Target(usize),
-    Setting(usize),
-}
-
-/// A select setting's choices open beside an agent's menu (Effort, or another select setting).
-#[derive(Clone, PartialEq, Debug)]
-pub(super) struct OpenSetting {
-    pub target: usize,
-    pub id: acp::SessionConfigId,
-    pub selected: Option<usize>,
 }
 
 pub struct ModelPicker {
@@ -306,21 +266,11 @@ pub struct ModelPicker {
     pub(super) targets: Vec<PickerTarget>,
     pick_model: PickModel,
     manage_models: ManageModels,
-    pub(super) focus_handle: FocusHandle,
     pub(super) search: Entity<TextInput>,
     clearing_search: bool,
+    pub(super) active_tab: PickerTab,
     pub(super) selected_index: usize,
-    pub(super) models: Option<OpenModels>,
-    /// Once the user clicks an agent/account row, hover stops switching targets so diagonal
-    /// mouse movement across other rows can't lose the chosen models menu.
-    pinned_target: bool,
-    pub(super) setting: Option<OpenSetting>,
-    /// Where the menus beside the first were drawn, so a click on them doesn't close them.
-    pub(super) submenu_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    /// Rows' painted window bounds from the last frame, so a submenu can attach to the row
-    /// after its parent menu itself snapped into the window.
-    pub(super) row_bounds: Rc<RefCell<HashMap<RowKey, Bounds<Pixels>>>>,
-    pub(super) first_scroll: ScrollHandle,
+    pub(super) rail_scroll: ScrollHandle,
     pub(super) models_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -329,11 +279,7 @@ impl EventEmitter<DismissEvent> for ModelPicker {}
 
 impl Focusable for ModelPicker {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.models.is_some() {
-            self.search.focus_handle(cx)
-        } else {
-            self.focus_handle.clone()
-        }
+        self.search.focus_handle(cx)
     }
 }
 
@@ -345,7 +291,6 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
         let search = cx.new(|cx| TextInput::new("Search models…", cx));
         search.update(cx, |search, cx| search.set_menu_open(true, cx));
         let subscriptions = vec![
@@ -353,19 +298,8 @@ impl ModelPicker {
                 if this.clearing_search {
                     return;
                 }
-                this.setting = None;
-                let target = this
-                    .models
-                    .map(|open| open.target)
-                    .or_else(|| this.default_target_index());
-                if let Some(target) = target {
-                    let selected = if this.search_active(cx) {
-                        (!this.filtered_models_for_target(target, cx).is_empty()).then_some(0)
-                    } else {
-                        None
-                    };
-                    this.models = Some(OpenModels { target, selected });
-                }
+                this.selected_index = 0;
+                this.models_scroll.scroll_to_item(0);
                 cx.notify();
             }),
             cx.observe(&thread, |_, _, cx| cx.notify()),
@@ -378,37 +312,21 @@ impl ModelPicker {
             targets: input.targets,
             pick_model: input.pick_model,
             manage_models: input.manage_models,
-            focus_handle,
             search,
             clearing_search: false,
+            active_tab: PickerTab::Favorites,
             selected_index: 0,
-            models: None,
-            pinned_target: false,
-            setting: None,
-            submenu_bounds: Rc::default(),
-            row_bounds: Rc::default(),
-            first_scroll: ScrollHandle::new(),
+            rail_scroll: ScrollHandle::new(),
             models_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
-        let rows = this.rows(cx);
-        this.selected_index = rows
-            .iter()
-            .position(|row| matches!(row, PickerRow::Target(index) if this.targets.get(*index).is_some_and(|target| target.is_current)))
-            .unwrap_or(0);
-        // Open the current agent's models menu right away with search focused
-        // (`design/model-picker-2`, topic 2 A).
-        if let Some(target) = this.default_target_index()
-            && !this.models_for_target(target, cx).is_empty()
-        {
-            this.models = Some(OpenModels {
-                target,
-                selected: None,
-            });
-            window.focus(&this.search.focus_handle(cx), cx);
-        } else {
-            window.focus(&this.focus_handle, cx);
+        // Open directly on the current thread's agent/account tab (`design/model-picker-3`,
+        // topic 5 A), with search focused so typing searches across every agent right away.
+        if let Some(target) = this.default_target_index() {
+            this.active_tab = PickerTab::Target(target);
+            this.selected_index = this.current_model_index(target, cx).unwrap_or(0);
         }
+        window.focus(&this.search.focus_handle(cx), cx);
         this
     }
 
@@ -419,13 +337,40 @@ impl ModelPicker {
             .or_else(|| (!self.targets.is_empty()).then_some(0))
     }
 
-    fn clear_search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
         if self.search.read(cx).text().is_empty() {
             return;
         }
         self.clearing_search = true;
         self.search.update(cx, |search, cx| search.set_text("", cx));
         self.clearing_search = false;
+    }
+
+    pub(super) fn select_tab(
+        &mut self,
+        tab: PickerTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_search(cx);
+        self.active_tab = tab;
+        self.selected_index = match tab {
+            PickerTab::Favorites => 0,
+            PickerTab::Target(target) => self.current_model_index(target, cx).unwrap_or(0),
+        };
+        self.models_scroll.scroll_to_item(0);
+        window.focus(&self.search.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn list_len(&self, cx: &App) -> usize {
+        if self.search_active(cx) {
+            return self.search_all_models(cx).len();
+        }
+        match self.active_tab {
+            PickerTab::Favorites => self.favorite_entries(cx).len(),
+            PickerTab::Target(target) => self.models_for_target(target, cx).len(),
+        }
     }
 
     fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
@@ -442,404 +387,108 @@ impl ModelPicker {
     }
 
     fn move_selection(&mut self, down: bool, cx: &mut Context<Self>) {
-        if let Some(count) = self.open_choice_count(cx) {
-            if let Some(selected) = self.open_choice_selected_mut() {
-                *selected = if down {
-                    (*selected + 1) % count
-                } else {
-                    selected.checked_sub(1).unwrap_or(count - 1)
-                };
-            }
-            cx.notify();
-            return;
-        }
-        if let Some(OpenModels {
-            selected: Some(selected),
-            target,
-        }) = self.models
-        {
-            let count = self.models_menu_row_count(target, cx);
-            if count > 0 {
-                let selected = if down {
-                    (selected + 1) % count
-                } else {
-                    selected.checked_sub(1).unwrap_or(count - 1)
-                };
-                if let Some(open) = &mut self.models {
-                    open.selected = Some(selected);
-                }
-                self.scroll_selected_row_into_view(cx);
-                cx.notify();
-            }
-            return;
-        }
-        let rows = self.rows(cx);
-        let count = rows.len();
+        let count = self.list_len(cx);
         if count == 0 {
             return;
         }
+        let current = self.selected_index.min(count - 1);
         self.selected_index = if down {
-            (self.selected_index + 1) % count
+            (current + 1) % count
         } else {
-            self.selected_index.checked_sub(1).unwrap_or(count - 1)
+            current.checked_sub(1).unwrap_or(count - 1)
         };
-        self.scroll_selected_row_into_view(cx);
+        self.scroll_selected_into_view(cx);
         cx.notify();
     }
 
-    /// The open setting submenu's choices count once → selected one.
-    fn open_choice_count(&self, cx: &App) -> Option<usize> {
-        if self
-            .setting
-            .as_ref()
-            .is_some_and(|setting| setting.selected.is_some())
-        {
-            return self
-                .open_setting_choices(cx)
-                .map(|choices| choices.len())
-                .filter(|count| *count > 0);
-        }
-        None
-    }
-
-    fn open_choice_selected_mut(&mut self) -> Option<&mut usize> {
-        if let Some(OpenSetting {
-            selected: Some(selected),
-            ..
-        }) = &mut self.setting
-        {
-            return Some(selected);
-        }
-        None
-    }
-
-    /// How many rows of the models menu the keys move through: matching models only while
-    /// searching, otherwise models, pinned settings (Effort, Fast mode, …) and Manage Models….
-    fn models_menu_row_count(&self, target: usize, cx: &App) -> usize {
-        let models = self.filtered_models_for_target(target, cx).len();
+    fn scroll_selected_into_view(&mut self, cx: &mut Context<Self>) {
         if self.search_active(cx) {
-            models
-        } else {
-            models + self.target_settings(target, cx).len() + 1
+            self.models_scroll.scroll_to_item(self.selected_index);
+            return;
         }
-    }
-
-    /// Keeps the row the keys are on in view. Only model rows sit inside `models_scroll`;
-    /// settings and Manage Models… are pinned in the footer.
-    fn scroll_selected_row_into_view(&mut self, cx: &mut Context<Self>) {
-        if let Some(OpenModels {
-            target,
-            selected: Some(row),
-        }) = self.models
-        {
-            if let Some(ModelsMenuRow::Model(index)) = self.models_menu_row(target, row, cx) {
-                let models = self.filtered_models_for_target(target, cx);
-                let child = data::models_child_index(&models, index);
+        match self.active_tab {
+            PickerTab::Favorites => self.models_scroll.scroll_to_item(self.selected_index),
+            PickerTab::Target(target) => {
+                let models = self.models_for_target(target, cx);
+                let child = data::models_child_index(&models, self.selected_index);
                 self.models_scroll.scroll_to_item(child);
             }
-            return;
-        }
-        let rows = self.rows(cx);
-        let Some(row) = rows.get(self.selected_index).copied() else {
-            return;
-        };
-        let favorites = self.favorite_entries(cx).len();
-        let child = match row {
-            PickerRow::Favorite(index) => index + 1,
-            PickerRow::Target(index) => {
-                if favorites == 0 {
-                    index
-                } else {
-                    // Favorites' heading and divider are scrollable children too.
-                    index + favorites + 2
-                }
-            }
-        };
-        self.first_scroll.scroll_to_item(child);
-    }
-
-    /// Which part of the models menu a keys row is.
-    fn models_menu_row(&self, target: usize, row: usize, cx: &App) -> Option<ModelsMenuRow> {
-        let models = self.filtered_models_for_target(target, cx).len();
-        if row < models {
-            return Some(ModelsMenuRow::Model(row));
-        }
-        if self.search_active(cx) {
-            return None;
-        }
-        let settings = self.target_settings(target, cx).len();
-        if row < models + settings {
-            Some(ModelsMenuRow::Setting(row - models))
-        } else if row == models + settings {
-            Some(ModelsMenuRow::Manage)
-        } else {
-            None
         }
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm_open_choice(cx) {
-            return;
-        }
-        if let Some(OpenModels {
-            target,
-            selected: Some(selected),
-        }) = self.models
-        {
-            match self.models_menu_row(target, selected, cx) {
-                Some(ModelsMenuRow::Model(index)) => {
-                    if let Some(entry) = self
-                        .filtered_models_for_target(target, cx)
-                        .get(index)
-                        .cloned()
-                    {
-                        self.choose_model(target, entry.model.value, window, cx);
-                    }
-                }
-                Some(ModelsMenuRow::Setting(index)) => {
-                    if let Some(setting) = self.target_settings(target, cx).get(index).cloned() {
-                        match setting.kind {
-                            data::SettingKind::Switch { is_on } => self.set_target_setting(
-                                target,
-                                setting.id,
-                                acp::SessionConfigOptionValue::boolean(!is_on),
-                                cx,
-                            ),
-                            data::SettingKind::Levels { .. } => {
-                                self.open_setting_for_keys(target, setting.id, cx)
-                            }
-                        }
-                    }
-                }
-                Some(ModelsMenuRow::Manage) => self.manage_models(target, window, cx),
-                None => {}
+        if self.search_active(cx) {
+            let matches = self.search_all_models(cx);
+            if let Some(entry) = matches.get(self.selected_index).cloned() {
+                self.choose_model(entry.target, entry.model.value, window, cx);
             }
             return;
         }
-        let rows = self.rows(cx);
-        match rows.get(self.selected_index).copied() {
-            Some(PickerRow::Favorite(index)) => {
-                if let Some(favorite) = self.favorite_entries(cx).get(index).cloned() {
+        match self.active_tab {
+            PickerTab::Favorites => {
+                let favorites = self.favorite_entries(cx);
+                if let Some(favorite) = favorites.get(self.selected_index).cloned() {
                     self.choose_model(favorite.target, favorite.value, window, cx);
                 }
             }
-            Some(PickerRow::Target(target)) => self.open_models_for_keys(target, window, cx),
-            None => {}
-        }
-    }
-
-    /// Enter in the open setting submenu. Whether one was there.
-    fn confirm_open_choice(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(OpenSetting {
-            target,
-            id,
-            selected: Some(selected),
-        }) = self.setting.clone()
-        {
-            if let Some(choices) = self.open_setting_choices(cx)
-                && let Some(choice) = choices.get(selected).cloned()
-            {
-                self.choose_setting_choice(target, id, choice.value, cx);
+            PickerTab::Target(target) => {
+                let models = self.models_for_target(target, cx);
+                if let Some(model) = models.get(self.selected_index).cloned() {
+                    self.choose_model(target, model.value, window, cx);
+                }
             }
-            return true;
-        }
-        false
-    }
-
-    pub(super) fn choose_setting_choice(
-        &mut self,
-        target: usize,
-        id: acp::SessionConfigId,
-        value: acp::SessionConfigOptionValue,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_target_setting(target, id, value, cx);
-        if self.targets.get(target).is_some_and(|t| t.has_session) {
-            cx.emit(DismissEvent);
-        } else {
-            // Another target's Effort/setting was changed before picking its model; close the
-            // submenu and keep the models menu open so the user can pick a model next.
-            self.setting = None;
-            cx.notify();
         }
     }
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        if self.setting.take().is_some() {
-            cx.notify();
-            return;
-        }
         if self.search_active(cx) {
             self.clear_search(cx);
-            if let Some(models) = &mut self.models {
-                models.selected = None;
-            }
+            self.selected_index = match self.active_tab {
+                PickerTab::Favorites => 0,
+                PickerTab::Target(target) => self.current_model_index(target, cx).unwrap_or(0),
+            };
             cx.notify();
             return;
         }
         cx.emit(DismissEvent);
     }
 
-    /// → enters the models menu (selecting the current model), or opens the highlighted
-    /// select setting's submenu (Effort, …).
+    /// → steps to the next tab in the left rail when search is empty; while typing, let the
+    /// search input move its cursor.
     fn select_child(&mut self, _: &menu::SelectChild, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self
-            .setting
-            .clone()
-            .filter(|setting| setting.selected.is_none())
-        {
-            self.open_setting_for_keys(open.target, open.id, cx);
+        if self.search_active(cx) {
+            cx.propagate();
             return;
         }
-        if let Some(OpenModels {
-            target,
-            selected: Some(selected),
-        }) = self.models
-        {
-            if let Some(ModelsMenuRow::Setting(index)) = self.models_menu_row(target, selected, cx)
-                && let Some(setting) = self.target_settings(target, cx).get(index).cloned()
-                && matches!(setting.kind, data::SettingKind::Levels { .. })
-            {
-                self.open_setting_for_keys(target, setting.id, cx);
-            }
-            return;
-        }
-        let rows = self.rows(cx);
-        if let Some(PickerRow::Target(target)) = rows.get(self.selected_index).copied() {
-            self.open_models_for_keys(target, window, cx);
-        }
+        self.step_tab(true, window, cx);
     }
 
-    /// ← steps back one menu level: setting submenu → models menu → first menu.
+    /// ← steps to the previous tab in the left rail when search is empty.
     fn select_parent(
         &mut self,
         _: &menu::SelectParent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.setting.take().is_some() {
-            cx.notify();
+        if self.search_active(cx) {
+            cx.propagate();
             return;
         }
-        if let Some(models) = &mut self.models {
-            if models.selected.take().is_some() {
-                cx.notify();
-                return;
-            }
-            self.clear_search(cx);
-            self.models = None;
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-        }
+        self.step_tab(false, window, cx);
     }
 
-    fn open_models_for_keys(&mut self, target: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.models.map(|open| open.target) != Some(target) {
-            self.clear_search(cx);
-        }
-        let selected = Some(self.current_model_index(target, cx).unwrap_or(0));
-        self.models = Some(OpenModels { target, selected });
-        self.setting = None;
-        window.focus(&self.search.focus_handle(cx), cx);
-        cx.notify();
-    }
-
-    pub(super) fn hover_target(
-        &mut self,
-        target: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.pinned_target {
+    fn step_tab(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut tabs = vec![PickerTab::Favorites];
+        tabs.extend((0..self.targets.len()).map(PickerTab::Target));
+        let Some(pos) = tabs.iter().position(|tab| *tab == self.active_tab) else {
             return;
-        }
-        self.open_target(target, window, cx);
-    }
-
-    pub(super) fn select_target(
-        &mut self,
-        target: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pinned_target = true;
-        self.open_target(target, window, cx);
-    }
-
-    fn open_target(&mut self, target: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.models.as_ref().map(|open| open.target) != Some(target) {
-            self.clear_search(cx);
-            self.models = (!self.models_for_target(target, cx).is_empty()).then_some(OpenModels {
-                target,
-                selected: None,
-            });
-            if self.models.is_some() {
-                window.focus(&self.search.focus_handle(cx), cx);
-            } else {
-                window.focus(&self.focus_handle, cx);
-            }
-        }
-        self.setting = None;
-        if let Some(row) = self
-            .rows(cx)
-            .iter()
-            .position(|row| *row == PickerRow::Target(target))
-        {
-            self.selected_index = row;
-        }
-        cx.notify();
-    }
-
-    /// A setting's submenu from the keys, on its current choice.
-    fn open_setting_for_keys(
-        &mut self,
-        target: usize,
-        id: acp::SessionConfigId,
-        cx: &mut Context<Self>,
-    ) {
-        let selected = self
-            .target_settings(target, cx)
-            .into_iter()
-            .find(|setting| setting.id == id)
-            .map(|setting| match &setting.kind {
-                data::SettingKind::Levels { levels, current } => levels
-                    .iter()
-                    .position(|(value, _)| value == current)
-                    .unwrap_or(0),
-                data::SettingKind::Switch { .. } => 0,
-            })
-            .unwrap_or(0);
-        self.setting = Some(OpenSetting {
-            target,
-            id,
-            selected: Some(selected),
-        });
-        cx.notify();
-    }
-
-    pub(super) fn open_setting_on_hover(
-        &mut self,
-        target: usize,
-        id: acp::SessionConfigId,
-        cx: &mut Context<Self>,
-    ) {
-        let open = OpenSetting {
-            target,
-            id,
-            selected: None,
         };
-        if self.setting.as_ref() != Some(&open) {
-            self.setting = Some(open);
-            cx.notify();
-        }
-    }
-
-    /// Hovering a plain row of an agent's menu closes what was open beside it, as a menu's
-    /// submenu closes. The menu the row is in stays open, of course.
-    pub(super) fn close_submenus_on_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if hovered && self.setting.take().is_some() {
-            cx.notify();
-        }
+        let target_pos = if next {
+            (pos + 1) % tabs.len()
+        } else {
+            pos.checked_sub(1).unwrap_or(tabs.len() - 1)
+        };
+        self.select_tab(tabs[target_pos], window, cx);
     }
 
     /// A model alone: its current effort stays.
@@ -913,21 +562,15 @@ impl ModelPicker {
                 )
             });
         }
+        cx.notify();
     }
 
     fn dismiss_on_mouse_down_out(
         &mut self,
-        event: &MouseDownEvent,
+        _: &MouseDownEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_submenu = self
-            .submenu_bounds
-            .borrow()
-            .iter()
-            .any(|bounds| bounds.contains(&event.position));
-        if !in_submenu {
-            cx.emit(DismissEvent);
-        }
+        cx.emit(DismissEvent);
     }
 }

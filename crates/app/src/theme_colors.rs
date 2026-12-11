@@ -22,8 +22,6 @@ use util::ResultExt as _;
 const QUIET: f32 = 0.08;
 /// The text's share of a selected or pressed row, as t3code's active sidebar row.
 const QUIET_SELECTED: f32 = 0.11;
-/// The text's share of a Send that can't send, as t3code's (`disabled:bg-foreground/12`).
-const DISABLED_ACTION: f32 = 0.12;
 
 /// The color of the one thing to press, and of its icon.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,20 +101,6 @@ pub fn action_colors(cx: &App) -> ActionColors {
         background,
         hover: mix(foreground, background, 0.12),
         foreground,
-    }
-}
-
-/// A Send that can't send: the theme's text at 12% with a muted icon, as t3code's.
-pub fn disabled_action_colors(cx: &App) -> ActionColors {
-    let colors = cx.theme().colors();
-    let background = Hsla {
-        a: colors.text.a * DISABLED_ACTION,
-        ..colors.text
-    };
-    ActionColors {
-        background,
-        hover: background,
-        foreground: colors.text_muted,
     }
 }
 
@@ -245,18 +229,6 @@ pub fn composer_shadow(cx: &App) -> Vec<BoxShadow> {
         }
         Appearance::Dark => Vec::new(),
     }
-}
-
-/// Send's shadow, t3code's `shadow-xs shadow-message-action/24`: its action color at 24%,
-/// 1 px down and 2 px soft.
-pub fn action_shadow(action: &ActionColors) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: action.background.opacity(0.24),
-        offset: point(px(0.), px(1.)),
-        blur_radius: px(2.),
-        spread_radius: px(0.),
-        inset: false,
-    }]
 }
 
 #[derive(Default)]

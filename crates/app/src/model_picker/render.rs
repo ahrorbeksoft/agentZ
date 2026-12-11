@@ -1,130 +1,41 @@
-//! The cascading menus: the first menu's favorites and targets; a target's models menu beside
-//! it with a pinned search bar, independently scrolling models list, and pinned footer holding
-//! Effort, Fast mode, other model settings and Manage Models…; and a select setting's submenu
-//! beside its row.
+//! The unified 2-column model picker (`design/model-picker-3`):
+//! - Left vertical rail: Favorites tab + every agent/account tab with icon & exact usage pill.
+//! - Right main pane: cross-agent search bar, scrollable models / favorites / search results,
+//!   Effort segmented pill bar (`controls`), and bottom pill toolbar (`controls`).
 
-use gpui::{AnyElement, ScrollHandle, anchored, canvas};
-use ui::{Chip, HighlightedLabel, ListItem, ListItemSpacing, Switch, Tooltip, prelude::*};
+use gpui::AnyElement;
+use ui::{Chip, HighlightedLabel, ListItem, ListItemSpacing, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
 use crate::agent_view::subthreads::{render_working_dot, working_tooltip};
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
 
-use super::data::{FavoriteEntry, FilteredModel, Setting, SettingKind};
+use super::data::{FavoriteEntry, SearchMatch};
 use super::*;
 
-mod submenus;
-const FIRST_WIDTH: f32 = 15.0;
-const MODELS_MIN_WIDTH: f32 = 13.75;
-const MODELS_MAX_WIDTH: f32 = 17.5;
-const MODELS_LIST_MAX_HEIGHT: f32 = 13.5;
-const LEVELS_WIDTH: f32 = 8.75;
-const MENU_GAP: f32 = 0.25;
-const MENU_PADDING: f32 = 0.25;
+mod controls;
+
+const RAIL_WIDTH: f32 = 6.25;
+const MAIN_WIDTH: f32 = 22.0;
+const MODELS_LIST_MAX_HEIGHT: f32 = 14.0;
 const SEARCH_HEIGHT: f32 = 2.125;
-const ROW_HEIGHT: f32 = 1.625;
+const ROW_HEIGHT: f32 = 1.75;
 const LABEL_HEIGHT: f32 = 1.3125;
-const DIVIDER_HEIGHT: f32 = 0.5625;
 
-/// Positions a cascading menu relative to the first menu, snapping it back inside the
-/// window when a lower target would otherwise put its rows below the screen.
-fn cascade_menu(
-    menu: AnyElement,
-    left: Rems,
-    top: Rems,
-    attach: Option<Bounds<Pixels>>,
-    rem_size: gpui::Pixels,
-) -> AnyElement {
-    let anchored = anchored()
-        .anchor(gpui::Anchor::TopLeft)
-        .snap_to_window_with_margin(gpui::px(8.));
-    let anchored = if let Some(row) = attach {
-        let gap = rems(MENU_PADDING + MENU_GAP).to_pixels(rem_size);
-        let padding = rems(MENU_PADDING).to_pixels(rem_size);
-        anchored
-            .attach(row, gpui::Anchor::TopRight)
-            .offset(gpui::point(gap, -padding))
-    } else {
-        anchored
-            .position_mode(gpui::AnchoredPositionMode::Local)
-            .position(gpui::point(
-                left.to_pixels(rem_size),
-                top.to_pixels(rem_size),
-            ))
-    };
-    anchored.child(menu).into_any_element()
-}
-
-fn width(menu: MenuWidth) -> Rems {
-    rems(match menu {
-        MenuWidth::First => FIRST_WIDTH,
-        MenuWidth::Levels => LEVELS_WIDTH,
-    })
-}
-
-/// A scroll offset as a shift for the menu positioned beside the rows: offsets are negative
-/// once rows move up.
-fn scroll_shift(handle: &ScrollHandle) -> Rems {
-    rems_from_px(f32::from(handle.offset().y))
-}
-
-#[derive(Clone, Copy)]
-enum MenuWidth {
-    First,
-    Levels,
-}
-
-fn first_menu_left() -> Rems {
-    width(MenuWidth::First) + rems(MENU_GAP)
-}
-
-fn third_menu_left() -> Rems {
-    width(MenuWidth::First) + rems(MODELS_MAX_WIDTH) + rems(MENU_GAP * 2.)
-}
-
-fn first_target_top(favorites: usize, target: usize) -> Rems {
-    let favorites_height = if favorites == 0 {
-        0.
-    } else {
-        LABEL_HEIGHT + ROW_HEIGHT * favorites as f32 + DIVIDER_HEIGHT
-    };
-    rems(MENU_PADDING + favorites_height + ROW_HEIGHT * target as f32)
-}
-
-fn models_list_height(models: &[FilteredModel]) -> f32 {
-    if models.is_empty() {
-        return ROW_HEIGHT + MENU_PADDING * 2.;
-    }
-    let mut height = MENU_PADDING * 2.;
-    let mut heading: Option<Option<SharedString>> = None;
-    for entry in models {
-        if entry.model.group.is_some() && heading.as_ref() != Some(&entry.model.group) {
-            height += LABEL_HEIGHT;
-            heading = Some(entry.model.group.clone());
-        }
-        height += ROW_HEIGHT;
-    }
-    height.min(MODELS_LIST_MAX_HEIGHT)
-}
-
-fn key_cap(label: SharedString) -> impl IntoElement {
+fn key_cap(label: SharedString, cx: &App) -> impl IntoElement {
+    let colors = cx.theme().colors();
     div()
         .px_1()
         .rounded_sm()
+        .bg(colors.element_background)
         .border_1()
-        .border_color(gpui::transparent_black())
+        .border_color(colors.border_variant)
         .child(
             Label::new(label)
                 .size(LabelSize::XSmall)
                 .color(Color::Muted),
         )
-}
-
-fn chevron() -> Icon {
-    Icon::new(IconName::ChevronRight)
-        .size(IconSize::XSmall)
-        .color(Color::Muted)
 }
 
 fn check() -> Icon {
@@ -139,10 +50,6 @@ fn menu_heading(label: impl Into<SharedString>) -> gpui::Div {
             .size(LabelSize::XSmall)
             .color(Color::Muted),
     )
-}
-
-fn divider(cx: &App) -> gpui::Div {
-    div().my_1().h_px().bg(cx.theme().colors().border)
 }
 
 /// A favorite row on its way onto another, drawn outside the menu while it drags.
@@ -167,27 +74,6 @@ impl Render for DraggedFavorite {
 }
 
 impl ModelPicker {
-    /// Records a row's painted bounds without adding a hitbox, so the next menu can attach to
-    /// the row after scrolling or window snapping moved it.
-    fn row_bounds_canvas(&self, key: RowKey) -> AnyElement {
-        let bounds = self.row_bounds.clone();
-        canvas(
-            move |area, _, _| {
-                bounds.borrow_mut().insert(key, area);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .left_0()
-        .top_0()
-        .size_full()
-        .into_any_element()
-    }
-
-    fn row_bounds(&self, key: RowKey) -> Option<Bounds<Pixels>> {
-        self.row_bounds.borrow().get(&key).copied()
-    }
-
     fn target_icon(&self, target: &PickerTarget, cx: &App) -> AnyElement {
         let icon = agent_logo_or(&target.agent_id, IconName::Sparkle, Color::Muted, cx);
         if target.multi_account {
@@ -203,8 +89,7 @@ impl ModelPicker {
         }
     }
 
-    /// The row's usage: `6%`, red under 10; a used-up account is dimmed and names its reset
-    /// date, as the cascade's mock does.
+    /// Exact remaining usage (`100%`, `15%`, `4%` red under 10%, or `Dec 13` muted when 0%).
     fn usage_label(&self, target: &PickerTarget) -> Option<Label> {
         let window = target.usage.as_ref()?;
         let left = window.left_percent();
@@ -216,7 +101,7 @@ impl ModelPicker {
                         .format("%b %-d")
                         .to_string()
                 })
-                .unwrap_or_else(|| "Used up".to_string());
+                .unwrap_or_else(|| "0%".to_string());
             return Some(Label::new(text).size(LabelSize::XSmall).color(Color::Muted));
         }
         Some(
@@ -268,11 +153,207 @@ impl ModelPicker {
             .into_any_element()
     }
 
+    fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let target_tabs: Vec<AnyElement> = (0..self.targets.len())
+            .map(|index| self.render_rail_target(index, cx))
+            .collect();
+        let colors = cx.theme().colors();
+        let fav_count = self.favorite_entries(cx).len();
+        let fav_active = !self.search_active(cx) && self.active_tab == PickerTab::Favorites;
+
+        let favorites_tab =
+            div()
+                .id("picker-tab-favorites")
+                .debug_selector(|| "picker-tab-favorites".into())
+                .relative()
+                .h(px(28.))
+                .px_2()
+                .rounded_md()
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .when(fav_active, |tab| tab.bg(colors.element_selected))
+                .when(!fav_active, |tab| {
+                    tab.hover(|style| style.bg(colors.element_hover))
+                })
+                .when(fav_active, |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top(px(5.))
+                            .bottom(px(5.))
+                            .w(px(2.))
+                            .rounded_full()
+                            .bg(colors.text_accent),
+                    )
+                })
+                .child(
+                    Icon::new(if fav_active || fav_count > 0 {
+                        IconName::StarFilled
+                    } else {
+                        IconName::Star
+                    })
+                    .size(IconSize::XSmall)
+                    .color(if fav_active || fav_count > 0 {
+                        Color::Warning
+                    } else {
+                        Color::Muted
+                    }),
+                )
+                .child(
+                    Label::new("Favs")
+                        .size(LabelSize::XSmall)
+                        .color(if fav_active {
+                            Color::Default
+                        } else {
+                            Color::Muted
+                        }),
+                )
+                .when(fav_count > 0, |tab| {
+                    tab.child(
+                        div().ml_auto().child(
+                            Label::new(fav_count.to_string())
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted),
+                        ),
+                    )
+                })
+                .tooltip(Tooltip::text("Favorites (⌘1–⌘9)"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.select_tab(PickerTab::Favorites, window, cx)
+                }));
+
+        v_flex()
+            .debug_selector(|| "model-picker-rail".into())
+            .w(rems(RAIL_WIDTH))
+            .flex_none()
+            .bg(colors.surface_background)
+            .border_r_1()
+            .border_color(colors.border)
+            .p_1p5()
+            .gap_1()
+            .child(favorites_tab)
+            .child(div().h_px().mx_0p5().bg(colors.border))
+            .child(
+                v_flex()
+                    .id("model-picker-rail-targets")
+                    .flex_1()
+                    .max_h(rems(18.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.rail_scroll)
+                    .gap_0p5()
+                    .children(target_tabs),
+            )
+            .into_any_element()
+    }
+
+    fn render_rail_target(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let target = self.targets[index].clone();
+        let is_active = !self.search_active(cx) && self.active_tab == PickerTab::Target(index);
+        let account_selector = target
+            .account
+            .map_or_else(|| "default".to_string(), |account| account.to_string());
+        let selector = format!("picker-target-{}-{account_selector}", target.agent_id.0);
+        let usage_selector = format!(
+            "picker-target-usage-{}-{account_selector}",
+            target.agent_id.0
+        );
+        let working_selector = format!(
+            "picker-target-working-{}-{account_selector}",
+            target.agent_id.0
+        );
+        let used_up = target
+            .usage
+            .as_ref()
+            .is_some_and(|window| window.left_percent() == 0);
+        let working = target.working;
+
+        // Full agent & account email in the hover tooltip (`design/model-picker-3`, topic 2 C).
+        let tooltip: SharedString = if working > 0 {
+            format!("{} · {}", target.label(), working_tooltip(working)).into()
+        } else {
+            target.label()
+        };
+
+        // Topic 2 C: icon + exact % pill right beside it when usage is available; fallback to
+        // truncated short name when the agent doesn't report usage.
+        let right_label = match self.usage_label(&target) {
+            Some(usage) => div()
+                .debug_selector(move || usage_selector)
+                .min_w_0()
+                .child(usage.truncate())
+                .into_any_element(),
+            None => div()
+                .min_w_0()
+                .child(
+                    Label::new(target.row_label())
+                        .size(LabelSize::XSmall)
+                        .color(if used_up {
+                            Color::Placeholder
+                        } else if is_active {
+                            Color::Default
+                        } else {
+                            Color::Muted
+                        })
+                        .truncate(),
+                )
+                .into_any_element(),
+        };
+
+        div()
+            .id(("model-picker-rail-target", index))
+            .debug_selector(move || selector)
+            .relative()
+            .h(px(28.))
+            .px_2()
+            .rounded_md()
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .when(used_up && !is_active, |tab| tab.opacity(0.65))
+            .when(is_active, |tab| tab.bg(colors.element_selected))
+            .when(!is_active, |tab| {
+                tab.hover(|style| style.bg(colors.element_hover))
+            })
+            .when(is_active, |tab| {
+                tab.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(5.))
+                        .bottom(px(5.))
+                        .w(px(2.))
+                        .rounded_full()
+                        .bg(colors.text_accent),
+                )
+            })
+            .child(div().flex_none().child(self.target_icon(&target, cx)))
+            .child(right_label)
+            .when(working > 0, |tab| {
+                tab.child(
+                    div()
+                        .ml_auto()
+                        .flex_none()
+                        .child(render_working_dot(working_selector, cx)),
+                )
+            })
+            .tooltip(Tooltip::text(tooltip))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_tab(PickerTab::Target(index), window, cx)
+            }))
+            .into_any_element()
+    }
+
     fn render_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let has_query = self.search_active(cx);
         h_flex()
             .debug_selector(|| "model-picker-search".into())
             .h(rems(SEARCH_HEIGHT))
-            .px_3()
+            .px_2p5()
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().colors().border)
@@ -281,7 +362,21 @@ impl ModelPicker {
                     .size(IconSize::Small)
                     .color(Color::Muted),
             )
-            .child(self.search.clone())
+            .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .when(has_query, |row| {
+                row.child(
+                    IconButton::new("model-picker-clear-search", IconName::Close)
+                        .icon_size(IconSize::XSmall)
+                        .icon_color(Color::Muted)
+                        .tooltip(Tooltip::text("Clear search"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_search(cx);
+                            this.selected_index = 0;
+                            window.focus(&this.search.focus_handle(cx), cx);
+                            cx.notify();
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -298,6 +393,15 @@ impl ModelPicker {
         let favorite_model = favorite.favorite.clone();
         let drop_target = favorite.favorite.clone();
         let drop_color = cx.theme().colors().drop_target_background;
+        let is_current = target.is_current
+            && self
+                .model_and_effort_for(target_index, cx)
+                .is_some_and(|(option, _)| {
+                    matches!(
+                        &option.kind,
+                        acp::SessionConfigKind::Select(select) if select.current_value == model
+                    )
+                });
         let row = ListItem::new(("model-picker-favorite", index))
             .inset(true)
             .height(rems(ROW_HEIGHT))
@@ -305,15 +409,26 @@ impl ModelPicker {
             .toggle_state(is_selected)
             .start_slot(self.target_icon(&target, cx))
             .child(
-                div()
+                h_flex()
                     .min_w_0()
-                    .child(Label::new(favorite.name.clone()).truncate()),
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(Label::new(favorite.name.clone()).truncate()),
+                    )
+                    .when(is_current, |row| row.child(check())),
             )
             .end_slot(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
+                    .child(
+                        Label::new(target.row_label())
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    )
                     .when(index < 9, |row| {
-                        row.child(key_cap(format!("⌘{}", index + 1).into()))
+                        row.child(key_cap(format!("⌘{}", index + 1).into(), cx))
                     })
                     .child(self.star_button(target_index, model.clone(), true, false, cx)),
             )
@@ -348,173 +463,20 @@ impl ModelPicker {
             .into_any_element()
     }
 
-    fn render_target_row(
-        &self,
-        index: usize,
-        is_selected: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let target = self.targets[index].clone();
-        let is_open = self
-            .models
-            .as_ref()
-            .is_some_and(|open| open.target == index);
-        let row_label = target.row_label();
-        let account_selector = target
-            .account
-            .map_or_else(|| "default".to_string(), |account| account.to_string());
-        let usage_selector = format!(
-            "picker-target-usage-{}-{account_selector}",
-            target.agent_id.0
-        );
-        let usage = self.usage_label(&target).map(|usage| {
-            div()
-                .debug_selector(move || usage_selector)
-                .child(usage)
-                .into_any_element()
-        });
-        let used_up = target
-            .usage
-            .as_ref()
-            .is_some_and(|window| window.left_percent() == 0);
-        let working_selector = format!(
-            "picker-target-working-{}-{account_selector}",
-            target.agent_id.0
-        );
-        let working = target.working;
-        let tooltip: Option<SharedString> = match (target.account_name.is_some(), working > 0) {
-            (true, true) => {
-                Some(format!("{} · {}", target.label(), working_tooltip(working)).into())
-            }
-            (true, false) => Some(target.label()),
-            (false, true) => Some(working_tooltip(working).into()),
-            (false, false) => None,
-        };
-        let row = ListItem::new(("model-picker-target", index))
-            .inset(true)
-            .height(rems(ROW_HEIGHT))
-            .spacing(ListItemSpacing::Dense)
-            .toggle_state(is_selected || is_open)
-            .start_slot(self.target_icon(&target, cx))
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        div().min_w_0().child(
-                            Label::new(row_label)
-                                .when(used_up, |label| label.color(Color::Placeholder))
-                                .truncate(),
-                        ),
-                    )
-                    .when(working > 0, |name| {
-                        name.child(render_working_dot(working_selector, cx).ml_0p5())
-                    }),
-            )
-            .end_slot(h_flex().gap_1p5().children(usage).child(chevron()))
-            .when_some(tooltip, |row, tooltip| row.tooltip(Tooltip::text(tooltip)))
-            .on_hover(cx.listener(move |this, hovered, window, cx| {
-                if *hovered {
-                    this.hover_target(index, window, cx);
-                }
-            }))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.select_target(index, window, cx)),
-            );
-        let selector = format!("picker-target-{}-{account_selector}", target.agent_id.0);
-        div()
-            .relative()
-            .debug_selector(move || selector)
-            .child(row)
-            .child(self.row_bounds_canvas(RowKey::Target(index)))
-            .into_any_element()
-    }
-
-    fn render_first_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.rows(cx);
-        let selected = rows.get(self.selected_index).copied();
-        let mut content = Vec::new();
-        let favorites = self.favorite_entries(cx);
-        if !favorites.is_empty() {
-            content.push(
-                h_flex()
-                    .h(rems(LABEL_HEIGHT))
-                    .px_2()
-                    .pt_1()
-                    .gap_1()
-                    .child(
-                        Icon::new(IconName::StarFilled)
-                            .size(IconSize::XSmall)
-                            .color(Color::Warning),
-                    )
-                    .child(
-                        Label::new("Favorites")
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            );
-            for (index, favorite) in favorites.into_iter().enumerate() {
-                content.push(self.render_favorite_row(
-                    index,
-                    favorite,
-                    selected == Some(PickerRow::Favorite(index)),
-                    cx,
-                ));
-            }
-            content.push(divider(cx).into_any_element());
-        }
-        for index in 0..self.targets.len() {
-            content.push(self.render_target_row(
-                index,
-                selected == Some(PickerRow::Target(index)),
-                cx,
-            ));
-        }
-        v_flex()
-            .debug_selector(|| "model-picker".into())
-            .w(width(MenuWidth::First))
-            .elevation_3(cx)
-            .overflow_hidden()
-            .child(
-                v_flex()
-                    .id("model-picker-first-rows")
-                    .max_h(rems(18.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.first_scroll)
-                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                    .p_1()
-                    .children(content),
-            )
-            .into_any_element()
-    }
-
     fn render_model_row(
         &self,
         target: usize,
         index: usize,
-        entry: FilteredModel,
+        model: PickerModel,
         is_current: bool,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let model = entry.model;
-        let positions = entry.positions;
         let value = model.value.clone();
         let tooltip_name = model.name.clone();
         let is_favorite = self.favorite_for(target, &value, cx).is_some();
         let star = self.star_button(target, value.clone(), is_favorite, is_favorite, cx);
         let selector = format!("picker-model-{target}-{}", value.0);
-        let name_label = if positions.is_empty() {
-            Label::new(model.name)
-                .when(model.is_hidden, |label| label.color(Color::Placeholder))
-                .truncate()
-                .into_any_element()
-        } else {
-            HighlightedLabel::new(model.name, positions)
-                .truncate()
-                .into_any_element()
-        };
         let row = ListItem::new(("model-picker-model", index))
             .inset(true)
             .height(rems(ROW_HEIGHT))
@@ -523,8 +485,14 @@ impl ModelPicker {
             .child(
                 h_flex()
                     .min_w_0()
-                    .gap_1()
-                    .child(div().min_w_0().child(name_label))
+                    .gap_1p5()
+                    .child(
+                        div().min_w_0().child(
+                            Label::new(model.name)
+                                .when(model.is_hidden, |label| label.color(Color::Placeholder))
+                                .truncate(),
+                        ),
+                    )
                     .when(is_current, |row| row.child(check()))
                     .when(model.is_hidden, |row| {
                         row.child(Chip::new("Hidden").label_color(Color::Muted))
@@ -532,9 +500,6 @@ impl ModelPicker {
             )
             .end_slot(star)
             .tooltip(Tooltip::text(tooltip_name))
-            .on_hover(
-                cx.listener(|this, hovered, _, cx| this.close_submenus_on_hover(*hovered, cx)),
-            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.choose_model(target, value.clone(), window, cx)
             }));
@@ -545,298 +510,250 @@ impl ModelPicker {
             .into_any_element()
     }
 
-    fn render_setting_row(
+    fn render_search_match_row(
         &self,
-        target: usize,
         index: usize,
-        setting: Setting,
+        entry: SearchMatch,
         is_selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = setting.id.clone();
-        let selector = format!("picker-setting-{target}-{}", setting.id.0);
-        let description = setting.description.clone();
-        match setting.kind {
-            SettingKind::Switch { is_on } => {
-                let row = ListItem::new(SharedString::from(format!(
-                    "model-setting-{}",
-                    setting.id.0
-                )))
-                .inset(true)
-                .height(rems(ROW_HEIGHT))
-                .spacing(ListItemSpacing::Dense)
-                .toggle_state(is_selected)
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(Label::new(setting.name.clone()).truncate()),
-                )
-                .end_slot(Switch::new(
-                    SharedString::from(format!("model-setting-{}-switch", setting.id.0)),
-                    if is_on {
-                        ToggleState::Selected
-                    } else {
-                        ToggleState::Unselected
-                    },
-                ))
-                .when_some(description, |row, description| {
-                    row.tooltip(Tooltip::text(description))
-                })
-                .on_hover(
-                    cx.listener(|this, hovered, _, cx| this.close_submenus_on_hover(*hovered, cx)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_target_setting(
-                        target,
-                        id.clone(),
-                        acp::SessionConfigOptionValue::boolean(!is_on),
-                        cx,
+        let target_index = entry.target;
+        let target = self.targets[target_index].clone();
+        let model = entry.model;
+        let positions = entry.positions;
+        let value = model.value.clone();
+        let is_favorite = self.favorite_for(target_index, &value, cx).is_some();
+        let is_current = target.is_current
+            && self
+                .model_and_effort_for(target_index, cx)
+                .is_some_and(|(option, _)| {
+                    matches!(
+                        &option.kind,
+                        acp::SessionConfigKind::Select(select) if select.current_value == value
                     )
-                }));
-                div()
-                    .relative()
-                    .debug_selector(move || selector)
-                    .child(row)
-                    .child(self.row_bounds_canvas(RowKey::Setting(index)))
-                    .into_any_element()
-            }
-            SettingKind::Levels {
-                ref levels,
-                ref current,
-            } => {
-                let current_name = levels
-                    .iter()
-                    .find(|(value, _)| value == current)
-                    .map(|(_, name)| name.clone())
-                    .unwrap_or_else(|| current.0.to_string().into());
-                self.render_select_setting_row(
-                    target,
-                    setting.id.clone(),
-                    setting.name.clone(),
-                    current_name,
-                    is_selected,
-                    description,
-                    selector,
-                    RowKey::Setting(index),
-                    cx,
-                )
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_select_setting_row(
-        &self,
-        target: usize,
-        id: acp::SessionConfigId,
-        name: SharedString,
-        current: SharedString,
-        is_selected: bool,
-        description: Option<SharedString>,
-        selector: String,
-        key: RowKey,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let open = self
-            .setting
-            .as_ref()
-            .is_some_and(|open| open.target == target && open.id == id);
-        let hover_id = id.clone();
-        let row = ListItem::new(SharedString::from(format!("model-setting-{}", id.0)))
+                });
+        let name_label = if positions.is_empty() {
+            Label::new(model.name.clone())
+                .when(model.is_hidden, |label| label.color(Color::Placeholder))
+                .truncate()
+                .into_any_element()
+        } else {
+            HighlightedLabel::new(model.name.clone(), positions)
+                .truncate()
+                .into_any_element()
+        };
+        let selector = format!("picker-model-{target_index}-{}", value.0);
+        let row = ListItem::new(("model-picker-search-match", index))
             .inset(true)
             .height(rems(ROW_HEIGHT))
             .spacing(ListItemSpacing::Dense)
-            .toggle_state(is_selected || open)
-            .child(div().min_w_0().child(Label::new(name).truncate()))
+            .toggle_state(is_selected)
+            .start_slot(self.target_icon(&target, cx))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_1p5()
+                    .child(div().min_w_0().child(name_label))
+                    .when(is_current, |row| row.child(check()))
+                    .when(model.is_hidden, |row| {
+                        row.child(Chip::new("Hidden").label_color(Color::Muted))
+                    }),
+            )
             .end_slot(
                 h_flex()
                     .gap_1()
                     .child(
-                        Label::new(current)
-                            .size(LabelSize::Small)
+                        Label::new(target.row_label())
+                            .size(LabelSize::XSmall)
                             .color(Color::Muted),
                     )
-                    .child(chevron()),
+                    .child(self.star_button(
+                        target_index,
+                        value.clone(),
+                        is_favorite,
+                        is_favorite,
+                        cx,
+                    )),
             )
-            .when_some(description, |row, description| {
-                row.tooltip(Tooltip::text(description))
-            })
-            .on_hover(cx.listener(move |this, hovered, _, cx| {
-                if *hovered {
-                    this.open_setting_on_hover(target, hover_id.clone(), cx);
-                }
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_setting_on_hover(target, id.clone(), cx)
+            .tooltip(Tooltip::text(format!(
+                "{} · {}",
+                model.name,
+                target.label()
+            )))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.choose_model(target_index, value.clone(), window, cx)
             }));
         div()
             .relative()
             .debug_selector(move || selector)
             .child(row)
-            .child(self.row_bounds_canvas(key))
             .into_any_element()
     }
 
-    fn render_models_menu(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Rems, Option<Bounds<Pixels>>)> {
-        let open = self.models?;
-        let target = open.target;
-        if self.models_for_target(target, cx).is_empty() {
-            return None;
-        }
-        let (model_option, _) = self.model_and_effort_for(target, cx)?;
-        let current = match &model_option.kind {
-            acp::SessionConfigKind::Select(select) => Some(select.current_value.clone()),
-            _ => None,
-        };
-        let models = self.filtered_models_for_target(target, cx);
-        let mut model_rows = Vec::new();
-        if models.is_empty() {
-            model_rows.push(
-                div()
-                    .debug_selector(|| "picker-no-matches".into())
-                    .px_2()
-                    .py_1p5()
-                    .child(
-                        Label::new("No matching models")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            );
-        } else {
-            let mut heading: Option<Option<SharedString>> = None;
-            for (index, entry) in models.iter().cloned().enumerate() {
-                if entry.model.group.is_some() && heading.as_ref() != Some(&entry.model.group) {
-                    heading = Some(entry.model.group.clone());
-                    model_rows.push(
-                        menu_heading(entry.model.group.clone().unwrap_or_default())
-                            .into_any_element(),
-                    );
+    fn render_main_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let search_active = self.search_active(cx);
+        let mut list_rows = Vec::new();
+        let mut list_selector: Option<String> = None;
+
+        if search_active {
+            let matches = self.search_all_models(cx);
+            if matches.is_empty() {
+                list_rows.push(
+                    div()
+                        .debug_selector(|| "picker-no-matches".into())
+                        .px_3()
+                        .py_3()
+                        .child(
+                            Label::new("No matching models")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                let selected = self.selected_index.min(matches.len() - 1);
+                for (index, entry) in matches.into_iter().enumerate() {
+                    list_rows.push(self.render_search_match_row(
+                        index,
+                        entry,
+                        index == selected,
+                        cx,
+                    ));
                 }
-                let is_current = current.as_ref() == Some(&entry.model.value);
-                model_rows.push(self.render_model_row(
-                    target,
-                    index,
-                    entry,
-                    is_current,
-                    open.selected == Some(index),
-                    cx,
-                ));
+            }
+        } else {
+            match self.active_tab {
+                PickerTab::Favorites => {
+                    let favorites = self.favorite_entries(cx);
+                    if favorites.is_empty() {
+                        list_rows.push(
+                            div()
+                                .px_3()
+                                .py_3()
+                                .child(
+                                    Label::new("Star any model to pin it here")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .into_any_element(),
+                        );
+                    } else {
+                        let selected = self.selected_index.min(favorites.len() - 1);
+                        for (index, favorite) in favorites.into_iter().enumerate() {
+                            list_rows.push(self.render_favorite_row(
+                                index,
+                                favorite,
+                                index == selected,
+                                cx,
+                            ));
+                        }
+                    }
+                }
+                PickerTab::Target(target) => {
+                    let models = self.models_for_target(target, cx);
+                    if models.is_empty() {
+                        list_rows.push(
+                            div()
+                                .px_3()
+                                .py_3()
+                                .child(
+                                    Label::new("Models load when this agent starts")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .into_any_element(),
+                        );
+                    } else {
+                        list_selector = Some(format!("picker-models-{target}"));
+                        let current = self.model_and_effort_for(target, cx).and_then(|(opt, _)| {
+                            match &opt.kind {
+                                acp::SessionConfigKind::Select(select) => {
+                                    Some(select.current_value.clone())
+                                }
+                                _ => None,
+                            }
+                        });
+                        let selected = self.selected_index.min(models.len() - 1);
+                        let mut heading: Option<Option<SharedString>> = None;
+                        for (index, model) in models.into_iter().enumerate() {
+                            if model.group.is_some() && heading.as_ref() != Some(&model.group) {
+                                heading = Some(model.group.clone());
+                                list_rows.push(
+                                    menu_heading(model.group.clone().unwrap_or_default())
+                                        .into_any_element(),
+                                );
+                            }
+                            let is_current = current.as_ref() == Some(&model.value);
+                            list_rows.push(self.render_model_row(
+                                target,
+                                index,
+                                model,
+                                is_current,
+                                index == selected,
+                                cx,
+                            ));
+                        }
+                    }
+                }
             }
         }
-        let search_active = self.search_active(cx);
-        let settings = self.target_settings(target, cx);
-        let settings_len = settings.len();
-        let mut footer_rows = Vec::new();
-        for (index, setting) in settings.into_iter().enumerate() {
-            footer_rows.push(self.render_setting_row(
-                target,
-                index,
-                setting,
-                !search_active && open.selected == Some(models.len() + index),
-                cx,
-            ));
-        }
-        if settings_len > 0 {
-            footer_rows.push(divider(cx).into_any_element());
-        }
-        let manage = ListItem::new("model-picker-manage")
-            .inset(true)
-            .height(rems(ROW_HEIGHT))
-            .spacing(ListItemSpacing::Dense)
-            .toggle_state(!search_active && open.selected == Some(models.len() + settings_len))
-            .start_slot(
-                Icon::new(IconName::Settings)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(Label::new("Manage Models…"))
-            .on_hover(
-                cx.listener(|this, hovered, _, cx| this.close_submenus_on_hover(*hovered, cx)),
-            )
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.manage_models(target, window, cx)),
-            );
-        footer_rows.push(
-            div()
-                .debug_selector(move || format!("picker-manage-{target}"))
-                .child(manage)
-                .into_any_element(),
-        );
-        let bounds = self.submenu_bounds.clone();
-        let border_color = cx.theme().colors().border;
-        let menu = v_flex()
-            .debug_selector(move || format!("picker-models-{target}"))
-            .relative()
-            .min_w(rems(MODELS_MIN_WIDTH))
-            .max_w(rems(MODELS_MAX_WIDTH))
-            .elevation_3(cx)
-            .overflow_hidden()
+
+        let effort_bar = (!search_active)
+            .then(|| match self.active_tab {
+                PickerTab::Target(target) => self.render_effort_bar(target, cx),
+                PickerTab::Favorites => None,
+            })
+            .flatten();
+        let footer_bar = (!search_active)
+            .then(|| match self.active_tab {
+                PickerTab::Target(target) => Some(self.render_footer_bar(target, cx)),
+                PickerTab::Favorites => None,
+            })
+            .flatten();
+
+        let models_list = v_flex()
+            .id("model-picker-models-menu")
+            .when_some(list_selector, |list, selector| {
+                list.debug_selector(move || selector)
+            })
+            .flex_1()
+            .min_h(rems(6.0))
+            .max_h(rems(MODELS_LIST_MAX_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(&self.models_scroll)
+            .p_1()
+            .children(list_rows);
+
+        v_flex()
+            .w(rems(MAIN_WIDTH))
+            .min_w_0()
             .child(self.render_search_row(cx))
-            .child(
-                v_flex()
-                    .id("model-picker-models-menu")
-                    .max_h(rems(MODELS_LIST_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.models_scroll)
-                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                    .p_1()
-                    .children(model_rows),
-            )
-            .child(
-                v_flex()
-                    .flex_none()
-                    .border_t_1()
-                    .border_color(border_color)
-                    .p_1()
-                    .children(footer_rows),
-            )
-            .child(
-                canvas(
-                    move |area, _, _| bounds.borrow_mut().push(area),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .left_0()
-                .top_0()
-                .size_full(),
-            )
-            .into_any_element();
-        let top = first_target_top(self.favorite_entries(cx).len(), target) - rems(MENU_PADDING)
-            + scroll_shift(&self.first_scroll);
-        Some((menu, top, self.row_bounds(RowKey::Target(target))))
+            .child(models_list)
+            .children(effort_bar)
+            .children(footer_bar)
+            .into_any_element()
     }
 }
 
 impl Render for ModelPicker {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.submenu_bounds.borrow_mut().clear();
-        let rem_size = window.rem_size();
-        let first = self.render_first_menu(cx);
-        let models = self.render_models_menu(cx);
-        let setting = self.render_setting_menu(cx);
-        let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
-        key_context.add(KEY_CONTEXT);
-        div()
-            .key_context(key_context)
-            .track_focus(&self.focus_handle)
-            .relative()
-            .on_mouse_down_out(cx.listener(Self::dismiss_on_mouse_down_out))
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut context = KeyContext::new_with_defaults(cx.platform_info().os);
+        context.add(KEY_CONTEXT);
+        h_flex()
+            .id("model-picker")
+            .debug_selector(|| "model-picker".into())
+            .items_stretch()
+            .key_context(context)
+            .elevation_3(cx)
+            .overflow_hidden()
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::select_child))
             .on_action(cx.listener(Self::select_parent))
-            .child(first)
-            .when_some(models, |this, (menu, top, attach)| {
-                this.child(cascade_menu(menu, first_menu_left(), top, attach, rem_size))
-            })
-            .when_some(setting, |this, (menu, left, top, attach)| {
-                this.child(cascade_menu(menu, left, top, attach, rem_size))
-            })
+            .on_mouse_down_out(cx.listener(Self::dismiss_on_mouse_down_out))
+            .child(self.render_rail(cx))
+            .child(self.render_main_pane(cx))
     }
 }

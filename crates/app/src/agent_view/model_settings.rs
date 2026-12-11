@@ -183,6 +183,12 @@ impl AgentView {
                 acp::SessionConfigKind::Select(select) => {
                     let current_name = select_choice_name(&select.options, &select.current_value)
                         .unwrap_or_else(|| select.current_value.0.to_string().into());
+                    let is_mode = matches!(
+                        option.category,
+                        Some(acp::SessionConfigOptionCategory::Mode)
+                    );
+                    let mode_style =
+                        is_mode.then(|| mode_chip_style(&select.current_value.0, &current_name));
                     let thread = self.thread.clone();
                     controls.push(
                         PopoverMenu::new(element_id.clone())
@@ -241,6 +247,7 @@ impl AgentView {
                                 setting_control(
                                     SharedString::from(format!("{element_id}-trigger")),
                                     current_name,
+                                    mode_style,
                                     cx,
                                 ),
                                 setting_tooltip(tooltip_title, tooltip_description),
@@ -307,6 +314,7 @@ impl AgentView {
                     |mode| mode.name.clone(),
                 )
                 .into();
+            let mode_style = Some(mode_chip_style(&modes.current_mode_id.0, &current_name));
             let thread = self.thread.clone();
             controls.insert(
                 0,
@@ -341,7 +349,12 @@ impl AgentView {
                         }))
                     })
                     .trigger_with_tooltip(
-                        setting_control("session-mode-trigger".into(), current_name, cx),
+                        setting_control(
+                            "session-mode-trigger".into(),
+                            current_name,
+                            mode_style,
+                            cx,
+                        ),
                         Tooltip::text("Mode"),
                     )
                     .anchor(gpui::Anchor::BottomLeft)
@@ -390,19 +403,101 @@ pub(super) fn model_chip_label(
     }
 }
 
-/// A setting's dropdown in the composer's footer, in the style of its other controls
-/// ([`control_label`]).
-fn setting_control(id: SharedString, current_name: SharedString, cx: &App) -> ButtonLike {
-    ButtonLike::new(id).child(
-        h_flex()
-            .gap_1()
-            .child(control_label(current_name, true, cx))
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            ),
-    )
+/// Status icon and Plan-mode tint for the composer's Mode chip (`design/model-picker-3`,
+/// topic 9 A).
+#[derive(Clone, Copy)]
+struct ModeChipStyle {
+    icon: IconName,
+    is_plan: bool,
+}
+
+fn mode_chip_style(id: &str, name: &str) -> ModeChipStyle {
+    let id = id.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    if id.contains("plan") || name.contains("plan") {
+        ModeChipStyle {
+            icon: IconName::ListTodo,
+            is_plan: true,
+        }
+    } else if id.contains("yolo")
+        || id.contains("bypass")
+        || id.contains("danger")
+        || name.contains("yolo")
+        || name.contains("bypass")
+        || name.contains("full")
+    {
+        ModeChipStyle {
+            icon: IconName::LockOff,
+            is_plan: false,
+        }
+    } else if id.contains("edit") || name.contains("edit") || id == "auto" {
+        ModeChipStyle {
+            icon: IconName::Pencil,
+            is_plan: false,
+        }
+    } else {
+        ModeChipStyle {
+            icon: IconName::Lock,
+            is_plan: false,
+        }
+    }
+}
+
+/// A setting's dropdown in the composer's footer (`design/model-picker-3`, topics 6 B & 9 A):
+/// 28 px height, mode status icon, and accent tint in Plan mode so Plan stands out immediately.
+fn setting_control(
+    id: SharedString,
+    current_name: SharedString,
+    mode_style: Option<ModeChipStyle>,
+    cx: &App,
+) -> ButtonLike {
+    let colors = cx.theme().colors();
+    let is_plan = mode_style.is_some_and(|style| style.is_plan);
+    ButtonLike::new(id)
+        .style(ButtonStyle::Subtle)
+        .size(ButtonSize::None)
+        .height(px(28.).into())
+        .child(
+            h_flex()
+                .when(mode_style.is_some(), |chip| {
+                    chip.debug_selector(move || {
+                        if is_plan {
+                            "composer-mode-plan".into()
+                        } else {
+                            "composer-mode-chip".into()
+                        }
+                    })
+                })
+                .h_full()
+                .px_2()
+                .gap_1()
+                .rounded(px(7.))
+                .when(is_plan, |chip| chip.bg(colors.text_accent.opacity(0.14)))
+                .when_some(mode_style, |chip, style| {
+                    chip.child(Icon::new(style.icon).size(IconSize::XSmall).color(
+                        if style.is_plan {
+                            Color::Accent
+                        } else {
+                            Color::Muted
+                        },
+                    ))
+                })
+                .child(if is_plan {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_ui_sm(cx)
+                        .text_color(colors.text_accent)
+                        .child(current_name)
+                } else {
+                    control_label(current_name, true, cx)
+                })
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(IconSize::XSmall)
+                        .color(if is_plan { Color::Accent } else { Color::Muted }),
+                ),
+        )
 }
 
 fn setting_tooltip(

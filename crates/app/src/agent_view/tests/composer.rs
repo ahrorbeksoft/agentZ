@@ -107,10 +107,10 @@ fn the_composer_rests_two_lines_tall(cx: &mut TestAppContext) {
     assert!(height(cx) > empty, "a third line grows it");
 }
 
-/// Send is t3code's 36 px button, which grows 5% under the pointer over its box's edges, so
-/// the footer doesn't move.
+/// Send is a matched 30 px circle (`design/model-picker-3`, topics 6 B & 7 A) that grows 5%
+/// under the pointer over its box's edges, so the footer doesn't move.
 #[gpui::test]
-fn send_is_36_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
+fn send_is_30_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -124,7 +124,7 @@ fn send_is_36_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("send-icon-queue").is_none());
     assert!(cx.debug_bounds("ICON-Stop").is_none());
     let send_box = cx.debug_bounds("send-box").expect("Send's box");
-    assert_eq!(send_box.size, gpui::size(px(36.), px(36.)));
+    assert_eq!(send_box.size, gpui::size(px(30.), px(30.)));
     let send = cx.debug_bounds("send-message").expect("Send");
     assert_eq!(send.size, send_box.size);
     let footer = cx.debug_bounds("composer-footer").expect("the footer");
@@ -132,9 +132,9 @@ fn send_is_36_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(send.center(), None, gpui::Modifiers::none());
     cx.run_until_parked();
     let hovered = cx.debug_bounds("send-message").expect("Send");
-    // 37.8 px, which layout rounds to whole pixels.
+    // 31.5 px, which layout rounds to whole pixels.
     for side in [hovered.size.width, hovered.size.height] {
-        assert!((side - px(37.8)).abs() <= px(0.5), "{side:?}");
+        assert!((side - px(31.5)).abs() <= px(0.6), "{side:?}");
     }
     let moved = hovered.center() - send.center();
     assert!(

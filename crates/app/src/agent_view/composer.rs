@@ -222,16 +222,19 @@ impl AgentView {
                             .debug_selector(|| "composer-footer".into())
                             .w_full()
                             .min_w_0()
+                            .min_h(px(30.))
+                            .items_center()
                             .flex_none()
                             .when(self.wraps_composer_controls(), |this| this.flex_wrap())
                             .justify_between()
                             .child(
                                 h_flex()
                                     .min_w_0()
+                                    .items_center()
                                     .when(self.wraps_composer_controls(), |this| {
                                         this.w_full().flex_none().flex_wrap()
                                     })
-                                    .gap_0p5()
+                                    .gap_1()
                                     .child(self.render_add_context_button(cx))
                                     .child(who_answers)
                                     .children(settings_loading)
@@ -242,13 +245,14 @@ impl AgentView {
                                     .debug_selector(|| "composer-controls".into())
                                     // Fills what the left leaves, so it keeps to the right.
                                     .flex_grow_1()
+                                    .items_center()
                                     .when(!self.wraps_composer_controls(), |this| {
                                         this.flex_shrink_0()
                                     })
                                     .when(self.wraps_composer_controls(), |this| this.flex_wrap())
                                     .min_w_0()
                                     .justify_end()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),

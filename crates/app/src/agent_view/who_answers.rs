@@ -160,9 +160,8 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// The chip: the agent's icon, then a bolt while Fast mode is on, the model and "· High",
-    /// or the agent's name where there's no model to name. The label is one truncating text,
-    /// so a narrow composer shortens the effort and settings before the model's name.
+    /// The chip (`design/model-picker-3`, topic 6 B): 28 px height, agent icon, bolt while
+    /// Fast mode is on, model name in crisp text + quiet muted "· High" rest, and chevron.
     fn render_who_answers_chip(
         &self,
         label: ModelChipLabel,
@@ -174,19 +173,25 @@ impl AgentView {
             fast,
             rest,
         } = label;
+        let colors = cx.theme().colors();
         let text = match rest {
             Some(rest) => format!("{model_name} {rest}").into(),
             None => model_name,
         };
         ButtonLike::new("who-answers-trigger")
             .style(ButtonStyle::Subtle)
-            .size(ButtonSize::Compact)
+            .size(ButtonSize::None)
+            .height(px(28.).into())
             .flex_shrink()
             .disabled(disabled)
             .child(
                 h_flex()
                     .min_w_0()
-                    .gap_1()
+                    .h_full()
+                    .px_2()
+                    .gap_1p5()
+                    .rounded(px(7.))
+                    .bg(colors.element_background.opacity(0.45))
                     .child(
                         div()
                             .flex_none()

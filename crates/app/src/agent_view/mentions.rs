@@ -556,17 +556,33 @@ impl AgentView {
         .detach();
     }
 
-    /// Zed's Add Context button and menu.
+    /// Attach context button (paperclip in a 28 px hover circle; `design/model-picker-3`,
+    /// topic 9 A) opening Zed's Add Context menu.
     pub(super) fn render_add_context_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let supports_images = self.thread.read(cx).supports_images();
+        let colors = cx.theme().colors();
+        let trigger = ui::ButtonLike::new("add-context")
+            .style(ButtonStyle::Transparent)
+            .size(ButtonSize::None)
+            .width(px(28.))
+            .height(px(28.).into())
+            .child(
+                h_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(colors.element_background.opacity(0.45))
+                    .hover(|style| style.bg(colors.element_hover))
+                    .child(
+                        Icon::new(IconName::Paperclip)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    ),
+            );
         let menu = PopoverMenu::new("add-context-menu")
-            .trigger_with_tooltip(
-                IconButton::new("add-context", IconName::Plus)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted),
-                Tooltip::text("Add Context"),
-            )
+            .trigger_with_tooltip(trigger, Tooltip::text("Add Context"))
             .anchor(Anchor::BottomLeft)
             .offset(gpui::Point {
                 x: px(0.0),

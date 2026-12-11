@@ -1608,16 +1608,20 @@ the focused app with Unicode key events rather than replacing the clipboard.
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
   `model_picker.rs` with `model_picker/data.rs`, `model_picker/render.rs` and
-  `model_picker/render/submenus.rs`, `agent_view/model_picker_targets.rs`, `text_input`'s
+  `model_picker/render/controls.rs`, `agent_view/model_picker_targets.rs`, `text_input`'s
   several-line mode; picked in `design/composer/`, `design/composer-2/`,
-  `design/composer-subthreads/` and `design/model-picker/`): Zed's message editor, in a card
+  `design/composer-subthreads/`, `design/model-picker/`, `design/model-picker-2/` and
+  `design/model-picker-3/`): Zed's message editor, in a card
   (rounded and outlined, see below) in a sent thread as on the new thread screen, 16 px in
   from the thread's sides (`render_thread_composer`, composer-2 topic 1 B, from t3code's
-  context strip). The footer's left holds +, then one chip for who answers: the agent's icon,
-  its model and effort ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model),
-  then the agent's mode and other session settings. While the session starts,
-  "Loading options…" stands where its choices go. The footer's right has the mic
-  (`render_dictation_control`, built apart in `agent_view/dictation.rs`), then Send. A thread's
+  context strip). The footer aligns on a 30 px baseline (`design/model-picker-3`, topics 6 B,
+  7 A, 8 A & 9 A): the left holds a 28 px circular paperclip attach button, then the 28 px
+  who-answers chip ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), then
+  the 28 px mode chip with a status icon (tinted accent in Plan mode) and any other session
+  settings. While the session starts, "Loading options…" stands where its choices go. The
+  footer's right has the matched 30 px circular mic button (`render_dictation_control` in
+  `agent_view/dictation.rs`, expanding into a compact soft-red live-bars pill with a stop
+  square while listening), then the 30 px Send / Stop controls. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
   its composer is the card alone; in a
@@ -1641,35 +1645,29 @@ the focused app with Unicode key events rather than replacing the clipboard.
   effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
   before the model, and the side panel's footer stays one line while the buttons
-  keep their size. The chip's menu is the cascading model picker of `design/model-picker/`
-  and `design/model-picker-2/`: its first menu lists the global favorites and every installed
-  agent, each account of one with several as its own row named by its account only (the colored
-  badge carries the agent's logo, and hovering shows the full agent and account in a tooltip),
-  with the account's usage at its right, red under 10% left or its reset date once used up.
-  Opening the picker opens the current target's models menu beside it right away with its
-  pinned search field focused; hovering another target previews its models, and clicking a
-  target locks selection to click-only so drifting diagonally across other agents or favorites
-  never loses the open models list. The models menu adapts in width between 220 px and
-  280 px (`min_w`/`max_w`), truncating long names with a tooltip, and scrolls only the model
-  rows (`max_h` ~8 rows) while keeping search pinned at top and the bottom settings pinned
-  below: `Effort` as a select row opening its choices beside it, `Fast mode` and other on/off
-  settings as plain switch rows (no leading bolt icon), any other select settings in submenus,
-  and `Manage Models…` last (`AgentViewEvent::OpenAgentModels`). The target's models are the
-  ones its account shows (`model_picker::{followed_preferences, picker_models}`,
-  `design/model-visibility`, topics 2, 3 and 10), in its groups and the user's order: hidden
-  ones are gone, even from search, but the one in use stays dimmed and tagged Hidden until
-  another is picked. A setting of the thread's target changes its session (and closes the
-  picker for Effort/select choices); another target has no session, so it is written to the
-  account's last choices (`AgentSettingsChange::SetLastConfigOption`), which its next session
-  starts from. Typing in the models menu filters the open target's models fuzzily and
-  accent-insensitively (`search_folding::fuzzy_match`), highlighting matched letters; ↑, ↓ and
-  Enter pick; → enters the models menu or opens a select setting's submenu, ← steps back, and
-  Escape closes an open submenu, clears search, or dismisses the picker. Favorites are global now
-  (`AppSettings::favorite_models`, topic 6 A), one ordered list of agent, model and
-  the account of an agent with several; the old per-agent ones join it as settings load. A model row's star
-  is amber on favorites and appears under the pointer otherwise; in Favorites the filled
-  star under the pointer removes it, and dragging rows orders them. Settings' Models tab
-  keeps its stars writing the same list but has no favorites list of its own (topic 8 C).
+  keep their size. The chip's menu is the unified 2-column model picker of
+  `design/model-picker-3/`: a narrow vertical left rail holds the ★ Favorites tab and every
+  installed agent/account tab with its icon and exact remaining usage (`100%`, `15%`, `4%` red
+  under 10%, or reset date when used up; full agent & account email in its hover tooltip).
+  Opening the picker lands directly on the current thread's agent/account tab with the search
+  field focused; clicking any rail tab switches to it cleanly without hover drift. The right
+  pane holds `Search models…` at top (typing searches fuzzily and accent-insensitively across
+  every agent and account at once, showing each match's icon and account label), a scrollable
+  models list in the middle (`model_picker::{followed_preferences, picker_models}`,
+  `design/model-visibility`, topics 2, 3 and 10; hidden ones stay out except the active model,
+  which stays dimmed and tagged Hidden until another is picked), a segmented `Effort` pill bar
+  with `"Effort   <Model>"` header below it (one click switches effort immediately), and a
+  compact bottom toolbar with a `[Standard | Fast]` pill pair (no leading bolt icon), toggle
+  pills for other model settings (such as `Ultracode`), and `⚙ Manage…` at the right
+  (`AgentViewEvent::OpenAgentModels`). A setting of the thread's target changes its session;
+  another target has no session, so it is written to the account's last choices
+  (`AgentSettingsChange::SetLastConfigOption`), which its next session starts from. ↑, ↓ and
+  Enter pick; ← and → step between left-rail tabs when search is empty; and Escape clears
+  search or dismisses the picker. Favorites are global (`AppSettings::favorite_models`, topic
+  6 A), one ordered list of agent, model and the account of an agent with several; in the ★
+  Favorites tab dragging rows orders them and ⌘1–⌘9 badges mark the first nine. Settings'
+  Models tab keeps its stars writing the same list but has no favorites list of its own (topic
+  8 C).
   ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the picker, ⌘1–⌘9 picks the favorite with that number,
   and ⌥⇥ cycles through every favorite across agents (Zed's `ToggleModelSelector` and
   `CycleFavoriteModels`, topic 12 A); the chip's tooltip names both, the second only with
@@ -1692,16 +1690,12 @@ the focused app with Unicode key events rather than replacing the clipboard.
   The view switch's waiting count is drawn in the solid editor color
   (`window_background::solid_editor_background`), as a background picture's see-through
   theme makes it clear.
-  Send and Queue are t3code's round button in the theme's action color (`design/t3-colors`
-  topic 3, `theme_colors::action_colors`), the text at 12% with nothing to send, with a soft
-  shadow in the action color (`shadow-xs shadow-message-action/24`,
-  `theme_colors::action_shadow`) and a 5% grow under the pointer (`hover:scale-105`, over the
-  box's edges, so nothing moves). While the agent works and the composer is empty the one
-  button is Stop, Zed's `Tinted(Error)` (`design/theme-colors` topic 3); with text it is the
-  round QueueMessage button, and Send otherwise (`send_button.rs`). They sit in the same
-  36 px box (t3code's `h-9 w-9` beside its 14 px text, as agentZ's;
-  `ComposerPrimaryActions.tsx`, PR #24865), so the footer doesn't move as one replaces
-  another.
+  Send is a matched 30 px high-contrast ↑ circle (foreground fill with background arrow when
+  ready, dimmed at 10% when empty or unavailable) with a subtle 5% grow under the pointer
+  inside its fixed 30 px box so the footer never shifts (`send_button.rs`,
+  `design/model-picker-3` topic 7 A). While the agent works, a soft-red 30 px circular ■ Stop
+  button stays visible; typing mid-turn adds a high-contrast `"Steer ↵"` (or `"Queue ↵"`) pill
+  beside Stop.
   The text is one line, growing with the text to eight, then scrolling. Shift-Enter
   makes a new line and Enter sends; while the agent works the message queues, and Enter again
   in the focused, empty composer steers the next queued message. With Settings › Threads'

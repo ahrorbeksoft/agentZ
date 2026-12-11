@@ -217,65 +217,61 @@ fn effort_keys_step_through_the_agents_levels(cx: &mut TestAppContext) {
     assert_eq!(last_set(cx).as_deref(), Some("high"));
 }
 
-/// Opening the picker opens the current agent's models menu right away beside the first menu,
-/// with search pinned at top and Effort, Fast mode (switch), Ultracode and Manage Models…
-/// pinned at the bottom (`design/model-picker-2`).
+/// Opening the picker shows one unified 2-column card (`design/model-picker-3`): left vertical
+/// rail with Favorites + every agent/account, and right pane with search, scrollable models,
+/// Effort segmented pill bar, and `[Standard | Fast]` + `[Ultracode]` + `Manage…` footer.
 #[gpui::test]
-fn hovering_opens_models_effort_and_settings_in_a_cascade(cx: &mut TestAppContext) {
+fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", true), cx);
 
     click_on("who-answers", cx);
-    let first = cx.debug_bounds("model-picker").expect("the first menu");
+    let card = cx
+        .debug_bounds("model-picker")
+        .expect("the unified popover");
+    let rail = cx.debug_bounds("model-picker-rail").expect("the left rail");
+    assert!(cx.debug_bounds("picker-tab-favorites").is_some());
     assert!(cx.debug_bounds("picker-target-mock-1").is_some());
     assert!(cx.debug_bounds("picker-target-codex-1").is_some());
     let models = cx
         .debug_bounds("picker-models-0")
         .expect("current agent's models open immediately");
-    assert!(models.left() >= first.right());
+    assert!(models.left() >= rail.right() - px(1.));
+    assert!(models.right() <= card.right() + px(1.));
     let search = cx
         .debug_bounds("model-picker-search")
-        .expect("search is inside the models menu");
-    assert!(search.left() >= models.left() && search.right() <= models.right());
+        .expect("search is at the top of the right pane");
+    assert!(search.left() >= rail.right() - px(1.) && search.bottom() <= models.top() + px(1.));
     assert!(cx.debug_bounds("picker-model-0-opus").is_some());
     assert!(cx.debug_bounds("picker-model-0-sonnet").is_some());
-    assert!(cx.debug_bounds("picker-setting-menu").is_none());
 
-    // Hovering a model row no longer spawns an effort submenu.
-    hover("picker-model-0-sonnet", cx);
-    assert!(cx.debug_bounds("picker-setting-menu").is_none());
-
+    // Effort segmented pill bar sits below models and above the footer toolbar.
     let effort = cx
         .debug_bounds("picker-setting-0-effort")
-        .expect("Effort is at the bottom of the models menu");
+        .expect("Effort segmented pill bar");
     let fast = cx
         .debug_bounds("picker-setting-0-fast")
-        .expect("Fast mode is a switch row");
+        .expect("[Standard | Fast] pill pair");
     let ultracode = cx
         .debug_bounds("picker-setting-0-ultracode")
-        .expect("Ultracode is a switch row");
+        .expect("[Ultracode] toggle pill");
     let manage = cx
         .debug_bounds("picker-manage-0")
-        .expect("Manage Models… is last");
-    assert!(effort.top() < fast.top());
-    assert!(fast.top() < ultracode.top());
-    assert!(ultracode.bottom() <= manage.top());
+        .expect("Manage… at the right of the footer");
+    assert!(models.bottom() <= effort.top() + px(1.));
+    assert!(effort.bottom() <= fast.top() + px(1.));
+    assert!(fast.right() <= ultracode.left() + px(1.));
+    assert!(ultracode.right() <= manage.left() + px(1.));
 
-    // Hovering Effort opens its submenu beside the Effort row.
-    hover("picker-setting-0-effort", cx);
-    let menu = cx
-        .debug_bounds("picker-setting-menu")
-        .expect("Effort submenu");
-    assert!(menu.left() >= models.right());
-    assert!(menu.top() <= effort.center().y && effort.center().y <= menu.bottom());
+    // One click on an Effort segment switches effort immediately without closing the picker.
     assert!(cx.debug_bounds("picker-setting-choice-0").is_some());
-    assert!(cx.debug_bounds("picker-setting-choice-1").is_some());
+    click_selector("picker-setting-choice-2", cx);
+    assert!(cx.debug_bounds("model-picker").is_some());
+    assert_eq!(config_values_sent(&client, "effort", cx), ["high"]);
 
-    // Fast mode is a plain switch row (no submenu); clicking toggles it directly.
-    hover("picker-setting-0-fast", cx);
-    assert!(cx.debug_bounds("picker-setting-menu").is_none());
-    click_selector("picker-setting-0-fast", cx);
+    // Clicking the Fast segment turns Fast mode on without closing the picker.
+    click_selector("picker-fast-on", cx);
     assert!(sent(&client, cx).iter().any(|request| matches!(
         request,
         Request::SetConfigOption {
@@ -285,6 +281,16 @@ fn hovering_opens_models_effort_and_settings_in_a_cascade(cx: &mut TestAppContex
         } if &*config_id.0 == "fast"
     )));
 
+    // Hovering another rail tab never steals the active tab; clicking switches tabs.
+    hover("picker-target-codex-1", cx);
+    assert!(cx.debug_bounds("picker-models-0").is_some());
+    assert!(cx.debug_bounds("picker-models-1").is_none());
+
+    click_selector("picker-target-codex-1", cx);
+    assert!(cx.debug_bounds("picker-models-1").is_some());
+    assert!(cx.debug_bounds("picker-models-0").is_none());
+
+    // Clicking the Favorites tab shows global favorites inside the same pane.
     set_global_favorites(
         vec![agentz_protocol::models::FavoriteModel::new(
             AgentId::new("mock"),
@@ -293,24 +299,8 @@ fn hovering_opens_models_effort_and_settings_in_a_cascade(cx: &mut TestAppContex
         )],
         cx,
     );
-    // Hovering a favorite never closes the open models menu.
-    hover("picker-favorite-0", cx);
-    assert!(cx.debug_bounds("picker-models-0").is_some());
-
-    // Hovering another agent previews its models until one is clicked/selected.
-    hover("picker-target-codex-1", cx);
-    assert!(cx.debug_bounds("picker-models-1").is_some());
-    assert!(cx.debug_bounds("picker-models-0").is_none());
-
-    // Once clicked, hover stops switching targets so diagonal pointer drift never loses the menu;
-    // clicking another agent switches to that one instead.
-    click_selector("picker-target-codex-1", cx);
-    hover("picker-target-mock-1", cx);
-    assert!(cx.debug_bounds("picker-models-1").is_some());
-    assert!(cx.debug_bounds("picker-models-0").is_none());
-
-    click_selector("picker-target-mock-1", cx);
-    assert!(cx.debug_bounds("picker-models-0").is_some());
+    click_selector("picker-tab-favorites", cx);
+    assert!(cx.debug_bounds("picker-favorite-0").is_some());
     assert!(cx.debug_bounds("picker-models-1").is_none());
 }
 
@@ -340,10 +330,10 @@ fn another_targets_switch_becomes_its_accounts_last_choice(cx: &mut TestAppConte
     assert!(cx.debug_bounds("model-picker").is_some());
 }
 
-/// ⌥⌘/ opens the picker with the current agent's models menu open; → enters the models menu,
-/// ↓ moves to Effort at the bottom, → opens its choices, and Enter picks the highlighted level.
+/// ⌥⌘/ opens the unified picker on the current agent; ↑/↓ step through its models, ←/→ step
+/// through the left-rail tabs, Enter picks the highlighted model, and Escape dismisses it.
 #[gpui::test]
-fn keys_open_the_cascade_and_pick_a_models_effort(cx: &mut TestAppContext) {
+fn keys_navigate_tabs_and_pick_models(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", false), cx);
@@ -354,77 +344,44 @@ fn keys_open_the_cascade_and_pick_a_models_effort(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("model-picker").is_some());
     assert!(cx.debug_bounds("picker-models-0").is_some());
-    // → selects the current model (Sonnet); two ↓ move past Haiku to Effort.
-    cx.simulate_keystrokes("right down down right");
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("picker-setting-menu").is_some());
-    cx.simulate_keystrokes("down enter");
+    // Current model is Sonnet (index 1); ↑ moves to Opus (index 0) and Enter picks it.
+    cx.simulate_keystrokes("up enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("model-picker").is_none());
-    assert_eq!(config_values_sent(&client, "effort", cx), ["high"]);
+    assert_eq!(config_values_sent(&client, "model", cx), ["opus"]);
 
+    // → moves to Codex's tab, ← back to Mock's tab, Escape closes.
     cx.simulate_keystrokes("secondary-alt-/");
     cx.run_until_parked();
-    cx.simulate_keystrokes("right down down right");
+    cx.simulate_keystrokes("right");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("picker-setting-menu").is_some());
+    assert!(cx.debug_bounds("picker-models-1").is_some());
     cx.simulate_keystrokes("left");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("picker-setting-menu").is_none());
     assert!(cx.debug_bounds("picker-models-0").is_some());
-    cx.simulate_keystrokes("left left");
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("picker-models-0").is_none());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("model-picker").is_none());
 }
 
-/// The keys move past the models into the settings rows: Effort's submenu opens with →, and
-/// Fast mode is a switch row toggled directly with Enter.
+/// Typing in the search field searches across every agent and account at once
+/// (`design/model-picker-3`, topic 5 A), even while another agent's tab is open; Escape
+/// clears search first, and Enter picks the top match on its agent.
 #[gpui::test]
-fn keys_reach_the_settings_rows(cx: &mut TestAppContext) {
-    let (view, cx) = open(2, false, cx);
-    let client = install_picker_agents(&view, cx);
-    offer_models(&view, mock_models("sonnet", true), cx);
-    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
-    cx.update(|window, cx| window.focus(&focus, cx));
-
-    cx.simulate_keystrokes("secondary-alt-/");
-    cx.run_until_parked();
-    cx.simulate_keystrokes("right");
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("picker-models-0").is_some());
-    // Sonnet is current: ↓ Haiku, ↓ Effort, ↓ Fast mode; Enter toggles Fast mode.
-    cx.simulate_keystrokes("down down down enter");
-    cx.run_until_parked();
-
-    assert!(cx.debug_bounds("model-picker").is_some());
-    assert!(sent(&client, cx).iter().any(|request| matches!(
-        request,
-        Request::SetConfigOption {
-            config_id,
-            value: acp::SessionConfigOptionValue::Boolean { value: true },
-            ..
-        } if &*config_id.0 == "fast"
-    )));
-}
-
-/// Typing filters the open target's models menu (accent-insensitive), keeping the first menu
-/// intact, and Enter picks the top matching model on that target.
-#[gpui::test]
-fn search_filters_the_open_targets_models_menu(cx: &mut TestAppContext) {
+fn search_filters_across_all_agents_and_accounts(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", false), cx);
     let requests = record_switch_requests(&client, cx);
 
     click_on("who-answers", cx);
-    click_selector("picker-target-codex-1", cx);
+    // Opens on Mock (target 0), yet typing "cafe" finds Codex's "Café Ultra" (target 1).
+    assert!(cx.debug_bounds("picker-models-0").is_some());
     cx.simulate_input("cafe");
     cx.run_until_parked();
     assert!(cx.debug_bounds("picker-target-mock-1").is_some());
     assert!(cx.debug_bounds("picker-model-1-café-ultra").is_some());
+    assert!(cx.debug_bounds("picker-model-0-sonnet").is_none());
     assert!(cx.debug_bounds("picker-model-1-gpt-5").is_none());
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -521,6 +478,7 @@ fn dragging_favorites_orders_the_global_list(cx: &mut TestAppContext) {
     );
 
     click_on("who-answers", cx);
+    click_selector("picker-tab-favorites", cx);
     let first = cx
         .debug_bounds("picker-favorite-0")
         .expect("the first favorite")
@@ -834,17 +792,11 @@ fn the_cascade_hides_models_and_manage_models_opens_settings(cx: &mut TestAppCon
     cx.run_until_parked();
 
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("picker-favorite-0").is_some());
-    hover("picker-target-mock-1", cx);
     assert!(cx.debug_bounds("picker-model-0-haiku").is_some());
     assert!(cx.debug_bounds("picker-model-0-opus").is_some());
-    let favorite = cx
-        .debug_bounds("picker-favorite-0")
-        .expect("the favorite in the first menu");
-    let target = cx
-        .debug_bounds("picker-target-mock-1")
-        .expect("Mock's target row");
-    assert!(favorite.bottom() <= target.top());
+    click_selector("picker-tab-favorites", cx);
+    assert!(cx.debug_bounds("picker-favorite-0").is_some());
+    click_selector("picker-target-mock-1", cx);
     click_selector("picker-manage-0", cx);
     assert_eq!(*events.borrow(), [AgentId::new("mock")]);
     assert!(cx.debug_bounds("model-picker").is_none());
@@ -943,4 +895,33 @@ fn claude_agents_agent_setting_is_hidden(cx: &mut TestAppContext) {
         view.agent_id = Some(AgentId::new("claude-acp"))
     });
     assert_eq!(shown(cx), 0);
+}
+
+/// Mode chip shows its status icon and switches to a tinted pill in Plan mode
+/// (`design/model-picker-3`, topic 9 A).
+#[gpui::test]
+fn mode_chip_tints_in_plan_mode(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let set_mode = |current: &str, cx: &mut VisualTestContext| {
+        let options: Vec<acp::SessionConfigOption> = serde_json::from_value(serde_json::json!([
+            {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+             "currentValue": current,
+             "options": [{"value": "yolo", "name": "YOLO"},
+                         {"value": "plan", "name": "Plan"}]},
+        ]))
+        .expect("mode options");
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(|state| state.config_options = options, cx);
+        });
+        cx.run_until_parked();
+    };
+
+    set_mode("yolo", cx);
+    assert!(cx.debug_bounds("composer-mode-chip").is_some());
+    assert!(cx.debug_bounds("composer-mode-plan").is_none());
+
+    set_mode("plan", cx);
+    assert!(cx.debug_bounds("composer-mode-plan").is_some());
+    assert!(cx.debug_bounds("composer-mode-chip").is_none());
 }

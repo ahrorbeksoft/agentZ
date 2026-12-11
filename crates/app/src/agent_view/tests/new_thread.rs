@@ -503,7 +503,7 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
         .expect("Work is offered");
     assert!(on_personal.top() < on_work.top());
     let work_row = on_work.center();
-    cx.simulate_mouse_move(work_row, None, gpui::Modifiers::none());
+    cx.simulate_click(work_row, gpui::Modifiers::none());
     cx.run_until_parked();
     click_selector_for_test("picker-model-1-sonnet", cx);
     assert!(requests.borrow().contains(&created(
@@ -551,7 +551,7 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
         .debug_bounds("picker-target-mock-1")
         .expect("Personal is offered")
         .center();
-    cx.simulate_mouse_move(personal_row, None, gpui::Modifiers::none());
+    cx.simulate_click(personal_row, gpui::Modifiers::none());
     cx.run_until_parked();
     click_selector_for_test("picker-model-0-sonnet", cx);
     assert!(requests.borrow().contains(&created(
@@ -570,7 +570,7 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
         .debug_bounds("picker-target-other-1")
         .expect("Other is offered")
         .center();
-    cx.simulate_mouse_move(other_row, None, gpui::Modifiers::none());
+    cx.simulate_click(other_row, gpui::Modifiers::none());
     cx.run_until_parked();
     click_selector_for_test("picker-model-2-sonnet", cx);
     assert!(requests.borrow().contains(&created(

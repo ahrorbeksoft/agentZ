@@ -1,23 +1,20 @@
-//! The composer's one send button: Stop while the agent works and there's nothing to send,
-//! Queue while it works and there's text, and Send otherwise. Stop and Send sit in the same
-//! box, so the row keeps its height as one replaces the other.
+//! The composer's primary action buttons (`design/model-picker-3`, topics 6 B & 7 A):
+//! - Idle: matched 30 px high-contrast ↑ circle (dimmed when empty or unavailable).
+//! - Working: soft-red 30 px circular ■ Stop button; when typing mid-turn, a `"Steer ↵"`
+//!   (or `"Queue ↵"`) pill appears beside Stop so you can steer/queue or stop at any time.
 
 use gpui::{AnyElement, Context, Window};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
 
-/// t3code's Send is `h-9 w-9` (36 px) beside its 14 px text, and agentZ's UI text is 14 px too
-/// (`ComposerPrimaryActions.tsx`, PR #24865).
-pub(super) const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(36.);
-/// t3code's Send grows 5% under the pointer (`hover:scale-105`).
+/// Matched 30 px circular button baseline for Send, Stop, and Dictation
+/// (`design/model-picker-3`, topics 6 B, 7 A & 8 A).
+pub(super) const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(30.);
+/// Subtle 5% hover scale inside the button's fixed box so the footer never shifts.
 const SEND_BUTTON_HOVER_SCALE: f32 = 1.05;
 
 impl AgentView {
-    /// Stop is Zed's, tinted red (`design/theme-colors`, topic 3); Send is t3code's round
-    /// button in the theme's action color (`design/t3-colors`, topic 3), with its soft shadow
-    /// in that color and its 5% grow under the pointer, over the box's edges without moving
-    /// anything.
     pub(super) fn render_send_controls(
         &self,
         _window: &Window,
@@ -25,78 +22,143 @@ impl AgentView {
     ) -> Vec<AnyElement> {
         let thread = self.thread.read(cx);
         let is_generating = thread.is_working();
+        let supports_steering = thread.state.supports_steering;
         let is_editor_empty = self.composer.read(cx).text().trim().is_empty();
         let has_failed = matches!(
             thread.status(),
             agentz_protocol::thread::ConnectionStatus::Failed(_)
         );
         let needs_login = self.needs_login(cx);
-        let button = if is_generating && is_editor_empty {
-            IconButton::new("stop-generation", IconName::Stop)
-                .icon_color(Color::Error)
-                .style(ButtonStyle::Tinted(ui::TintColor::Error))
-                .tooltip(Tooltip::text("Stop Generation"))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Cancel), cx))
-                .into_any_element()
-        } else {
-            let icon = if is_generating {
-                IconName::QueueMessage
-            } else {
-                IconName::Send
-            };
-            let can_send = !(is_editor_empty || has_failed || needs_login);
-            let action_colors = if can_send {
-                crate::theme_colors::action_colors(cx)
-            } else {
-                crate::theme_colors::disabled_action_colors(cx)
-            };
-            let icon_selector = if is_generating {
-                "send-icon-queue"
-            } else {
-                "send-icon-send"
-            };
-            div()
-                .id("send-message")
-                .debug_selector(|| "send-message".into())
+        let colors = cx.theme().colors();
+        let error = cx.theme().status().error;
+
+        if is_generating {
+            let stop_button = div()
+                .id("stop-generation")
+                .debug_selector(|| "stop-generation".into())
                 .size(SEND_BUTTON_SIZE)
-                // Its box doesn't squeeze it back as it grows.
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(action_colors.background)
+                .bg(error.opacity(0.18))
+                .border_1()
+                .border_color(error.opacity(0.32))
+                .cursor_pointer()
+                .hover(|style| style.bg(error.opacity(0.28)))
+                .tooltip(Tooltip::text("Stop Generation"))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Cancel), cx))
                 .child(
-                    div().debug_selector(move || icon_selector.into()).child(
-                        Icon::new(icon)
-                            .size(IconSize::Small)
-                            .color(Color::Custom(action_colors.foreground)),
+                    div().debug_selector(|| "ICON-Stop".into()).child(
+                        Icon::new(IconName::Stop)
+                            .size(IconSize::XSmall)
+                            .color(Color::Error),
                     ),
-                )
-                .when(can_send, |button| {
-                    button
-                        .shadow(crate::theme_colors::action_shadow(&action_colors))
-                        .cursor_pointer()
-                        .hover(|style| {
-                            style
-                                .bg(action_colors.hover)
-                                .size(SEND_BUTTON_SIZE * SEND_BUTTON_HOVER_SCALE)
-                        })
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(menu::Confirm), cx)
-                        })
-                })
-                .tooltip(Tooltip::text(if needs_login {
-                    "Log In to Send"
-                } else if is_editor_empty {
-                    "Type to Send"
-                } else if is_generating {
-                    "Queue and Send"
+                );
+            let mut controls = vec![
+                div()
+                    .debug_selector(|| "send-box".into())
+                    .size(SEND_BUTTON_SIZE)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(stop_button)
+                    .into_any_element(),
+            ];
+            if !is_editor_empty {
+                let can_send = !(has_failed || needs_login);
+                let pill_label = if supports_steering {
+                    "Steer ↵"
                 } else {
-                    "Send Message"
-                }))
-                .into_any_element()
+                    "Queue ↵"
+                };
+                let (bg, fg) = if can_send {
+                    (colors.text, colors.background)
+                } else {
+                    (colors.text.opacity(0.10), colors.text_muted.opacity(0.55))
+                };
+                let steer_pill = div()
+                    .id("send-message")
+                    .debug_selector(|| "send-message".into())
+                    .h(SEND_BUTTON_SIZE)
+                    .px_3()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(bg)
+                    .when(can_send, |pill| {
+                        pill.cursor_pointer()
+                            .hover(|style| style.bg(colors.text.opacity(0.88)))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(menu::Confirm), cx)
+                            })
+                    })
+                    .tooltip(Tooltip::text(if needs_login {
+                        "Log In to Send"
+                    } else if supports_steering {
+                        "Queue and Steer"
+                    } else {
+                        "Queue and Send"
+                    }))
+                    .child(
+                        div().debug_selector(|| "send-icon-queue".into()).child(
+                            Label::new(pill_label)
+                                .size(LabelSize::Small)
+                                .color(Color::Custom(fg)),
+                        ),
+                    )
+                    .into_any_element();
+                controls.push(steer_pill);
+            }
+            return controls;
+        }
+
+        let can_send = !(is_editor_empty || has_failed || needs_login);
+        let (bg, fg) = if can_send {
+            (colors.text, colors.background)
+        } else {
+            (colors.text.opacity(0.10), colors.text_muted.opacity(0.55))
         };
+        let button = div()
+            .id("send-message")
+            .debug_selector(|| "send-message".into())
+            .size(SEND_BUTTON_SIZE)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(bg)
+            .child(
+                div().debug_selector(|| "send-icon-send".into()).child(
+                    Icon::new(IconName::ArrowUp)
+                        .size(IconSize::Small)
+                        .color(Color::Custom(fg)),
+                ),
+            )
+            .when(can_send, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|style| {
+                        style
+                            .bg(colors.text.opacity(0.88))
+                            .size(SEND_BUTTON_SIZE * SEND_BUTTON_HOVER_SCALE)
+                    })
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Confirm), cx))
+            })
+            .tooltip(Tooltip::text(if needs_login {
+                "Log In to Send"
+            } else if is_editor_empty {
+                "Type to Send"
+            } else {
+                "Send Message"
+            }))
+            .into_any_element();
+
         vec![
             div()
                 .debug_selector(|| "send-box".into())

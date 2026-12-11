@@ -606,13 +606,6 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         cx.simulate_click(bounds.center(), gpui::Modifiers::none());
         cx.run_until_parked();
     };
-    let hover = |selector: &'static str, cx: &mut VisualTestContext| {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
-        cx.run_until_parked();
-    };
     let switched = |requests: &RefCell<Vec<Request>>| {
         requests
             .borrow()
@@ -630,7 +623,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     };
     // The thread's own account changes no agent: the model pick goes to its session.
     click("who-answers", cx);
-    hover("picker-target-mock-1", cx);
+    click("picker-target-mock-1", cx);
     click("picker-model-0-sonnet", cx);
     assert!(switched(&requests).is_empty());
     assert!(sent(&client, cx).iter().any(|request| matches!(
@@ -638,9 +631,9 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         Request::SetConfigOption { config_id, .. } if &*config_id.0 == "model"
     )));
 
-    // Work is the second account row, and picking its model switches to Work with it.
+    // Work is the second account tab, and picking its model switches to Work with it.
     click("who-answers", cx);
-    hover("picker-target-mock-2", cx);
+    click("picker-target-mock-2", cx);
     click("picker-model-1-sonnet", cx);
     assert_eq!(
         switched(&requests),
@@ -666,7 +659,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
 
     // Another agent's account goes on with that agent on it.
     click("who-answers", cx);
-    hover("picker-target-codex-2", cx);
+    click("picker-target-codex-2", cx);
     click("picker-model-3-sonnet", cx);
     assert_eq!(
         switched(&requests),
@@ -678,7 +671,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
     cx.run_until_parked();
     click("who-answers", cx);
-    hover("picker-target-codex-1", cx);
+    click("picker-target-codex-1", cx);
     click("picker-model-2-sonnet", cx);
     assert_eq!(
         switched(&requests),
