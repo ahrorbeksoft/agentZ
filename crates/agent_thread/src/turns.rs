@@ -182,12 +182,26 @@ impl AgentThread {
                 .notice
                 .as_ref()
                 .is_some_and(|notice| notice.tasks.contains(&task))
+        }) || self.steered_prompts.iter().any(|prompt| {
+            prompt
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.tasks.contains(&task))
         })
     }
 
-    /// Drops word of `task`'s end that waits for the turn to end, as the agent read it with
-    /// `task_status` or sent the task more work. A notice of other tasks too still goes.
+    /// Drops word of `task`'s end that hasn't reached the agent, as the agent read it with
+    /// `task_status` or sent the task more work. A notice of other tasks too still goes. One
+    /// already sent into the turn still goes as a message, but no longer counts as its notice.
     pub fn forget_task_notice(&mut self, task: projects::ThreadId) {
+        for prompt in &mut self.steered_prompts {
+            if let Some(notice) = &mut prompt.notice {
+                notice.tasks.retain(|held| *held != task);
+                if notice.tasks.is_empty() {
+                    prompt.notice = None;
+                }
+            }
+        }
         self.after_turn.retain_mut(|message| {
             let Some(notice) = &mut message.notice else {
                 return true;
@@ -223,7 +237,7 @@ impl AgentThread {
 
     /// Marks the message at `index` as a notice of ended tasks: not the user's, and shown as
     /// the tasks' results.
-    fn mark_task_notice(&mut self, index: usize, notice: TaskNotice) {
+    pub(crate) fn mark_task_notice(&mut self, index: usize, notice: TaskNotice) {
         self.view
             .state
             .prompts_from_agents

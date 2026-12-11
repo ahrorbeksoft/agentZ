@@ -5,7 +5,6 @@ use std::time::SystemTime;
 
 use agent_thread::QueuedMessage;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::ConnectionStatus;
 use agentz_protocol::{ConnectionId, PromptPart};
 use projects::{ProjectStore, Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
@@ -144,13 +143,22 @@ impl Server {
     /// Whether a message from another agent can steer `thread_id`'s running turn directly,
     /// without cutting in front of already queued follow-ups or a user prompt being read.
     pub(super) fn can_steer_thread(&self, thread_id: ThreadId) -> bool {
-        !self.has_waiting_prompt(thread_id)
-            && !self.follow_ups.contains_key(&thread_id)
-            && self.threads.get(&thread_id).is_some_and(|thread| {
-                thread.state.supports_steering
-                    && thread.is_working()
-                    && *thread.status() == ConnectionStatus::Ready
-            })
+        !self.follow_ups.contains_key(&thread_id)
+            && self.takes_steering_without_a_waiting_prompt(thread_id)
+    }
+
+    /// Whether a task's result can steer `thread_id`'s running turn. Results may pass the
+    /// agents' messages already queued behind the turn, which still wait for it, but not a
+    /// question: a message steered into a turn waiting on one never reaches it.
+    pub(super) fn can_steer_task_notice(&self, thread_id: ThreadId) -> bool {
+        self.pending_questions(thread_id).is_empty()
+            && self.takes_steering_without_a_waiting_prompt(thread_id)
+    }
+
+    /// Whether messages can steer `thread_id`'s running turn directly, without cutting in
+    /// front of a user prompt being read.
+    fn takes_steering_without_a_waiting_prompt(&self, thread_id: ThreadId) -> bool {
+        !self.has_waiting_prompt(thread_id) && self.takes_steering(thread_id)
     }
 
     /// Sends an agent's message into a running turn as steering, keeping its creator attribution.

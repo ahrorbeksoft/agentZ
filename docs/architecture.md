@@ -3140,9 +3140,15 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `agentz_pending_request` call that reads and answers it. Each question is told once
   (`Server::told_questions`); a wait that returned it told it already, and one answered or
   dismissed before the parent's turn ends isn't sent (`FollowUp::question`).
-- **Results and a running turn** (`send_follow_ups`, `AgentThread::send_task_notice`): a
-  task that ends while its parent's turn runs is told to the parent once the turn ends, as a
-  message marked as a notice. A task counts as told (`Task::delivered`) only once the agent has the
+- **Results and a running turn** (`send_follow_ups`, `can_steer_task_notice`,
+  `AgentThread::steer_task_notice`): a task that ends while its parent's turn runs is told
+  to the parent in that turn when its agent takes steering (`ThreadState::supports_steering`:
+  every agent on ACP v2, and `agy acp` 1.5.0 or later on v1; see Steer), unless the turn
+  waits on a question or a user message is still being read. It goes as a steered prompt with
+  every task that ended meanwhile in one message, marked as a notice as when it starts a
+  turn, and may pass other agents' messages still waiting for the turn's end. One the agent
+  doesn't take in before the turn ends, and results to any other agent, wait for the turn
+  to end. A task counts as told (`Task::delivered`) only once the agent has the
   notice (`AgentThreadEvent::TaskNoticeSent`); until then the parent's thread holds it
   (`AgentThread::holds_task_notice`), and a notice that goes with the agent (a restart, a
   failure, the server stopping) is told again. One the parent reads with `task_status` while

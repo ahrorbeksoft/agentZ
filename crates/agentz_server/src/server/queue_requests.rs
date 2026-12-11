@@ -251,7 +251,7 @@ impl Server {
     }
 
     /// Whether the thread's agent takes a message into the turn it's working on now.
-    fn takes_steering(&self, thread_id: ThreadId) -> bool {
+    pub(in crate::server) fn takes_steering(&self, thread_id: ThreadId) -> bool {
         self.threads.get(&thread_id).is_some_and(|thread| {
             thread.state.supports_steering
                 && thread.is_working()

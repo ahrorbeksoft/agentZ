@@ -171,7 +171,7 @@ async fn parent_in_a_waiting_turn(
 }
 
 /// Delegates `task` and waits for it to end, and for its notice to reach the parent's thread,
-/// where it waits for the turn to end, as the agent refused it.
+/// where it waits for the turn to end on an agent that doesn't take messages into one.
 async fn delegate_and_end(client: &mut TestClient, parent: ThreadId, task: &str) -> ThreadId {
     let delegated = client
         .tool(
@@ -188,9 +188,113 @@ async fn delegate_and_end(client: &mut TestClient, parent: ThreadId, task: &str)
                 .is_some_and(|task| task.outcome.is_some())
         })
         .await;
-    // Nothing shows it: the notice goes once the task's changes are read, then is refused.
+    // Nothing shows it: the notice goes once the task's changes are read, then waits.
     tokio::time::sleep(Duration::from_millis(500)).await;
     helper
+}
+
+/// A task that ends while its parent's turn runs is told to the parent in that turn when its
+/// agent takes messages into one (ACP v2 here), so it goes on with the result. The notice is
+/// marked as one, as when it starts a turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tasks_result_steers_its_parents_running_turn() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SetAcpV2(true)).await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(parent);
+    client.wait_until_ready(parent).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("background"),
+        })
+        .await;
+    // The prompt's answer ends, then the mock works on in the background for seconds.
+    client
+        .wait_until(|client| {
+            agent_text(client.thread(connection)).contains("Working in the background")
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+    assert!(client.thread(connection).state.supports_steering);
+
+    let delegated = client
+        .tool(
+            parent,
+            "delegate_task",
+            json!({"task": "hello", "title": "Helper"}),
+        )
+        .await;
+    let helper = task_id(&delegated);
+    let notice = task_notice(&mut client, parent, helper).await;
+    client
+        .wait_until(|client| client.task(helper).is_some_and(|task| task.delivered))
+        .await;
+
+    let view = client.thread(connection);
+    let notice_index = view
+        .entries()
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if *text == notice))
+        .expect("the notice's entry");
+    assert!(view.is_task_notice(notice_index));
+    assert_eq!(view.announced_tasks(notice_index), [helper]);
+    assert!(
+        view.steered_messages().contains(&notice_index),
+        "the notice went into the running turn"
+    );
+}
+
+/// A task that ends while its parent's turn runs waits for the turn to end when the agent
+/// doesn't take messages into one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tasks_result_waits_for_a_turn_its_agent_cant_steer() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let Some((_server, mut client, parent)) = parent_in_a_waiting_turn(command).await else {
+        return;
+    };
+    let connection = ConnectionId::Thread(parent);
+    let helper = delegate_and_end(&mut client, parent, "hello").await;
+    assert_eq!(client.user_messages(parent), ["permission"]);
+    assert!(!client.task(helper).is_some_and(|task| task.delivered));
+
+    client.answer_permission(parent).await;
+    let notice = task_notice(&mut client, parent, helper).await;
+    client
+        .wait_until(|client| client.task(helper).is_some_and(|task| task.delivered))
+        .await;
+    let view = client.thread(connection);
+    let notice_index = view
+        .entries()
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if *text == notice))
+        .expect("the notice's entry");
+    assert!(view.is_task_notice(notice_index));
+    assert!(
+        !view.steered_messages().contains(&notice_index),
+        "the notice started a turn of its own"
+    );
 }
 
 /// A task's result that its parent's agent didn't take into its turn waits for the turn to

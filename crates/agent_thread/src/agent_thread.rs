@@ -311,6 +311,8 @@ struct SteeredPrompt {
     parts: Vec<MessagePart>,
     /// The agent that sent it, when not the user (`prompts_from_agents`).
     from: Option<projects::ThreadCreator>,
+    /// The notice of ended tasks it is, marked as one once the agent has it.
+    notice: Option<TaskNotice>,
     /// The agent took it in, and it shows in the thread.
     taken: bool,
 }
