@@ -412,3 +412,107 @@ fn closing_a_terminal_that_is_still_written_to_neither_waits_nor_leaves_it_runni
     );
     wait_until(&|| !process_exists(child), "the program never ended");
 }
+
+/// Output that fills a wide screen with what frames are made of: runs of many colors, URLs
+/// (some wrapping across rows), hyperlinks the program set, wide and combining characters.
+fn busy_output(rows: usize) -> String {
+    let mut output = String::new();
+    for row in 0..rows {
+        for word in 0..12 {
+            let color = 31 + (row + word) % 7;
+            output.push_str(&format!("\x1b[{color}mword{word:02}\x1b[0m "));
+        }
+        match row % 5 {
+            0 => output.push_str("see https://example.com/some/long/path/that/goes/on/and/on/until/it/wraps/across/the/edge/of/the/screen/{row} done."),
+            1 => output.push_str("\x1b]8;;https://example.com/real\x1b\\a hyperlink\x1b]8;;\x1b\\ and http://localhost:5173/ too"),
+            2 => output.push_str("wide 漢字 and e\u{301} combined, \x1b[44mblue background\x1b[0m"),
+            3 => output.push_str(&"x".repeat(55)),
+            _ => output.push_str(&format!("{}漢", "y".repeat(77))),
+        }
+        output.push_str("\r\n");
+    }
+    output
+}
+
+/// Times building frames of a busy 200×60 screen, and writes them out to compare before and
+/// after a change (`FRAME_DUMP`). Run with `--ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn frame_building_benchmark() {
+    let (mut terminal, mut inbox) = start_sh(TerminalSize {
+        columns: 200,
+        screen_lines: 60,
+        ..TerminalSize::default()
+    });
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with('$')
+    })
+    .await;
+    {
+        let mut processor: Processor = Processor::new();
+        let mut term = terminal.term.lock();
+        processor.advance(&mut *term, busy_output(90).as_bytes());
+    }
+    let frame = terminal.frame();
+    terminal
+        .term
+        .lock()
+        .scroll_display(alacritty_terminal::grid::Scroll::Delta(7));
+    let scrolled = terminal.frame();
+    if let Ok(path) = std::env::var("FRAME_DUMP") {
+        std::fs::write(
+            path,
+            serde_json::to_string_pretty(&(&frame, &scrolled)).expect("json"),
+        )
+        .expect("dump");
+    }
+    let iterations = 300;
+    let started = std::time::Instant::now();
+    for _ in 0..iterations {
+        std::hint::black_box(terminal.frame());
+    }
+    let per_frame = started.elapsed() / iterations;
+    let started = std::time::Instant::now();
+    for _ in 0..iterations {
+        let term = terminal.term.lock();
+        std::hint::black_box(screen::read_screen(&term));
+    }
+    let per_lock = started.elapsed() / iterations;
+    let started = std::time::Instant::now();
+    for _ in 0..iterations {
+        std::hint::black_box(frame_changes(&frame, &scrolled));
+    }
+    let per_changes = started.elapsed() / iterations;
+    println!(
+        "frame(): {per_frame:?} per frame, {per_lock:?} of it under the lock; \
+         frame_changes: {per_changes:?}"
+    );
+}
+
+/// Times building frames of a 200×60 screen painted in a background color, as a full-screen
+/// program's is: each row is one run of 200 cells. Run with `--ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn long_run_frame_benchmark() {
+    let (mut terminal, mut inbox) = start_sh(TerminalSize {
+        columns: 200,
+        screen_lines: 60,
+        ..TerminalSize::default()
+    });
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with('$')
+    })
+    .await;
+    {
+        let mut processor: Processor = Processor::new();
+        let mut term = terminal.term.lock();
+        let row = format!("\x1b[44m{}\x1b[0m", "text in a pane ".repeat(14));
+        processor.advance(&mut *term, format!("\x1b[H{}", row.repeat(60)).as_bytes());
+    }
+    let iterations = 100;
+    let started = std::time::Instant::now();
+    for _ in 0..iterations {
+        std::hint::black_box(terminal.frame());
+    }
+    println!("long runs: frame(): {:?}", started.elapsed() / iterations);
+}

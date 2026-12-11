@@ -1,13 +1,14 @@
 //! Cell colors in the theme's terms, and the contrast they're drawn with.
 
 use agentz_protocol::terminal::{TerminalColor, TerminalStyle};
+use collections::HashMap;
 use gpui::{
     App, Font, FontStyle, FontWeight, Hsla, Rgba, StrikethroughStyle, TextRun, UnderlineStyle, px,
 };
 use theme::{ActiveTheme as _, Theme};
 use ui::utils::ensure_minimum_contrast;
 
-use super::grid_layout::{GridStyle, is_decorative_character};
+use super::grid_layout::GridStyle;
 
 /// Zed's `terminal.minimum_contrast` default.
 pub(super) const MINIMUM_CONTRAST: f32 = 45.;
@@ -22,21 +23,27 @@ pub(super) fn is_app_chosen_exact_color(color: TerminalColor) -> bool {
     )
 }
 
-/// Converts a cell's style to a GPUI text run.
+/// Converts a cell's style to a GPUI text run, for the cells of a run that are `decorative`
+/// characters or for the others. Contrasts already worked out are in `contrast_cache`, as in
+/// Zed.
 pub(super) fn cell_style(
-    character: char,
+    decorative: bool,
     style: TerminalStyle,
     fg: TerminalColor,
     bg: TerminalColor,
     theme: &Theme,
     grid_style: &GridStyle,
+    contrast_cache: &mut HashMap<(Hsla, Hsla), Hsla>,
 ) -> TextRun {
     let skip_contrast = is_app_chosen_exact_color(fg);
     let mut fg = convert_color(fg, theme);
     let bg = convert_color(bg, theme);
 
-    if !skip_contrast && !is_decorative_character(character) {
-        fg = ensure_minimum_contrast(fg, bg, grid_style.minimum_contrast);
+    if !skip_contrast && !decorative {
+        let minimum_contrast = grid_style.minimum_contrast;
+        fg = *contrast_cache
+            .entry((fg, bg))
+            .or_insert_with(|| ensure_minimum_contrast(fg, bg, minimum_contrast));
     }
 
     // Use a dim multiplier that stays close to the existing Alacritty look.
@@ -70,7 +77,8 @@ pub(super) fn cell_style(
     };
 
     TextRun {
-        len: character.len_utf8(),
+        // A batch counts its own length as cells join it.
+        len: 0,
         color: fg,
         background_color: None,
         font: Font {

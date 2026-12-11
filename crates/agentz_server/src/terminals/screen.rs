@@ -14,7 +14,11 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::search::{RegexIter, RegexSearch};
 use alacritty_terminal::vte::ansi::{Color as AlacColor, CursorShape as AlacCursorShape};
 
-use super::{Terminal, links};
+use alacritty_terminal::Term;
+use alacritty_terminal::event::EventListener;
+
+use super::Terminal;
+use super::links::{LinkSource, RowMarks};
 
 impl Terminal {
     pub(crate) fn selection_text(&self) -> Option<String> {
@@ -132,131 +136,163 @@ impl Terminal {
 
     /// The whole screen as it's shown now.
     pub(crate) fn frame(&self) -> TerminalFrame {
-        let term = self.term.lock();
-        let content = term.renderable_content();
-        let display_offset = content.display_offset;
-        let columns = term.columns();
-        let screen_lines = term.screen_lines();
-        let mut rows: Vec<TerminalLine> = vec![TerminalLine::default(); screen_lines];
-        let mut current: Option<(usize, TerminalRun)> = None;
-
-        for indexed in content.display_iter {
-            let row = (indexed.point.line.0 + display_offset as i32) as usize;
-            let column = indexed.point.column.0;
-            let cell = indexed.cell;
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            let style = style_from_cell(cell);
-            let is_blank = cell.c == ' '
-                && cell.zerowidth().is_none()
-                && cell.bg
-                    == AlacColor::Named(alacritty_terminal::vte::ansi::NamedColor::Background)
-                && !cell
-                    .flags
-                    .intersects(Flags::INVERSE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
-            let is_wide = cell.flags.contains(Flags::WIDE_CHAR);
-
-            let continues = match &current {
-                Some((current_row, run)) => {
-                    *current_row == row
-                        && !is_blank
-                        && !is_wide
-                        && run.style == style
-                        && run.column as usize + run.text.chars().count() == column
-                        && cell.zerowidth().is_none()
-                }
-                None => false,
-            };
-            if continues {
-                if let Some((_, run)) = current.as_mut() {
-                    run.text.push(cell.c);
-                }
-                continue;
-            }
-            if let Some((run_row, run)) = current.take()
-                && let Some(line) = rows.get_mut(run_row)
-            {
-                line.runs.push(run);
-            }
-            if is_blank {
-                continue;
-            }
-            let mut text = String::new();
-            text.push(cell.c);
-            let mut style = style;
-            if let Some(zerowidth) = cell.zerowidth() {
-                text.extend(zerowidth);
-                style.flags |= TerminalStyle::COMBINING;
-            }
-            let run = TerminalRun {
-                column: column as u16,
-                text,
-                style,
-            };
-            if is_wide || cell.zerowidth().is_some() {
-                // A run of its own, so later cells don't need to count its width.
-                if let Some(line) = rows.get_mut(row) {
-                    line.runs.push(run);
-                }
-            } else {
-                current = Some((row, run));
-            }
+        // Only reading the cells holds the lock, which the PTY's reader waits on to parse
+        // the program's output; links are looked for once it's let go.
+        let (mut frame, links) = {
+            let term = self.term.lock();
+            read_screen(&term)
+        };
+        let links = links.links(&frame.lines);
+        for ((_, line), links) in frame.lines.iter_mut().zip(links) {
+            line.links = links;
         }
-        if let Some((run_row, run)) = current.take()
+        frame.title = self.title.clone();
+        frame.exited = self.exit.clone();
+        frame
+    }
+}
+
+/// The screen's cells, cursor and modes as a frame without its links, title or exit, and what
+/// its links are found from. This is what's done under the terminal's lock.
+pub(super) fn read_screen<T: EventListener>(term: &Term<T>) -> (TerminalFrame, LinkSource) {
+    let content = term.renderable_content();
+    let display_offset = content.display_offset;
+    let columns = term.columns();
+    let screen_lines = term.screen_lines();
+    let mut rows: Vec<TerminalLine> = vec![TerminalLine::default(); screen_lines];
+    let mut marks: Vec<RowMarks> = std::iter::repeat_with(RowMarks::default)
+        .take(screen_lines)
+        .collect();
+    // The run being built, its row, and the column after its last cell: its cells are one
+    // column each, so the next cell continues it there.
+    let mut current: Option<(usize, TerminalRun, usize)> = None;
+
+    for indexed in content.display_iter {
+        let row = (indexed.point.line.0 + display_offset as i32) as usize;
+        let column = indexed.point.column.0;
+        let cell = indexed.cell;
+        if column + 1 == columns
+            && let Some(marks) = marks.get_mut(row)
+        {
+            marks.wraps = cell.flags.contains(Flags::WRAPLINE);
+            marks.leading_spacer = cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
+        }
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            continue;
+        }
+        let hyperlink = cell.hyperlink();
+        let style = style_from_cell(cell, hyperlink.is_some());
+        if let Some(hyperlink) = hyperlink
+            && let Some(marks) = marks.get_mut(row)
+        {
+            marks.hyperlinks.push((column as u16, hyperlink));
+        }
+        let is_blank = cell.c == ' '
+            && cell.zerowidth().is_none()
+            && cell.bg == AlacColor::Named(alacritty_terminal::vte::ansi::NamedColor::Background)
+            && !cell
+                .flags
+                .intersects(Flags::INVERSE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT);
+        let is_wide = cell.flags.contains(Flags::WIDE_CHAR);
+
+        let continues = match &current {
+            Some((current_row, run, next_column)) => {
+                *current_row == row
+                    && !is_blank
+                    && !is_wide
+                    && run.style == style
+                    && *next_column == column
+                    && cell.zerowidth().is_none()
+            }
+            None => false,
+        };
+        if continues {
+            if let Some((_, run, next_column)) = current.as_mut() {
+                run.text.push(cell.c);
+                *next_column += 1;
+            }
+            continue;
+        }
+        if let Some((run_row, run, _)) = current.take()
             && let Some(line) = rows.get_mut(run_row)
         {
             line.runs.push(run);
         }
-        for (line, links) in rows.iter_mut().zip(links::screen_links(&*term)) {
-            line.links = links;
+        if is_blank {
+            continue;
         }
-
-        let cursor = (content.cursor.shape != AlacCursorShape::Hidden)
-            .then(|| {
-                let row = content.cursor.point.line.0 + display_offset as i32;
-                (0..screen_lines as i32)
-                    .contains(&row)
-                    .then(|| TerminalCursor {
-                        row: row as u16,
-                        column: content.cursor.point.column.0 as u16,
-                        shape: match content.cursor.shape {
-                            AlacCursorShape::Underline => TerminalCursorShape::Underline,
-                            AlacCursorShape::Beam => TerminalCursorShape::Bar,
-                            AlacCursorShape::HollowBlock => TerminalCursorShape::HollowBlock,
-                            AlacCursorShape::Block | AlacCursorShape::Hidden => {
-                                TerminalCursorShape::Block
-                            }
-                        },
-                    })
-            })
-            .flatten();
-
-        TerminalFrame {
-            full: true,
-            columns: columns as u16,
-            screen_lines: screen_lines as u16,
-            lines: rows
-                .into_iter()
-                .enumerate()
-                .map(|(row, line)| (row as u16, line))
-                .collect(),
-            cursor,
-            modes: modes_from_alacritty(content.mode),
-            display_offset: display_offset as u32,
-            history_lines: term.history_size() as u32,
-            selection: content.selection.map(|range| TerminalSelection {
-                start: point_from_alacritty(range.start),
-                end: point_from_alacritty(range.end),
-                is_block: range.is_block,
-            }),
-            title: self.title.clone(),
-            exited: self.exit.clone(),
+        let mut text = String::new();
+        text.push(cell.c);
+        let mut style = style;
+        if let Some(zerowidth) = cell.zerowidth() {
+            text.extend(zerowidth);
+            style.flags |= TerminalStyle::COMBINING;
+        }
+        let run = TerminalRun {
+            column: column as u16,
+            text,
+            style,
+        };
+        if is_wide || cell.zerowidth().is_some() {
+            // A run of its own, so later cells don't need to count its width.
+            if let Some(line) = rows.get_mut(row) {
+                line.runs.push(run);
+            }
+        } else {
+            current = Some((row, run, column + 1));
         }
     }
+    if let Some((run_row, run, _)) = current.take()
+        && let Some(line) = rows.get_mut(run_row)
+    {
+        line.runs.push(run);
+    }
+
+    let cursor = (content.cursor.shape != AlacCursorShape::Hidden)
+        .then(|| {
+            let row = content.cursor.point.line.0 + display_offset as i32;
+            (0..screen_lines as i32)
+                .contains(&row)
+                .then(|| TerminalCursor {
+                    row: row as u16,
+                    column: content.cursor.point.column.0 as u16,
+                    shape: match content.cursor.shape {
+                        AlacCursorShape::Underline => TerminalCursorShape::Underline,
+                        AlacCursorShape::Beam => TerminalCursorShape::Bar,
+                        AlacCursorShape::HollowBlock => TerminalCursorShape::HollowBlock,
+                        AlacCursorShape::Block | AlacCursorShape::Hidden => {
+                            TerminalCursorShape::Block
+                        }
+                    },
+                })
+        })
+        .flatten();
+
+    let frame = TerminalFrame {
+        full: true,
+        columns: columns as u16,
+        screen_lines: screen_lines as u16,
+        lines: rows
+            .into_iter()
+            .enumerate()
+            .map(|(row, line)| (row as u16, line))
+            .collect(),
+        cursor,
+        modes: modes_from_alacritty(content.mode),
+        display_offset: display_offset as u32,
+        history_lines: term.history_size() as u32,
+        selection: content.selection.map(|range| TerminalSelection {
+            start: point_from_alacritty(range.start),
+            end: point_from_alacritty(range.end),
+            is_block: range.is_block,
+        }),
+        title: None,
+        exited: None,
+    };
+    (frame, LinkSource::read(term, marks))
 }
 
 /// What a subscriber needs to go from the frame it has to the current one: `None` when
@@ -285,14 +321,26 @@ pub(crate) fn frame_changes(
     if unchanged {
         return None;
     }
+    // Field by field, so the current frame's lines aren't copied only to be replaced.
     Some(TerminalFrame {
         full: false,
+        columns: current.columns,
+        screen_lines: current.screen_lines,
         lines,
-        ..current.clone()
+        cursor: current.cursor,
+        modes: current.modes,
+        display_offset: current.display_offset,
+        history_lines: current.history_lines,
+        selection: current.selection,
+        title: current.title.clone(),
+        exited: current.exited.clone(),
     })
 }
 
-fn style_from_cell(cell: &alacritty_terminal::term::cell::Cell) -> TerminalStyle {
+fn style_from_cell(
+    cell: &alacritty_terminal::term::cell::Cell,
+    has_hyperlink: bool,
+) -> TerminalStyle {
     let mut flags = 0;
     let mut set = |condition: bool, flag: u16| {
         if condition {
@@ -318,7 +366,7 @@ fn style_from_cell(cell: &alacritty_terminal::term::cell::Cell) -> TerminalStyle
     set(cell.flags.contains(Flags::HIDDEN), TerminalStyle::HIDDEN);
     set(cell.flags.contains(Flags::WIDE_CHAR), TerminalStyle::WIDE);
     // Zed underlines the hyperlinks a program sets.
-    set(cell.hyperlink().is_some(), TerminalStyle::UNDERLINE);
+    set(has_hyperlink, TerminalStyle::UNDERLINE);
     TerminalStyle {
         foreground: color_from_alacritty(cell.fg),
         background: color_from_alacritty(cell.bg),

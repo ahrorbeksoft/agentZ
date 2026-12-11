@@ -3464,7 +3464,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   (`replay.rs`); `server/terminal_requests/` holds agent detection, a terminal thread's folder and
   checkpoints, and agents' terminals (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches.
   Screens stream as lines of styled runs, only changed lines, at most every 16 ms, only to
-  subscribed clients. Closing a terminal ends its whole session (herdr's pane shutdown), off
+  subscribed clients. Building a frame holds alacritty's lock only to read the cells
+  (`screen::read_screen`), since the PTY's reader waits on it to parse output; links are
+  looked for after it's let go. Closing a terminal ends its whole session (herdr's pane shutdown), off
   the server's request loop, and keeps reading the PTY until its process is gone: a program
   writing as it ends would otherwise fill the PTY and never end. An ended terminal keeps only
   its screen: its event loop, PTY and the loop's poller go as its process ends, because an
@@ -3473,6 +3475,10 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):
   Zed's element, key mappings (`agentz_protocol::terminal_keys`), IME, mouse, selection. The
+  client keeps one frame, changed rows replaced in place (`TerminalFrame::apply`), which the
+  element shares (`Terminal::shared_frame`) rather than copies. The element works out a
+  style once per run of cells and each contrast once (Zed's contrast cache), and merges
+  backgrounds into rectangles in one pass, in the order Zed's merge gives. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
   A terminal is subscribed only while one of its views may
   be on screen: Workspaces hides the panes of other tabs and workspaces, and all of them
@@ -3489,7 +3495,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   outside the terminal's key context so its keys don't reach the shell.
 - **Links** (`terminals/links.rs`, `terminal_element::link_at`, `TerminalView::hover_link`;
   Zed's `hyperlinks.rs` and its terminal's mouse handling): the server finds each screen
-  line's links as it draws the frame (`TerminalLine::links`): hyperlinks the program set (OSC
+  line's links as it draws the frame (`TerminalLine::links`), only in lines with a colon or
+  a hyperlink, as every scheme has one: hyperlinks the program set (OSC
   8, always underlined, as Zed does) and URLs in the text, with Zed's regex and its trimming of
   trailing punctuation, followed across wrapped lines (up to 20 past the screen's edges).
   Zed's file paths aren't found, since there's no editor to open them in. Holding Cmd (Ctrl)
