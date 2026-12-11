@@ -1352,8 +1352,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
   `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
   `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running" over
-  the parent (t3code's corner-up arrow, a one-line row), then Running, the whole family's
-  subthreads still working from its top-level thread, oldest start first so rows don't jump,
+  the parent (t3code's corner-up arrow, a one-line row), then Running, the descendants of
+  this thread still working (not, inside a subthread, its siblings or its parent's other
+  children), oldest start first so rows don't jump,
   with the queued ones in the same group after them in queue order, labeled Queued. The
   finished ones are folded under "Previous agents", with its count, newest first, folded by
   default, and the subchats are in a section of their own, "Chats" (one-line rows). Within a
@@ -1361,8 +1362,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   up to three levels with a corner line from its parent's logo; otherwise it sits at the group's
   top level. Each subthread row is t3code's `SubagentRowLayout` (44 px, two lines): the agent's
   logo with a running dot (a clock when queued), the title, a muted "Subagent" mark on an
-  agent's own subagent (topic 10 A), an accent dot on the open thread, and at its right the time
-  or state ("6m", "Done · 2m", "Queued", "Failed") with Stop taking its place on hover; under
+  agent's own subagent (topic 10 A), and at its right the time or state ("6m", "Done · 2m",
+  "Queued", "Failed") with Stop taking its place on hover; under
   the title, its latest line while running (following running subthreads in
   `ThreadInspector::followed`) or its result's first line once ended. Running, Previous agents
   (while open) and Chats each show six rows, then "Show 12 more". Servers (t3code's

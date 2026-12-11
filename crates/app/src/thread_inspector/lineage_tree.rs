@@ -1,10 +1,9 @@
 //! The lineage's subthreads in Running and Previous agents groups, with the rows of
 //! t3code's `ThreadSubagentsPanel` (`SubagentRowLayout`; `design/composer-subthreads`,
-//! topic 7 A): the whole family of the thread's top-level thread, each row its agent's
-//! logo (a dot while it runs), its title, its time or state and its latest line under it.
-//! Within a group, a subthread whose parent is there too stays indented under it with a
-//! corner line, up to three levels. A dot marks the thread that's open; hovering a row shows
-//! its card, with the model and result.
+//! topic 7 A): the shown thread's own subthreads, each row its agent's logo (a dot while
+//! it runs), its title, its time or state and its latest line under it. Within a group, a
+//! subthread whose parent is there too stays indented under it with a corner line, up to
+//! three levels. Hovering a row shows its card, with the model and result.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -55,8 +54,6 @@ pub(super) struct TreeRow {
     trailing: Option<String>,
     /// Its latest line while it works, or its result once it ended.
     line: Option<SharedString>,
-    /// The thread shown here.
-    is_open: bool,
     /// One of the agent's own subagents, marked Subagent (`design/composer-subthreads`, topic
     /// 10 A); agentZ's own are subthreads.
     is_agents_own: bool,
@@ -78,28 +75,12 @@ pub(super) struct SubthreadGroups {
 }
 
 impl ThreadInspector {
-    /// The top of this thread's family: the thread that delegated, through every level, the
-    /// task this one works on, or this thread. A subchat's family is its own.
-    fn tree_root(&self, store: &ProjectStore) -> ThreadId {
-        let mut id = self.thread_id;
-        for _ in 0..store.threads().len() {
-            match store
-                .thread(id)
-                .filter(|thread| thread.task.is_some())
-                .and_then(projects::Thread::parent)
-            {
-                Some(parent) => id = parent,
-                None => break,
-            }
-        }
-        id
-    }
-
-    /// The family's subthreads, each after its parent with its depth. Their groups order
-    /// them; this walk only keeps the parent-child shape.
+    /// The shown thread's own subthreads, each after its parent with its depth. Inside a
+    /// subthread these are only its descendants: not its siblings or its parent's other
+    /// children. The groups order them; this walk only keeps the parent-child shape.
     fn tree_threads(&self, store: &ProjectStore) -> Vec<(ThreadId, usize)> {
         let mut threads = Vec::new();
-        let mut stack = vec![(self.tree_root(store), 0)];
+        let mut stack = vec![(self.thread_id, 0)];
         // Bounded, in case a broken state file has a cycle.
         let mut budget = store.threads().len();
         while let Some((parent, depth)) = stack.pop() {
@@ -122,7 +103,7 @@ impl ThreadInspector {
         threads
     }
 
-    /// Follows the family's subthreads at work, for their latest line, and stops following
+    /// Follows the subthreads at work, for their latest line, and stops following
     /// those that ended.
     pub(super) fn sync_followed_subthreads(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
@@ -154,7 +135,7 @@ impl ThreadInspector {
         }
     }
 
-    /// The family's rows, before they are grouped and ordered.
+    /// The rows, before they are grouped and ordered.
     fn tree_rows(&self, cx: &mut Context<Self>) -> Vec<TreeRow> {
         let project_store = self.store.read(cx);
         let now = SystemTime::now();
@@ -222,7 +203,6 @@ impl ThreadInspector {
                     state,
                     trailing,
                     line,
-                    is_open: id == self.thread_id,
                     is_agents_own: task.is_agents_own(),
                     can_stop: task.can_stop() && task.outcome.is_none(),
                     card,
@@ -231,7 +211,7 @@ impl ThreadInspector {
             .collect()
     }
 
-    /// The family's rows in their lineage groups. Running keeps the order they started, so
+    /// The rows in their lineage groups. Running keeps the order they started, so
     /// rows don't jump, with the queued ones after them in the order they'll start; Previous
     /// agents is newest first. A child whose parent is in another group starts at the group's
     /// top level.
@@ -331,7 +311,6 @@ impl ThreadInspector {
             state,
             trailing,
             line,
-            is_open,
             is_agents_own,
             can_stop,
             card,
@@ -371,16 +350,6 @@ impl ThreadInspector {
                                 .size(LabelSize::XSmall)
                                 .color(Color::Muted),
                         ),
-                )
-            })
-            .when(is_open, |line| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("inspector-open-{}", id.0))
-                        .flex_none()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(colors.text_accent),
                 )
             })
             .child(div().flex_1())

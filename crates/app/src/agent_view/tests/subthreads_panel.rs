@@ -117,7 +117,6 @@ fn the_lineage_groups_running_and_finished_subthreads(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-line-15").is_some());
-    assert!(cx.debug_bounds("inspector-open-10").is_none());
 }
 
 /// Running keeps the order the subthreads started, oldest first, with the queued after them
@@ -196,21 +195,39 @@ fn running_is_in_start_order_with_the_queued_after_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("inspector-subthread-11").is_none());
 }
 
-/// A subthread open full screen lists its whole family, from the top, with a dot on itself.
+/// A subthread open full screen lists its parent, then only its own subthreads: not itself,
+/// its ancestors or siblings, or the top-level thread's other children.
 #[gpui::test]
-fn a_subthreads_lineage_marks_it_open(cx: &mut TestAppContext) {
+fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
     let (_view, cx) = open_in(family_snapshot(), 15, false, cx);
     cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
     cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("inspector-heading-Lineage · 2 running")
+            .is_some()
+    );
+    let top = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+            .top()
+    };
+    let order = [
+        top("inspector-parent", cx),
+        top("inspector-subthread-16", cx),
+        top("inspector-subthread-17", cx),
+    ];
+    assert!(order.is_sorted(), "{order:?}");
     for selector in [
-        "inspector-parent",
         "inspector-subthread-10",
+        "inspector-subthread-11",
+        "inspector-subthread-14",
         "inspector-subthread-15",
-        "inspector-open-15",
+        "inspector-subthread-18",
+        "inspector-subthread-19",
+        "inspector-previous",
     ] {
-        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+        assert!(cx.debug_bounds(selector).is_none(), "{selector} is hidden");
     }
-    assert!(cx.debug_bounds("inspector-open-10").is_none());
 }
 
 /// Settings › Subthreads › Where they open (t3code's `sideThreadOpenTarget`): a click opens
