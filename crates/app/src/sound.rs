@@ -17,6 +17,10 @@ pub enum Sound {
     /// The turn ended, but the agent goes on once its background work ends.
     Waiting,
     NeedsInput,
+    /// Dictation's short rising tone as the microphone comes on.
+    DictationStart,
+    /// Dictation's short falling tone as its final words come.
+    DictationStop,
 }
 
 impl Sound {
@@ -34,6 +38,8 @@ impl Sound {
             Self::Finished => "sounds/agent_finished.wav",
             Self::Waiting => "sounds/agent_waiting.wav",
             Self::NeedsInput => "sounds/agent_needs_input.mp3",
+            Self::DictationStart => "sounds/dictation_start.wav",
+            Self::DictationStop => "sounds/dictation_stop.wav",
         }
     }
 }
@@ -49,11 +55,29 @@ pub fn play_for_status(
 ) {
     let sound = Sound::for_status(status);
     let settings = AppSettingsStore::global(cx).read(cx).settings();
-    let when = match sound {
-        Sound::Finished | Sound::Waiting => settings.play_sound_when_finished,
-        Sound::NeedsInput => settings.play_sound_when_input_needed,
+    let when = match status {
+        ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => {
+            settings.play_sound_when_input_needed
+        }
+        ThreadStatus::Waiting | ThreadStatus::Working | ThreadStatus::Completed => {
+            settings.play_sound_when_finished
+        }
     };
     if when.should_play(is_visible, is_window_active) {
+        play(sound, cx);
+    }
+}
+
+/// Plays a dictation cue when Settings › Dictation's sounds are on. The tones themselves are
+/// already quiet (`tooling/dictation-tones.swift`, Dictator's loudness targets); the app's volume
+/// setting still applies to them.
+pub fn play_dictation_cue(sound: Sound, cx: &mut App) {
+    if AppSettingsStore::global(cx)
+        .read(cx)
+        .settings()
+        .dictation
+        .sounds
+    {
         play(sound, cx);
     }
 }
@@ -218,7 +242,13 @@ mod tests {
 
     #[test]
     fn the_bundled_sounds_decode() {
-        for sound in [Sound::Finished, Sound::Waiting, Sound::NeedsInput] {
+        for sound in [
+            Sound::Finished,
+            Sound::Waiting,
+            Sound::NeedsInput,
+            Sound::DictationStart,
+            Sound::DictationStop,
+        ] {
             let bytes = assets::Assets
                 .load(sound.asset_path())
                 .ok()
@@ -226,8 +256,12 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} is bundled", sound.asset_path()));
             let decoded =
                 macos::decode(&bytes).unwrap_or_else(|| panic!("{} decodes", sound.asset_path()));
-            // The shortest, the waiting tap, is over half a second.
-            assert!(decoded.duration() > 0.5, "{sound:?} is a whole sound");
+            // The dictation cues are intentionally short; the agent sounds are longer.
+            let shortest = match sound {
+                Sound::DictationStart | Sound::DictationStop => 0.1,
+                _ => 0.5,
+            };
+            assert!(decoded.duration() > shortest, "{sound:?} is a whole sound");
         }
     }
 }

@@ -117,6 +117,10 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
     run_until(&view, cx, "listened", |_, cx| {
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
     });
+    assert_eq!(
+        cx.update(|_, cx| crate::sound::take_played_for_test(cx)),
+        [crate::sound::Sound::DictationStart]
+    );
     run_until(&view, cx, "showed what it heard", |view, cx| {
         view.composer.read(cx).text() == "Fix hello"
     });
@@ -139,6 +143,10 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
     });
     assert_eq!(composer_text(&view, cx), "Fix Hello world.");
+    assert_eq!(
+        cx.update(|_, cx| crate::sound::take_played_for_test(cx)),
+        [crate::sound::Sound::DictationStop]
+    );
     assert_eq!(
         composer.read_with(cx, |composer, _| composer.dimmed_range()),
         None
@@ -167,6 +175,10 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         )
     });
     assert_eq!(composer_text(&view, cx), "Fix Hello world.");
+    assert_eq!(
+        cx.update(|_, cx| crate::sound::take_played_for_test(cx)),
+        [crate::sound::Sound::DictationStart]
+    );
     assert_eq!(
         composer.read_with(cx, |composer, _| composer.dimmed_range()),
         None
@@ -222,5 +234,39 @@ fn finishing_dictation_can_send_the_transcript(cx: &mut TestAppContext) {
             |request| matches!(request, Request::Prompt { prompt, .. } if *prompt == PromptPart::text("Hello world."))
         ),
         "{requests:?}"
+    );
+}
+
+/// Settings › Dictation's switch mutes the start and finish cues.
+#[gpui::test]
+fn dictation_cues_follow_their_setting(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.dictation.sounds = false, cx)
+        });
+        dictation::set_support_for_test(
+            Support::Available,
+            Some(fake_helper(directory.path(), false)),
+            cx,
+        );
+    });
+
+    view.update(cx, |view, cx| view.start_dictation(cx));
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    view.update(cx, |view, cx| view.finish_dictation(cx));
+    run_until(&view, cx, "finished", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+    assert_eq!(
+        cx.update(|_, cx| crate::sound::take_played_for_test(cx)),
+        []
     );
 }

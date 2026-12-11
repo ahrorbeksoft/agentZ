@@ -13,6 +13,7 @@ use crate::app_settings::{AppSettingsStore, DictationFinish};
 use crate::dictation::insertion::{DraftChanged, Placement};
 use crate::dictation::{self, ErrorCode, HelperEvent, HelperInput, ListenOptions, MicrophoneClaim};
 use crate::machines::ThreadKey;
+use crate::sound::{self, Sound};
 
 /// Where a dictation is.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -277,6 +278,7 @@ impl DictationSession {
                 // Stopped while it was starting: the helper has stopped already.
                 if self.phase != DictationPhase::Finishing {
                     self.phase = DictationPhase::Listening;
+                    sound::play_dictation_cue(Sound::DictationStart, cx);
                 }
             }
             HelperEvent::Level { level } => {
@@ -298,6 +300,7 @@ impl DictationSession {
                     self.language = Some(language.clone());
                 }
                 if self.hear(text, String::new(), true, cx) {
+                    sound::play_dictation_cue(Sound::DictationStop, cx);
                     let finish = AppSettingsStore::global(cx)
                         .read(cx)
                         .settings()
