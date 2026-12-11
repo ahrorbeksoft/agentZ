@@ -42,6 +42,7 @@ idna.workspace = true
 image.workspace = true
 jiff.workspace = true
 log.workspace = true
+lru.workspace = true
 markdown.workspace = true
 menu.workspace = true
 paths.workspace = true
