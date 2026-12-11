@@ -8,7 +8,9 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::Request;
-use agentz_protocol::accounts::{AccountId, ExtraUsage, LimitResets, LimitWindow, used_up_window};
+use agentz_protocol::accounts::{
+    AccountId, AccountStatus, ExtraUsage, LimitResets, LimitWindow, used_up_window,
+};
 pub(crate) use agentz_protocol::accounts::{Pace, pace};
 use agentz_protocol::agents::AgentId;
 use gpui::{
@@ -81,6 +83,29 @@ pub(crate) fn fill_color(window: &LimitWindow, now: SystemTime, cx: &App) -> Hsl
         Some(Pace::RunsOut { .. }) => status.error,
         None => limit_color(left, cx),
     }
+}
+
+/// An account's windows flattened for a view with no pool tabs: each window's label names
+/// its pool, since Gemini's and the third-party models' 5-hour windows would otherwise read
+/// alike.
+pub(crate) fn windows_with_pool_labels(status: &AccountStatus) -> Vec<LimitWindow> {
+    let mut windows = Vec::new();
+    let mut add = |pool: Option<&str>, window: &LimitWindow| {
+        let mut window = window.clone();
+        if let Some(pool) = pool {
+            window.label = format!("{} · {pool}", window.label);
+        }
+        windows.push(window);
+    };
+    for window in &status.windows {
+        add(status.pool.as_deref(), window);
+    }
+    for pool in &status.other_pools {
+        for window in &pool.windows {
+            add(Some(&pool.label), window);
+        }
+    }
+    windows
 }
 
 /// The windows, one row each. `key` tells the account's rows apart in tests.
@@ -564,7 +589,11 @@ impl Render for UsagePopover {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let accounts = self.client.read(cx).accounts(&self.agent_id);
         let entry = account_entry(&accounts, self.account);
-        let read_at = accounts.status(self.account).map(|read| read.read_at);
+        let read = accounts.status(self.account);
+        let windows = read
+            .map(|read| windows_with_pool_labels(&read.status))
+            .unwrap_or_default();
+        let read_at = read.map(|read| read.read_at);
         let footer = self.render_footer(read_at, cx);
         let usage_button = self.usage_page.clone().map(|url| {
             Button::new("usage-gauge-page", "Usage")
@@ -613,7 +642,7 @@ impl Render for UsagePopover {
             )
             .child(render_limit_windows(
                 "gauge",
-                &entry.windows,
+                &windows,
                 SystemTime::now(),
                 cx,
             ))
@@ -771,6 +800,37 @@ pub(crate) fn reset_phrase(at: SystemTime, now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pooled_windows_are_flattened_with_their_pool_in_the_label() {
+        let window = |label: &str| LimitWindow {
+            label: label.into(),
+            used_percent: 0.,
+            resets_at: None,
+            length: None,
+        };
+        let status = AccountStatus {
+            windows: vec![window("5-hour"), window("Weekly")],
+            pool: Some("Gemini Models".into()),
+            other_pools: vec![agentz_protocol::accounts::LimitPool {
+                label: "Claude and GPT models".into(),
+                windows: vec![window("5-hour")],
+            }],
+            ..AccountStatus::default()
+        };
+        let labels: Vec<String> = windows_with_pool_labels(&status)
+            .into_iter()
+            .map(|window| window.label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "5-hour · Gemini Models".to_string(),
+                "Weekly · Gemini Models".to_string(),
+                "5-hour · Claude and GPT models".to_string(),
+            ]
+        );
+    }
 
     #[test]
     fn durations_read_like_t3codes() {
