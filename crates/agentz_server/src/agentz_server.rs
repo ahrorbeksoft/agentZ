@@ -55,6 +55,7 @@ use http_client::HttpClient;
 use registry::{AgentCommand, ShellEnvironmentReady};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
+use util::ResultExt as _;
 
 pub use accounts::{
     AgentDescription, KeyLogin, LoggedIn, LoginCheck, Reader, ReaderCommand, StatusCommand,
@@ -189,6 +190,8 @@ fn binary_modified() -> Option<u64> {
 
 /// Starts the server on the runtime.
 pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<ServerHandle> {
+    #[cfg(unix)]
+    util::increase_open_file_limit().log_err();
     let machine = machine_info(&config.data_dir)?;
     #[cfg(unix)]
     let can_hand_off = config.listener.is_some() && config.agent_control.is_some();
