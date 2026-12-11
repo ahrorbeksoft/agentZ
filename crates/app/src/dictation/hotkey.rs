@@ -307,9 +307,9 @@ fn install_tap(
     actions: UnboundedSender<PushAction>,
 ) -> Option<TapGuard> {
     let started = Instant::now();
-    // The closure is built before its tap exists, so the port goes through this cell as a
-    // plain address; keeping the CF type here would make the cell needlessly non-Send.
-    let port = Arc::new(Mutex::new(None::<usize>));
+    // The closure is built before its tap exists. Its source goes on the main run loop below,
+    // so the callback and this cell stay on the foreground thread.
+    let port = Rc::new(RefCell::new(None::<CFMachPort>));
     let tap_port = port.clone();
     // Dictator's active key tap is in the annotated session rather than at the HID point: it
     // still hears the user in other apps, while staying at the layer Accessibility covers.
@@ -332,8 +332,8 @@ fn install_tap(
                 event_type,
                 CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
             ) {
-                if let Some(port) = *lock(&tap_port) {
-                    unsafe { CGEventTapEnable(port as CFMachPortRef, true) };
+                if let Some(port) = tap_port.borrow().clone() {
+                    unsafe { CGEventTapEnable(port.as_concrete_TypeRef(), true) };
                 }
                 return Some(event.clone());
             }
@@ -361,7 +361,7 @@ fn install_tap(
         },
     )
     .ok()?;
-    *lock(&port) = Some(tap.mach_port.as_concrete_TypeRef() as usize);
+    *port.borrow_mut() = Some(tap.mach_port.clone());
     let source = tap.mach_port.create_runloop_source(0).ok()?;
     unsafe {
         CFRunLoop::get_main().add_source(&source, kCFRunLoopCommonModes);
