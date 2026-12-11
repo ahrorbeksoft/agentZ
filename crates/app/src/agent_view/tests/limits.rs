@@ -641,17 +641,13 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
         ]
     );
 
-    // Also while the agent works: picking another agent schedules it for the next message.
+    // While the agent works the chip offers no agent to switch to, as before.
     requests.borrow_mut().clear();
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
     cx.run_until_parked();
     click("who-answers", cx);
-    assert!(cx.debug_bounds("thread-agent-codex").is_some());
-    click("thread-agent-codex", cx);
-    assert_eq!(
-        switched(&requests),
-        vec![(ThreadId(2), codex, AccountChoice::Default)]
-    );
+    assert!(cx.debug_bounds("thread-agent-codex").is_none());
+    assert!(switched(&requests).is_empty());
 }
 
 #[test]

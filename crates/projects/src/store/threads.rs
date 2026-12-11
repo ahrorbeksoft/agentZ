@@ -57,7 +57,6 @@ impl ProjectStore {
             is_draft: false,
             unsent_text: None,
             unsent_mentions: Vec::new(),
-            next_agent: None,
         });
         self.changed();
         Some(id)

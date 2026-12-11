@@ -411,14 +411,10 @@ impl AgentView {
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);
-                    if !self.send_after_uploads {
-                        self.sends_to_queue = false;
-                    }
                 }
             }
             Err(error) => {
                 self.send_after_uploads = false;
-                self.sends_to_queue = false;
                 self.composer
                     .update(cx, |composer, cx| composer.remove_chip(chip, cx));
                 self.attachment_failed(format!("{failure}: {error:#}"), cx);

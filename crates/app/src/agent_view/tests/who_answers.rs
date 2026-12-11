@@ -1,18 +1,8 @@
-//! Tests of the who-answers chip: the agents in its menu, a pick made mid-turn, and the
-//! subthread composer.
+//! Tests of the who-answers chip: which agents its menu offers, and the subthread composer.
 
 use super::*;
 
-/// While another agent waits for the running turn to end, the chip's menu offers the agents
-/// alone: the next agent's models aren't known until its session opens.
-#[gpui::test]
-fn a_mid_turn_agent_pick_shows_the_next_agent_and_only_agent_rows(cx: &mut TestAppContext) {
-    let mut snapshot = snapshot(None);
-    snapshot.threads[1].next_agent = Some(projects::NextAgent {
-        agent_id: "codex".into(),
-        account: None,
-    });
-    let (view, cx) = open_in(snapshot, 2, false, cx);
+fn install_mock_and_codex(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
     let client = view.read_with(cx, |view, _| view.client.clone());
     cx.update(|_, cx| install_agents(&client, &[("mock", "Mock"), ("codex", "Codex")], cx));
     client.update(cx, |client, cx| {
@@ -25,7 +15,10 @@ fn a_mid_turn_agent_pick_shows_the_next_agent_and_only_agent_rows(cx: &mut TestA
             cx,
         )
     });
-    let thread = view.read_with(cx, |view, _| view.thread.clone());
+}
+
+/// Gives the thread a model choice, so the chip's menu has the rows a real composer's does.
+fn install_model_choice(thread: &Entity<AgentThread>, cx: &mut VisualTestContext) {
     let options: Vec<acp::SessionConfigOption> = serde_json::from_value(serde_json::json!([
         {"id": "model", "name": "Model", "category": "model", "type": "select",
          "currentValue": "sonnet",
@@ -34,19 +27,59 @@ fn a_mid_turn_agent_pick_shows_the_next_agent_and_only_agent_rows(cx: &mut TestA
     ]))
     .expect("options");
     thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
-        thread.set_working_for_test(true, cx);
-        thread.update_state_for_test(|state| state.config_options = options, cx);
+        thread.update_state_for_test(|state| state.config_options = options, cx)
     });
-    assert_eq!(
-        view.read_with(cx, |view, cx| view.shown_agent(cx)),
-        Some((AgentId::new("codex"), None))
-    );
+}
+
+/// A subthread agentZ delegated can go on with another agent, as any thread can
+/// (`design/composer-subthreads`, topic 9 A): its chip lists the agents beside its models.
+#[gpui::test]
+fn a_subthreads_chip_offers_other_agents(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
+    install_mock_and_codex(&view, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    install_model_choice(&thread, cx);
+    cx.run_until_parked();
+
     click_on("who-answers", cx);
     assert!(cx.debug_bounds("thread-agent-mock").is_some());
     assert!(cx.debug_bounds("thread-agent-codex").is_some());
-    assert!(cx.debug_bounds("model-opus").is_none());
-    assert!(cx.debug_bounds("model-sonnet").is_none());
+    assert!(cx.debug_bounds("manage-agents").is_some());
+    assert!(cx.debug_bounds("model-opus").is_some());
+}
+
+/// Switching agents is between turns again: while one runs, the menu doesn't offer them.
+#[gpui::test]
+fn a_working_threads_chip_doesnt_offer_other_agents(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    install_mock_and_codex(&view, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    install_model_choice(&thread, cx);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, cx| view.thread.read(cx).is_working()));
+
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("thread-agent-mock").is_none());
+    assert!(cx.debug_bounds("thread-agent-codex").is_none());
+    assert!(cx.debug_bounds("new-thread-agent-mock").is_none());
+    assert!(cx.debug_bounds("new-thread-agent-codex").is_none());
+    assert!(cx.debug_bounds("manage-agents").is_none());
+    assert!(cx.debug_bounds("model-opus").is_some());
+    assert!(cx.debug_bounds("model-picker").is_some());
+    dismiss_menu(cx);
+    assert!(cx.debug_bounds("model-picker").is_none());
+
+    thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, cx| view.thread.read(cx).is_working()));
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("model-picker").is_some());
+    assert!(cx.debug_bounds("thread-agent-mock").is_some());
+    assert!(cx.debug_bounds("thread-agent-codex").is_some());
 }
 
 /// A subthread delegated here can be messaged, and its composer says so

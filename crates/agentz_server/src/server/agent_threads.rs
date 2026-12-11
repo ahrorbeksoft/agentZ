@@ -269,8 +269,8 @@ impl Server {
         }
         agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
         agent_thread.set_attachments(self.attachments_for_thread(thread_id));
-        let queued_messages = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages);
+        let (queued_messages, steering) = self.queues.state(thread_id);
+        agent_thread.set_queued_messages(queued_messages, steering);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread.set_defaults(self.account_settings(&agent_id, account).session_defaults());
         self.set_login_methods(&mut agent_thread, &agent_id, account);

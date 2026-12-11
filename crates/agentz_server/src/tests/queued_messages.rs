@@ -77,8 +77,9 @@ async fn queued_messages_outlive_the_app_and_the_server() {
         .await;
 }
 
-/// Sending a queued message into the turn, for an agent that can't take one: it goes first and
-/// the turn stops for it, as Send Now did (`design/composer-subthreads`, topic 3 A).
+/// Steering a queued message, for an agent that can't take one into its turn: it goes first
+/// and the turn stops once its current step is done, here at once because the step waits for
+/// permission.
 #[tokio::test(flavor = "multi_thread")]
 async fn steering_a_queued_message_ends_the_turn_for_it() {
     let Some(server) = TestServer::start() else {
@@ -109,6 +110,105 @@ async fn steering_a_queued_message_ends_the_turn_for_it() {
         })
         .await;
     assert!(client.queued_texts(thread_id).is_empty());
+    assert!(!client.thread(connection).state.steering_queued);
+}
+
+/// While that step's tool call still runs, steering waits for the step rather than cutting
+/// through it. Once the turn is stopped, the steering message goes first.
+#[tokio::test(flavor = "multi_thread")]
+async fn steering_waits_for_a_running_tool_calls_step() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries.iter().any(
+                |entry| matches!(entry, Entry::ToolCall(call) if call.id.0.as_ref() == "running-1"),
+            )
+        })
+        .await;
+    client.queue(thread_id, "now").await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id) == ["now"])
+        .await;
+    let id = client.thread(connection).state.queued_messages[0].id;
+    client
+        .ok(Request::SteerQueuedMessage { connection, id })
+        .await;
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let thread = client.thread(connection);
+    assert!(thread.is_working());
+    assert!(thread.state.steering_queued);
+    assert_eq!(client.queued_texts(thread_id), ["now"]);
+    assert_eq!(client.user_messages(thread_id), ["running"]);
+
+    client.ok(Request::Cancel(connection)).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(thread_id) == ["running", "now"]
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    assert!(!client.thread(connection).state.steering_queued);
+}
+
+/// Send Now moves its message to the front and stops the turn at once, even while a tool
+/// call runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn send_now_cancels_the_turn_and_sends_first() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries.iter().any(
+                |entry| matches!(entry, Entry::ToolCall(call) if call.id.0.as_ref() == "running-1"),
+            )
+        })
+        .await;
+    client.queue(thread_id, "later").await;
+    client.queue(thread_id, "now").await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id).len() == 2)
+        .await;
+    let now = client.thread(connection).state.queued_messages[1].id;
+    client
+        .ok(Request::SendQueuedMessageNow {
+            connection,
+            id: now,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.user_messages(thread_id) == ["running", "now", "later"]
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    assert!(client.queued_texts(thread_id).is_empty());
+    assert!(!client.thread(connection).state.steering_queued);
 }
 
 /// A steered message the agent doesn't take in yet shows as steering, out of the queue, until

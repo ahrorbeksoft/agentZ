@@ -488,7 +488,9 @@ send_lock = threading.Lock()
 ACP_V2 = os.environ.get("MOCK_ACP_V2")
 v2 = False
 # The prompt whose turn runs on v2, as (request id, session id). Prompts sent meanwhile wait in
-# the queue, and the next is taken in once the turn ends (from `v2_ready`).
+# the queue, and the next is taken in once the turn ends (from `v2_ready`), except that one sent
+# while `running` is in the foreground backgrounds that command and is taken in at once, as a
+# steered message reaches Claude Agent.
 v2_turn = None
 v2_queue = []
 v2_ready = []
@@ -600,7 +602,7 @@ def to_v2(message):
 def from_v2(message):
     """The v1 message the mock reads for one sent on v2, or None for a prompt that waits for the
     turn before it."""
-    global v2_turn
+    global running_turn, v2_turn
     method = message.get("method")
     params = message.get("params") or {}
     if method == "auth/login":
@@ -617,8 +619,19 @@ def from_v2(message):
                   "error": {"code": -32800, "message": "Request cancelled"}})
     elif method == "session/prompt":
         if v2_turn is not None:
-            v2_queue.append(message)
-            return None
+            active_id, active_session = v2_turn
+            if running_turn == active_id and active_session == params["sessionId"]:
+                # Claude Agent takes a message sent into a running command's turn: the command
+                # goes on in the background, its turn ends, and the message is taken in at once.
+                running_turn = None
+                v2_background.setdefault(active_session, []).append(
+                    {"type": "terminal", "terminalId": "running-1",
+                     "toolCallId": "running-1"})
+                send({"jsonrpc": "2.0", "id": active_id,
+                      "result": {"stopReason": "end_turn"}})
+            if v2_turn is not None:
+                v2_queue.append(message)
+                return None
         v2_turn = (message["id"], params["sessionId"])
         message_id = f"user-{message['id']}"
         with send_lock:

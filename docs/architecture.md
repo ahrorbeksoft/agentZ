@@ -1437,7 +1437,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
-  `queue_edits.rs`, `model_picker.rs` with `model_picker/agent_choices.rs`, `text_input`'s
+  `model_picker.rs` with `model_picker/agent_choices.rs`, `text_input`'s
   several-line mode; picked in `design/composer/`, `design/composer-2/` and
   `design/composer-subthreads/`, topics 1 to 5 and 9): Zed's message editor, in a card
   (rounded and outlined, see below) in a sent thread as on the new thread screen, 16 px in
@@ -1446,11 +1446,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   its model and effort ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model),
   then the agent's mode and other session settings. The chip's menu starts with the agents
   and their accounts (`model_picker/agent_choices.rs`), then the model, Manage Models…, the
-  effort and the model's other settings. While the session starts, "Loading options…" stands
-  where its choices go. The footer's right leaves the mic's place (built apart in
-  `agent_view/dictation.rs`), then Send. A thread's machine, branch and context are in its
-  panel (t3code's compact composer, the user's screenshots of December 8, 2026; on the new
-  thread screen its pickers, see Thread panel), so its composer is the card alone; in a
+  effort and the model's other settings. The agent rows are there only between turns; a
+  subthread agentZ delegated can switch as any thread can. While the session starts,
+  "Loading options…" stands where its choices go. The footer's right
+  leaves the mic's place (built apart in `agent_view/dictation.rs`), then Send. A thread's
+  machine, branch and context are in its panel (t3code's compact composer, the user's
+  screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
+  its composer is the card alone; in a
   workspace pane, which has no panel, the strip under the card (`render_composer_strip`) says
   where the thread works and carries the context ring and usage gauge the footer no longer
   has, and on its new thread screen has the checkout and machine pickers at the left and the
@@ -1494,25 +1496,25 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   The view switch's waiting count is drawn in the solid editor color
   (`window_background::solid_editor_background`), as a background picture's see-through
   theme makes it clear.
-  Send is t3code's round button in the theme's action color (`design/t3-colors` topic 3,
-  `theme_colors::action_colors`), the text at 12% with nothing to send, with a soft shadow in
-  the action color (`shadow-xs shadow-message-action/24`, `theme_colors::action_shadow`) and
-  a 5% grow under the pointer (`hover:scale-105`, over the box's edges, so nothing moves).
-  While an agent that takes steering works and there's text, Stop stays beside a worded
-  button that says what Enter does: "Steer ↵", or "Queue ⌘↵" while ⌘ (Ctrl on Linux) is held
-  (`send_button.rs`, topic 2 B). ⌘-click queues too. Stop is Zed's `Tinted(Error)`
-  (`design/theme-colors` topic 3), in the same 36 px box (t3code's `h-9 w-9` beside its 14 px
-  text, as agentZ's; `ComposerPrimaryActions.tsx`, PR #24865). An agent that can't take a
-  message into its turn keeps the round button, which queues while anything waits. While a
-  queued message is edited, the worded button is "Update queued message" (topic 3 A).
+  Send and Queue are t3code's round button in the theme's action color (`design/t3-colors`
+  topic 3, `theme_colors::action_colors`), the text at 12% with nothing to send, with a soft
+  shadow in the action color (`shadow-xs shadow-message-action/24`,
+  `theme_colors::action_shadow`) and a 5% grow under the pointer (`hover:scale-105`, over the
+  box's edges, so nothing moves). While the agent works and the composer is empty the one
+  button is Stop, Zed's `Tinted(Error)` (`design/theme-colors` topic 3); with text it is the
+  round QueueMessage button, and Send otherwise (`send_button.rs`). They sit in the same
+  36 px box (t3code's `h-9 w-9` beside its 14 px text, as agentZ's;
+  `ComposerPrimaryActions.tsx`, PR #24865), so the footer doesn't move as one replaces
+  another.
   The text is one line, growing with the text to eight, then scrolling. Shift-Enter
-  makes a new line and Enter sends; while the agent works it steers, and ⌘↵ queues. With
-  Settings › Threads' "Use modifier to send" (Zed's `use_modifier_to_send`), ⌘↵ does what
-  Enter otherwise does, Enter makes a new line, and ⌘⇧↵ queues. Pasted text keeps its
+  makes a new line and Enter sends; while the agent works the message queues, and Enter again
+  in the focused, empty composer steers the next queued message. With Settings › Threads'
+  "Use modifier to send" (Zed's `use_modifier_to_send`), ⌘↵ sends or queues as Enter
+  otherwise does, and Enter makes a new line. Pasted text keeps its
   line breaks, and Up/Down move between rows, unless a menu is open for the composer
   (`TextInput && menu`). At the composer's edges they recall (`agent_view/prompt_history.rs`,
-  caught before the text field takes them): Up in an empty composer edits the last queued
-  message in place (Zed's `handle_message_editor_move_up`), and otherwise Up from the very
+  caught before the text field takes them): Up in an empty composer takes the last queued
+  message back to edit (Zed's `handle_message_editor_move_up`), and otherwise Up from the very
   start of the text steps back through the thread's sent prompts (t3code's
   `composerPromptHistory.ts`): the user's own, not another agent's, the CLI's or a subthread's
   task, one step for a prompt sent twice in a row, their mentions as chips again
@@ -1729,31 +1731,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   read from the image's header when it's kept). A tool call the agent lets the client cancel
   on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
   its Stop in the row is for a design round.
-- **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`,
-  `agent_view/queue_edits.rs`; Zed's message queue, t3code's `QueuedRunsControl` and
-  `useQueuedRunEdit`, `design/composer-subthreads` topic 3 A): a message sent while the agent
-  works, or while others wait, joins the thread's queue on its server (`Request::QueueMessage`),
-  which saves it in `queues.json` and sends one each time a turn ends, so the queue outlives
-  the app and the server. Clients show it from `ThreadState::queued_messages` as "2 queued
-  messages" over the composer, a row each with its text and, on hover, Send into the Current
-  Turn (↑), Edit (a pencil) and ×. Its images show as thumbnails. There is no disclosure or
-  Clear All button, as t3code has none; Zed's `ClearMessageQueue` key still clears it. Edit
-  keeps the message in its place and puts it in the composer with its chips (files, folders,
-  threads, images) as they were (`AgentView::restore_prompt`): its row reads "Editing in the
-  composer" with Cancel, and Send becomes "Update queued message", which sends
-  `Request::UpdateQueuedMessage` so the queue keeps the message's place. What the composer
-  held before comes back once the edit is sent or cancelled, and Escape cancels it. When the
-  message leaves the queue meanwhile (sent, or removed on another client), the edit ends as
-  t3code recovers it: unchanged, the old draft comes back; changed, it stays only where there
-  was no draft. Zed's queue keys act on the first message while there's a queue
-  (`agent::SendNextQueuedMessage`, `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends
-  it into the turn (or now, stopping the turn, for an agent that can't steer), ⌃⌘E edits it,
-  ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on Linux).
-  They're in the shortcut sheet, and in the command palette only while there's a queue. Up in
-  an empty composer edits the last message (see Composer).
+- **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`; Zed's message queue): a
+  message sent while the agent works, or while others wait, joins the thread's queue on its
+  server (`Request::QueueMessage`), which saves it in `queues.json` and sends one each time a
+  turn ends, so the queue outlives the app and the server. Clients show it from
+  `ThreadState::queued_messages`, with Edit, Steer, Send Now (`SendQueuedMessageNow`, which
+  moves it to the front and cancels the turn at once) and ×, and Clear All. The list starts
+  open, as Zed's does, and opens again whenever the user queues a message. Its images show as
+  thumbnails. Edit takes the message off the queue and back into the composer with its chips
+  (files, folders, threads, images) as they were (`AgentView::restore_prompt`). Zed's queue
+  keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
+  `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
+  edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
+  Linux). They're in the shortcut sheet, and in the command palette only while there's a
+  queue. Up in an empty composer edits the last message (see Composer).
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
-  `design/thread/` and `design/composer-subthreads`, topic 2 B): Enter in the composer sends
-  `Request::SteerMessage` while the agent works. An agent on ACP v2
+  `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
+  Enter in the focused, empty composer steers the next one. An agent on ACP v2
   (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2). So does
   `agy acp` 1.5.0 or later on v1 (`antigravity_steers_with_prompt`, from its
   `agentInfo.version`, as t3code's `antigravitySteersWithPrompt`; `is_antigravity` knows it
@@ -1761,14 +1755,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the running prompt `end_turn` and carries the turn on under the new one, so the wire
   (`Wire::steer_with_prompts`) reports the new prompt taken in (`_agentz/prompt_taken`) right
   after that answer, the prompt goes without v2's `agentz/steered` mark, and the turn ends
-  with the last such prompt's answer. A message sent into the turn stays in the queue, above
-  the queued ones, marked "Steering…" and with no buttons, until it shows in the thread
-  (`ThreadState::steering_messages`, from `AgentThread::show_steering`): while its mentions
-  and images are read, until the agent takes it in, and while it waits for the turn to end.
-  Messages typed meanwhile queue behind it. For an agent that can't steer, the composer's
-  message queues instead. A queued message's ↑ (`SteerQueuedMessage`) goes into the turn the
-  same way where the agent takes it; anywhere else it moves first and cancels the turn, which
-  is what Send Now did, so the queue sends it once the turn has ended.
+  with the last such prompt's answer.
+  Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits
+  for the step the agent is on (`ThreadState::steering_queued`): once no tool call since the
+  last message is running (or it asks for permission), the server cancels the turn and the
+  queue sends the message. Editing or removing the front message disarms it. A message sent
+  into the turn stays in the queue, above the queued ones, marked "Steering…" and with no
+  buttons, until it shows in the thread (`ThreadState::steering_messages`, from
+  `AgentThread::show_steering`): while its mentions and images are read, until the agent takes
+  it in, and while it waits for the turn to end. Messages typed meanwhile queue behind it.
 - **Retry** (`AgentThread::retry_message`, `Request::RetryMessage`, `ThreadState::failed_message`,
   `agent_view/notices.rs`'s `render_not_sent`; Zed's `retry_button`; login round topic 5, chat apps'
   "Not Delivered"): a message the agent didn't get through fails rather than waiting, and is
@@ -2009,15 +2004,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (topic 10 A, `usage_left_label`): this thread's for its own agent, the agent's account for
   new threads (`AgentAccounts::new_thread_account`) for another, in the accounts' words,
   yellow at 15% or less and red once used up, and nothing while it isn't read or is logged out.
-  The picker works while the agent does. Picked mid-turn, the agent or account waits in
-  `Thread::next_agent`: the running turn goes on with the agent it started on, the composer
-  chip already shows the new one ("…, from your next message" in its tooltip), a steer still
-  goes to the running agent, and queued messages wait. Once the turn ends
-  (`switch_agents_after_turns`), the switch is made and the next message, a queued one too,
-  goes to the new agent; picking the running agent again first cancels the wait. A subthread
-  agentZ delegated can switch too (topic 9 A); an agent's own subagent, a queued task and one
-  running elsewhere can't. Between turns, picking another agent or account (of any agent)
-  stops the thread's agent, keeping the conversation in its transcript, and starts
+  The picker offers other agents and accounts only between turns. Picking one stops the
+  thread's agent, keeping the conversation in its transcript, and starts
   the new one in the same thread and folder: in the session it had in the thread, if it was
   there before (`Thread::other_sessions`, each with how many entries it saw), or in a new one.
   Nothing more shows until the next message, which brings what that session hasn't seen of
@@ -2025,8 +2013,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   since it left for one coming back, nothing when that's nothing. The message gets t3code's
   "Context handoff" divider over it, from → to with their icons (by account when it's the
   same agent), from `ThreadState::handoffs`. Each finished turn records who answered it, with
-  which model and effort, and how it ended (`TurnTime`), so the handoff names them. A task
-  keeps the agent it was given to.
+  which model and effort, and how it ended (`TurnTime`), so the handoff names them. A
+  subthread agentZ delegated can switch too; the agent's own subagents run on their parent's
+  agent, and a queued task or one running elsewhere has no agent here to switch.
 - **Forking** (`Request::{ForkThread, MergeBack}`, `Server::{fork_thread, merge_back}` in
   `server/workspace_requests.rs`, `agentz_protocol::thread::{fork_handoff, merge_handoff}`,
   `Thread::forked_from`, `agent_view/forks.rs`'s `render_fork_dividers`, `render_fork_source_pill`

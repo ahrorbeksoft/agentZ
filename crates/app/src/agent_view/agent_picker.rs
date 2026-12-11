@@ -31,8 +31,8 @@ use super::{AgentView, AgentViewEvent};
 impl AgentView {
     /// Who can answer, for the top of the who-answers menu (`design/composer-subthreads`,
     /// topic 1 A): the machine's installed agents, read as the menu opens. A new thread is made
-    /// again with the one picked; a sent thread goes on with it, from its next message when a
-    /// turn runs (topic 4 A). An agent with two or more accounts has them beside its row
+    /// again with the one picked; a sent thread goes on with it between turns. An agent with
+    /// two or more accounts has them beside its row
     /// (`design/chats-2`, topics 9 A and 10 B), where picking one goes on with the agent on
     /// it; the agent's row picks as before.
     pub(super) fn agent_choices_source(
@@ -51,19 +51,17 @@ impl AgentView {
             registry: self.registry.clone(),
             client: self.client.clone(),
             store: self.store.clone(),
+            thread: self.thread.clone(),
+            can_switch: picker == PickerFor::NewThread || self.can_switch_agents(cx),
             current_agent: agent_id,
             current_account: account.flatten(),
             offers_terminal,
         }
     }
 
-    /// The agent and account the composer shows: the one picked for the next message while a
-    /// turn runs, or the thread's.
+    /// The agent and account the composer shows.
     pub(super) fn shown_agent(&self, cx: &App) -> Option<(AgentId, Option<AccountId>)> {
         let thread = self.store.read(cx).thread(self.thread_id);
-        if let Some(next) = thread.and_then(|thread| thread.next_agent.as_ref()) {
-            return Some((AgentId::new(next.agent_id.clone()), next.account));
-        }
         let agent_id = self.agent_id.clone()?;
         Some((agent_id, thread.and_then(|thread| thread.account)))
     }
@@ -269,14 +267,18 @@ pub(super) struct AgentChoicesSource {
     registry: Entity<AgentRegistryStore>,
     client: Entity<ServerClient>,
     store: Entity<ProjectStore>,
-    /// The agent and account answering now, or next.
+    /// Read as the menu opens: the turn may have started or ended since the composer's render.
+    thread: Entity<AgentThread>,
+    /// Whether this thread may switch agents when idle.
+    can_switch: bool,
+    /// The agent and account answering now.
     current_agent: Option<AgentId>,
     current_account: Option<AccountId>,
     offers_terminal: bool,
 }
 
 impl AgentChoicesSource {
-    pub(super) fn build(&self, cx: &App) -> AgentChoices {
+    pub(super) fn build(&self, cx: &App) -> Option<AgentChoices> {
         let installed: Vec<(AgentId, SharedString)> = {
             let registry = self.registry.read(cx);
             registry
@@ -305,6 +307,11 @@ impl AgentChoicesSource {
             PickerFor::SentThread => ("thread-agent", "thread-account"),
         };
         let store = self.store.read(cx);
+        let offers_agents = self.can_switch
+            && (self.picker == PickerFor::NewThread || !self.thread.read(cx).is_working());
+        if !offers_agents {
+            return None;
+        }
         let agents = installed
             .into_iter()
             .map(|(agent_id, name)| {
@@ -422,7 +429,7 @@ impl AgentChoicesSource {
                     .log_err();
             },
         ));
-        AgentChoices { agents, items }
+        Some(AgentChoices { agents, items })
     }
 }
 

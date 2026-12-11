@@ -6,8 +6,7 @@ use agentz_protocol::PromptPart;
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{App, Context, Focusable, Window};
 
-use super::send_button::SendAction;
-use super::{AcceptSlashCommand, AgentView, QueueMessage};
+use super::{AcceptSlashCommand, AgentView};
 use crate::search_text::{SearchText as _, fold_search_text};
 
 /// agentZ's command for a side question in a subchat (t3code's `/btw`).
@@ -148,34 +147,18 @@ impl AgentView {
         self.send_message(cx);
     }
 
-    /// ⌘↵, or ⌘-click on Steer: the message waits in the queue for the turn to end rather than
-    /// going into it.
-    pub(super) fn queue_message_action(
-        &mut self,
-        _: &QueueMessage,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sends_to_queue = true;
-        self.send_message(cx);
-        // Kept for a message that goes once its uploads are done.
-        if !self.send_after_uploads {
-            self.sends_to_queue = false;
-        }
-    }
-
     /// The key that queued a message, pressed again in the focused, empty composer, steers the
-    /// message next in the queue: nothing else could be meant by it.
+    /// message next in the queue: nothing else could be meant by it. A message already
+    /// steering is left alone, since steering it again would stop it.
     fn steer_next_queued_message(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         if self.is_archived
-            || self.editing_queued.is_some()
             || !self.composer.focus_handle(cx).is_focused(window)
             || !self.composer.read(cx).plain_text().trim().is_empty()
         {
             return false;
         }
         let thread = self.thread.read(cx);
-        if !thread.is_working() {
+        if !thread.is_working() || thread.state.steering_queued {
             return false;
         }
         let Some(next) = thread.state.queued_messages.first() else {
@@ -257,11 +240,6 @@ impl AgentView {
             self.send_edit(prompt, cx);
             return;
         }
-        if self.editing_queued.is_some() {
-            self.attachment_error = None;
-            self.send_queued_edit(prompt, cx);
-            return;
-        }
         // The mentions stay, so undo brings the message back whole, as in Zed.
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
@@ -277,28 +255,25 @@ impl AgentView {
         self.send_prompt(PromptPart::text("/compact"), cx);
     }
 
-    /// Sends the message, into the turn when the agent takes it there (Steer), or else to the
-    /// queue the server keeps, which sends them one at a time as each turn ends, like Zed's.
     fn send_prompt(&mut self, prompt: Vec<PromptPart>, cx: &mut Context<Self>) {
-        let queue = std::mem::take(&mut self.sends_to_queue);
-        match self.send_action(queue, cx) {
-            SendAction::Steer => {
-                self.list_state.scroll_to_end();
-                self.thread
-                    .update(cx, |thread, cx| thread.steer_message(prompt, cx));
-            }
-            // The first message waits for the thread's new worktree or pasture; the next ones
-            // wait behind it.
-            SendAction::Queue | SendAction::Update => {
-                self.thread
-                    .update(cx, |thread, cx| thread.queue_message(prompt, cx));
-            }
-            SendAction::Send => {
-                self.list_state.scroll_to_end();
-                self.thread.update(cx, |thread, cx| thread.send(prompt, cx));
-            }
+        // Messages typed while the agent works wait in the queue the server keeps, which
+        // sends them one at a time as each turn ends, like Zed's.
+        let thread = self.thread.read(cx);
+        // The first message waits for the thread's new worktree or pasture; the next ones
+        // wait behind it.
+        if thread.is_working()
+            || !thread.state.queued_messages.is_empty()
+            || !thread.state.steering_messages.is_empty()
+            || thread.workspace_setup().is_some()
+        {
+            self.queue_expanded = true;
+            self.thread
+                .update(cx, |thread, cx| thread.queue_message(prompt, cx));
+            cx.notify();
+            return;
         }
-        cx.notify();
+        self.list_state.scroll_to_end();
+        self.thread.update(cx, |thread, cx| thread.send(prompt, cx));
     }
 
     pub(super) fn stop(&mut self, _: &menu::Cancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -317,7 +292,7 @@ impl AgentView {
         if self.close_find(window, cx) {
             return;
         }
-        if self.cancel_edit(cx) || self.cancel_queued_edit(cx) {
+        if self.cancel_edit(cx) {
             return;
         }
         self.stop_turn(cx);

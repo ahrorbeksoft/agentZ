@@ -217,6 +217,10 @@ pub struct ThreadState {
     /// across restarts of the app and of itself.
     #[serde(default)]
     pub queued_messages: Vec<QueuedMessage>,
+    /// The first queued message steers: the turn ends once the agent's current step is done,
+    /// and it goes then.
+    #[serde(default)]
+    pub steering_queued: bool,
     /// Queued messages sent into the agent's turn that it hasn't taken in yet, oldest first.
     /// The queue shows them as steering until they show in the thread.
     #[serde(default)]

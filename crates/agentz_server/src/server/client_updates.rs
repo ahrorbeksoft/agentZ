@@ -31,8 +31,6 @@ impl Server {
         self.send_waiting_prompts();
         self.announce_finished_tasks();
         self.tell_parents_of_questions();
-        // Before the queue, whose next message goes to the agent picked while the turn ran.
-        self.switch_agents_after_turns();
         // The user's messages before agents'.
         self.send_queued_messages();
         self.send_follow_ups();

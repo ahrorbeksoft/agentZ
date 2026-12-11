@@ -50,7 +50,6 @@ mod notices;
 mod panes;
 mod permissions;
 mod prompt_history;
-mod queue_edits;
 mod rendered_markdown;
 mod reply_footer;
 mod send_button;
@@ -140,11 +139,7 @@ gpui::actions!(
         CycleModeSelector,
         /// Pastes the clipboard's text into the message editor as it is, however long.
         PasteRaw,
-        /// Queues the message rather than sending it into the turn that's running (⌘↵, or
-        /// ⌘-click on Steer).
-        QueueMessage,
-        /// Sends the next queued message into the turn that's running, as the queue's ↑ does,
-        /// or for an agent that can't take it there, now, stopping the turn.
+        /// Sends the next queued message now, stopping the turn.
         SendNextQueuedMessage,
         /// Takes the next queued message back into the message editor to edit.
         EditFirstQueuedMessage,
@@ -202,8 +197,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-tab", CycleModeSelector, Some(KEY_CONTEXT)),
         // Zed's key for pasting as it is, which t3code takes for a large paste typed in.
         KeyBinding::new(secondary!("shift-v"), PasteRaw, Some(KEY_CONTEXT)),
-        // `design/composer-subthreads` topic 2: Enter steers a working turn, ⌘↵ queues.
-        KeyBinding::new(secondary!("enter"), QueueMessage, Some(KEY_CONTEXT)),
     ]);
     // Zed's keys for its message queue.
     if cfg!(target_os = "macos") {
@@ -239,11 +232,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(
             secondary!("enter"),
             menu::Confirm,
-            Some("AgentComposer && use_modifier_to_send > TextInput"),
-        ),
-        KeyBinding::new(
-            secondary!("shift-enter"),
-            QueueMessage,
             Some("AgentComposer && use_modifier_to_send > TextInput"),
         ),
         // While a menu is open for the composer, its keys act in the menu rather than in the
@@ -508,9 +496,6 @@ pub struct AgentView {
     uploads: HashMap<ChipId, Task<()>>,
     /// The message was sent while files were still on their way, so it goes once they're there.
     send_after_uploads: bool,
-    /// The message being sent waits in the queue rather than going into the turn (⌘↵), also
-    /// once its uploads are done.
-    sends_to_queue: bool,
     /// The composer's images marked up, by their chips. The marks are drawn into a copy of
     /// each only as the message is sent, so they stay editable until then.
     marked_chips: HashMap<ChipId, MarkedImage>,
@@ -534,6 +519,7 @@ pub struct AgentView {
     /// The files arrived, or the kind changed, since the matches were found.
     files_changed: bool,
     _files_load: Task<()>,
+    queue_expanded: bool,
     command_menu_index: usize,
     /// The composer text for which the user dismissed the slash-command menu.
     command_menu_dismissed_for: Option<SharedString>,
@@ -601,8 +587,6 @@ pub struct AgentView {
     forking: Option<Task<()>>,
     /// The user's message being edited in the composer (Edit from Here).
     editing: Option<message_edits::EditingMessage>,
-    /// The queued message being edited in the composer, which keeps its place in the queue.
-    editing_queued: Option<queue_edits::EditingQueued>,
     /// What the edits whose divider was opened replaced, by when each was made.
     replaced_messages: HashMap<SystemTime, message_edits::ReplacedMessages>,
     /// The header's Merge Back, while it's on its way.
@@ -673,7 +657,6 @@ impl AgentView {
                 if thread.read(cx).is_working() {
                     this.limit_notice_dismissed = false;
                 }
-                this.drop_gone_queued_edit(cx);
                 this.sync_entries(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
                 this.schedule_find_rescan(cx);
@@ -800,7 +783,6 @@ impl AgentView {
             mentions: HashMap::default(),
             uploads: HashMap::default(),
             send_after_uploads: false,
-            sends_to_queue: false,
             marked_chips: HashMap::default(),
             attachment_error: None,
             hovered_image: None,
@@ -815,6 +797,7 @@ impl AgentView {
             files_loading: false,
             files_changed: false,
             _files_load: Task::ready(()),
+            queue_expanded: true,
             command_menu_index: 0,
             command_menu_dismissed_for: None,
             prompt_history: None,
@@ -847,7 +830,6 @@ impl AgentView {
             continue_error: None,
             forking: None,
             editing: None,
-            editing_queued: None,
             replaced_messages: HashMap::default(),
             merging: None,
             switching_agent: None,
