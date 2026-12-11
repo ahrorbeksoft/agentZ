@@ -429,6 +429,9 @@ pub struct AgentView {
     pending_markdown_appends: HashMap<MarkdownKey, PendingMarkdownAppend>,
     /// The markdown keys each synced entry made, so pruning them doesn't scan unchanged entries.
     markdown_keys_by_entry: HashMap<usize, Vec<MarkdownKey>>,
+    /// Diff line counts found when each tool call last changed, so a collapsed edit doesn't
+    /// split its files' lines again on every frame.
+    tool_diff_stats: HashMap<acp::ToolCallId, (usize, usize)>,
     /// Tool calls the user opened or closed, relative to their default (those with images
     /// open, others closed).
     toggled_tool_calls: HashSet<acp::ToolCallId>,
@@ -736,6 +739,7 @@ impl AgentView {
             markdown_subscriptions: HashMap::default(),
             pending_markdown_appends: HashMap::default(),
             markdown_keys_by_entry: HashMap::default(),
+            tool_diff_stats: HashMap::default(),
             toggled_tool_calls: HashSet::default(),
             loading_images: Rc::default(),
             expanded_tool_inputs: HashSet::default(),

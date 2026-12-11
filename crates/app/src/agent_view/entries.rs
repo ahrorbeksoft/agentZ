@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use agentz_protocol::terminal::TerminalKey;
-use agentz_protocol::thread::{Entry, TurnOutcome, trim_message_text, without_handoff};
+use agentz_protocol::thread::{Entry, FileDiff, TurnOutcome, trim_message_text, without_handoff};
 use collections::HashSet;
 use gpui::{App, Context};
 use markdown::{Markdown, MarkdownOptions};
@@ -42,6 +42,17 @@ impl AgentView {
                 .retain(|index, _| *index < entry_count);
             self.markdown_keys_by_entry
                 .retain(|index, _| *index < entry_count);
+            let live_calls: HashSet<_> = self
+                .thread
+                .read(cx)
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::ToolCall(tool_call) => Some(tool_call.id.clone()),
+                    _ => None,
+                })
+                .collect();
+            self.tool_diff_stats.retain(|id, _| live_calls.contains(id));
         }
         let mut changed = Vec::new();
         for (index, revision) in revisions.iter().enumerate() {
@@ -216,6 +227,15 @@ impl AgentView {
                     sync_markdown!((index, 0), text);
                 }
                 Entry::ToolCall(tool_call) => {
+                    self.tool_diff_stats.insert(
+                        tool_call.id.clone(),
+                        tool_call.diffs.iter().map(FileDiff::line_counts).fold(
+                            (0, 0),
+                            |(added, removed), (more_added, more_removed)| {
+                                (added + more_added, removed + more_removed)
+                            },
+                        ),
+                    );
                     // A subagent's text is its report and a plan to approve is the plan, both
                     // written in markdown.
                     let kind = ToolCallKind::of(tool_call);

@@ -65,6 +65,12 @@ fn a_tool_call_is_a_row_that_opens_to_its_output(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("tool-call-row-1").is_some());
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.tool_diff_stats.get(&acp::ToolCallId::new("call-2")),
+            Some(&(2, 1))
+        );
+    });
 }
 
 /// An opened row shows its output, with its input behind "Input" at the end.

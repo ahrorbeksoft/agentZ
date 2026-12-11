@@ -81,12 +81,18 @@ impl AgentView {
             || tool_call.raw_input.is_some();
         let is_openable = has_content && !needs_confirmation;
         let is_open = needs_confirmation || self.toggled_tool_calls.contains(&tool_call.id);
-        let (added, removed) = tool_call.diffs.iter().map(FileDiff::line_counts).fold(
-            (0, 0),
-            |(added, removed), (more_added, more_removed)| {
-                (added + more_added, removed + more_removed)
-            },
-        );
+        let (added, removed) = self
+            .tool_diff_stats
+            .get(&tool_call.id)
+            .copied()
+            .unwrap_or_else(|| {
+                tool_call.diffs.iter().map(FileDiff::line_counts).fold(
+                    (0, 0),
+                    |(added, removed), (more_added, more_removed)| {
+                        (added + more_added, removed + more_removed)
+                    },
+                )
+            });
         let terminals: Vec<Entity<Terminal>> = tool_call
             .terminals
             .iter()
