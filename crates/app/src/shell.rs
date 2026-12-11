@@ -57,6 +57,8 @@ mod switching_tests;
 #[cfg(test)]
 mod tests;
 mod title_bar;
+#[cfg(test)]
+mod waiting_list_tests;
 
 use attention::thread_from_notification_tag;
 use changes_panel::{DiffLayout, DraggedDiffEdge, MIN_DIFF_PANEL_WIDTH, MIN_THREAD_WIDTH};

@@ -27,8 +27,10 @@ mod project_groups;
 mod relay;
 mod sync;
 mod thread_lists;
+mod waiting;
 
 pub use thread_lists::by_latest_activity;
+pub(crate) use waiting::WaitingThread;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum MachineId {

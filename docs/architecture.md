@@ -351,7 +351,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 
 - **Window** (`shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
   screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
-  Project…),
+  Project…), the Waiting button,
   connection status, and Agents | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
   side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
@@ -3179,6 +3179,19 @@ Designed in `design/sounds/` and `design/notifications/`.
   your input" or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
   Notifications › System notifications turns them off). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
+- **Waiting list** (`machines/waiting.rs`, `waiting_list.rs`, `shell/title_bar.rs`;
+  `design/next-ideas` topic 3 B, after herdr's priority-sorted agent panel): while anything
+  waits, a warning-colored bell in the title bar counts every agent thread on every machine
+  that is Pending Approval, Awaiting Input or Completed but not yet seen. Delegated
+  subthreads and a subchat waiting for an answer are on their parent's row; a subchat
+  finished unseen is its own, since finishing it doesn't finish its parent (plain shells
+  and drafts have no turn to wait on). Its popover is oldest first; a row gives the state in
+  its color, how long it has waited (`busy_since` for an approval or question, the completion
+  time for an unseen finish), the project, title and machine. ↑ and ↓ move, Enter or a click
+  opens the thread without closing or moving focus out of the list, so the user can go down
+  it; Escape, the button or a click outside closes it, landing in the thread the list last
+  opened. Rows update as machines report, a finished row leaves once seen, and the list and
+  button go once nothing waits.
 - **Agents in Workspaces panes** (`ServerClient::set_spaces`, `Shell::notify_pane_attention`,
   herdr's pane notifications): an agent CLI going idle after working plays the finished sound,
   and one becoming blocked the input sound, by the same settings, displayed while its tab is on
