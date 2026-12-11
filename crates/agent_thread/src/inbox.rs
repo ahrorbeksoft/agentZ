@@ -471,17 +471,27 @@ impl AgentThread {
                 };
                 let title = request.tool_call.fields.title.clone().unwrap_or_default();
                 // agentZ's YOLO allows what `agy acp` asks, but its questions are the user's.
-                let approval = if self.synthetic_yolo
+                // Answer directly without recording a user answer, so the tool call doesn't
+                // show "You allowed it once" or split the turn like an interactive prompt.
+                if self.synthetic_yolo
                     && !tool_call_id.0.starts_with(ANTIGRAVITY_QUESTION_PREFIX)
+                    && let Some(option_id) = yolo_approval(&request.options)
                 {
-                    yolo_approval(&request.options)
-                } else {
-                    None
-                };
+                    if let Err(error) = responder.respond(acp::RequestPermissionResponse::new(
+                        acp::RequestPermissionOutcome::Selected(
+                            acp::SelectedPermissionOutcome::new(option_id),
+                        ),
+                    )) {
+                        log::error!(
+                            "failed to auto-approve the agent's permission request: {error:?}"
+                        );
+                    }
+                    return;
+                }
                 self.permission_responders
                     .push((tool_call_id.clone(), responder));
                 self.view.state.permission_requests.push(PermissionRequest {
-                    tool_call_id: tool_call_id.clone(),
+                    tool_call_id,
                     title,
                     options: request
                         .options
@@ -494,9 +504,6 @@ impl AgentThread {
                         .collect(),
                     subagent_card,
                 });
-                if let Some(option_id) = approval {
-                    self.respond_to_permission(&tool_call_id, option_id);
-                }
             }
             Incoming::Elicitation(request, responder) => {
                 if let Err(message) = validate_elicitation(&request) {

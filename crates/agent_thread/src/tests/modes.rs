@@ -124,6 +124,22 @@ async fn offers_yolo_to_antigravity() {
 
     finish_turn(&mut thread, "permission", " (chose allow)").await;
     assert!(thread.thread.state.permission_requests.is_empty());
+    // Auto-approvals by agentZ's YOLO don't record a user answer ("You allowed it once").
+    let auto_approved = thread
+        .thread
+        .entries()
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            Entry::ToolCall(tool_call) => Some(tool_call),
+            _ => None,
+        })
+        .expect("the auto-approved tool call");
+    assert!(
+        auto_approved.answer.is_none(),
+        "auto-approved tool call should not record a user answer: {:?}",
+        auto_approved.answer
+    );
 
     // Antigravity's own question is the user's to answer.
     thread.update(|thread| thread.send("interaction".into()));
