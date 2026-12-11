@@ -18,66 +18,65 @@ impl ModelPicker {
         target: usize,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let effort = self.effort_for(target, cx)?;
-        let SettingKind::Levels { levels, current } = effort.kind else {
+        let data = self.target_data(target);
+        let effort = data.effort.as_ref()?;
+        let SettingKind::Levels { levels, current } = &effort.kind else {
             return None;
         };
         if levels.is_empty() {
             return None;
         }
         let colors = cx.theme().colors();
-        let model_name = self.current_model_name(target, cx);
+        let model_name = data.current_model_name.clone();
         let setting_id = effort.id.clone();
         let track_selector = format!("picker-setting-{target}-{}", effort.id.0);
 
-        let segments = levels
-            .into_iter()
-            .enumerate()
-            .map(|(index, (value, name))| {
-                let is_active = value == current;
-                let id = setting_id.clone();
-                let choice_selector = format!("picker-setting-choice-{index}");
-                div()
-                    .id(("picker-effort-choice", index))
-                    .debug_selector(move || choice_selector)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(24.))
-                    .px_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(is_active, |seg| {
-                        seg.bg(colors.element_selected)
-                            .border_1()
-                            .border_color(colors.border)
-                    })
-                    .when(!is_active, |seg| {
-                        seg.border_1()
-                            .border_color(gpui::transparent_black())
-                            .hover(|style| style.bg(colors.element_hover))
-                    })
-                    .child(
-                        Label::new(name)
-                            .size(LabelSize::XSmall)
-                            .color(if is_active {
-                                Color::Default
-                            } else {
-                                Color::Muted
-                            })
-                            .truncate(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_target_setting(
-                            target,
-                            id.clone(),
-                            acp::SessionConfigOptionValue::value_id(value.clone()),
-                            cx,
-                        );
-                    }))
-            });
+        let segments = levels.iter().enumerate().map(|(index, (value, name))| {
+            let is_active = value == current;
+            let value = value.clone();
+            let id = setting_id.clone();
+            let choice_selector = format!("picker-setting-choice-{index}");
+            div()
+                .id(("picker-effort-choice", index))
+                .debug_selector(move || choice_selector)
+                .flex_1()
+                .min_w_0()
+                .h(px(24.))
+                .px_1()
+                .rounded_md()
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(is_active, |seg| {
+                    seg.bg(colors.element_selected)
+                        .border_1()
+                        .border_color(colors.border)
+                })
+                .when(!is_active, |seg| {
+                    seg.border_1()
+                        .border_color(gpui::transparent_black())
+                        .hover(|style| style.bg(colors.element_hover))
+                })
+                .child(
+                    Label::new(name.clone())
+                        .size(LabelSize::XSmall)
+                        .color(if is_active {
+                            Color::Default
+                        } else {
+                            Color::Muted
+                        })
+                        .truncate(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_target_setting(
+                        target,
+                        id.clone(),
+                        acp::SessionConfigOptionValue::value_id(value.clone()),
+                        cx,
+                    );
+                }))
+        });
 
         Some(
             v_flex()
@@ -126,9 +125,10 @@ impl ModelPicker {
     /// Bottom toolbar: `[Standard | Fast]` pill pair (no bolt), `[Ultracode]` / other toggle
     /// pills, and `⚙ Manage…` at the right (`design/model-picker-3`, topic 4 B).
     pub(super) fn render_footer_bar(&self, target: usize, cx: &mut Context<Self>) -> AnyElement {
-        let settings = self.footer_settings(target, cx);
-        let pills: Vec<AnyElement> = settings
-            .into_iter()
+        let pills: Vec<AnyElement> = self
+            .target_data(target)
+            .footer_settings
+            .iter()
             .map(|setting| self.render_footer_setting(target, setting, cx))
             .collect();
         let colors = cx.theme().colors();
@@ -185,7 +185,7 @@ impl ModelPicker {
     fn render_footer_setting(
         &self,
         target: usize,
-        setting: Setting,
+        setting: &Setting,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
@@ -193,8 +193,8 @@ impl ModelPicker {
         let selector = format!("picker-setting-{target}-{}", setting.id.0);
         let description = setting.description.clone();
 
-        match setting.kind {
-            SettingKind::Switch { is_on } if setting.is_fast => {
+        match &setting.kind {
+            &SettingKind::Switch { is_on } if setting.is_fast => {
                 // Two-segment `[Standard | Fast]` pill (no bolt icon; topic 4 B).
                 let id_std = id.clone();
                 let id_fast = id.clone();
@@ -273,7 +273,7 @@ impl ModelPicker {
                     )
                     .into_any_element()
             }
-            SettingKind::Switch { is_on } => div()
+            &SettingKind::Switch { is_on } => div()
                 .id(SharedString::from(format!("picker-toggle-pill-{}", id.0)))
                 .debug_selector(move || selector)
                 .flex_none()
@@ -297,7 +297,7 @@ impl ModelPicker {
                     pill.tooltip(Tooltip::text(description))
                 })
                 .child(
-                    Label::new(setting.name)
+                    Label::new(setting.name.clone())
                         .size(LabelSize::XSmall)
                         .color(if is_on { Color::Accent } else { Color::Muted }),
                 )
@@ -313,7 +313,7 @@ impl ModelPicker {
             SettingKind::Levels { levels, current } => {
                 let current_idx = levels
                     .iter()
-                    .position(|(value, _)| value == &current)
+                    .position(|(value, _)| value == current)
                     .unwrap_or(0);
                 let current_name = levels
                     .get(current_idx)

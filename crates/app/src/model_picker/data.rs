@@ -70,7 +70,7 @@ pub(super) struct SearchMatch {
 
 /// A setting in a target's Effort bar or bottom toolbar.
 #[derive(Clone)]
-pub(super) struct Setting {
+pub(crate) struct Setting {
     pub id: acp::SessionConfigId,
     pub name: SharedString,
     pub description: Option<SharedString>,
@@ -79,7 +79,7 @@ pub(super) struct Setting {
 }
 
 #[derive(Clone)]
-pub(super) enum SettingKind {
+pub(crate) enum SettingKind {
     /// Its choices, and the current one.
     Levels {
         levels: Vec<(acp::SessionConfigValueId, SharedString)>,
@@ -125,11 +125,12 @@ impl Setting {
     }
 }
 
-/// Resolves the global favorites to the targets that offer them.
-pub(crate) fn resolve_favorite_entries(
+/// Resolves the global favorites to the targets that offer them. `models` lists a target's
+/// models, or `None` when they weren't read (no favorite can be on it).
+pub(crate) fn resolve_favorite_entries<'a>(
     targets: &[PickerTarget],
-    favorites: Vec<FavoriteModel>,
-    mut models_for_target: impl FnMut(usize) -> Vec<PickerModel>,
+    favorites: &[FavoriteModel],
+    models: impl Fn(usize) -> Option<&'a [PickerModel]>,
 ) -> Vec<FavoriteEntry> {
     let mut entries = Vec::new();
     for favorite in favorites {
@@ -157,20 +158,101 @@ pub(crate) fn resolve_favorite_entries(
         let Some(target) = target else {
             continue;
         };
-        let Some(model) = models_for_target(target)
-            .into_iter()
+        let Some(model) = models(target)
+            .unwrap_or_default()
+            .iter()
             .find(|model| model.value.0.as_ref() == favorite.model)
         else {
             continue;
         };
         entries.push(FavoriteEntry {
-            favorite,
+            favorite: favorite.clone(),
             target,
-            value: model.value,
-            name: model.name,
+            value: model.value.clone(),
+            name: model.name.clone(),
         });
     }
     entries
+}
+
+/// Everything the picker shows for one target, read once from its options and the model
+/// preferences it follows, so drawing the picker and moving its selection read nothing again.
+#[derive(Default)]
+pub(crate) struct TargetData {
+    /// The id of the agent's model setting, which a picked model is sent as.
+    pub model_option: Option<acp::SessionConfigId>,
+    pub current_model: Option<acp::SessionConfigValueId>,
+    pub current_model_name: Option<SharedString>,
+    /// The models its tab lists, in the user's order.
+    pub models: Vec<PickerModel>,
+    /// The current model's row in `models`.
+    pub current_model_index: Option<usize>,
+    /// The Effort bar's setting, when the agent has a model setting and an effort.
+    pub effort: Option<Setting>,
+    /// The bottom toolbar's settings, Fast mode first.
+    pub footer_settings: Vec<Setting>,
+}
+
+impl TargetData {
+    /// Reads the target's session options: live for the thread's target, the account's last
+    /// known ones otherwise, so an agent needn't start only to list its models.
+    pub(crate) fn read(
+        target: &PickerTarget,
+        thread: &Entity<AgentThread>,
+        client: &Entity<ServerClient>,
+        cx: &App,
+    ) -> Self {
+        let start_options;
+        let options: &[acp::SessionConfigOption] = if target.has_session {
+            thread.read(cx).config_options()
+        } else {
+            start_options = session_start_options(
+                &client
+                    .read(cx)
+                    .account_settings(&target.agent_id, target.account),
+            );
+            &start_options
+        };
+        let (model, effort) = model_and_effort(options);
+        let select = model.and_then(|model| match &model.kind {
+            acp::SessionConfigKind::Select(select) => Some(select),
+            _ => None,
+        });
+        let models = select
+            .map(|select| {
+                picker_models(
+                    &select.options,
+                    &followed_preferences(client.read(cx), &target.agent_id, target.account, cx),
+                    Some(&select.current_value),
+                )
+            })
+            .unwrap_or_default();
+        let current_model = select.map(|select| select.current_value.clone());
+        let current_model_index = current_model
+            .as_ref()
+            .and_then(|current| models.iter().position(|model| model.value == *current));
+        let effort = model.and(effort).and_then(Setting::new).map(|mut setting| {
+            setting.name = "Effort".into();
+            setting
+        });
+        let mut footer_settings: Vec<Setting> = options
+            .iter()
+            .filter(|option| is_model_setting(option))
+            .filter(|option| !is_hidden_option(Some(&target.agent_id), option))
+            .filter_map(Setting::new)
+            .collect();
+        // Fast mode pill pair leads the toolbar.
+        footer_settings.sort_by_key(|setting| !setting.is_fast);
+        Self {
+            model_option: model.map(|model| model.id.clone()),
+            current_model_name: model.and_then(current_choice_name),
+            current_model,
+            models,
+            current_model_index,
+            effort,
+            footer_settings,
+        }
+    }
 }
 
 /// How many direct rows a models list has before `index`'s model row, counting group headings.
@@ -191,83 +273,47 @@ pub(super) fn models_child_index(models: &[PickerModel], index: usize) -> usize 
     child
 }
 
+#[cfg(test)]
+thread_local! {
+    static REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times pickers on this test's thread read their data.
+#[cfg(test)]
+pub(crate) fn rebuilds_for_test() -> usize {
+    REBUILDS.with(std::cell::Cell::get)
+}
+
 impl ModelPicker {
-    /// The target's session options: live for the thread's target, the account's last known
-    /// ones otherwise, so an agent needn't start only to list its models.
-    pub(super) fn target_options(&self, target: usize, cx: &App) -> Vec<acp::SessionConfigOption> {
-        let Some(target) = self.targets.get(target) else {
-            return Vec::new();
-        };
-        if target.has_session {
-            return self.thread.read(cx).config_options().to_vec();
-        }
-        session_start_options(
-            &self
-                .client
-                .read(cx)
-                .account_settings(&target.agent_id, target.account),
-        )
-    }
-
-    pub(super) fn target_preferences(&self, target: usize, cx: &App) -> ModelPreferences {
-        let Some(target) = self.targets.get(target) else {
-            return ModelPreferences::default();
-        };
-        followed_preferences(self.client.read(cx), &target.agent_id, target.account, cx)
-    }
-
-    /// The model and effort settings, cloned so the menu can keep them while it reads others.
-    pub(super) fn model_and_effort_for(
-        &self,
-        target: usize,
-        cx: &App,
-    ) -> Option<(acp::SessionConfigOption, Option<acp::SessionConfigOption>)> {
-        let options = self.target_options(target, cx);
-        let (model, effort) = model_and_effort(&options);
-        model.map(|model| (model.clone(), effort.cloned()))
-    }
-
-    pub(super) fn models_for_target(&self, target: usize, cx: &App) -> Vec<PickerModel> {
-        let Some((model, _)) = self.model_and_effort_for(target, cx) else {
-            return Vec::new();
-        };
-        let acp::SessionConfigKind::Select(select) = &model.kind else {
-            return Vec::new();
-        };
-        picker_models(
-            &select.options,
-            &self.target_preferences(target, cx),
-            Some(&select.current_value),
-        )
-    }
-
-    /// The current model's row in a target's tab.
-    pub(super) fn current_model_index(&self, target: usize, cx: &App) -> Option<usize> {
-        let (model, _) = self.model_and_effort_for(target, cx)?;
-        let acp::SessionConfigKind::Select(select) = &model.kind else {
-            return None;
-        };
-        self.models_for_target(target, cx)
+    /// Reads every target's data and resolves the favorites and search against it. Called
+    /// when the picker opens and when what it's read from changes, never while drawing.
+    pub(super) fn rebuild(&mut self, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        REBUILDS.with(|rebuilds| rebuilds.set(rebuilds.get() + 1));
+        self.thread_revision = self.thread.read(cx).config_revision();
+        self.client_revision = self.client.read(cx).settings_revision();
+        self.data = self
+            .targets
             .iter()
-            .position(|model| model.value == select.current_value)
-    }
-
-    /// The current model's display name for a target (shown in the Effort header).
-    pub(super) fn current_model_name(&self, target: usize, cx: &App) -> Option<SharedString> {
-        let (model, _) = self.model_and_effort_for(target, cx)?;
-        current_choice_name(&model)
-    }
-
-    /// The global favorites that still resolve to a target offering their model, in order.
-    pub(super) fn favorite_entries(&self, cx: &App) -> Vec<FavoriteEntry> {
-        let favorites = AppSettingsStore::global(cx)
+            .map(|target| TargetData::read(target, &self.thread, &self.client, cx))
+            .collect();
+        let favorites = &AppSettingsStore::global(cx)
             .read(cx)
             .settings()
-            .favorite_models
-            .clone();
-        resolve_favorite_entries(&self.targets, favorites, |target| {
-            self.models_for_target(target, cx)
-        })
+            .favorite_models;
+        let data = &self.data;
+        self.favorites = resolve_favorite_entries(&self.targets, favorites, |target| {
+            data.get(target).map(|data| data.models.as_slice())
+        });
+        self.search_matches = self.search_all_models();
+        cx.notify();
+    }
+
+    /// The target's data, or none for a target the picker doesn't have.
+    pub(super) fn target_data(&self, target: usize) -> &TargetData {
+        static NONE: std::sync::LazyLock<TargetData> =
+            std::sync::LazyLock::new(TargetData::default);
+        self.data.get(target).unwrap_or(&NONE)
     }
 
     /// The favorite exactly as it is saved for this target and model.
@@ -275,12 +321,11 @@ impl ModelPicker {
         &self,
         target: usize,
         model: &acp::SessionConfigValueId,
-        cx: &App,
-    ) -> Option<FavoriteModel> {
-        self.favorite_entries(cx)
-            .into_iter()
+    ) -> Option<&FavoriteModel> {
+        self.favorites
+            .iter()
             .find(|entry| entry.target == target && entry.value == *model)
-            .map(|entry| entry.favorite)
+            .map(|entry| &entry.favorite)
     }
 
     /// Stars or unstars a model in the global list, on the exact account of its target.
@@ -294,7 +339,7 @@ impl ModelPicker {
         let Some(target) = self.targets.get(target_index).cloned() else {
             return;
         };
-        let existing = self.favorite_for(target_index, &model, cx);
+        let existing = self.favorite_for(target_index, &model).cloned();
         AppSettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
                 |settings| {
@@ -324,64 +369,45 @@ impl ModelPicker {
         !self.search.read(cx).text().trim().is_empty()
     }
 
+    /// The search's text changed: its matches are found again only when the query did.
+    pub(super) fn search_changed(&mut self, cx: &App) {
+        let query = search_folding::fold_search_text(self.search.read(cx).text().trim());
+        if query != self.search_query {
+            self.search_query = query;
+            self.search_matches = self.search_all_models();
+        }
+    }
+
     /// Searches across every agent and account (`design/model-picker-3`, topic 5 A): fuzzy,
     /// accent-insensitive match against model name (or target name when model name alone
     /// doesn't match, so typing an agent or account name surfaces its models too).
-    pub(super) fn search_all_models(&self, cx: &App) -> Vec<SearchMatch> {
-        let query = search_folding::fold_search_text(self.search.read(cx).text().trim());
+    fn search_all_models(&self) -> Vec<SearchMatch> {
+        let query = &self.search_query;
         if query.is_empty() {
             return Vec::new();
         }
         let mut results = Vec::new();
         for (target_index, target) in self.targets.iter().enumerate() {
             let target_label = target.label();
-            let target_matches = fuzzy_match(&query, &target_label).is_some();
-            for model in self.models_for_target(target_index, cx) {
-                if let Some(positions) = fuzzy_match(&query, &model.name) {
+            let target_matches = fuzzy_match(query, &target_label).is_some();
+            for model in &self.target_data(target_index).models {
+                if let Some(positions) = fuzzy_match(query, &model.name) {
                     results.push(SearchMatch {
                         target: target_index,
-                        model,
+                        model: model.clone(),
                         positions,
                     });
                 } else if target_matches
-                    || fuzzy_match(&query, &format!("{target_label} {}", model.name)).is_some()
+                    || fuzzy_match(query, &format!("{target_label} {}", model.name)).is_some()
                 {
                     results.push(SearchMatch {
                         target: target_index,
-                        model,
+                        model: model.clone(),
                         positions: Vec::new(),
                     });
                 }
             }
         }
         results
-    }
-
-    /// The target's Effort setting, for the segmented pill bar (`design/model-picker-3`,
-    /// topic 3 A).
-    pub(super) fn effort_for(&self, target: usize, cx: &App) -> Option<Setting> {
-        let (_, effort) = self.model_and_effort_for(target, cx)?;
-        let mut setting = effort.and_then(|effort| Setting::new(&effort))?;
-        setting.name = "Effort".into();
-        Some(setting)
-    }
-
-    /// Non-effort model settings pinned in the bottom toolbar (`Standard | Fast`, `Ultracode`,
-    /// …), Fast mode first when present (`design/model-picker-3`, topic 4 B).
-    pub(super) fn footer_settings(&self, target: usize, cx: &App) -> Vec<Setting> {
-        let agent_id = self
-            .targets
-            .get(target)
-            .map(|target| target.agent_id.clone());
-        let mut settings: Vec<Setting> = self
-            .target_options(target, cx)
-            .iter()
-            .filter(|option| is_model_setting(option))
-            .filter(|option| !is_hidden_option(agent_id.as_ref(), option))
-            .filter_map(Setting::new)
-            .collect();
-        // Fast mode pill pair leads the toolbar.
-        settings.sort_by_key(|setting| !setting.is_fast);
-        settings
     }
 }

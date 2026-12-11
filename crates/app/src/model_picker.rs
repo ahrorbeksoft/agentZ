@@ -3,8 +3,9 @@
 //! and a main pane on the right with cross-agent search, scrollable models, a segmented
 //! Effort pill bar, and a compact footer toolbar (`Standard | Fast`, `Ultracode`, `Manage…`).
 //!
-//! `data` resolves targets, favorites, cross-agent search and settings; `render` draws the
-//! unified popover card.
+//! `data` resolves targets, favorites, cross-agent search and settings once, into a cache
+//! rebuilt only when the thread's options, the accounts or the app settings change; `render`
+//! draws the unified popover card from it.
 
 mod data;
 mod render;
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::accounts::AccountId;
+use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings, select_offers};
 use agentz_protocol::models::{self, FavoriteModel, ModelPreferences};
 use gpui::{
@@ -27,7 +28,9 @@ use crate::app_settings::AppSettingsStore;
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
 
-pub(crate) use data::{FavoriteEntry, PickerTarget, resolve_favorite_entries};
+#[cfg(test)]
+pub(crate) use data::rebuilds_for_test;
+pub(crate) use data::{FavoriteEntry, PickerTarget, TargetData, resolve_favorite_entries};
 
 const KEY_CONTEXT: &str = "ModelPicker";
 
@@ -155,10 +158,12 @@ pub(crate) fn followed_preferences(
     account: Option<AccountId>,
     cx: &App,
 ) -> ModelPreferences {
-    let own = client.account_settings(agent_id, account).models;
+    // Borrowed: this runs for every target each time the picker's data is read, and the
+    // agent's accounts hold every account's settings.
+    let no_accounts = AgentAccounts::default();
     models::followed(
-        &client.accounts(agent_id),
-        own.as_ref(),
+        client.agent_accounts(agent_id).unwrap_or(&no_accounts),
+        client.own_model_preferences(agent_id, account),
         AppSettingsStore::global(cx)
             .read(cx)
             .settings()
@@ -167,6 +172,28 @@ pub(crate) fn followed_preferences(
     )
     .cloned()
     .unwrap_or_default()
+}
+
+/// Whether the session's setting `id` is `value` already.
+pub(crate) fn has_value(
+    options: &[acp::SessionConfigOption],
+    id: &acp::SessionConfigId,
+    value: &acp::SessionConfigOptionValue,
+) -> bool {
+    options
+        .iter()
+        .find(|option| option.id == *id)
+        .is_some_and(|option| match (&option.kind, value) {
+            (
+                acp::SessionConfigKind::Select(select),
+                acp::SessionConfigOptionValue::ValueId { value },
+            ) => select.current_value == *value,
+            (
+                acp::SessionConfigKind::Boolean(boolean),
+                acp::SessionConfigOptionValue::Boolean { value },
+            ) => boolean.current_value == *value,
+            _ => false,
+        })
 }
 
 /// A model the picker lists.
@@ -264,6 +291,16 @@ pub struct ModelPicker {
     pub(super) thread: Entity<AgentThread>,
     pub(super) client: Entity<ServerClient>,
     pub(super) targets: Vec<PickerTarget>,
+    /// Each target's models and settings, by index in `targets`.
+    data: Vec<data::TargetData>,
+    /// The global favorites resolved against `data`.
+    favorites: Vec<FavoriteEntry>,
+    /// The folded search query `search_matches` were found for.
+    search_query: String,
+    search_matches: Vec<data::SearchMatch>,
+    /// The thread's and the client's revisions `data` was read at.
+    thread_revision: u64,
+    client_revision: u64,
     pick_model: PickModel,
     manage_models: ManageModels,
     pub(super) search: Entity<TextInput>,
@@ -295,6 +332,7 @@ impl ModelPicker {
         search.update(cx, |search, cx| search.set_menu_open(true, cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
+                this.search_changed(cx);
                 if this.clearing_search {
                     return;
                 }
@@ -302,14 +340,33 @@ impl ModelPicker {
                 this.models_scroll.scroll_to_item(0);
                 cx.notify();
             }),
-            cx.observe(&thread, |_, _, cx| cx.notify()),
-            cx.observe(&client, |_, _, cx| cx.notify()),
-            cx.observe(&AppSettingsStore::global(cx), |_, _, cx| cx.notify()),
+            // The thread notifies for every streamed chunk and the client for every change on
+            // its machine: the picker reads them again only when its options or accounts did.
+            cx.observe(&thread, |this, thread, cx| {
+                if thread.read(cx).config_revision() != this.thread_revision {
+                    this.rebuild(cx);
+                }
+            }),
+            cx.observe(&client, |this, client, cx| {
+                if client.read(cx).settings_revision() != this.client_revision {
+                    this.rebuild(cx);
+                }
+            }),
+            // Favorites and model preferences.
+            cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
+                this.rebuild(cx)
+            }),
         ];
         let mut this = Self {
             thread,
             client,
             targets: input.targets,
+            data: Vec::new(),
+            favorites: Vec::new(),
+            search_query: String::new(),
+            search_matches: Vec::new(),
+            thread_revision: 0,
+            client_revision: 0,
             pick_model: input.pick_model,
             manage_models: input.manage_models,
             search,
@@ -320,11 +377,12 @@ impl ModelPicker {
             models_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
+        this.rebuild(cx);
         // Open directly on the current thread's agent/account tab (`design/model-picker-3`,
         // topic 5 A), with search focused so typing searches across every agent right away.
         if let Some(target) = this.default_target_index() {
             this.active_tab = PickerTab::Target(target);
-            this.selected_index = this.current_model_index(target, cx).unwrap_or(0);
+            this.selected_index = this.target_data(target).current_model_index.unwrap_or(0);
         }
         window.focus(&this.search.focus_handle(cx), cx);
         this
@@ -344,6 +402,7 @@ impl ModelPicker {
         self.clearing_search = true;
         self.search.update(cx, |search, cx| search.set_text("", cx));
         self.clearing_search = false;
+        self.search_changed(cx);
     }
 
     pub(super) fn select_tab(
@@ -356,7 +415,7 @@ impl ModelPicker {
         self.active_tab = tab;
         self.selected_index = match tab {
             PickerTab::Favorites => 0,
-            PickerTab::Target(target) => self.current_model_index(target, cx).unwrap_or(0),
+            PickerTab::Target(target) => self.target_data(target).current_model_index.unwrap_or(0),
         };
         self.models_scroll.scroll_to_item(0);
         window.focus(&self.search.focus_handle(cx), cx);
@@ -365,11 +424,11 @@ impl ModelPicker {
 
     fn list_len(&self, cx: &App) -> usize {
         if self.search_active(cx) {
-            return self.search_all_models(cx).len();
+            return self.search_matches.len();
         }
         match self.active_tab {
-            PickerTab::Favorites => self.favorite_entries(cx).len(),
-            PickerTab::Target(target) => self.models_for_target(target, cx).len(),
+            PickerTab::Favorites => self.favorites.len(),
+            PickerTab::Target(target) => self.target_data(target).models.len(),
         }
     }
 
@@ -409,34 +468,33 @@ impl ModelPicker {
         match self.active_tab {
             PickerTab::Favorites => self.models_scroll.scroll_to_item(self.selected_index),
             PickerTab::Target(target) => {
-                let models = self.models_for_target(target, cx);
-                let child = data::models_child_index(&models, self.selected_index);
+                let child =
+                    data::models_child_index(&self.target_data(target).models, self.selected_index);
                 self.models_scroll.scroll_to_item(child);
             }
         }
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search_active(cx) {
-            let matches = self.search_all_models(cx);
-            if let Some(entry) = matches.get(self.selected_index).cloned() {
-                self.choose_model(entry.target, entry.model.value, window, cx);
+        let chosen = if self.search_active(cx) {
+            self.search_matches
+                .get(self.selected_index)
+                .map(|entry| (entry.target, entry.model.value.clone()))
+        } else {
+            match self.active_tab {
+                PickerTab::Favorites => self
+                    .favorites
+                    .get(self.selected_index)
+                    .map(|favorite| (favorite.target, favorite.value.clone())),
+                PickerTab::Target(target) => self
+                    .target_data(target)
+                    .models
+                    .get(self.selected_index)
+                    .map(|model| (target, model.value.clone())),
             }
-            return;
-        }
-        match self.active_tab {
-            PickerTab::Favorites => {
-                let favorites = self.favorite_entries(cx);
-                if let Some(favorite) = favorites.get(self.selected_index).cloned() {
-                    self.choose_model(favorite.target, favorite.value, window, cx);
-                }
-            }
-            PickerTab::Target(target) => {
-                let models = self.models_for_target(target, cx);
-                if let Some(model) = models.get(self.selected_index).cloned() {
-                    self.choose_model(target, model.value, window, cx);
-                }
-            }
+        };
+        if let Some((target, model)) = chosen {
+            self.choose_model(target, model, window, cx);
         }
     }
 
@@ -445,7 +503,9 @@ impl ModelPicker {
             self.clear_search(cx);
             self.selected_index = match self.active_tab {
                 PickerTab::Favorites => 0,
-                PickerTab::Target(target) => self.current_model_index(target, cx).unwrap_or(0),
+                PickerTab::Target(target) => {
+                    self.target_data(target).current_model_index.unwrap_or(0)
+                }
             };
             cx.notify();
             return;
@@ -499,10 +559,10 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((model_option, _)) = self.model_and_effort_for(target, cx) else {
+        let Some(model_option) = &self.target_data(target).model_option else {
             return;
         };
-        let choices = vec![(model_option.id.0.to_string(), model.0.to_string())];
+        let choices = vec![(model_option.0.to_string(), model.0.to_string())];
         self.pick(target, choices, window, cx);
     }
 
@@ -548,8 +608,11 @@ impl ModelPicker {
             return;
         };
         if target.has_session {
-            self.thread
-                .update(cx, |thread, cx| thread.set_config_option(id, value, cx));
+            // A click on what's already set would only ask the agent to set it again.
+            if !has_value(self.thread.read(cx).config_options(), &id, &value) {
+                self.thread
+                    .update(cx, |thread, cx| thread.set_config_option(id, value, cx));
+            }
         } else {
             self.client.update(cx, |client, cx| {
                 client.update_account_settings(

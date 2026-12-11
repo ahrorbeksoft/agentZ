@@ -304,6 +304,86 @@ fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestApp
     assert!(cx.debug_bounds("picker-models-1").is_none());
 }
 
+/// The picker reads every target's models once as it opens, and again only when the
+/// thread's options, the accounts or the favorites change: not as the thread streams or the
+/// machine's client notifies, nor as the selection moves or the rail is hovered.
+#[gpui::test]
+fn the_picker_reads_its_data_again_only_when_it_changes(cx: &mut TestAppContext) {
+    use crate::model_picker::rebuilds_for_test;
+
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", true), cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+
+    click_on("who-answers", cx);
+    let opened = rebuilds_for_test();
+    cx.simulate_keystrokes("down down up");
+    hover("picker-target-codex-1", cx);
+    thread.update(cx, |thread, cx| {
+        thread.push_entry_for_test(Entry::AgentMessage("Working on it".into()), cx)
+    });
+    client.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("model-picker").is_some());
+    assert_eq!(rebuilds_for_test(), opened);
+
+    // The thread's session offers another model: it's listed, as the current one.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.config_options = model_options(
+                    &[
+                        ("opus", "Opus 5.5"),
+                        ("sonnet", "Sonnet 4.6"),
+                        ("fable", "Fable 5.2"),
+                    ],
+                    "fable",
+                    true,
+                )
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(rebuilds_for_test(), opened + 1);
+    assert!(cx.debug_bounds("picker-model-0-fable").is_some());
+
+    // A new favorite resolves against what was read.
+    set_global_favorites(
+        vec![agentz_protocol::models::FavoriteModel::new(
+            AgentId::new("mock"),
+            None,
+            "fable",
+        )],
+        cx,
+    );
+    assert_eq!(rebuilds_for_test(), opened + 2);
+    click_selector("picker-tab-favorites", cx);
+    assert!(cx.debug_bounds("picker-favorite-0").is_some());
+
+    // Codex's account learns another model.
+    let mut codex_accounts = first_account(None);
+    if let Some(account) = codex_accounts.account_mut(AccountId(1)) {
+        account.settings.known_config_options =
+            model_options(&[("gpt-5", "GPT 5"), ("gpt-6", "GPT 6")], "gpt-5", false);
+    }
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test(
+            [
+                (AgentId::new("mock"), first_account(None)),
+                (AgentId::new("codex"), codex_accounts),
+            ]
+            .into(),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(rebuilds_for_test(), opened + 3);
+    click_selector("picker-target-codex-1", cx);
+    assert!(cx.debug_bounds("picker-model-1-gpt-6").is_some());
+}
+
 /// A switch in another target's menu is written to that account's last choices, since the
 /// target has no session here; its next session starts with it.
 #[gpui::test]

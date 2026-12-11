@@ -2,12 +2,33 @@
 
 use agent_thread::AgentThreadEvent;
 use agentz_protocol::ConnectionId;
+use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use util::ResultExt as _;
 
+use crate::accounts::AccountStore;
+use crate::agent_settings::AgentSettingsStore;
 use crate::continuations;
 
 use super::{Server, thread_title_from_prompt};
+
+/// The settings the account keeps for itself (the agent's, for the External account),
+/// borrowed.
+fn known_settings<'a>(
+    accounts: &'a AccountStore,
+    agent_settings: &'a AgentSettingsStore,
+    agent_id: &AgentId,
+    account: Option<AccountId>,
+) -> Option<&'a AgentSettings> {
+    match account {
+        None => agent_settings.all().get(agent_id),
+        Some(id) => accounts
+            .all()
+            .get(agent_id)?
+            .account(id)
+            .map(|account| &account.settings),
+    }
+}
 
 impl Server {
     /// Applies what the thread reports to the projects and its account's settings.
@@ -66,14 +87,35 @@ impl Server {
             .then(|| thread.state.pending_handoffs.clone());
         let mut paused = false;
         let model = thread.model_name();
-        let config_options = thread.config_options().to_vec();
-        let modes = thread.modes().cloned();
+        // This runs for every message the agent sends, streamed chunks included, so what the
+        // account already knows isn't copied and compared through its whole settings again.
+        let known = agent_id.as_ref().and_then(|agent_id| {
+            known_settings(&self.accounts, &self.agent_settings, agent_id, account)
+        });
+        let offers_changed = (!thread.config_options().is_empty() || thread.modes().is_some())
+            && known.is_none_or(|known| {
+                known.copied_defaults
+                    || known.known_config_options != thread.config_options()
+                    || known.known_modes.as_ref() != thread.modes()
+            });
+        let offers =
+            offers_changed.then(|| (thread.config_options().to_vec(), thread.modes().cloned()));
         // Known once it has started.
         let mcp_capabilities = thread
             .state
             .command
             .is_some()
-            .then(|| thread.state.capabilities.mcp_capabilities.clone());
+            .then_some(&thread.state.capabilities.mcp_capabilities)
+            .filter(|capabilities| {
+                agent_id.as_ref().is_none_or(|agent_id| {
+                    self.agent_settings
+                        .all()
+                        .get(agent_id)
+                        .and_then(|settings| settings.mcp_capabilities.as_ref())
+                        != Some(*capabilities)
+                })
+            })
+            .cloned();
         let logged_in = thread.state.logged_in;
         let turn_failed = thread.turn_error().is_some();
         let mut logged_in_or_out = false;
@@ -219,7 +261,7 @@ impl Server {
         }
         // And so the account's settings can list its options without starting it.
         if let Some(agent_id) = &agent_id
-            && (!config_options.is_empty() || modes.is_some())
+            && let Some((config_options, modes)) = offers
         {
             self.update_account_settings(agent_id, account, |settings| {
                 settings.learn_offers(config_options, modes)

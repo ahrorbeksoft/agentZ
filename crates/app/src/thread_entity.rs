@@ -22,6 +22,9 @@ pub struct AgentThread {
     /// A revision for each entry, raised when it changes, so views redo only what changed.
     entry_revisions: Vec<u64>,
     next_revision: u64,
+    /// Raised when the session's settings change, so views derived from them (the model
+    /// picker) aren't redone for every streamed chunk.
+    config_revision: u64,
     /// Updates that arrived while the snapshot they follow was on its way.
     queued_updates: Option<Vec<ThreadUpdate>>,
     /// Kept to unsubscribe on drop, when there's no context to look it up.
@@ -64,6 +67,7 @@ impl AgentThread {
             },
             entry_revisions: Vec::new(),
             next_revision: 0,
+            config_revision: 0,
             queued_updates: None,
             server: None,
             _subscribe: Task::ready(()),
@@ -168,6 +172,7 @@ impl AgentThread {
             this.update(cx, |this, cx| match response {
                 Ok(Response::Thread(view)) => {
                     this.view = view;
+                    this.config_revision += 1;
                     this.entry_revisions.clear();
                     this.note_changed(0..this.view.entries.len());
                     for update in this.queued_updates.take().unwrap_or_default() {
@@ -207,6 +212,13 @@ impl AgentThread {
     }
 
     fn apply(&mut self, update: ThreadUpdate) {
+        if update
+            .state
+            .as_ref()
+            .is_some_and(|state| state.config_options != self.view.state.config_options)
+        {
+            self.config_revision += 1;
+        }
         let changed: Vec<usize> = update
             .entries
             .iter()
@@ -233,6 +245,11 @@ impl AgentThread {
                 self.entry_revisions.push(self.next_revision);
             }
         }
+    }
+
+    /// Raised whenever [`ThreadView::config_options`] change.
+    pub fn config_revision(&self) -> u64 {
+        self.config_revision
     }
 
     /// Each entry's revision: a view has an entry as it is when it has its revision.
@@ -302,6 +319,7 @@ impl AgentThread {
         cx: &mut Context<Self>,
     ) {
         update(&mut self.view.state);
+        self.config_revision += 1;
         cx.notify();
     }
 

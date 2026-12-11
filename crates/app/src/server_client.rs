@@ -148,6 +148,9 @@ pub struct ServerClient {
     agent_settings: BTreeMap<AgentId, AgentSettings>,
     /// Each agent's accounts, for those that have any of agentZ's or a read of the External one.
     accounts: BTreeMap<AgentId, AgentAccounts>,
+    /// Raised whenever `agent_settings` or `accounts` change, so views that derive from them
+    /// (the model picker) redo their work only then, not on every notification.
+    settings_revision: u64,
     /// agentZ's skills on this machine.
     skills: Vec<Skill>,
     /// agentZ's MCP servers on this machine.
@@ -255,6 +258,7 @@ impl ServerClient {
                 registry,
                 agent_settings: BTreeMap::new(),
                 accounts: BTreeMap::new(),
+                settings_revision: 0,
                 skills: Vec::new(),
                 mcp_servers: Vec::new(),
                 spaces: SpacesSnapshot::default(),
