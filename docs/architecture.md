@@ -3437,7 +3437,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
 - **Checkpoints** (`checkpoints.rs`): a commit of the whole tree with a private index, under
   `refs/agentz/checkpoints/<machine>/<thread>/<turn>`. Turn 0 when the first turn starts, turn N
   when it ends, through `agent_thread`'s turn hook. Never touches branches or the user's index.
-  Each user message's turn also marks the checkpoint it started from,
+  Revert keeps the folder as it was just before it, with the reverted turns' refs, under
+  `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's next turn starts; Undo Revert
+  (`Request::UndoRevert`) puts both the files and those turn refs back. Each user message's turn
+  also marks the checkpoint it started from,
   `refs/agentz/messages/<machine>/<thread>/<entry>` (`checkpoints/messages.rs`), since Revert
   and the agent's own turns shift turn numbers: Edit from Here puts the files back to it, and
   drops the later turns' checkpoints as Revert does.
@@ -3460,10 +3463,11 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   (`base...HEAD`, the base being the branch's `gh-merge-base`, the remote's default branch, or
   `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
   finished. The working tree and branch changes are fetched again every 5 seconds while shown,
-  t3code's 5-second staleness. Files and hunks, Viewed (a file reopens when it changes). The
-  panel narrows when the window can't fit it beside the conversation. Each thread keeps its
-  own panel as it was left there, shown or hidden, full screen and as wide as its edge was
-  dragged (`Shell::diff_layouts`), for as long as the app runs. Revert puts files back, only
+  t3code's 5-second staleness. Files and
+  hunks, Viewed (a file reopens when it changes). The panel narrows when the window can't
+  fit it beside the conversation. Each thread keeps its own panel as it was left there, shown
+  or hidden, full screen and as wide as its edge was dragged (`Shell::diff_layouts`), for as
+  long as the app runs. Revert puts files back, only
   for a thread alone in its worktree or pasture; ACP can't rewind a conversation, so only
   files go back.
 - The diff button shows a dot while the panel is hidden and the thread has changed files.

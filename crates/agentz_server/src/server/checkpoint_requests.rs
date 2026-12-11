@@ -51,6 +51,26 @@ impl Server {
         RestoreAvailability::Available
     }
 
+    fn checkpoints_for_restore(&self, thread_id: ThreadId) -> Result<Checkpoints> {
+        if let RestoreAvailability::Unavailable(reason) = self.restore_availability(thread_id) {
+            anyhow::bail!(reason);
+        }
+        let checkpoints = self.checkpoints(thread_id).context("no such thread")?;
+        let folder = self
+            .projects
+            .thread_folder(thread_id)
+            .context("no such thread")?;
+        anyhow::ensure!(
+            !self
+                .projects
+                .threads_in_folder(&folder)
+                .into_iter()
+                .any(|thread| self.projects.is_thread_working(thread)),
+            "a turn is running there; wait for it to end, or stop it"
+        );
+        Ok(checkpoints)
+    }
+
     pub(super) fn restore_checkpoint(
         &mut self,
         client: ClientId,
@@ -58,32 +78,33 @@ impl Server {
         thread_id: ThreadId,
         scope: DiffScope,
     ) {
-        let prepared = (|| {
-            if let RestoreAvailability::Unavailable(reason) = self.restore_availability(thread_id) {
-                anyhow::bail!(reason);
-            }
-            let checkpoints = self.checkpoints(thread_id).context("no such thread")?;
-            let folder = self
-                .projects
-                .thread_folder(thread_id)
-                .context("no such thread")?;
-            anyhow::ensure!(
-                !self
-                    .projects
-                    .threads_in_folder(&folder)
-                    .into_iter()
-                    .any(|thread| self.projects.is_thread_working(thread)),
-                "a turn is running there; wait for it to end, or stop it"
-            );
-            Ok(checkpoints)
-        })();
-        let checkpoints = match prepared {
+        let checkpoints = match self.checkpoints_for_restore(thread_id) {
             Ok(checkpoints) => checkpoints,
             Err(error) => return self.respond(client, id, Err(error)),
         };
         self.spawn_then(
             async move {
                 checkpoints.restore(scope).await?;
+                thread_diff(&checkpoints, scope, RestoreAvailability::Available).await
+            },
+            move |server, diff| server.respond(client, id, diff.map(Response::ThreadDiff)),
+        );
+    }
+
+    pub(super) fn undo_revert(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        scope: DiffScope,
+    ) {
+        let checkpoints = match self.checkpoints_for_restore(thread_id) {
+            Ok(checkpoints) => checkpoints,
+            Err(error) => return self.respond(client, id, Err(error)),
+        };
+        self.spawn_then(
+            async move {
+                checkpoints.undo_restore().await?;
                 thread_diff(&checkpoints, scope, RestoreAvailability::Available).await
             },
             move |server, diff| server.respond(client, id, diff.map(Response::ThreadDiff)),
@@ -166,5 +187,6 @@ async fn thread_diff(
         base_ref: diff.base_ref,
         added,
         removed,
+        undo_revert: diff.undo_revert,
     })
 }

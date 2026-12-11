@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
 <p align="center"><img src="crates/app/resources/app-icon.png" width="128" alt="agentZ icon"></p>
 
 # agentZ

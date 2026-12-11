@@ -60,6 +60,9 @@ pub struct ThreadDiff {
     /// Lines removed, as [`Self::added`].
     #[serde(default)]
     pub removed: u32,
+    /// The last revert's pre-revert checkpoint is still kept, so it can be undone.
+    #[serde(default)]
+    pub undo_revert: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

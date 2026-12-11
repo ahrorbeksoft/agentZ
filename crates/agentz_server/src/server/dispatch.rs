@@ -109,6 +109,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::UndoRevert { thread_id, scope },
+            } => self.undo_revert(client, id, thread_id, scope),
+            Input::Request {
+                client,
+                id,
                 request:
                     Request::EditMessage {
                         thread_id,
@@ -838,9 +843,9 @@ impl Server {
             // Handled by `call_tool`, `thread_diff` and `workspace_request`, since they may answer
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
-            Request::ThreadDiff { .. } | Request::RestoreCheckpoint { .. } => {
-                Err(anyhow!("diffs are handled separately"))
-            }
+            Request::ThreadDiff { .. }
+            | Request::RestoreCheckpoint { .. }
+            | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),
             Request::EditMessage { .. } | Request::ChangesSinceMessage { .. } => {
                 Err(anyhow!("edits are handled separately"))
             }

@@ -32,6 +32,7 @@ diff --git a/b.txt b/b.txt
         base_ref: None,
         added: 0,
         removed: 0,
+        undo_revert: false,
     };
     let collapsed = HashSet::from_iter(["b.txt".to_string()]);
     let numbers: Vec<(Option<u32>, Option<u32>)> = build_rows(&diff, &collapsed)
@@ -87,6 +88,7 @@ deleted file mode 100644
         base_ref: None,
         added: 0,
         removed: 0,
+        undo_revert: false,
     };
     let snapshot = projects::ProjectsSnapshot {
         projects: vec![projects::Project {
