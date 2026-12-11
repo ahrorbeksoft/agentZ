@@ -30,6 +30,7 @@ use crate::project_info::{
 };
 use crate::search_text::{fold_search_text, fuzzy_match};
 use crate::server_client::ServerClient;
+use crate::theme_colors::dialog_footer_fill;
 
 const ICON_PICKER_KEY_CONTEXT: &str = "ProjectIconPicker";
 const IMAGE_PICKER_KEY_CONTEXT: &str = "ProjectImagePicker";
@@ -605,7 +606,7 @@ impl Render for ProjectIconPicker {
                     .py_3()
                     .border_t_1()
                     .border_color(divider)
-                    .bg(gpui::black().opacity(0.08))
+                    .bg(dialog_footer_fill(cx))
                     .child(
                         ActionButton::new("project-icon-cancel", "Cancel")
                             .style(ActionStyle::Outline)

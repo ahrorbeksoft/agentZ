@@ -202,17 +202,24 @@ pub fn diff_count_color(count: usize, color: Hsla, cx: &App) -> Hsla {
     }
 }
 
-/// The composer's outline, t3code's `--chat-composer-outline` (`ComposerSurface.tsx`): white at
-/// 5% on a dark theme, black at 8% on a light one, or a t3code palette's own.
+/// The faint fill that separates a dialog's footer: white at 5% on a dark theme, black at 8%
+/// on a light one. The composer's outline uses the same contrast, so the separation survives
+/// in both appearances.
+pub fn dialog_footer_fill(cx: &App) -> Hsla {
+    match cx.theme().appearance {
+        Appearance::Dark => gpui::white().opacity(0.05),
+        Appearance::Light => gpui::black().opacity(0.08),
+    }
+}
+
+/// The composer's outline, t3code's `--chat-composer-outline` (`ComposerSurface.tsx`), or a
+/// t3code palette's own.
 pub fn composer_outline(cx: &App) -> Hsla {
     let theme = cx.theme();
     if let Some(palette) = T3CODE_PALETTES.get(theme.name.as_ref()) {
         return palette.composer_outline;
     }
-    match theme.appearance {
-        Appearance::Dark => gpui::white().opacity(0.05),
-        Appearance::Light => gpui::black().opacity(0.08),
-    }
+    dialog_footer_fill(cx)
 }
 
 /// The 1 px highlight along the composer's top inside edge on a dark theme, t3code's
@@ -395,6 +402,20 @@ mod tests {
             let halfway = mix(theme.status().info, theme.colors().text_muted, 0.5);
             assert_eq!(diff_colors(cx).modified, halfway);
             assert_eq!(diff_colors(cx).modified.a, 1.);
+        });
+    }
+
+    #[gpui::test]
+    fn dialog_footer_fills_follow_their_appearance(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            use_theme("One Dark", cx);
+            assert_eq!(dialog_footer_fill(cx), gpui::white().opacity(0.05));
+            assert_eq!(composer_outline(cx), dialog_footer_fill(cx));
+
+            use_theme("One Light", cx);
+            assert_eq!(dialog_footer_fill(cx), gpui::black().opacity(0.08));
+            assert_eq!(composer_outline(cx), dialog_footer_fill(cx));
         });
     }
 

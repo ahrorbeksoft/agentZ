@@ -11,7 +11,7 @@ use gpui::{
     KeyBinding, ScrollHandle, Subscription, Task, Window, actions,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
+use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::search_text::{SearchText as _, fold_search_text};
@@ -451,6 +451,7 @@ impl AddProjectModal {
                     row.child(
                         IconButton::new("add-project-back", IconName::ArrowLeft)
                             .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Back"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if !this.adding {
                                     this.go_to(Step::Machine, cx)

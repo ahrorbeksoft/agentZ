@@ -12,7 +12,9 @@ use ui::{
 
 use super::SettingsPage;
 use super::defaults::reset_app_setting;
-use super::rows::{ResetToDefault, render_row_with_reset, render_section_with_note};
+use super::rows::{
+    ResetToDefault, StepperButton, render_row_with_reset, render_section_with_note, render_stepper,
+};
 use crate::app_settings::ArtifactAutoOpen;
 use crate::machines::GroupKey;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -115,7 +117,6 @@ impl SettingsPage {
                 })
             }
         };
-        let colors = cx.theme().colors().clone();
         let fewer = change(Rc::new(|defaults| {
             defaults.variants = defaults
                 .variants
@@ -125,42 +126,21 @@ impl SettingsPage {
         let more = change(Rc::new(|defaults| {
             defaults.variants = (defaults.variants + 1).min(DesignDefaults::MAX_VARIANTS)
         }));
-        let stepper = h_flex()
-            .debug_selector(move || format!("{prefix}-variants"))
-            .h(px(28.))
-            .px_0p5()
-            .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
-            .child(
-                div()
-                    .debug_selector(move || format!("{prefix}-fewer-variants"))
-                    .child(
-                        IconButton::new(format!("{prefix}-fewer-variants"), IconName::Dash)
-                            .icon_size(IconSize::Small)
-                            .disabled(defaults.variants <= DesignDefaults::MIN_VARIANTS)
-                            .on_click(move |_, _, cx| fewer(cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(16.))
-                    .flex()
-                    .justify_center()
-                    .child(Label::new(defaults.variants.to_string())),
-            )
-            .child(
-                div()
-                    .debug_selector(move || format!("{prefix}-more-variants"))
-                    .child(
-                        IconButton::new(format!("{prefix}-more-variants"), IconName::Plus)
-                            .icon_size(IconSize::Small)
-                            .disabled(defaults.variants >= DesignDefaults::MAX_VARIANTS)
-                            .on_click(move |_, _, cx| more(cx)),
-                    ),
-            );
+        let stepper = render_stepper(
+            format!("{prefix}-variants"),
+            defaults.variants.to_string(),
+            StepperButton::new(
+                format!("{prefix}-fewer-variants"),
+                defaults.variants <= DesignDefaults::MIN_VARIANTS,
+                move |_, _, cx| fewer(cx),
+            ),
+            StepperButton::new(
+                format!("{prefix}-more-variants"),
+                defaults.variants >= DesignDefaults::MAX_VARIANTS,
+                move |_, _, cx| more(cx),
+            ),
+            cx,
+        );
         let include_today = change(Rc::new(|defaults| {
             defaults.include_today = !defaults.include_today
         }));
@@ -215,7 +195,7 @@ impl SettingsPage {
             render_row_with_reset(
                 "Variants",
                 "How many variants a topic has.",
-                stepper.into_any_element(),
+                stepper,
                 reset(defaults.variants != initial.variants, |defaults| {
                     defaults.variants = DesignDefaults::default().variants
                 }),

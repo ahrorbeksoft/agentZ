@@ -756,3 +756,54 @@ fn login_method_subjects() {
     assert_eq!(login_method_subject("Log In"), None);
     assert_eq!(login_method_subject("Login"), None);
 }
+
+/// A long account name in a bounded menu ellipsizes instead of wrapping the row taller.
+#[gpui::test]
+fn long_account_names_in_menus_stay_one_line(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_test);
+    let (_, cx) = cx.add_window_view(|_, _| AccountMenuRows);
+    cx.run_until_parked();
+
+    let short = cx
+        .debug_bounds("short-account-menu-row")
+        .expect("the short row");
+    let long = cx
+        .debug_bounds("long-account-menu-row")
+        .expect("the long row");
+    assert_eq!(long.size.height, short.size.height);
+}
+
+struct AccountMenuRows;
+
+impl Render for AccountMenuRows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entry = |name: &'static str| AccountEntry {
+            account: Some(AccountId(1)),
+            name: name.into(),
+            is_named: true,
+            color: None,
+            plan: None,
+            email: None,
+            windows: Vec::new(),
+            limit_resets: None,
+            is_logged_out: false,
+        };
+        v_flex()
+            .child(
+                div()
+                    .debug_selector(|| "short-account-menu-row".into())
+                    .w(px(160.))
+                    .child(render_account_entry(&entry("Work"), true, cx)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "long-account-menu-row".into())
+                    .w(px(160.))
+                    .child(render_account_entry(
+                        &entry("A very long account name that must not wrap in the menu"),
+                        true,
+                        cx,
+                    )),
+            )
+    }
+}

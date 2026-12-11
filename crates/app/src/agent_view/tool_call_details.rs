@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use agentz_protocol::thread::{DiffLineKind, FileDiff, ToolCall};
-use gpui::{AnyElement, ClipboardItem, Context, Entity, Pixels, Window};
+use gpui::{AnyElement, Context, Entity, Pixels, Window};
 use markdown::MarkdownElement;
-use ui::{ScrollAxes, Tooltip, prelude::*};
+use ui::{CopyButton, ScrollAxes, prelude::*};
 
 use crate::project_switcher::compact_path;
 use crate::terminal_entity::Terminal;
@@ -239,14 +239,9 @@ impl AgentView {
         }
         let command = command_text(tool_call);
         details.push(
-            IconButton::new(("tool-call-copy", index), IconName::Copy)
+            CopyButton::new(("tool-call-copy", index), command)
                 .icon_size(IconSize::XSmall)
-                .icon_color(Color::Muted)
-                .tooltip(Tooltip::text("Copy Command"))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                })
+                .tooltip_label("Copy Command")
                 .into_any_element(),
         );
         details

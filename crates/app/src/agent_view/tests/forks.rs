@@ -32,6 +32,17 @@ fn finished_replies_have_t3codes_buttons(cx: &mut TestAppContext) {
     }
     assert!(cx.debug_bounds("reply-footer-0").is_none());
 
+    click_on("copy-reply-3", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("Added one."));
+    let copy = cx.debug_bounds("copy-reply-3").expect("the copy button");
+    cx.simulate_mouse_move(copy.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Copied!").is_some());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+
     click_on("reply-to-reply-3", cx);
     let mentions = view.read_with(cx, |view, _| {
         view.mentions.values().cloned().collect::<Vec<_>>()

@@ -14,6 +14,7 @@ use gpui::{
 use ui::{Checkbox, ToggleState, prelude::*};
 
 use crate::controls::{ActionButton, ActionStyle};
+use crate::theme_colors::dialog_footer_fill;
 
 const KEY_CONTEXT: &str = "ConfirmDialog";
 
@@ -453,7 +454,7 @@ impl Render for ConfirmDialog {
                     .py_3()
                     .border_t_1()
                     .border_color(colors.border)
-                    .bg(gpui::black().opacity(0.08))
+                    .bg(dialog_footer_fill(cx))
                     .child(
                         ActionButton::new(
                             "confirm-dialog-cancel",
