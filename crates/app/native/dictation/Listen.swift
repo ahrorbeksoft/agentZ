@@ -7,10 +7,12 @@ import Foundation
 import Speech
 
 struct ListenOptions {
-  /// A language to dictate in, in place of the Mac's languages.
-  var locale: String?
+  /// Languages to dictate in, in place of the Mac's languages.
+  var locales: [String] = []
   /// The language the last dictation was in, tried first.
   var last: String?
+  /// The input device's CoreAudio UID, or nil for the automatic choice.
+  var microphone: String?
   /// Words the recognizers should expect (AnalysisContext's contextual strings).
   var words: [String] = []
 }
@@ -35,6 +37,7 @@ enum Listen {
 
     let feed = Feed()
     let microphone = Microphone(
+      preferredUID: options.microphone,
       onSamples: { feed.receive($0) },
       onFailure: { stop.fail($0) })
     try microphone.start()
@@ -90,7 +93,7 @@ enum Listen {
     let supported = await Recognizer.supportedLocales()
     guard !supported.isEmpty else { throw RecognitionError.unavailable }
     let candidates = LanguageCandidates.build(
-      explicit: options.locale, last: options.last, preferred: Locale.preferredLanguages,
+      explicit: options.locales, last: options.last, preferred: Locale.preferredLanguages,
       keyboards: LanguageCandidates.keyboardLanguages(), supported: supported)
     var recognizers: [Recognizer] = []
     for identifier in candidates {

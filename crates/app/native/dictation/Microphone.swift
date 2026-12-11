@@ -239,8 +239,12 @@ enum AudioDevices {
     return (value as? Bool) ?? false
   }
 
-  static func chosen() -> InputDevice? {
-    InputDevice.pick(inputs(), defaultID: defaultInput, lidClosed: lidClosed)
+  static func chosen(preferredUID: String? = nil) -> InputDevice? {
+    let devices = inputs()
+    if let preferredUID, let preferred = devices.first(where: { $0.uid == preferredUID }) {
+      return preferred
+    }
+    return InputDevice.pick(devices, defaultID: defaultInput, lidClosed: lidClosed)
   }
 }
 
@@ -278,8 +282,13 @@ final class Microphone: @unchecked Sendable {
   private var restartTimes: [UInt64] = []
   private var failures = 0
   private var restartGeneration = 0
+  private let preferredUID: String?
 
-  init(onSamples: @escaping ([Float]) -> Void, onFailure: @escaping (RecognitionError) -> Void) {
+  init(
+    preferredUID: String?, onSamples: @escaping ([Float]) -> Void,
+    onFailure: @escaping (RecognitionError) -> Void
+  ) {
+    self.preferredUID = preferredUID
     self.onSamples = onSamples
     self.onFailure = onFailure
   }
@@ -337,7 +346,7 @@ final class Microphone: @unchecked Sendable {
 
   private func open(restart: Bool) throws {
     let input = engine.inputNode
-    let choice = AudioDevices.chosen()
+    let choice = AudioDevices.chosen(preferredUID: preferredUID)
     if let choice, let unit = input.audioUnit, currentDevice() != choice.id {
       var id = choice.id
       AudioUnitSetProperty(
@@ -385,7 +394,7 @@ final class Microphone: @unchecked Sendable {
     }
     if running, sinceStart < MicrophonePolicy.settle { return }
     if running, engine.inputNode.outputFormat(forBus: 0).sampleRate == startedRate,
-      AudioDevices.chosen()?.uid == startedUID
+      AudioDevices.chosen(preferredUID: preferredUID)?.uid == startedUID
     {
       return
     }
@@ -393,7 +402,7 @@ final class Microphone: @unchecked Sendable {
   }
 
   private func devicesChanged() {
-    guard wanted, let choice = AudioDevices.chosen(), choice.uid != startedUID else { return }
+    guard wanted, let choice = AudioDevices.chosen(preferredUID: preferredUID), choice.uid != startedUID else { return }
     // A new engine, so it opens on the newly chosen device.
     halt()
     engine = AVAudioEngine()

@@ -3,7 +3,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 
 use super::insertion::{self, DraftChanged, Edit, Placement};
-use super::{ErrorCode, HelperEvent, ListenOptions, PermissionStatus, run_helper};
+use super::{ErrorCode, HelperEvent, InputDeviceInfo, ListenOptions, PermissionStatus, run_helper};
 
 /// Makes `edit` in `text`, as the composer's input does.
 fn apply(text: &str, edit: &Edit) -> String {
@@ -37,11 +37,17 @@ fn dictate(text: &str, selection: std::ops::Range<usize>, transcripts: &[&str]) 
 fn parses_the_helpers_events() {
     assert_eq!(
         HelperEvent::parse(
-            r#"{"event":"locales","locales":["en-US"],"speech":"denied","microphone":"not-determined"}"#
+            r#"{"event":"locales","locales":["en-US"],"automatic":["en-US"],"devices":[{"uid":"built-in","name":"MacBook Pro Microphone"}],"automatic_microphone":"built-in","speech":"denied","microphone":"not-determined"}"#
         )
         .ok(),
         Some(HelperEvent::Locales {
             locales: vec!["en-US".into()],
+            automatic: vec!["en-US".into()],
+            devices: vec![InputDeviceInfo {
+                uid: "built-in".into(),
+                name: "MacBook Pro Microphone".into(),
+            }],
+            automatic_microphone: Some("built-in".into()),
             speech: PermissionStatus::Denied,
             microphone: PermissionStatus::NotDetermined,
         })
@@ -103,12 +109,26 @@ fn parses_the_helpers_events() {
 #[test]
 fn asks_the_helper_to_listen() {
     let options = ListenOptions {
+        languages: vec!["en-US".into(), "ru-RU".into()],
         last_language: Some("ru-RU".into()),
+        microphone: Some("built-in".into()),
         words: vec!["agentZ".into()],
     };
     assert_eq!(
         options.arguments(),
-        ["listen", "--last", "ru-RU", "--word", "agentZ"]
+        [
+            "listen",
+            "--locale",
+            "en-US",
+            "--locale",
+            "ru-RU",
+            "--last",
+            "ru-RU",
+            "--microphone",
+            "built-in",
+            "--word",
+            "agentZ"
+        ]
     );
 }
 

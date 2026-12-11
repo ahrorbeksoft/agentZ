@@ -7,14 +7,14 @@
 //
 //   agentz-dictation available -> {"event":"locales","locales":["en-US",…],
 //       "speech":"authorized","microphone":"not-determined"}
-//   agentz-dictation listen [--locale <id>] [--last <id>] [--word <term>]…
+//   agentz-dictation listen [--locale <id>]… [--last <id>] [--microphone <uid>] [--word <term>]…
 //     -> {"event":"downloading","locale":"en-US"}        (a model's first use only)
 //        {"event":"recording","locale":"en-US"}
 //        {"event":"level","level":0.42}                  (0 to 1, about ten a second)
 //        {"event":"text","committed":"…","tentative":"…","language":"en-US"}
 //        {"event":"done","text":"…","language":"en-US","voiced_seconds":2.4}
 //
-// `listen` records in the Mac's languages (or --locale), racing a recognizer in each, until it
+// `listen` records in the Mac's languages (or each --locale), racing a recognizer in each, until it
 // reads `stop` or the end of its input, then finishes the transcript, prints `done` and exits.
 // `cancel` makes it exit at once. A failure prints {"event":"error","code":…,"message":…} and
 // exits with its exit code. Recognition is ported from Telegram's Dictator (MIT), whose
@@ -48,12 +48,22 @@ struct Dictation {
           Responsibility.runDisclaimed()
         }
         let permissions = Listen.permissionStatuses()
-        Output.event([
+        let locales = try await Listen.availableLocales()
+        let devices = AudioDevices.inputs().map { ["uid": $0.uid, "name": $0.name] }
+        var event: [String: Any] = [
           "event": "locales",
-          "locales": try await Listen.availableLocales(),
+          "locales": locales,
+          "automatic": LanguageCandidates.build(
+            explicit: [], last: nil, preferred: Locale.preferredLanguages,
+            keyboards: LanguageCandidates.keyboardLanguages(), supported: locales),
+          "devices": devices,
           "speech": permissions.speech,
           "microphone": permissions.microphone,
-        ])
+        ]
+        if let microphone = AudioDevices.chosen()?.uid {
+          event["automatic_microphone"] = microphone
+        }
+        Output.event(event)
       case ("listen", _):
         guard let options = listenOptions(arguments.dropFirst()) else {
           fail(.usage, code: "failed", "Unknown option.")
@@ -79,8 +89,9 @@ struct Dictation {
     while let flag = rest.popFirst() {
       guard let value = rest.popFirst() else { return nil }
       switch flag {
-      case "--locale": options.locale = value
+      case "--locale": options.locales.append(value)
       case "--last": options.last = value
+      case "--microphone": options.microphone = value
       case "--word": options.words.append(value)
       default: return nil
       }

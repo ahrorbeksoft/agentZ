@@ -179,3 +179,48 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         DictationPhase::Idle
     );
 }
+
+/// Settings › Dictation's Send it sends the transcript as soon as its final words are in.
+#[gpui::test]
+fn finishing_dictation_can_send_the_transcript(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let composer = view.read_with(cx, |view, _| view.composer.clone());
+    composer.update(cx, |composer, cx| composer.set_text("", cx));
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| settings.dictation.finish = crate::app_settings::DictationFinish::Send,
+                cx,
+            )
+        });
+        dictation::set_support_for_test(
+            Support::Available,
+            Some(fake_helper(directory.path(), false)),
+            cx,
+        );
+    });
+
+    view.update(cx, |view, cx| view.start_dictation(cx));
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    view.update(cx, |view, cx| view.finish_dictation(cx));
+    run_until(&view, cx, "finished", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+
+    assert_eq!(composer_text(&view, cx), "");
+    let requests = sent(&client, cx);
+    assert!(
+        requests.iter().any(
+            |request| matches!(request, Request::Prompt { prompt, .. } if *prompt == PromptPart::text("Hello world."))
+        ),
+        "{requests:?}"
+    );
+}

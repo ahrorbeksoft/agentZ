@@ -18,6 +18,7 @@ const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
             ("General", IconName::Settings, Section::General),
             ("Appearance", IconName::Eye, Section::Appearance),
             ("Notifications", IconName::Bell, Section::Notifications),
+            ("Dictation", IconName::Mic, Section::Dictation),
         ],
     ),
     (
@@ -60,6 +61,7 @@ impl SettingsPage {
         PAGES
             .iter()
             .flat_map(|(_, pages)| pages.iter())
+            .filter(|(_, _, section)| *section != Section::Dictation || cfg!(target_os = "macos"))
             .map(|(title, _, section)| (SharedString::new_static(title), *section))
             .chain(
                 self.project_pages(cx)
@@ -126,7 +128,10 @@ impl SettingsPage {
         for (heading, pages) in PAGES {
             let pages: Vec<_> = pages
                 .iter()
-                .filter(|(_, _, section)| self.search.shows(*section))
+                .filter(|(_, _, section)| {
+                    self.search.shows(*section)
+                        && (*section != Section::Dictation || cfg!(target_os = "macos"))
+                })
                 .collect();
             if pages.is_empty() {
                 continue;
@@ -200,6 +205,7 @@ impl SettingsPage {
             Section::General => SharedString::from("settings-nav-general"),
             Section::Appearance => "settings-nav-appearance".into(),
             Section::Notifications => "settings-nav-notifications".into(),
+            Section::Dictation => "settings-nav-dictation".into(),
             Section::Threads => "settings-nav-threads".into(),
             Section::Subthreads => "settings-nav-subthreads".into(),
             Section::ThreadTitles => "settings-nav-thread-titles".into(),

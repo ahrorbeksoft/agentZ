@@ -9,6 +9,7 @@ use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task, WeakEntity};
 
 use crate::agent_view::AgentView;
+use crate::app_settings::{AppSettingsStore, DictationFinish};
 use crate::dictation::insertion::{DraftChanged, Placement};
 use crate::dictation::{self, ErrorCode, HelperEvent, HelperInput, ListenOptions, MicrophoneClaim};
 use crate::machines::ThreadKey;
@@ -203,10 +204,13 @@ impl DictationSession {
             );
             return;
         };
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
         let options = ListenOptions {
+            languages: settings.dictation.languages.clone(),
             last_language: cx
                 .try_global::<LastLanguage>()
                 .map(|language| language.0.clone()),
+            microphone: settings.dictation.microphone.clone(),
             words: start.words,
         };
         let (sender, mut events) = futures::channel::mpsc::unbounded();
@@ -294,7 +298,12 @@ impl DictationSession {
                     self.language = Some(language.clone());
                 }
                 if self.hear(text, String::new(), true, cx) {
-                    let send = self.send_when_done;
+                    let finish = AppSettingsStore::global(cx)
+                        .read(cx)
+                        .settings()
+                        .dictation
+                        .finish;
+                    let send = self.send_when_done || finish == DictationFinish::Send;
                     let view = self.target_view();
                     self.end(DictationPhase::Idle, cx);
                     if send && let Some(view) = view {

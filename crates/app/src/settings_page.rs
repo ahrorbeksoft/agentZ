@@ -21,6 +21,7 @@ mod appearance;
 mod artifacts;
 mod custom_agent;
 mod defaults;
+mod dictation;
 mod general;
 mod machines_page;
 mod mcp_servers;
@@ -147,6 +148,7 @@ enum Section {
     General,
     Appearance,
     Notifications,
+    Dictation,
     Threads,
     Subthreads,
     ThreadTitles,
@@ -196,6 +198,8 @@ pub struct SettingsPage {
     lists_shared: bool,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
+    /// The next keystroke becomes Dictation's custom push-to-talk key.
+    dictation_key_capture: bool,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -314,6 +318,7 @@ impl SettingsPage {
             titles_scope: sharing::MachineScope::Shared,
             lists_shared: true,
             storage_shared: false,
+            dictation_key_capture: false,
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -438,6 +443,10 @@ impl SettingsPage {
         self.mcp_servers_page = mcp_servers::McpServersPage::List;
         self.mcp_server_error = None;
         self.storage_page.error = None;
+        self.dictation_key_capture = false;
+        if section == Section::Dictation {
+            self.probe_dictation(cx);
+        }
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));
@@ -500,6 +509,10 @@ impl SettingsPage {
             Section::Notifications => (
                 headline("Notifications".into()),
                 self.render_notifications(window, cx),
+            ),
+            Section::Dictation => (
+                headline("Dictation".into()),
+                self.render_dictation(window, cx),
             ),
             Section::Threads => (headline("Threads".into()), self.render_threads(window, cx)),
             Section::Subthreads => (headline("Subthreads".into()), self.render_subthreads(cx)),
@@ -623,6 +636,9 @@ impl Render for SettingsPage {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                this.capture_dictation_key(event, cx)
+            }))
             .relative()
             .size_full()
             .rounded(SETTINGS_CORNER_RADIUS)

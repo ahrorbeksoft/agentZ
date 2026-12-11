@@ -33,6 +33,15 @@ const OUTPUT_AFTER_EXIT: Duration = Duration::from_millis(200);
 pub enum HelperEvent {
     Locales {
         locales: Vec<String>,
+        /// The languages the automatic choice races, from the Mac's languages and keyboards.
+        #[serde(default)]
+        automatic: Vec<String>,
+        /// The audio inputs it can use.
+        #[serde(default)]
+        devices: Vec<InputDeviceInfo>,
+        /// The input the automatic choice makes now.
+        #[serde(default)]
+        automatic_microphone: Option<String>,
         #[serde(default)]
         speech: PermissionStatus,
         #[serde(default)]
@@ -102,11 +111,31 @@ impl PermissionStatus {
     }
 }
 
+/// An audio input the helper can use.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InputDeviceInfo {
+    /// Its CoreAudio UID, stable across reconnects of the same device.
+    pub uid: String,
+    pub name: String,
+}
+
 /// The helper's two privacy permissions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Permissions {
     pub speech: PermissionStatus,
     pub microphone: PermissionStatus,
+}
+
+/// What the helper can transcribe and hear through.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inventory {
+    pub locales: Vec<String>,
+    /// The languages the automatic choice races, from the Mac's languages and keyboards.
+    pub automatic_languages: Vec<String>,
+    pub microphones: Vec<InputDeviceInfo>,
+    /// The input the automatic choice makes now.
+    pub automatic_microphone: Option<String>,
+    pub permissions: Permissions,
 }
 
 /// Why a dictation failed: the helper's codes (Dictator's and t3code's failures), and the
@@ -152,11 +181,33 @@ impl ErrorCode {
     }
 }
 
+/// A language's name in the Mac's own language, for Settings' Automatic and its menu.
+pub fn language_name(identifier: &str) -> String {
+    let code = identifier
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(identifier)
+        .to_string();
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSLocale, NSString};
+        let code = NSString::from_str(&code);
+        if let Some(name) = NSLocale::currentLocale().localizedStringForLanguageCode(&code) {
+            return name.to_string();
+        }
+    }
+    code
+}
+
 /// What a dictation asks the helper for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListenOptions {
+    /// The languages to race, or empty for the Mac's automatic ones.
+    pub languages: Vec<String>,
     /// The language the last dictation was in, which it tries first.
     pub last_language: Option<String>,
+    /// The input device's CoreAudio UID, or `None` for the automatic choice.
+    pub microphone: Option<String>,
     /// Words it should expect, as the project's name.
     pub words: Vec<String>,
 }
@@ -164,8 +215,14 @@ pub struct ListenOptions {
 impl ListenOptions {
     pub fn arguments(&self) -> Vec<String> {
         let mut arguments = vec!["listen".to_string()];
+        for language in &self.languages {
+            arguments.extend(["--locale".to_string(), language.clone()]);
+        }
         if let Some(language) = &self.last_language {
             arguments.extend(["--last".to_string(), language.clone()]);
+        }
+        if let Some(microphone) = &self.microphone {
+            arguments.extend(["--microphone".to_string(), microphone.clone()]);
         }
         for word in &self.words {
             arguments.extend(["--word".to_string(), word.clone()]);
@@ -296,7 +353,7 @@ pub enum Support {
 struct DictationSupport {
     support: Support,
     helper: Option<PathBuf>,
-    permissions: Permissions,
+    inventory: Inventory,
 }
 
 impl Global for DictationSupport {}
@@ -309,7 +366,15 @@ pub fn support(cx: &App) -> Support {
 /// What macOS already knows about the helper's permissions, without asking for either.
 pub fn permissions(cx: &App) -> Permissions {
     cx.try_global::<DictationSupport>()
-        .map_or(Permissions::default(), |global| global.permissions)
+        .map_or(Permissions::default(), |global| {
+            global.inventory.permissions
+        })
+}
+
+/// The languages and microphones the helper last reported.
+pub fn inventory(cx: &App) -> Inventory {
+    cx.try_global::<DictationSupport>()
+        .map_or_else(Inventory::default, |global| global.inventory.clone())
 }
 
 /// Notes a permission the helper found refused while listening, so the mic turns grey without
@@ -318,16 +383,16 @@ pub(crate) fn note_permission_error(code: ErrorCode, cx: &mut App) {
     let Some(global) = cx.try_global::<DictationSupport>() else {
         return;
     };
-    let mut permissions = global.permissions;
+    let mut inventory = global.inventory.clone();
     match code {
-        ErrorCode::SpeechBlocked => permissions.speech = PermissionStatus::Denied,
-        ErrorCode::MicrophoneBlocked => permissions.microphone = PermissionStatus::Denied,
+        ErrorCode::SpeechBlocked => inventory.permissions.speech = PermissionStatus::Denied,
+        ErrorCode::MicrophoneBlocked => inventory.permissions.microphone = PermissionStatus::Denied,
         _ => return,
     }
     cx.set_global(DictationSupport {
         support: global.support,
         helper: global.helper.clone(),
-        permissions,
+        inventory,
     });
     cx.refresh_windows();
 }
@@ -344,7 +409,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(DictationSupport {
         support: Support::Unknown,
         helper: None,
-        permissions: Permissions::default(),
+        inventory: Inventory::default(),
     });
     #[cfg(target_os = "macos")]
     {
@@ -357,7 +422,7 @@ pub fn init(cx: &mut App) {
             cx.set_global(DictationSupport {
                 support: Support::Unavailable,
                 helper: None,
-                permissions: Permissions::default(),
+                inventory: Inventory::default(),
             });
             return;
         };
@@ -365,21 +430,19 @@ pub fn init(cx: &mut App) {
         cx.spawn(async move |cx| {
             let probed = probe(&helper, executor).await;
             let support = match &probed {
-                Ok((locales, _)) if !locales.is_empty() => Support::Available,
+                Ok(inventory) if !inventory.locales.is_empty() => Support::Available,
                 Ok(_) => Support::Unavailable,
                 Err(error) => {
                     log::info!("dictation is unavailable: {error:#}");
                     Support::Unavailable
                 }
             };
-            let permissions = probed
-                .map(|(_, permissions)| permissions)
-                .unwrap_or_default();
+            let inventory = probed.unwrap_or_default();
             cx.update(|cx| {
                 cx.set_global(DictationSupport {
                     support,
                     helper: Some(helper),
-                    permissions,
+                    inventory,
                 });
                 cx.refresh_windows();
             })
@@ -388,12 +451,30 @@ pub fn init(cx: &mut App) {
     }
 }
 
+/// Notes what a probe of the helper found again, keeping whether the helper itself is there.
+pub(crate) fn probed(inventory: Inventory, cx: &mut App) {
+    if let Some(global) = cx.try_global::<DictationSupport>() {
+        cx.set_global(DictationSupport {
+            support: global.support,
+            helper: global.helper.clone(),
+            inventory,
+        });
+    } else {
+        cx.set_global(DictationSupport {
+            support: Support::Available,
+            helper: None,
+            inventory,
+        });
+    }
+    cx.refresh_windows();
+}
+
 #[cfg(test)]
 pub fn set_support_for_test(support: Support, helper: Option<PathBuf>, cx: &mut App) {
     cx.set_global(DictationSupport {
         support,
         helper,
-        permissions: Permissions::default(),
+        inventory: Inventory::default(),
     });
     cx.refresh_windows();
 }
@@ -401,20 +482,31 @@ pub fn set_support_for_test(support: Support, helper: Option<PathBuf>, cx: &mut 
 #[cfg(test)]
 pub fn set_permissions_for_test(permissions: Permissions, cx: &mut App) {
     if let Some(global) = cx.try_global::<DictationSupport>() {
+        let mut inventory = global.inventory.clone();
+        inventory.permissions = permissions;
         cx.set_global(DictationSupport {
             support: global.support,
             helper: global.helper.clone(),
-            permissions,
+            inventory,
         });
         cx.refresh_windows();
     }
 }
 
-/// The languages the helper can transcribe.
-pub async fn probe(
-    helper: &Path,
-    executor: gpui::BackgroundExecutor,
-) -> Result<(Vec<String>, Permissions)> {
+#[cfg(test)]
+pub fn set_inventory_for_test(inventory: Inventory, cx: &mut App) {
+    if let Some(global) = cx.try_global::<DictationSupport>() {
+        cx.set_global(DictationSupport {
+            support: global.support,
+            helper: global.helper.clone(),
+            inventory,
+        });
+        cx.refresh_windows();
+    }
+}
+
+/// What the helper can transcribe and hear through.
+pub async fn probe(helper: &Path, executor: gpui::BackgroundExecutor) -> Result<Inventory> {
     let (sender, mut events) = futures::channel::mpsc::unbounded();
     let timer = executor.clone();
     let (_input, pump) = run_helper(
@@ -427,9 +519,18 @@ pub async fn probe(
     match events.next().await {
         Some(HelperEvent::Locales {
             locales,
+            automatic,
+            devices,
+            automatic_microphone,
             speech,
             microphone,
-        }) => Ok((locales, Permissions { speech, microphone })),
+        }) => Ok(Inventory {
+            locales,
+            automatic_languages: automatic,
+            microphones: devices,
+            automatic_microphone,
+            permissions: Permissions { speech, microphone },
+        }),
         Some(HelperEvent::Error { message, .. }) => anyhow::bail!(message),
         other => anyhow::bail!("the helper answered {other:?}"),
     }

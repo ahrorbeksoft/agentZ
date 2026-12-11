@@ -137,15 +137,12 @@ enum LanguageCandidates {
   static let surveyed = 3
 
   static func build(
-    explicit: String?, last: String?, preferred: [String], keyboards: [String],
+    explicit: [String], last: String?, preferred: [String], keyboards: [String],
     supported: [String], limit: Int = surveyed
   ) -> [String] {
-    let wanted: [String]
-    if let explicit, !explicit.isEmpty {
-      wanted = [explicit]
-    } else {
-      wanted = (last.map { [$0] } ?? []) + preferred + keyboards
-    }
+    let wanted = explicit.isEmpty
+      ? (last.map { [$0] } ?? []) + preferred + keyboards
+      : explicit
     var result: [String] = []
     var languages = Set<String>()
     for identifier in wanted where result.count < limit {
