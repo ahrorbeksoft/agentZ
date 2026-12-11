@@ -74,6 +74,8 @@ pub enum Request {
         workspace: WorkspaceChoice,
         #[serde(default)]
         account: AccountChoice,
+        /// The model and effort picked for its first session.
+        config_options: projects::ConfigValueChoices,
     },
     /// A thread started in a workspace pane ([`ProjectId::WORKSPACES`]), from `folder`, any
     /// folder. [`WorkspaceChoice::Checkout`] works in `folder` itself; a new worktree or pasture
@@ -86,6 +88,8 @@ pub enum Request {
         workspace: WorkspaceChoice,
         #[serde(default)]
         account: AccountChoice,
+        /// The model and effort picked for its first session.
+        config_options: projects::ConfigValueChoices,
     },
     /// Makes a Workspaces thread one of the project its folder is in, adding the folder as a
     /// project when it's in none (the user agreed first).
@@ -487,6 +491,8 @@ pub enum Request {
         agent_id: AgentId,
         #[serde(default)]
         account: AccountChoice,
+        /// The model and effort picked with it, for its first session with them.
+        config_options: projects::ConfigValueChoices,
     },
     /// From the agent's own process, through agentZ's `xdg-open`: it tried to open a page in a
     /// browser. While it logs in, clients show it ([`thread::ThreadState::login_page`]); refused
@@ -731,8 +737,8 @@ pub enum Request {
     /// limit: every task starts at once. The app's setting, given to each server as it
     /// connects and as it changes.
     SetSubthreadLimit(Option<u32>),
-    /// Shared's model preferences for each agent: the models its pickers leave out, its
-    /// favorites and the user's order. The app's setting, given to each server as it connects
+    /// Shared's model preferences for each agent: the models its pickers leave out, in the
+    /// user's order. The app's setting, given to each server as it connects
     /// and as it changes, for what `orchestrator_capabilities` tells agents.
     SetModelPreferences(BTreeMap<agents::AgentId, models::ModelPreferences>),
     /// Whether agents are asked for ACP v2 before v1 (Settings › General › Experimental). The
@@ -787,6 +793,12 @@ pub enum AgentSettingsChange {
         config_id: String,
         value: Option<acp::SessionConfigOptionValue>,
     },
+    /// A choice made outside a session, for the account's next one. Session choices already
+    /// become the account's last picks; a model picker's other target has no session yet.
+    SetLastConfigOption {
+        config_id: String,
+        value: Option<acp::SessionConfigOptionValue>,
+    },
     SetDefaultMode(Option<acp::SessionModeId>),
     /// The account's own model preferences, `None` to follow Shared's again.
     SetModels(Option<models::ModelPreferences>),
@@ -806,6 +818,14 @@ impl AgentSettingsChange {
                 }
                 None => {
                     settings.default_config_options.remove(&config_id);
+                }
+            },
+            Self::SetLastConfigOption { config_id, value } => match value {
+                Some(value) => {
+                    settings.last_config_options.insert(config_id, value);
+                }
+                None => {
+                    settings.last_config_options.remove(&config_id);
                 }
             },
             Self::SetDefaultMode(mode) => settings.default_mode = mode,

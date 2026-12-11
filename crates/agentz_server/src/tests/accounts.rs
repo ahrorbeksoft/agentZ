@@ -174,6 +174,8 @@ async fn switches_a_threads_account_between_turns() {
             thread_id,
             agent_id: AgentId::new("mock"),
             account: AccountChoice::Account(work),
+
+            config_options: Vec::new(),
         })
         .await;
     client
@@ -250,6 +252,8 @@ async fn switches_a_threads_account_between_turns() {
             thread_id,
             agent_id: AgentId::new("mock"),
             account: AccountChoice::Account(AccountId(1)),
+
+            config_options: Vec::new(),
         })
         .await;
     client
@@ -279,6 +283,8 @@ async fn switches_a_threads_account_between_turns() {
             thread_id,
             agent_id: AgentId::new("mock"),
             account: AccountChoice::Account(work),
+
+            config_options: Vec::new(),
         })
         .await;
     client
@@ -318,6 +324,8 @@ async fn accounts_decide_where_new_threads_run() {
         agent_id: AgentId::new("mock"),
         workspace: Default::default(),
         account,
+
+        config_options: Vec::new(),
     };
     let account_of = |client: &TestClient, thread_id: ThreadId| {
         client
@@ -470,6 +478,8 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
             agent_id: AgentId::new("mock"),
             workspace: Default::default(),
             account,
+
+            config_options: Vec::new(),
         })
         .await
     {
@@ -577,6 +587,45 @@ async fn accounts_share_defaults_unless_they_set_their_own() {
                 .accounts("mock")
                 .sets_own(Some(work), SharedAccountSection::Defaults)
                 && last_picks(client).0.is_empty()
+        })
+        .await;
+}
+
+/// A choice made for an account before its session exists becomes one of the session's last
+/// picks, so the model picker can set another target's Speed or switches without starting it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_last_config_choice_opens_the_accounts_next_session() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    client
+        .ok(Request::UpdateAgentSettings {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+            change: AgentSettingsChange::SetLastConfigOption {
+                config_id: "fast".into(),
+                value: Some(acp::SessionConfigOptionValue::boolean(true)),
+            },
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client
+                .accounts("mock")
+                .shared
+                .and_then(|shared| shared.last_config_options.get("fast").cloned())
+                == Some(acp::SessionConfigOptionValue::boolean(true))
+        })
+        .await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    client.wait_until_ready(thread_id).await;
+    client
+        .wait_until(|client| {
+            config_value(client.thread(ConnectionId::Thread(thread_id)), "fast").as_deref()
+                == Some("true")
         })
         .await;
 }

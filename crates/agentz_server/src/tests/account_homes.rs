@@ -131,6 +131,8 @@ async fn new_accounts_copy_another_accounts_settings() {
             agent_id: mock.clone(),
             workspace: Default::default(),
             account: AccountChoice::Account(work),
+
+            config_options: Vec::new(),
         })
         .await
     {
@@ -281,6 +283,8 @@ async fn accounts_run_in_homes_of_their_own() {
             agent_id: AgentId::new("mock"),
             workspace: Default::default(),
             account,
+
+            config_options: Vec::new(),
         })
         .await
     {
@@ -544,6 +548,8 @@ async fn api_key_accounts_keep_their_key() {
             agent_id: mock.clone(),
             workspace: Default::default(),
             account: AccountChoice::Account(account),
+
+            config_options: Vec::new(),
         })
         .await
     else {

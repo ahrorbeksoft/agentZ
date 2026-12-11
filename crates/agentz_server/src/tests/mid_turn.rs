@@ -99,8 +99,8 @@ async fn an_edited_queued_message_keeps_its_place() {
 
 /// Another agent or account picked while the turn runs answers from the next message: the
 /// turn goes on with the one it started on, the thread switches as it ends, and the message
-/// queued meanwhile goes to the new one with what it hasn't seen. Picking the running one
-/// again drops the switch.
+/// queued meanwhile goes to the new one with what it hasn't seen. The model and effort picked
+/// with it open its session. Picking the running one again drops the switch.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_picked_while_the_turn_runs_answers_the_next_message() {
     let Some(server) = TestServer::start() else {
@@ -117,17 +117,18 @@ async fn an_agent_picked_while_the_turn_runs_answers_the_next_message() {
     else {
         panic!("expected an account");
     };
-    let switch = |account| Request::SwitchAgent {
+    let switch = |account, config_options| Request::SwitchAgent {
         thread_id,
         agent_id: AgentId::new("mock"),
         account: AccountChoice::Account(account),
+        config_options,
     };
     let next_agent = |client: &TestClient| {
         client
             .project_thread(thread_id)
             .and_then(|thread| thread.next_agent.clone())
     };
-    client.ok(switch(work)).await;
+    client.ok(switch(work, Vec::new())).await;
     client
         .wait_until(|client| next_agent(client).is_some())
         .await;
@@ -140,16 +141,24 @@ async fn an_agent_picked_while_the_turn_runs_answers_the_next_message() {
     assert!(client.thread(connection).is_working());
 
     // The running one again: no switch.
-    client.ok(switch(AccountId(1))).await;
+    client.ok(switch(AccountId(1), Vec::new())).await;
     client
         .wait_until(|client| next_agent(client).is_none())
         .await;
 
-    client.ok(switch(work)).await;
+    let choices = vec![
+        ("model".to_string(), "haiku".to_string()),
+        ("effort".to_string(), "low".to_string()),
+    ];
+    client.ok(switch(work, choices.clone())).await;
     client
         .wait_until(|client| next_agent(client).is_some())
         .await;
-    client.queue(thread_id, "next").await;
+    assert_eq!(
+        next_agent(&client).map(|next| next.config_options),
+        Some(choices)
+    );
+    client.queue(thread_id, "settings").await;
     client.answer_permission(thread_id).await;
     client
         .wait_until(|client| account(client) == Some(Some(work)))
@@ -158,8 +167,7 @@ async fn an_agent_picked_while_the_turn_runs_answers_the_next_message() {
     client
         .wait_until(|client| {
             let thread = client.thread(connection);
-            !thread.is_working()
-                && agent_text(thread).ends_with("Echo: next [with agentz://handoff]")
+            !thread.is_working() && agent_text(thread).ends_with("Settings: haiku low")
         })
         .await;
 }

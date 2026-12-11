@@ -277,6 +277,8 @@ async fn agents_launch_threads_on_an_account() {
             agent_id: mock.clone(),
             workspace: Default::default(),
             account: AccountChoice::Account(side),
+
+            config_options: Vec::new(),
         })
         .await
     else {

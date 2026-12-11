@@ -354,6 +354,8 @@ impl TestClient {
                 agent_id: AgentId::new("mock"),
                 workspace: Default::default(),
                 account: Default::default(),
+
+                config_options: Vec::new(),
             })
             .await
         {
@@ -477,6 +479,8 @@ impl TestClient {
                 agent_id: AgentId::new("mock"),
                 workspace: Default::default(),
                 account: Default::default(),
+
+                config_options: Vec::new(),
             })
             .await
         {
@@ -595,10 +599,14 @@ async fn task_notice(client: &mut TestClient, parent: ThreadId, task: ThreadId) 
 
 fn config_value(view: &ThreadView, config_id: &str) -> Option<String> {
     view.config_options().iter().find_map(|option| {
-        let acp::SessionConfigKind::Select(select) = &option.kind else {
+        if option.id.0.as_ref() != config_id {
             return None;
-        };
-        (option.id.0.as_ref() == config_id).then(|| select.current_value.0.to_string())
+        }
+        match &option.kind {
+            acp::SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+            acp::SessionConfigKind::Boolean(boolean) => Some(boolean.current_value.to_string()),
+            _ => None,
+        }
     })
 }
 

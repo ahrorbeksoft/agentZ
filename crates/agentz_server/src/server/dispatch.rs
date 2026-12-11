@@ -513,8 +513,9 @@ impl Server {
                 thread_id,
                 agent_id,
                 account,
+                config_options,
             } => {
-                self.switch_agent(thread_id, agent_id, account)?;
+                self.switch_agent(thread_id, agent_id, account, config_options)?;
                 Ok(Response::Ok)
             }
 

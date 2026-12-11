@@ -104,6 +104,31 @@ impl AgentThread {
         true
     }
 
+    /// Makes `options` part of what the session that opens next starts with, over what the
+    /// thread or account remembers. Picking a favorite for another agent can happen before
+    /// that agent's session exists, and the transcript's older choices would otherwise win.
+    pub fn choose_for_next_session(&mut self, options: projects::ConfigValueChoices) {
+        if options.is_empty() {
+            return;
+        }
+        let mut choices = self
+            .choices
+            .clone()
+            .unwrap_or_else(|| self.defaults.clone());
+        for (config_id, value) in options {
+            let config_id = acp::SessionConfigId::new(config_id);
+            choices
+                .config_options
+                .retain(|(existing, _)| *existing != config_id);
+            choices
+                .config_options
+                .push((config_id, acp::SessionConfigOptionValue::value_id(value)));
+        }
+        self.choices = Some(choices);
+        // They're kept with the transcript.
+        self.conversation_revision += 1;
+    }
+
     /// Keeps the session's settings as the thread's choices, for its next session. Not while
     /// they're being applied: until then they're the agent's own.
     pub(crate) fn remember_choices(&mut self) {

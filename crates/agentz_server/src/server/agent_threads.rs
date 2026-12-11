@@ -273,6 +273,9 @@ impl Server {
         agent_thread.set_queued_messages(queued_messages);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread.set_defaults(self.account_settings(&agent_id, account).session_defaults());
+        if let Some(config_options) = self.pending_session_choices.remove(&thread_id) {
+            agent_thread.choose_for_next_session(config_options);
+        }
         self.set_login_methods(&mut agent_thread, &agent_id, account);
         let connection = ConnectionId::Thread(thread_id);
         self.forward(inbox, move |message| Input::Thread(connection, message));
@@ -312,6 +315,7 @@ impl Server {
         for thread_id in &threads {
             self.draft_due.remove(thread_id);
             self.branches_to_name.remove(thread_id);
+            self.pending_session_choices.remove(thread_id);
             self.drop_workspace_setup(*thread_id);
             continuations::remove(&self.data_dir, *thread_id).log_err();
             transcripts::remove(&self.data_dir, *thread_id).log_err();

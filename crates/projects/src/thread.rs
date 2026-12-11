@@ -166,6 +166,9 @@ pub struct Thread {
 pub struct NextAgent {
     pub agent_id: String,
     pub account: Option<AccountId>,
+    /// The model and effort picked with it, for its first session.
+    #[serde(default)]
+    pub config_options: crate::ConfigValueChoices,
 }
 
 /// The session an agent on one of its accounts had in a thread before the thread went on with

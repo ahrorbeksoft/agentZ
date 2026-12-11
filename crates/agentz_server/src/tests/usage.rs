@@ -157,6 +157,8 @@ async fn accounts_read_their_identity_and_limits() {
             agent_id: mock.clone(),
             workspace: Default::default(),
             account: AccountChoice::Account(work),
+
+            config_options: Vec::new(),
         })
         .await
     else {
@@ -690,6 +692,8 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
             agent_id: mock.clone(),
             workspace: Default::default(),
             account: AccountChoice::Account(work),
+
+            config_options: Vec::new(),
         })
         .await
     else {
@@ -813,6 +817,8 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
             agent_id: AgentId::new("mock"),
             workspace: Default::default(),
             account: AccountChoice::Account(work),
+
+            config_options: Vec::new(),
         })
         .await
     else {

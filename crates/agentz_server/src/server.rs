@@ -208,6 +208,9 @@ pub(crate) struct Server {
     /// Threads handed off to a new workspace, with their continuation prompts, whose agents
     /// restart there once their turn ends.
     moving_threads: HashMap<ThreadId, Option<String>>,
+    /// Models and efforts picked for sessions that haven't started yet: a draft's first, or
+    /// the one an agent switch starts.
+    pending_session_choices: HashMap<ThreadId, projects::ConfigValueChoices>,
     /// Tool calls waiting for a thread, answered as soon as it's ready or their time is up.
     pending_tool_calls: Vec<PendingToolCall>,
     /// Messages waiting for the threads they mention to load.

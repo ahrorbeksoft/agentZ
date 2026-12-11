@@ -27,7 +27,7 @@ use util::ResultExt as _;
 /// What a new thread runs.
 pub(super) enum NewThread {
     /// On one of the agent's accounts.
-    Agent(AgentId, Option<AccountId>),
+    Agent(AgentId, Option<AccountId>, projects::ConfigValueChoices),
     Terminal(TerminalCommand),
 }
 
@@ -46,6 +46,7 @@ impl Server {
                 agent_id,
                 workspace,
                 account,
+                config_options,
             } => {
                 let account = match self.choose_account(&agent_id, account) {
                     Ok(account) => account,
@@ -55,7 +56,7 @@ impl Server {
                     client,
                     id,
                     project_id,
-                    NewThread::Agent(agent_id, account),
+                    NewThread::Agent(agent_id, account, config_options),
                     workspace,
                 )
             }
@@ -75,7 +76,16 @@ impl Server {
                 agent_id,
                 workspace,
                 account,
-            } => self.create_workspaces_thread(client, id, folder, agent_id, workspace, account),
+                config_options,
+            } => self.create_workspaces_thread(
+                client,
+                id,
+                folder,
+                agent_id,
+                workspace,
+                account,
+                config_options,
+            ),
             Request::ProjectGit(project_id) => {
                 let repo = match self.project_path(project_id) {
                     Ok(repo) => repo,
@@ -222,6 +232,7 @@ impl Server {
         agent_id: AgentId,
         workspace: WorkspaceChoice,
         account: AccountChoice,
+        config_options: projects::ConfigValueChoices,
     ) {
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
         if !folder.is_dir() {
@@ -232,7 +243,7 @@ impl Server {
             Ok(account) => account,
             Err(error) => return self.respond(client, id, Err(error)),
         };
-        let new = NewThread::Agent(agent_id, account);
+        let new = NewThread::Agent(agent_id, account, config_options);
         let start = {
             let folder = folder.clone();
             move |server: &mut Server, path: PathBuf| {
@@ -375,7 +386,7 @@ impl Server {
         folder: Option<PathBuf>,
     ) -> Result<ThreadId> {
         let thread_id = match &new {
-            NewThread::Agent(agent_id, _) => self.projects.add_thread(
+            NewThread::Agent(agent_id, ..) => self.projects.add_thread(
                 project_id,
                 projects::NEW_THREAD_TITLE,
                 Some(agent_id.0.to_string()),
@@ -387,8 +398,12 @@ impl Server {
         .context("no such project")?;
         self.projects.set_thread_workspace(thread_id, folder);
         match new {
-            NewThread::Agent(_, account) => {
+            NewThread::Agent(_, account, config_options) => {
                 self.projects.set_thread_account(thread_id, account);
+                if !config_options.is_empty() {
+                    self.pending_session_choices
+                        .insert(thread_id, config_options);
+                }
                 self.projects.set_draft(thread_id, true);
                 self.draft_due
                     .insert(thread_id, Instant::now() + OPEN_GRACE);
@@ -568,7 +583,7 @@ impl Server {
         };
         let fork = self.create_thread_in(
             thread.project_id,
-            NewThread::Agent(agent_id, thread.account),
+            NewThread::Agent(agent_id, thread.account, Vec::new()),
             folder,
         )?;
         // It has a conversation already, so it's no draft.
@@ -723,7 +738,7 @@ impl Server {
         };
         let subchat = self.create_thread_in(
             thread.project_id,
-            NewThread::Agent(agent_id, thread.account),
+            NewThread::Agent(agent_id, thread.account, Vec::new()),
             folder,
         )?;
         // It stays with its parent until the user deletes it, sent to or not.

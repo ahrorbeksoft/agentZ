@@ -301,6 +301,8 @@ async fn removes_drafts_left_empty() {
                 agent_id: AgentId::new("mock"),
                 workspace: Default::default(),
                 account: Default::default(),
+
+                config_options: Vec::new(),
             })
             .await
         {

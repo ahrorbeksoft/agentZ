@@ -56,6 +56,10 @@ pub struct ThreadId(pub u64);
 #[serde(transparent)]
 pub struct AccountId(pub u64);
 
+/// Session settings a thread is to start with, each a select setting's id and the value's id.
+/// They travel with the threads' state as strings so this crate needn't know ACP.
+pub type ConfigValueChoices = Vec<(String, String)>;
+
 impl std::fmt::Display for AccountId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}", self.0)

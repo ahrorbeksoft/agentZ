@@ -70,6 +70,8 @@ async fn threads_work_in_worktrees_and_pastures() {
                 branch: Some("feature".into()),
             },
             account: Default::default(),
+
+            config_options: Vec::new(),
         })
         .await
     else {
@@ -378,6 +380,8 @@ async fn threads_work_in_worktrees_and_pastures() {
                     branch: Some("grazing".into()),
                 },
                 account: Default::default(),
+
+                config_options: Vec::new(),
             })
             .await
         else {
@@ -439,6 +443,8 @@ async fn threads_started_in_panes_work_in_any_folder() {
         agent_id: AgentId::new("mock"),
         workspace,
         account: Default::default(),
+
+        config_options: Vec::new(),
     };
     let new_worktree = || WorkspaceChoice::New {
         kind: WorkspaceKind::Worktree,
@@ -772,6 +778,8 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
             branch: None,
         },
         account: Default::default(),
+
+        config_options: Vec::new(),
     };
     let Response::ThreadCreated(thread_id) = client.ok(new_thread("origin/main")).await else {
         panic!("expected a thread");

@@ -75,6 +75,33 @@ async fn a_new_session_has_every_default_before_its_first_turn() {
     assert_eq!(current(&thread.thread, "fast").as_deref(), Some("true"));
 }
 
+/// A model picked before its session exists joins the defaults the account already had, so
+/// picking only the model keeps the effort the thread would have started with.
+#[tokio::test(flavor = "multi_thread")]
+async fn choices_picked_before_a_session_merge_with_its_defaults() {
+    let Some(command) = slow_model_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread.update(|thread| {
+        let mut config_options = choose("opus", "high");
+        config_options.push((
+            acp::SessionConfigId::new("fast"),
+            acp::SessionConfigOptionValue::boolean(true),
+        ));
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options,
+        });
+        thread.choose_for_next_session(vec![("model".to_string(), "haiku".to_string())]);
+    });
+    assert_eq!(
+        reply_to(&mut thread, "settings").await,
+        "Settings: haiku high"
+    );
+    assert_eq!(current(&thread.thread, "fast").as_deref(), Some("true"));
+}
+
 /// A session loaded again, by a new process of the agent, goes on with the thread's own
 /// choices, not the agent's defaults nor agentZ's, as they're kept with its transcript.
 #[tokio::test(flavor = "multi_thread")]

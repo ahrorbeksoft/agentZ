@@ -195,6 +195,8 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
                 branch: Some("edits".into()),
             },
             account: Default::default(),
+
+            config_options: Vec::new(),
         })
         .await
     else {

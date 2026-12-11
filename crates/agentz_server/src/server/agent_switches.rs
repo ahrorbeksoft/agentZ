@@ -27,6 +27,7 @@ impl Server {
         thread_id: ThreadId,
         agent_id: AgentId,
         account: AccountChoice,
+        config_options: projects::ConfigValueChoices,
     ) -> Result<()> {
         let thread = self
             .projects
@@ -88,6 +89,7 @@ impl Server {
                 Some(NextAgent {
                     agent_id: to.agent_id,
                     account: to.account,
+                    config_options,
                 }),
             );
             return Ok(());
@@ -156,6 +158,12 @@ impl Server {
                 switch_handoff(running, thread_id, &thread.title, from, to, since, budget),
             );
         }
+        if config_options.is_empty() {
+            self.pending_session_choices.remove(&thread_id);
+        } else {
+            self.pending_session_choices
+                .insert(thread_id, config_options);
+        }
         self.stop_agent(thread_id);
         self.tool_sessions
             .retain(|_, session_thread| *session_thread != thread_id);
@@ -184,9 +192,14 @@ impl Server {
             // Made once: a switch that fails leaves the thread with its agent.
             self.projects.set_next_agent(thread_id, None);
             let agent_id = AgentId::new(next.agent_id);
-            self.switch_agent(thread_id, agent_id, AccountChoice::of(next.account))
-                .context("switching the agent picked while the turn ran")
-                .log_err();
+            self.switch_agent(
+                thread_id,
+                agent_id,
+                AccountChoice::of(next.account),
+                next.config_options,
+            )
+            .context("switching the agent picked while the turn ran")
+            .log_err();
         }
     }
 }

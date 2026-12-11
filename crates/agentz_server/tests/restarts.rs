@@ -125,6 +125,8 @@ async fn a_turn_a_crash_cut_short_is_continued() {
             agent_id: AgentId::new("mock"),
             workspace: Default::default(),
             account: Default::default(),
+
+            config_options: Vec::new(),
         })
         .await
         .expect("creates a thread")
