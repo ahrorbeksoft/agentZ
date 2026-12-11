@@ -3463,7 +3463,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   (`base...HEAD`, the base being the branch's `gh-merge-base`, the remote's default branch, or
   `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
   finished. The working tree and branch changes are fetched again every 5 seconds while shown,
-  t3code's 5-second staleness. Files and
+  t3code's 5-second staleness. Before the first answer, up to four 32-pixel file-header
+  placeholders pulse in t3code's stepped 2.4-second cycle (`diff_panel/loading.rs`). Files and
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
   ⌥↑ moves back; the current file's header carries an accent wash and bar, and the header count

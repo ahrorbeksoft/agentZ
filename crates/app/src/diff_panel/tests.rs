@@ -213,6 +213,25 @@ fn patch_for(paths: &[&str]) -> String {
         .collect()
 }
 
+/// Before the first answer, the panel is already shaped as files: four pulsing header
+/// placeholders rather than a centred Loading label.
+#[gpui::test]
+fn the_first_load_shows_file_header_skeletons(cx: &mut gpui::TestAppContext) {
+    let client = test_client(cx);
+    client.update(cx, |client, _| client.hold_unanswered_for_test());
+    let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+
+    for selector in [
+        "diff-loading-header-0",
+        "diff-loading-header-1",
+        "diff-loading-header-2",
+        "diff-loading-header-3",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+}
+
 /// The review keys mark the file at the top viewed, move through files without marking them,
 /// and move back; the current file is the highlighted one.
 #[gpui::test]
