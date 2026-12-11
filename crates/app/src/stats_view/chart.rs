@@ -29,8 +29,11 @@ fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usiz
     parts
 }
 
+/// A gridline's figure. Under $10 it keeps its cents: whole dollars put "$2" on the line at
+/// $2.48, half of a $4.96 day, and "$0" on lines over a day of cents.
 fn axis_label(metric: StatsMetric, value: f64) -> String {
     match metric {
+        StatsMetric::Cost if value < 10. => format!("${value:.2}"),
         StatsMetric::Cost => format!("${value:.0}"),
         StatsMetric::Tokens => format::tokens(value.round() as u64),
     }
@@ -270,4 +273,17 @@ fn render_hover(
         popover.right(relative(1. - fraction)).mr_1()
     }
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_costs_keep_their_cents_on_the_axis() {
+        assert_eq!(axis_label(StatsMetric::Cost, 2.48), "$2.48");
+        assert_eq!(axis_label(StatsMetric::Cost, 0.3), "$0.30");
+        assert_eq!(axis_label(StatsMetric::Cost, 42.6), "$43");
+        assert_eq!(axis_label(StatsMetric::Tokens, 98_400_000.), "98.4M");
+    }
 }
