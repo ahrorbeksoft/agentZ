@@ -200,6 +200,7 @@ bytes = "1.0"
 cargo_metadata = "0.23"
 cargo_toml = "0.21"
 cbindgen = { version = "0.28.0", default-features = false }
+cc = "1"
 chardetng = "0.1"
 # `clock` for `ui`'s and the app's local times; Zed's other crates turn it on there.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
@@ -558,6 +559,7 @@ toml = { version = "0.9", default-features = false, features = ["std", "serde", 
 toml_edit = { version = "0.22", default-features = false, features = ["parse"] }
 tower-http = "0.4.4"
 tree-sitter = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
 tracing = "0.1.40"
 tracing-subscriber = "0.3"
 tree-sitter-bash = "0.25.1"
@@ -580,6 +582,11 @@ tree-sitter-python = "0.25"
 tree-sitter-regex = "0.24"
 tree-sitter-ruby = "0.23"
 tree-sitter-rust = "0.24.2"
+# Zed's SQL extension pins the tree-sitter-sql commit published as 0.3.11.
+tree-sitter-sequel = "=0.3.11"
+# 0.7.4 renamed Swift's anonymous `nil` token to `nil_literal`; Zed's copied
+# Swift highlight query matches the grammar shape through 0.7.3.
+tree-sitter-swift = "=0.7.3"
 tree-sitter-typescript = { git = "https://github.com/zed-industries/tree-sitter-typescript", rev = "e2c53597d6a5d9cf7bbe8dccde576fe1e46c5899" } # https://github.com/tree-sitter/tree-sitter-typescript/pull/347
 tree-sitter-yaml = "0.7.2"
 unicase = "2.6"
@@ -652,6 +659,10 @@ features = [
 ]
 
 [patch.crates-io]
+# Unify `tree_sitter_language::LanguageFn` between crates.io grammar crates and
+# the git tree-sitter above; two instances of the crate would make grammar
+# constants type-incompatible with `tree_sitter::Language`.
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
 async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
 windows-capture = { git = "https://github.com/zed-industries/windows-capture.git", rev = "f0d6c1b6691db75461b732f6d5ff56eed002eeb9" }
 calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }

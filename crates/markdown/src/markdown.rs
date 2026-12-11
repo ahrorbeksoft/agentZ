@@ -4,8 +4,11 @@ mod mermaid;
 pub mod parser;
 mod path_range;
 mod selection;
+#[cfg(test)]
+mod syntax_highlight_tests;
 
 use crate::language::LanguageName;
+pub use crate::language::LanguageRegistry;
 use base64::Engine as _;
 use gpui::EdgesRefinement;
 use gpui::HitboxBehavior;
@@ -29,9 +32,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::language::{
-    Bias, CharClassifier, Language, LanguageRegistry, OffsetUtf16, ResolvedHighlights,
-};
+use crate::language::{Bias, CharClassifier, Language, OffsetUtf16, ResolvedHighlights};
 use collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, CursorStyle, DispatchPhase, Edges, Entity,
@@ -531,7 +532,7 @@ pub struct Markdown {
     fallback_code_block_language: Option<LanguageName>,
     options: MarkdownOptions,
     mermaid_state: MermaidState,
-    _mermaid_theme_subscription: Option<Subscription>,
+    _theme_subscription: Option<Subscription>,
     /// Per-diagram view state (current tab, zoom, scroll position, and pending
     /// debounced re-raster) keyed by source offset. Distinct from
     /// [`MermaidState`], which caches the rendered diagrams themselves keyed by
@@ -725,15 +726,20 @@ impl Markdown {
     ) -> Self {
         let focus_handle = cx.focus_handle();
 
-        let theme_subscription = if options.render_mermaid_diagrams {
-            Some(
+        let theme_subscription = (options.render_mermaid_diagrams || language_registry.is_some())
+            .then(|| {
                 cx.observe_global::<theme::GlobalTheme>(|this: &mut Self, cx| {
-                    this.invalidate_mermaid_cache(cx);
-                }),
-            )
-        } else {
-            None
-        };
+                    if this.options.render_mermaid_diagrams {
+                        this.invalidate_mermaid_cache(cx);
+                    }
+                    // Syntax colors come from the theme. A registry marks resolved highlights
+                    // stale when the theme changes; parse again in the background rather than
+                    // highlighting while a frame renders.
+                    if this.language_registry.is_some() {
+                        this.parse(cx);
+                    }
+                })
+            });
         let mut this = Self {
             source,
             selection: Selection::default(),
@@ -753,7 +759,7 @@ impl Markdown {
             fallback_code_block_language,
             options,
             mermaid_state: MermaidState::default(),
-            _mermaid_theme_subscription: theme_subscription,
+            _theme_subscription: theme_subscription,
             mermaid_views: HashMap::default(),
             copied_code_blocks: HashSet::default(),
             wrapped_code_blocks: HashSet::default(),
@@ -4572,16 +4578,9 @@ impl MarkdownElementBuilder {
         // Compute the base text style once
         let text_style = self.text_style();
 
-        if let Some(language) = self.code_block_stack.last().and_then(Option::as_ref)
-            && let Some(resolved) = highlights
-        {
-            let runs = if resolved.is_current() {
-                resolved.runs.clone()
-            } else {
-                language.highlight_text_resolved(text, 0..text.len()).runs
-            };
+        if let Some(resolved) = highlights.filter(|resolved| resolved.is_current()) {
             let mut offset = 0;
-            for (run_range, highlight_id) in runs.iter() {
+            for (run_range, highlight_id) in resolved.runs.iter() {
                 if run_range.start > offset {
                     self.pending_line
                         .runs

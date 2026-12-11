@@ -121,7 +121,8 @@ submenu whose row the caller draws (Zed's `custom_trigger`) with the chevron aft
 picker's accounts, see Switching agents); Zed's submenu rows only open their submenu.
 `gpui`'s `CursorStyle::ZoomIn` (the image viewer's) is agentZ's, in every platform crate.
 `icons` keeps `DatabaseZap`, which Zed dropped and Settings › Storage uses. `markdown`'s
-`language.rs` stands in for Zed's `language` crate (code blocks render unhighlighted), and its
+`language.rs` is the lean part of Zed's `language` crate fenced code blocks need: tree-sitter
+grammars, Zed's highlight queries and the theme's syntax colors (see Agent threads), and its
 mermaid diagrams take the UI font from `theme::theme_settings`, as the rest of it does, where
 Zed reads its `theme_settings` crate.
 `Markdown::request_autoscroll_to_source_index_at_top` scrolls the list holding a markdown so a
@@ -1301,6 +1302,18 @@ the focused app with Unicode key events rather than replacing the clipboard.
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
   and sends streamed text as what was appended (`ThreadUpdate::appended`), not the whole message
   each chunk.
+- **Syntax-highlighted code blocks** (`markdown/src/language.rs`, `markdown/src/language/highlighting.rs`,
+  `markdown/src/language/languages.rs`, `markdown/queries`, `agent_view/entries.rs`; Zed's
+  `language` and `markdown` highlighting): reply markdown shares one language registry. A fence's
+  language lazily loads its tree-sitter grammar and Zed's copied `highlights.scm` query (Rust,
+  TypeScript/TSX, JavaScript/JSX, Python, Go, JSON, TOML, YAML, bash/sh, CSS, HTML, Markdown,
+  diff, SQL, Swift and C/C++; query provenance and licenses are in `markdown/queries/LICENSES.md`).
+  Parsing and query matching run in markdown's background parse, never while rendering; nested
+  captures flatten as Zed's syntax map flattens them, the innermost capture with a theme color
+  wins, and a small per-language LRU keyed by the block's text keeps an unchanged block from
+  highlighting again on each streaming reparse or frame. The registry follows the active theme
+  and markdown reparses in the background after a theme change. Unknown, missing or unsupported
+  fences keep their plain text style, and Copy and Wrap are unchanged.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
   that scrolls: a tool call's output (an edit's long lines sideways), the Agents, Plan and
