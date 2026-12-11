@@ -159,11 +159,11 @@ impl Sidebar {
 
     /// Pin or Unpin, Rename, Archive or Unarchive, the pasture's actions, Project Settings, and
     /// Delete, each with its icon. A Workspaces thread's has Rename, Move to Threads and Delete,
-    /// and a chat's no Project Settings.
+    /// and a chat's no Project Settings. Everything is resolved lazily when the menu opens so
+    /// rendering a row does no checkout/snooze/client work.
     pub(super) fn thread_menu(
         &self,
-        machine: MachineId,
-        thread: &Thread,
+        thread_id: ThreadKey,
         is_archived: bool,
         // A terminal thread renames and deletes, and can add the folder it's in as a project.
         // It isn't archived, nor tied to the project it started in.
@@ -171,49 +171,77 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> impl Fn(&mut Window, &mut App) -> Entity<ContextMenu> + 'static {
         let sidebar = cx.entity().downgrade();
-        let thread_id = ThreadKey {
-            machine,
-            thread: thread.id,
-        };
-        let project_id = ProjectKey {
-            machine,
-            project: thread.project_id,
-        };
-        let title = SharedString::from(thread.title.clone());
-        let in_workspaces = thread.in_workspaces();
-        let is_chat = thread.is_chat();
-        // A terminal thread and a draft have no conversation to title them by.
-        let titles_client = (!is_terminal && !thread.is_draft)
-            .then(|| Machines::global(cx).read(cx).client(machine, cx))
-            .flatten();
-        // `None` for the threads that aren't pinned: shells, agent CLIs and Workspaces threads.
-        let is_pinned = thread.can_pin().then(|| thread.is_pinned());
-        let checkout = self.thread_checkout(machine, thread, cx);
-        let is_pasture = checkout
-            .as_ref()
-            .and_then(|checkout| checkout.workspace.as_ref())
-            .is_some_and(|workspace| workspace.kind == WorkspaceKind::Pasture);
-        // Snooze ▸ after Archive (t3code puts it after Settle), or Wake Now once snoozed.
-        let snooze_item = (!is_archived && !is_terminal)
-            .then(|| self.snooze_item(thread_id, cx))
-            .flatten();
-        // Where a terminal is, when that's in no project yet.
-        let new_project = is_terminal
-            .then(|| {
-                let store = self.store(machine, cx)?;
-                let store = store.read(cx);
-                let folder = store.terminal_folder(thread.id)?;
-                project_at(store.projects(), &folder.path)
-                    .is_none()
-                    .then(|| folder.path.clone())
-            })
-            .flatten();
+        let machine = thread_id.machine;
         move |window, cx| {
-            let sidebar = sidebar.clone();
-            let title = title.clone();
-            let new_project = new_project.clone();
-            let titles_client = titles_client.clone();
+            let sidebar_for_menu = sidebar.clone();
             ContextMenu::build(window, cx, move |menu, _, cx| {
+                let Some(snapshot) = sidebar_for_menu
+                    .read_with(cx, |sidebar, cx| {
+                        let store = sidebar.store(machine, cx)?;
+                        let thread = store.read(cx).thread(thread_id.thread)?.clone();
+                        let project_id = ProjectKey {
+                            machine,
+                            project: thread.project_id,
+                        };
+                        let title = SharedString::from(thread.title.clone());
+                        let in_workspaces = thread.in_workspaces();
+                        let is_chat = thread.is_chat();
+                        // A terminal thread and a draft have no conversation to title them by.
+                        let titles_client = (!is_terminal && !thread.is_draft)
+                            .then(|| Machines::global(cx).read(cx).client(machine, cx))
+                            .flatten();
+                        // `None` for the threads that aren't pinned: shells, agent CLIs and
+                        // Workspaces threads.
+                        let is_pinned = thread.can_pin().then(|| thread.is_pinned());
+                        let checkout = sidebar.thread_checkout(machine, &thread, cx);
+                        let is_pasture = checkout
+                            .as_ref()
+                            .and_then(|checkout| checkout.workspace.as_ref())
+                            .is_some_and(|workspace| workspace.kind == WorkspaceKind::Pasture);
+                        // Snooze ▸ after Archive (t3code puts it after Settle), or Wake Now once
+                        // snoozed.
+                        let snooze_item = (!is_archived && !is_terminal)
+                            .then(|| sidebar.snooze_item(thread_id, cx))
+                            .flatten();
+                        // Where a terminal is, when that's in no project yet.
+                        let new_project = is_terminal
+                            .then(|| {
+                                let store = store.read(cx);
+                                let folder = store.terminal_folder(thread.id)?;
+                                project_at(store.projects(), &folder.path)
+                                    .is_none()
+                                    .then(|| folder.path.clone())
+                            })
+                            .flatten();
+                        Some((
+                            project_id,
+                            title,
+                            in_workspaces,
+                            is_chat,
+                            titles_client,
+                            is_pinned,
+                            is_pasture,
+                            snooze_item,
+                            new_project,
+                        ))
+                    })
+                    .ok()
+                    .flatten()
+                else {
+                    return menu;
+                };
+                let (
+                    project_id,
+                    title,
+                    in_workspaces,
+                    is_chat,
+                    titles_client,
+                    is_pinned,
+                    is_pasture,
+                    snooze_item,
+                    new_project,
+                ) = snapshot;
+                let sidebar = sidebar_for_menu.clone();
                 let pasture_action = |action: PastureAction| {
                     let sidebar = sidebar.clone();
                     move |window: &mut Window, cx: &mut App| {
@@ -266,7 +294,6 @@ impl Sidebar {
                 };
                 let delete = {
                     let sidebar = sidebar.clone();
-                    let title = title.clone();
                     move |window: &mut Window, cx: &mut App| {
                         sidebar
                             .update(cx, |sidebar, cx| {
@@ -329,7 +356,7 @@ impl Sidebar {
                         );
                 }
                 if is_terminal {
-                    let add_project = new_project.clone().map(|path| {
+                    let add_project = new_project.map(|path| {
                         let sidebar = sidebar.clone();
                         move |_: &mut Window, cx: &mut App| {
                             sidebar

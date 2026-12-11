@@ -129,6 +129,10 @@ impl ProjectStore {
         self.machine
     }
 
+    pub fn revision(&self) -> u64 {
+        self.store.revision()
+    }
+
     /// Whether the server's projects and threads have arrived, so an empty list means none.
     pub fn has_snapshot(&self) -> bool {
         self.has_snapshot
@@ -225,9 +229,8 @@ impl ProjectStore {
             return;
         }
         self.viewed.insert(id.0, completed_at);
-        let threads = self.store.threads();
         self.viewed
-            .retain(|id, _| threads.iter().any(|thread| thread.id.0 == *id));
+            .retain(|id, _| self.store.thread(ThreadId(*id)).is_some());
         if let Some(path) = self.viewed_path.clone() {
             let viewed = self.viewed.clone();
             let write = self.viewed_writes.next();
@@ -796,10 +799,15 @@ impl ProjectStore {
     /// Whether Snooze is offered for the thread (t3code's `canSnooze`): an agent thread in the
     /// list, neither snoozed already nor waiting for the user, which would hide what it asks.
     pub fn can_snooze_thread(&self, id: ThreadId) -> bool {
+        self.can_snooze_with_status(id, self.thread_status(id))
+    }
+
+    /// [`Self::can_snooze_thread`] when the caller already computed the thread's status.
+    pub fn can_snooze_with_status(&self, id: ThreadId, status: Option<ThreadStatus>) -> bool {
         self.store.thread(id).is_some_and(Thread::can_snooze)
             && !self.store.is_thread_snoozed(id, SystemTime::now())
             && !matches!(
-                self.thread_status(id),
+                status,
                 Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)
             )
     }
