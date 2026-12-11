@@ -261,7 +261,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `model-prices.json` | server | Model prices set on this machine (Stats › a model's Set Price), by model |
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
-| `model-preferences.json` | server | Shared's model choices for each agent (hidden models, favorites, their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
+| `model-preferences.json` | server | Shared's model choices for each agent (hidden models and their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
 | `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
@@ -273,7 +273,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
-| `settings.json` | app | Theme, the window's picture, saved machines, the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, Shared settings (each agent's model choices among them) and what each machine takes from them |
+| `settings.json` | app | Theme, the window's picture, saved machines, the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
 | `viewed.json` | app | Completions this client has displayed |
@@ -876,9 +876,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   one account's sessions, so its menu has no Shared. The Models tab, after Defaults
   (`settings_page/agent_models.rs`, `design/model-visibility`, topics 1, 5, 7 and 8; from
   t3code's Settings › Providers › Models), lists every model the agent offers in the groups
-  Favorites, All (named only under Favorites) and Hidden from picker: a grip that drags a row
-  within its group (not while the list is filtered; the whole order shown is kept,
-  `ModelPreferences::move_model`), a star ("Add to favorites"), the name (dimmed once hidden)
+  All and Hidden from picker: a grip that drags a row within its group (not while the list is
+  filtered; the whole order shown is kept, `ModelPreferences::move_model`), a star that
+  writes the picker's global favorites ("Add to favorites"), the name (dimmed once hidden)
   and a switch ("Shown in picker" / "Hidden from picker"). Beside its heading are the counts
   ("66 models · 3 favorites · 50 hidden", leaving out what's none) and Hide deprecated, which
   hides the models named "… [Deprecated]"; from nine models a Filter models field narrows it
@@ -890,7 +890,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `Machines::sync_model_preferences`); an account's own are on its machine
   (`AgentSettings::models`, `AgentSettingsChange::SetModels`), and its tab starts with "Use
   shared settings": on, "16 of 66 shown · 3 favorites" and nothing more; off, a copy of
-  Shared's to change; on again, the copy goes. A model the agent adds later is shown, since
+  Shared's to change; on again, the copy goes. Favorites themselves are ordered only in
+  the picker, so there is no list of them here. A model the agent adds later is shown, since
   only the hidden ones are kept. Defaults' Model menu offers the shown models in the user's
   order, and a hidden default in its place, dimmed and tagged Hidden. Add Agent is Zed's
   menu: Install from Registry, Add Custom Agent, and the ACP docs. The ACP Registry
@@ -1225,9 +1226,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   remember_choices}`, `Transcript::{choices, usage}`; Zed's `apply_default_config_options`):
   each session a thread opens gets the thread's own settings (model, effort, mode, …) as it
   last had them, kept in its transcript, or the account's defaults while it has none (a new
-  thread, or one from before). Agents load a session on their own defaults (Claude Agent's
-  "Default (recommended)" model and Default effort), so a thread whose agent stopped while
-  idle or with the server came back on them. They go one at a time, each once the one before
+  thread, or one from before). A model or effort picked before the session exists travels
+  with the create or agent switch and is merged over those choices then
+  (`AgentThread::choose_for_next_session`). Agents load a session on their own defaults
+  (Claude Agent's "Default (recommended)" model and Default effort), so a thread whose
+  agent stopped while idle or with the server came back on them. They go one at a time,
+  each once the one before
   is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
   a quick change's answer (effort) came before Claude Agent's slower model change and showed
   the model as it was, and the turn ran on it. A change of the user's ends that and goes as
@@ -1412,17 +1416,17 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
-  `queue_edits.rs`, `model_picker.rs` with `model_picker/agent_choices.rs`, `text_input`'s
-  several-line mode; picked in `design/composer/`, `design/composer-2/` and
-  `design/composer-subthreads/`, topics 1 to 5 and 9): Zed's message editor, in a card
+  `queue_edits.rs`, `model_picker.rs` with `model_picker/data.rs`,
+  `model_picker/render.rs` and `model_picker/render/submenus.rs`,
+  `agent_view/model_picker_targets.rs`, `text_input`'s
+  several-line mode; picked in `design/composer/`, `design/composer-2/`,
+  `design/composer-subthreads/` and `design/model-picker/`): Zed's message editor, in a card
   (rounded and outlined, see below) in a sent thread as on the new thread screen, 16 px in
   from the thread's sides (`render_thread_composer`, composer-2 topic 1 B, from t3code's
   context strip). The footer's left holds +, then one chip for who answers: the agent's icon,
   its model and effort ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model),
-  then the agent's mode and other session settings. The chip's menu starts with the agents
-  and their accounts (`model_picker/agent_choices.rs`), then the model, Manage Models…, the
-  effort and the model's other settings. While the session starts, "Loading options…" stands
-  where its choices go. The footer's right leaves the mic's place (built apart in
+  then the agent's mode and other session settings. While the session starts,
+  "Loading options…" stands where its choices go. The footer's right leaves the mic's place (built apart in
   `agent_view/dictation.rs`), then Send. A thread's machine, branch and context are in its
   panel (t3code's compact composer, the user's screenshots of December 8, 2026; on the new
   thread screen its pickers, see Thread panel), so its composer is the card alone; in a
@@ -1443,29 +1447,51 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   agent's other choices) has t3code's one neutral `ComposerControl` style
   (`ComposerControl.tsx`): no lines between them, muted icons, and a muted label that
   brightens to the text under the pointer (`composer::control_label`); narrow, the chip is
-  the agent's icon alone. The model part of the chip's menu searches the models (fuzzy,
-  under their groups' headers; Up, Down and Enter pick), eight at a time (16rem). It lists
-  only the models the thread's account shows (`model_picker::{followed_preferences,
-  picker_models}`, `design/model-visibility`, topics 2, 3 and 10): hidden ones are gone,
-  even from search, but the thread's own stays in its place, dimmed and tagged Hidden, until
-  another is picked; the agent's favorites come first under Favorites, once, then the
-  agent's groups (or All), each in the user's order. Manage Models…
-  (`AgentViewEvent::OpenAgentModels`) opens the agent's Models tab on the thread's machine.
-  The effort is one row at the menu's end ("Reasoning Effort", "High ›", topic 13 A):
-  hovering it, a click or → opens its levels beside the menu, to its left along its bottom
-  (← closes them), and picking one closes both. ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the menu
-  and ⌥⇥ moves the thread to its next favorite, wrapping around (Zed's `ToggleModelSelector`
-  and `CycleFavoriteModels`, topic 12 A); the chip's tooltip names both, the second only with
-  two favorites or more, as Zed's does. The model's other settings, ACP's `model_config`
-  category (Claude Agent's and Codex's Fast mode), follow in the menu rather than the footer:
-  a switch row for on/off, a list for choices (`model_picker::is_model_setting`). While Fast
-  mode is on, the chip starts with a bolt ("⚡ Opus 5.5 · High", the user's pick over its
-  name), which its menu row has too; another on/off setting that's on is named after the
-  effort. An agent without effort keeps the model alone, one without a model its effort's
-  and model settings' own controls, and the mode stays its own menu. Claude Agent's Agent
-  setting (a persona for the main thread) is hidden, in the composer and in Settings'
-  defaults (`model_picker::is_hidden_option`), on the user's word: its adapter offers Claude
-  Code's own web-fetch agent there, which Claude Code refuses.
+  the agent's icon alone. The chip's menu is the cascading model picker of
+  `design/model-picker/` (topics 1 C, 2 A
+  to 8 C): its first menu is search, focused as it opens, then the global favorites and
+  every installed agent, each account of one with several as its own row. The row carries
+  the agent's mark (white on the account's color there) and the account's usage at its
+  right, red under 10% left or its reset date once used up. Hovering a row opens the
+  target's models beside it, macOS-menu style; hovering a model or favorite opens the
+  effort beside those, and clicking the model alone keeps its current effort. The target's
+  models are the ones its account shows (`model_picker::{followed_preferences,
+  picker_models}`, `design/model-visibility`, topics 2, 3 and 10), in its groups and the
+  user's order: hidden ones are gone, even from search, but the one in use stays dimmed and
+  tagged Hidden until another is picked. The models menu ends with the target's other
+  model settings: Speed (the agent's Fast boolean as Standard / ⚡ Fast), other on/off
+  settings as switch rows, choices in submenus, and Manage Models… last
+  (`AgentViewEvent::OpenAgentModels`). A setting of the thread's target changes its
+  session; another target has no session, so it is written to the account's last choices
+  (`AgentSettingsChange::SetLastConfigOption`), which its next session starts from.
+  Typing turns the first menu into one flat cross-agent list of matching models, each with
+  its target's mark and name; matching stays fuzzy and accent-insensitive
+  (`search_text::fuzzy_match`). ↑, ↓ and Enter pick; → opens a submenu, ← closes it, and
+  Escape closes one menu at a time. Favorites are global now
+  (`AppSettings::favorite_models`, topic 6 A), one ordered list of agent, model and
+  the account of an agent with several; the old per-agent ones join it as settings load. A model row's star
+  is amber on favorites and appears under the pointer otherwise; in Favorites the filled
+  star under the pointer removes it, and dragging rows orders them. Settings' Models tab
+  keeps its stars writing the same list but has no favorites list of its own (topic 8 C).
+  ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the picker, ⌘1–⌘9 picks the favorite with that number,
+  and ⌥⇥ cycles through every favorite across agents (Zed's `ToggleModelSelector` and
+  `CycleFavoriteModels`, topic 12 A); the chip's tooltip names both, the second only with
+  two favorites or more. Picking another target's model or favorite uses the usual switch:
+  a sent thread goes on with that agent and account from the next message, waiting out a
+  running turn and handing the conversation off (`agent_view/model_picker_targets.rs`,
+  `Request::SwitchAgent`), while a draft is made again with the pick
+  (`replace_new_thread_with_options`). The model and effort travel in the create/switch
+  request (`projects::ConfigValueChoices`) and are merged into the session's defaults when
+  the target's session opens (`AgentThread::choose_for_next_session`). The model's other
+  settings, ACP's `model_config` and `speed` categories, stay out of the footer once the
+  agent has a model (`model_picker::is_model_setting`). While Fast mode is on, the chip
+  starts with a bolt ("⚡ Opus 5.5 · High", the user's pick over its name); another on/off
+  setting that's on is named after the effort. An agent without effort keeps the model
+  alone, one without a model its effort's and model settings' own controls, and the mode
+  stays its own menu. Claude Agent's Agent setting (a persona for the main thread) is
+  hidden, in the composer and in Settings' defaults (`model_picker::is_hidden_option`), on
+  the user's word: its adapter offers Claude Code's own web-fetch agent there, which
+  Claude Code refuses.
   The view switch's waiting count is drawn in the solid editor color
   (`window_background::solid_editor_background`), as a background picture's see-through
   theme makes it clear.
@@ -1963,31 +1989,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   under 400 px the card's controls take their own line and keep to the right, so Send stays
   in the corner.
 - **Switching agents** (`Request::SwitchAgent`, `Server::switch_agent` in
-  `server/agent_switches.rs`, `ProjectStore::switch_thread_agent`,
-  `agentz_protocol::thread::switch_handoff`, `agent_view/agent_picker.rs`'s
-  `render_agent_picker_row` and `render_account_row`,
+  `server/agent_switches.rs`, `ProjectStore::switch_agent_with_options`,
+  `agentz_protocol::thread::switch_handoff`, `agent_view/model_picker_targets.rs`,
   `agent_view/handoffs.rs`'s `render_switch_divider`; t3code's
   in-thread provider switch and context handoff, design rounds `design/agent-switching/`,
-  `design/chats-2/` and `design/composer-subthreads/`, topic 4 A): the agents are at the top
-  of the composer chip's menu, each row the agent's icon on the thread's account's color
-  (`AgentIcon`), with "Claude Agent · Personal" in its tooltip while the agent has more than
-  one account. An agent with more than one account has a chevron on its row, and its accounts
-  beside it, opened on hover or with → (`model_picker/agent_choices.rs`): one line each, the
-  avatar, the name, the working dot, what's left and a check on the thread's, then
-  Manage Accounts…. Clicking the agent's row picks it as before, on its account for new threads.
-  The picker, here and on the new thread screen, marks what's working (`design/composer-2/`,
-  topic 9 A; `working_threads`): the sidebar's working dot after the name of an agent or
-  account with a thread on the machine working right now, the row's tooltip saying "Working in
-  2 threads". It ends each agent's row with what's left of the account a switch would use
-  (topic 10 A, `usage_left_label`): this thread's for its own agent, the agent's account for
-  new threads (`AgentAccounts::new_thread_account`) for another, in the accounts' words,
-  yellow at 15% or less and red once used up, and nothing while it isn't read or is logged out.
+  `design/chats-2/` and `design/composer-subthreads/`, topic 4 A): the agents are in the
+  cascading model picker's first menu, after its search and favorites (Composer). Each
+  account of an agent with several is a target of its own, and picking any target's model
+  or favorite switches the thread to it.
   The picker works while the agent does. Picked mid-turn, the agent or account waits in
   `Thread::next_agent`: the running turn goes on with the agent it started on, the composer
   chip already shows the new one ("…, from your next message" in its tooltip), a steer still
   goes to the running agent, and queued messages wait. Once the turn ends
   (`switch_agents_after_turns`), the switch is made and the next message, a queued one too,
-  goes to the new agent; picking the running agent again first cancels the wait. A subthread
+  goes to the new agent; picking the running agent again first cancels the wait. A model and
+  effort picked with the switch are kept in `next_agent` until then and merged into the new
+  session's choices as it starts. A subthread
   agentZ delegated can switch too (topic 9 A); an agent's own subagent, a queued task and one
   running elsewhere can't. Between turns, picking another agent or account (of any agent)
   stops the thread's agent, keeping the conversation in its transcript, and starts
