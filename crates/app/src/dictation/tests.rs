@@ -3,7 +3,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 
 use super::insertion::{DraftChanged, Edit, Placement};
-use super::{ErrorCode, HelperEvent, ListenOptions, run_helper};
+use super::{ErrorCode, HelperEvent, ListenOptions, PermissionStatus, run_helper};
 
 /// Makes `edit` in `text`, as the composer's input does.
 fn apply(text: &str, edit: &Edit) -> String {
@@ -35,6 +35,17 @@ fn dictate(text: &str, selection: std::ops::Range<usize>, transcripts: &[&str]) 
 
 #[test]
 fn parses_the_helpers_events() {
+    assert_eq!(
+        HelperEvent::parse(
+            r#"{"event":"locales","locales":["en-US"],"speech":"denied","microphone":"not-determined"}"#
+        )
+        .ok(),
+        Some(HelperEvent::Locales {
+            locales: vec!["en-US".into()],
+            speech: PermissionStatus::Denied,
+            microphone: PermissionStatus::NotDetermined,
+        })
+    );
     assert_eq!(
         HelperEvent::parse(r#"{"event":"recording","locale":"en-US"}"#).ok(),
         Some(HelperEvent::Recording {

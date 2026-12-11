@@ -234,7 +234,7 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
 fn a_dictation_keeps_its_thread_open(cx: &mut TestAppContext) {
     let _microphone = crate::dictation::microphone_test_lock()
         .lock()
-        .expect("the microphone test lock");
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     use std::time::Duration;
 
     cx.executor().allow_parking();

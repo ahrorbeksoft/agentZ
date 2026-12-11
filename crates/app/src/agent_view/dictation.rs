@@ -3,7 +3,7 @@
 //! `crate::dictation::session` needs to write into this composer. The session owns the helper,
 //! so dictation keeps running when this view leaves the screen.
 
-use gpui::{AnyElement, App, Context, Entity, Focusable, KeyBinding, Window};
+use gpui::{AnyElement, App, BoxShadow, Context, Entity, Focusable, KeyBinding, Window, px};
 use ui::{SpinnerLabel, Tooltip, prelude::*};
 
 use crate::dictation::insertion::Placement;
@@ -45,7 +45,22 @@ impl AgentView {
     }
 
     pub(crate) fn dictation_available(&self, cx: &App) -> bool {
-        dictation::support(cx) == Support::Available && !self.is_archived
+        dictation::support(cx) == Support::Available
+            && !self.is_archived
+            && self.dictation_permission_blocker(cx).is_none()
+    }
+
+    /// Why macOS won't let the helper hear, when it has already refused or restricted one of
+    /// its permissions. `not determined` isn't here: starting dictation is what asks.
+    fn dictation_permission_blocker(&self, cx: &App) -> Option<&'static str> {
+        let permissions = dictation::permissions(cx);
+        if permissions.speech.is_blocked() {
+            Some("Speech Recognition is not allowed for agentZ")
+        } else if permissions.microphone.is_blocked() {
+            Some("The microphone is not allowed for agentZ")
+        } else {
+            None
+        }
     }
 
     /// What the session needs to start in this composer: where its words go, the recognizer's
@@ -123,7 +138,8 @@ impl AgentView {
         let session = session.read(cx);
         let is_target = session.is_target(key);
         let active_elsewhere = session.is_active() && !is_target;
-        if !self.dictation_available(cx) && !is_target {
+        let permission_blocker = self.dictation_permission_blocker(cx);
+        if (dictation::support(cx) != Support::Available || self.is_archived) && !is_target {
             return None;
         }
         let phase = if is_target {
@@ -134,13 +150,20 @@ impl AgentView {
         let focus = self.composer.focus_handle(cx);
         let button = match &phase {
             DictationPhase::Idle | DictationPhase::Error { .. } => {
-                IconButton::new("dictation", IconName::Mic)
+                let icon = if permission_blocker.is_some() {
+                    IconName::MicMute
+                } else {
+                    IconName::Mic
+                };
+                let button = IconButton::new("dictation", icon)
                     .icon_size(IconSize::Small)
                     .icon_color(Color::Muted)
-                    .disabled(active_elsewhere)
+                    .disabled(active_elsewhere || permission_blocker.is_some())
                     .tooltip(move |window, cx| {
                         if active_elsewhere {
                             Tooltip::text("Voice input is already listening")(window, cx)
+                        } else if let Some(reason) = permission_blocker {
+                            Tooltip::text(reason)(window, cx)
                         } else {
                             Tooltip::for_action_in(
                                 "Start Voice Input",
@@ -152,8 +175,15 @@ impl AgentView {
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_dictation(&ToggleDictation, window, cx)
-                    }))
-                    .into_any_element()
+                    }));
+                if permission_blocker.is_some() {
+                    div()
+                        .debug_selector(|| "dictation-blocked".into())
+                        .child(button)
+                        .into_any_element()
+                } else {
+                    button.into_any_element()
+                }
             }
             DictationPhase::Preparing { downloading } => {
                 let status = if *downloading {
@@ -184,20 +214,26 @@ impl AgentView {
                     seconds / 60,
                     seconds % 60
                 );
-                // Until the final ring lands, the button's ground follows the microphone's
-                // level, as a meter.
+                // The ring is a shadow so it can swell outside the button without moving
+                // Send, which would break the spec's "nothing else changes".
+                let error = cx.theme().status().error;
+                let level = session.level();
                 div()
                     .debug_selector(|| "dictation-listening".into())
-                    .rounded_sm()
-                    .bg(cx
-                        .theme()
-                        .status()
-                        .error
-                        .opacity(0.08 + session.level() * 0.32))
+                    .rounded_full()
+                    .bg(error)
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), error.opacity(0.18 + level * 0.16))
+                            .spread_radius(px(1.5 + level * 3.5))
+                            .blur_radius(px(1.)),
+                        BoxShadow::new(px(0.), px(0.), error.opacity(0.07 + level * 0.08))
+                            .spread_radius(px(4. + level * 5.))
+                            .blur_radius(px(2.)),
+                    ])
                     .child(
                         IconButton::new("dictation", IconName::Mic)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Error)
+                            .icon_color(Color::Custom(gpui::white()))
                             .tooltip(move |_, cx| {
                                 Tooltip::for_action_in(
                                     tooltip.clone(),

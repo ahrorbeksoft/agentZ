@@ -115,6 +115,34 @@ enum Listen {
     return [first]
   }
 
+
+  /// The permissions as macOS already knows them. Asking never prompts; only `listen` itself
+  /// may, so the composer can say why it is grey before the microphone is opened.
+  static func permissionStatuses() -> (speech: String, microphone: String) {
+    func name(_ status: SFSpeechRecognizerAuthorizationStatus) -> String {
+      switch status {
+      case .authorized: return "authorized"
+      case .denied: return "denied"
+      case .restricted: return "restricted"
+      case .notDetermined: return "not-determined"
+      @unknown default: return "not-determined"
+      }
+    }
+    func name(_ status: AVAuthorizationStatus) -> String {
+      switch status {
+      case .authorized: return "authorized"
+      case .denied: return "denied"
+      case .restricted: return "restricted"
+      case .notDetermined: return "not-determined"
+      @unknown default: return "not-determined"
+      }
+    }
+    return (
+      name(SFSpeechRecognizer.authorizationStatus()),
+      name(AVCaptureDevice.authorizationStatus(for: .audio))
+    )
+  }
+
   /// Prepares the recognizers, asking for Speech Recognition once if they need it.
   private static func prepare(_ race: MultiLocaleRecognizer) async throws {
     do {

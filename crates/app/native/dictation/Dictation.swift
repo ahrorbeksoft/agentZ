@@ -5,7 +5,8 @@
 //
 // Every command prints JSON lines on stdout, each an object with an "event":
 //
-//   agentz-dictation available -> {"event":"locales","locales":["en-US",…]}
+//   agentz-dictation available -> {"event":"locales","locales":["en-US",…],
+//       "speech":"authorized","microphone":"not-determined"}
 //   agentz-dictation listen [--locale <id>] [--last <id>] [--word <term>]…
 //     -> {"event":"downloading","locale":"en-US"}        (a model's first use only)
 //        {"event":"recording","locale":"en-US"}
@@ -22,7 +23,8 @@
 // macOS asks the process responsible for the helper for the microphone, and an app started from
 // a terminal (as agentZ is after an update) has the terminal's server responsible for it, with
 // no microphone usage description, so macOS would kill the helper. `listen` therefore runs
-// itself again as its own responsible process, with the Info.plist its build embeds.
+// itself again as its own responsible process, with the Info.plist its build embeds; so does
+// `available`, whose permission answers must be the same process's.
 
 import Foundation
 
@@ -41,7 +43,17 @@ struct Dictation {
     do {
       switch (arguments.first, arguments.count) {
       case ("available", 1):
-        Output.event(["event": "locales", "locales": try await Listen.availableLocales()])
+        // Privacy state belongs to the disclaimed helper, as it does when `listen` asks.
+        if ProcessInfo.processInfo.environment[Responsibility.variable] == nil {
+          Responsibility.runDisclaimed()
+        }
+        let permissions = Listen.permissionStatuses()
+        Output.event([
+          "event": "locales",
+          "locales": try await Listen.availableLocales(),
+          "speech": permissions.speech,
+          "microphone": permissions.microphone,
+        ])
       case ("listen", _):
         guard let options = listenOptions(arguments.dropFirst()) else {
           fail(.usage, code: "failed", "Unknown option.")

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::dictation::{self, Support};
+use crate::dictation::{self, PermissionStatus, Permissions, Support};
 
 use super::*;
 use crate::dictation::session::{DictationPhase, DictationSession, LastLanguage};
@@ -65,7 +65,7 @@ fn composer_text(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> String
 fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAppContext) {
     let _microphone = dictation::microphone_test_lock()
         .lock()
-        .expect("the microphone test lock");
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     cx.executor().allow_parking();
     let directory = tempfile::tempdir().expect("temporary directory");
     let (view, cx) = open(2, false, cx);
@@ -81,6 +81,37 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
 
     let helper = fake_helper(directory.path(), false);
     cx.update(|_, cx| dictation::set_support_for_test(Support::Available, Some(helper), cx));
+
+    // When macOS has refused a permission, the mic stays but is greyed, and the shortcut
+    // doesn't start. (Not yet asked is different: starting is what asks.)
+    cx.update(|_, cx| {
+        dictation::set_permissions_for_test(
+            Permissions {
+                speech: PermissionStatus::Denied,
+                microphone: PermissionStatus::Authorized,
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-blocked").is_some());
+    cx.simulate_keystrokes("cmd-shift-d");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            DictationSession::global(cx).read(cx).phase(),
+            &DictationPhase::Idle
+        );
+        dictation::set_permissions_for_test(
+            Permissions {
+                speech: PermissionStatus::Authorized,
+                microphone: PermissionStatus::Authorized,
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+
     // t3code's shortcut starts it, and the words heard appear at the cursor.
     cx.simulate_keystrokes("cmd-shift-d");
     run_until(&view, cx, "listened", |_, cx| {

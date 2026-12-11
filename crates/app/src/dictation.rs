@@ -33,6 +33,10 @@ const OUTPUT_AFTER_EXIT: Duration = Duration::from_millis(200);
 pub enum HelperEvent {
     Locales {
         locales: Vec<String>,
+        #[serde(default)]
+        speech: PermissionStatus,
+        #[serde(default)]
+        microphone: PermissionStatus,
     },
     /// The language's model is downloading, which only its first use needs.
     Downloading {
@@ -85,6 +89,33 @@ impl HelperEvent {
             (committed, tentative) => format!("{committed} {tentative}"),
         }
     }
+}
+
+/// Whether macOS lets the helper use Speech Recognition or the microphone. `NotDetermined`
+/// isn't a blocker: starting dictation is what asks. Only a refusal or restriction greys the
+/// mic before it is tried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PermissionStatus {
+    #[default]
+    Unknown,
+    Authorized,
+    NotDetermined,
+    Denied,
+    Restricted,
+}
+
+impl PermissionStatus {
+    pub fn is_blocked(self) -> bool {
+        matches!(self, Self::Denied | Self::Restricted)
+    }
+}
+
+/// The helper's two privacy permissions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Permissions {
+    pub speech: PermissionStatus,
+    pub microphone: PermissionStatus,
 }
 
 /// Why a dictation failed: the helper's codes (Dictator's and t3code's failures), and the
@@ -274,6 +305,7 @@ pub enum Support {
 struct DictationSupport {
     support: Support,
     helper: Option<PathBuf>,
+    permissions: Permissions,
 }
 
 impl Global for DictationSupport {}
@@ -281,6 +313,32 @@ impl Global for DictationSupport {}
 pub fn support(cx: &App) -> Support {
     cx.try_global::<DictationSupport>()
         .map_or(Support::Unknown, |global| global.support)
+}
+
+/// What macOS already knows about the helper's permissions, without asking for either.
+pub fn permissions(cx: &App) -> Permissions {
+    cx.try_global::<DictationSupport>()
+        .map_or(Permissions::default(), |global| global.permissions)
+}
+
+/// Notes a permission the helper found refused while listening, so the mic turns grey without
+/// waiting for the next app start.
+pub(crate) fn note_permission_error(code: ErrorCode, cx: &mut App) {
+    let Some(global) = cx.try_global::<DictationSupport>() else {
+        return;
+    };
+    let mut permissions = global.permissions;
+    match code {
+        ErrorCode::SpeechBlocked => permissions.speech = PermissionStatus::Denied,
+        ErrorCode::MicrophoneBlocked => permissions.microphone = PermissionStatus::Denied,
+        _ => return,
+    }
+    cx.set_global(DictationSupport {
+        support: global.support,
+        helper: global.helper.clone(),
+        permissions,
+    });
+    cx.refresh_windows();
 }
 
 /// Where the helper is, once [`init`] found it.
@@ -295,6 +353,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(DictationSupport {
         support: Support::Unknown,
         helper: None,
+        permissions: Permissions::default(),
     });
     #[cfg(target_os = "macos")]
     {
@@ -307,23 +366,29 @@ pub fn init(cx: &mut App) {
             cx.set_global(DictationSupport {
                 support: Support::Unavailable,
                 helper: None,
+                permissions: Permissions::default(),
             });
             return;
         };
         let executor = cx.background_executor().clone();
         cx.spawn(async move |cx| {
-            let support = match probe(&helper, executor).await {
-                Ok(locales) if !locales.is_empty() => Support::Available,
+            let probed = probe(&helper, executor).await;
+            let support = match &probed {
+                Ok((locales, _)) if !locales.is_empty() => Support::Available,
                 Ok(_) => Support::Unavailable,
                 Err(error) => {
                     log::info!("dictation is unavailable: {error:#}");
                     Support::Unavailable
                 }
             };
+            let permissions = probed
+                .map(|(_, permissions)| permissions)
+                .unwrap_or_default();
             cx.update(|cx| {
                 cx.set_global(DictationSupport {
                     support,
                     helper: Some(helper),
+                    permissions,
                 });
                 cx.refresh_windows();
             })
@@ -334,11 +399,31 @@ pub fn init(cx: &mut App) {
 
 #[cfg(test)]
 pub fn set_support_for_test(support: Support, helper: Option<PathBuf>, cx: &mut App) {
-    cx.set_global(DictationSupport { support, helper });
+    cx.set_global(DictationSupport {
+        support,
+        helper,
+        permissions: Permissions::default(),
+    });
+    cx.refresh_windows();
+}
+
+#[cfg(test)]
+pub fn set_permissions_for_test(permissions: Permissions, cx: &mut App) {
+    if let Some(global) = cx.try_global::<DictationSupport>() {
+        cx.set_global(DictationSupport {
+            support: global.support,
+            helper: global.helper.clone(),
+            permissions,
+        });
+        cx.refresh_windows();
+    }
 }
 
 /// The languages the helper can transcribe.
-pub async fn probe(helper: &Path, executor: gpui::BackgroundExecutor) -> Result<Vec<String>> {
+pub async fn probe(
+    helper: &Path,
+    executor: gpui::BackgroundExecutor,
+) -> Result<(Vec<String>, Permissions)> {
     let (sender, mut events) = futures::channel::mpsc::unbounded();
     let timer = executor.clone();
     let (_input, pump) = run_helper(
@@ -349,7 +434,11 @@ pub async fn probe(helper: &Path, executor: gpui::BackgroundExecutor) -> Result<
     )?;
     executor.spawn(pump).detach();
     match events.next().await {
-        Some(HelperEvent::Locales { locales }) => Ok(locales),
+        Some(HelperEvent::Locales {
+            locales,
+            speech,
+            microphone,
+        }) => Ok((locales, Permissions { speech, microphone })),
         Some(HelperEvent::Error { message, .. }) => anyhow::bail!(message),
         other => anyhow::bail!("the helper answered {other:?}"),
     }

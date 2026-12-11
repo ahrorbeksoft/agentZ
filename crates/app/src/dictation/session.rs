@@ -310,6 +310,7 @@ impl DictationSession {
             }
             HelperEvent::Error { code, message } => {
                 self.restore_dictated(cx);
+                dictation::note_permission_error(code, cx);
                 self.fail(code, message, cx);
             }
         }
