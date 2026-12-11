@@ -5,7 +5,7 @@ use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
 use gpui::{AnyElement, Context};
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
-use super::rows::line_stat;
+use super::rows::{content_hash, line_stat};
 use super::{DiffPanel, DiffPanelEvent};
 use crate::ToggleDiff;
 use crate::agent_view::TOOLBAR_HEIGHT;
@@ -118,9 +118,17 @@ impl DiffPanel {
             .when_some(files.filter(|files| !files.is_empty()), |this, files| {
                 let viewed = files
                     .iter()
-                    .filter(|file| self.viewed.contains_key(&file.path))
+                    .filter(|file| self.viewed.get(&file.path) == Some(&content_hash(file)))
                     .count();
-                this.child(
+                let left = files.len() - viewed;
+                this.when(left > 0, |this| {
+                    this.child(
+                        Label::new(review_next_hint())
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder),
+                    )
+                })
+                .child(
                     Label::new(format!("{viewed}/{} viewed", files.len()))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
@@ -300,6 +308,16 @@ impl DiffPanel {
                 .into_any_element(),
         )
     }
+}
+
+#[cfg(target_os = "macos")]
+fn review_next_hint() -> &'static str {
+    "⌥↓ next"
+}
+
+#[cfg(not(target_os = "macos"))]
+fn review_next_hint() -> &'static str {
+    "Alt-↓ next"
 }
 
 #[cfg(target_os = "macos")]

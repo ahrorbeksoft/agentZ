@@ -39,6 +39,7 @@ pub(super) fn render_row(
     diff: &ThreadDiff,
     viewed: &HashMap<String, u64>,
     collapsed: &HashSet<String>,
+    current_file: &Option<String>,
     editor: Option<&'static Editor>,
     panel: &WeakEntity<DiffPanel>,
     cx: &App,
@@ -49,6 +50,7 @@ pub(super) fn render_row(
             let file = &diff.files[index];
             let is_collapsed = collapsed.contains(&file.path);
             let is_viewed = viewed.contains_key(&file.path);
+            let is_current = current_file.as_deref() == Some(file.path.as_str());
             let (directory, name) = match file.path.rsplit_once('/') {
                 Some((directory, name)) => (format!("{directory}/"), name.to_string()),
                 None => (String::new(), file.path.clone()),
@@ -72,13 +74,37 @@ pub(super) fn render_row(
                 .gap_1p5()
                 .mt(if index == 0 { px(0.) } else { px(6.) })
                 .border_y_1()
-                .border_color(colors.border)
-                .bg(colors.panel_background)
+                .border_color(if is_current {
+                    colors.text_accent.opacity(0.25)
+                } else {
+                    colors.border
+                })
+                .bg(if is_current {
+                    colors.text_accent.opacity(0.11)
+                } else {
+                    colors.panel_background
+                })
+                .when(is_viewed && !is_current, |this| this.opacity(0.55))
+                .relative()
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     toggle_panel
                         .update(cx, |panel, cx| panel.toggle_collapsed(&toggle_path, cx))
                         .ok();
+                })
+                .when(is_current, |this| {
+                    this.debug_selector(move || format!("diff-file-current-{index}"))
+                })
+                .when(is_current, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.))
+                            .bg(colors.text_accent),
+                    )
                 })
                 .child(Disclosure::new(
                     ("diff-file-disclosure", index),

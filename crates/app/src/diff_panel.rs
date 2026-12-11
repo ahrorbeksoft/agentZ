@@ -20,6 +20,7 @@ use crate::server_client::ServerClient;
 
 mod actions;
 mod header;
+mod review;
 mod rows;
 mod undo;
 
@@ -35,6 +36,12 @@ const KEY_CONTEXT: &str = "DiffPanel";
 gpui::actions!(
     diff_panel,
     [
+        /// Marks the current file viewed and goes to the next unviewed one.
+        MarkViewedAndNext,
+        /// Goes to the next file without marking the current one viewed.
+        ReviewNextFile,
+        /// Goes back to the file before the current one.
+        ReviewPreviousFile,
         /// Takes back the thread's latest revert.
         UndoRevert,
     ]
@@ -42,6 +49,9 @@ gpui::actions!(
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("alt-down", MarkViewedAndNext, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-alt-down", ReviewNextFile, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-up", ReviewPreviousFile, Some(KEY_CONTEXT)),
         // t3code's thread undo claims cmd+z while its toast shows; a revert's does too.
         KeyBinding::new(
             text_input::secondary!("z"),
@@ -73,6 +83,8 @@ pub struct DiffPanel {
     /// Files marked as viewed, with their contents' hash then: a file that changes since comes
     /// back unviewed (t3code).
     viewed: HashMap<String, u64>,
+    /// The file the review keys act on, highlighted in the list.
+    current_file: Option<String>,
     /// The timed toast offering to undo the latest revert.
     undo_notice: Option<UndoNotice>,
     /// The thread's next turn has started since its last revert, so the server has dropped what
@@ -138,6 +150,7 @@ impl DiffPanel {
             completed_at,
             collapsed: HashSet::default(),
             viewed: HashMap::default(),
+            current_file: None,
             undo_notice: None,
             undo_revert_dropped: false,
             working,
@@ -339,6 +352,7 @@ impl Render for DiffPanel {
                 let rows = self.rows.clone();
                 let viewed = Rc::new(self.viewed.clone());
                 let collapsed = Rc::new(self.collapsed.clone());
+                let current_file = Rc::new(self.current_file.clone());
                 let panel = cx.entity().downgrade();
                 // The editor the header's Open in Editor would open, for each file's button.
                 let editor = Choices::of(self.client.read(cx).machine(), cx).preferred();
@@ -346,7 +360,16 @@ impl Render for DiffPanel {
                     let Some(row) = rows.get(index) else {
                         return div().into_any_element();
                     };
-                    render_row(*row, &diff, &viewed, &collapsed, editor, &panel, cx)
+                    render_row(
+                        *row,
+                        &diff,
+                        &viewed,
+                        &collapsed,
+                        &current_file,
+                        editor,
+                        &panel,
+                        cx,
+                    )
                 })
                 .flex_1()
                 .min_h_0()
@@ -364,6 +387,9 @@ impl Render for DiffPanel {
         v_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::mark_viewed_and_next))
+            .on_action(cx.listener(Self::review_next_file))
+            .on_action(cx.listener(Self::review_previous_file))
             .on_action(cx.listener(|this, _: &UndoRevert, window, cx| {
                 if this.undo_revert(window, cx) {
                     cx.stop_propagation();

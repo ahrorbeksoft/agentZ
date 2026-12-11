@@ -3464,7 +3464,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
   finished. The working tree and branch changes are fetched again every 5 seconds while shown,
   t3code's 5-second staleness. Files and
-  hunks, Viewed (a file reopens when it changes). The panel narrows when the window can't
+  hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
+  file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
+  ⌥↑ moves back; the current file's header carries an accent wash and bar, and the header count
+  has the next key beside it (`diff_panel/review.rs`). The panel narrows when the window can't
   fit it beside the conversation. Each thread keeps its own panel as it was left there, shown
   or hidden, full screen and as wide as its edge was dragged (`Shell::diff_layouts`), for as
   long as the app runs. Revert puts files back at once, only for a thread alone in its worktree

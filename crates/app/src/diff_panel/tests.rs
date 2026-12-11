@@ -213,6 +213,55 @@ fn patch_for(paths: &[&str]) -> String {
         .collect()
 }
 
+/// The review keys mark the file at the top viewed, move through files without marking them,
+/// and move back; the current file is the highlighted one.
+#[gpui::test]
+fn review_keys_mark_viewed_and_move_between_files(cx: &mut gpui::TestAppContext) {
+    let diff = ready_diff(&patch_for(&["a.txt", "b.txt", "c.txt"]), false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+    panel.update_in(cx, |panel, window, cx| {
+        window.focus(&panel.focus_handle(cx), cx)
+    });
+
+    cx.simulate_keystrokes("alt-down");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.viewed.contains_key("a.txt"));
+        assert!(panel.collapsed.contains("a.txt"));
+        assert_eq!(panel.current_file.as_deref(), Some("b.txt"));
+    });
+    assert!(cx.debug_bounds("diff-file-current-1").is_some());
+
+    cx.simulate_keystrokes("shift-alt-down");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(!panel.viewed.contains_key("b.txt"));
+        assert_eq!(panel.current_file.as_deref(), Some("c.txt"));
+    });
+
+    cx.simulate_keystrokes("alt-up");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.current_file.as_deref(), Some("b.txt"));
+    });
+
+    cx.simulate_keystrokes("alt-down");
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.viewed.contains_key("b.txt"));
+        assert_eq!(panel.current_file.as_deref(), Some("c.txt"));
+    });
+    assert!(cx.debug_bounds("diff-file-current-2").is_some());
+}
+
 /// Revert sends its request at once, the toast offers Undo, and once the toast times out the
 /// header's Undo Revert and its key still work while the server keeps the checkpoint.
 #[gpui::test]
