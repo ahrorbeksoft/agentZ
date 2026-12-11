@@ -320,6 +320,29 @@ impl Server {
         result
     }
 
+    /// Antigravity's data roots outside `.gemini` (t3code's `ANTIGRAVITY_DATA_DIR`, or the
+    /// default `.config/antigravity`). Tests' `agent_cli_home` stands for the user's home.
+    fn antigravity_data_roots(&self) -> Vec<PathBuf> {
+        if self.agent_cli_home.is_none()
+            && let Some(value) = std::env::var_os("ANTIGRAVITY_DATA_DIR")
+        {
+            let roots: Vec<PathBuf> = value
+                .to_string_lossy()
+                .split(',')
+                .map(|root| crate::directories::expand_home(std::path::Path::new(root.trim())))
+                .filter(|root| !root.as_os_str().is_empty())
+                .collect();
+            if !roots.is_empty() {
+                return roots;
+            }
+        }
+        let home = self
+            .agent_cli_home
+            .clone()
+            .unwrap_or_else(|| util::paths::home_dir().clone());
+        vec![home.join(".config/antigravity")]
+    }
+
     /// Every account's history, then the title runs in an own home, then the own homes
     /// External names; and the accounts of agents whose history isn't read, to say so.
     fn usage_scan_plan(&self, external: &BTreeSet<AgentId>) -> ScanPlan {
@@ -418,6 +441,19 @@ impl Server {
                         account: UsageAccount::External,
                         format: history.format,
                         folder: profile,
+                        title_runs: TitleRuns::All,
+                    });
+                }
+                for folder in self
+                    .antigravity_data_roots()
+                    .into_iter()
+                    .filter(|root| root.is_dir())
+                {
+                    own_homes.push(SourcePlan {
+                        agent: agent_id.clone(),
+                        account: UsageAccount::External,
+                        format: history.format,
+                        folder,
                         title_runs: TitleRuns::All,
                     });
                 }

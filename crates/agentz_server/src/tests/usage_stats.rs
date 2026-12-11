@@ -431,6 +431,9 @@ async fn external_reads_t3codes_antigravity_profiles() {
         &profile.join("antigravity-acp/conversations/session.db"),
         20,
     );
+    // Antigravity's own data dir can be outside `.gemini` altogether.
+    let data_home = server.data_dir.path().join(".config/antigravity");
+    antigravity_step_db(&data_home.join("conversations/direct.db"), 30);
 
     let mut client = server.connect().await;
     let stats = client.usage_stats(query(&["mock"], true)).await;
@@ -441,7 +444,7 @@ async fn external_reads_t3codes_antigravity_profiles() {
         .filter(|bucket| bucket.account == UsageAccount::External)
         .map(|bucket| bucket.calls)
         .sum::<u64>();
-    assert_eq!(calls, 1);
+    assert_eq!(calls, 2);
     assert!(
         stats.sources.iter().any(|source| {
             source.agent == AgentId::new("antigravity-acp")
@@ -450,6 +453,16 @@ async fn external_reads_t3codes_antigravity_profiles() {
                 && source.status == SourceStatus::Read
         }),
         "missing T3 Antigravity profile source: {:?}",
+        stats.sources
+    );
+    assert!(
+        stats.sources.iter().any(|source| {
+            source.agent == AgentId::new("antigravity-acp")
+                && source.account == UsageAccount::External
+                && source.folder == data_home
+                && source.status == SourceStatus::Read
+        }),
+        "missing Antigravity data-home source: {:?}",
         stats.sources
     );
 }

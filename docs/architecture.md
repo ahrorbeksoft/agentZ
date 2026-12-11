@@ -2653,9 +2653,10 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   Codex's `archived_sessions` beside `sessions` is read with them. Antigravity profiles
   T3 Code keeps under `~/.t3/userdata/providers/antigravity/` are read too, including their
   `usage-home`s; that work is outside agentZ even though it isn't in Antigravity's shared
-  home. Turned off, its records leave the cache at the next scan. Threads from before
-  accounts count as External, under their project. agentZ's thread titles, which Claude
-  Code's `-p` writes in its own home
+  home. So are Antigravity's data roots outside `.gemini` (`ANTIGRAVITY_DATA_DIR`, or
+  `.config/antigravity`). Turned off, its records leave the cache at the next scan. Threads
+  from before accounts count as External, under their project. agentZ's thread titles, which
+  Claude Code's `-p` writes in its own home
   (`agentz-title-*` folders), are read with External off too and count as Thread titles
   (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
 - **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
