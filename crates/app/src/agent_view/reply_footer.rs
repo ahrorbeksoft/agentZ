@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use agentz_protocol::thread::Entry;
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use text_input::ChipPreview;
-use ui::{Tooltip, prelude::*};
+use ui::{CopyButton, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::attachment_image::without_image_links;
@@ -76,6 +76,10 @@ impl AgentView {
             let tooltip = turn_model_tooltip(&started, &ended);
             Some((label, tooltip))
         });
+        let copy_text = match thread.entries().get(index) {
+            Some(Entry::AgentMessage(text)) => text.clone(),
+            _ => Default::default(),
+        };
         let is_reading = self
             .reading_aloud
             .as_ref()
@@ -96,20 +100,9 @@ impl AgentView {
                 div()
                     .debug_selector(move || format!("copy-reply-{index}"))
                     .child(
-                        button(
-                            "copy-agent-response",
-                            IconName::Copy,
-                            "Copy This Agent Response",
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(Entry::AgentMessage(text)) =
-                                this.thread.read(cx).entries().get(index)
-                            {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    text.clone(),
-                                ));
-                            }
-                        })),
+                        CopyButton::new(("copy-agent-response", index), copy_text)
+                            .icon_size(IconSize::XSmall)
+                            .tooltip_label("Copy This Agent Response"),
                     ),
             )
             .when(self.can_fork(cx), |actions| {

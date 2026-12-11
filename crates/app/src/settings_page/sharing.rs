@@ -342,8 +342,12 @@ impl SettingsPage {
                                             .w_full()
                                             .gap_6()
                                             .justify_between()
-                                            .child(Label::new(label.clone()))
-                                            .child(Label::new(value.clone()).color(Color::Muted))
+                                            .child(Label::new(label.clone()).truncate())
+                                            .child(
+                                                Label::new(value.clone())
+                                                    .color(Color::Muted)
+                                                    .truncate(),
+                                            )
                                             .into_any_element()
                                     };
                                     if entry.value.is_some() {

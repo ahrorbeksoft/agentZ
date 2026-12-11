@@ -217,6 +217,30 @@ fn show_thinking(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// How many quads over the selector's exact bounds are painted in the conversation rows'
+/// hover color. A folded bubble already has a fill of its own, so a hover shows as one more.
+fn painted_hovers(cx: &mut VisualTestContext, selector: &'static str) -> usize {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        let expected = gpui::solid_background(cx.theme().colors().ghost_element_hover);
+        let scaled = |coordinate: gpui::Pixels| (coordinate.as_f32() * scale).round();
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                quad.background == expected
+                    && (quad.bounds.left().as_f32() - scaled(bounds.left())).abs() < 0.6
+                    && (quad.bounds.top().as_f32() - scaled(bounds.top())).abs() < 0.6
+                    && (quad.bounds.right().as_f32() - scaled(bounds.right())).abs() < 0.6
+                    && (quad.bounds.bottom().as_f32() - scaled(bounds.bottom())).abs() < 0.6
+            })
+            .count()
+    })
+}
+
 fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
     let bounds = cx
         .debug_bounds(selector)

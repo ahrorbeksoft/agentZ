@@ -72,8 +72,30 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
+    // Tall enough that opening the summary keeps its collapse button inside the window.
+    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
+    cx.run_until_parked();
     click_on("compaction-1", cx);
     assert!(view.read_with(cx, |view, _| view.expanded_compactions.contains(&1)));
+
+    // The expanded summary's full-width icon button says it collapses it.
+    let compaction = cx.debug_bounds("compaction-1").expect("the compaction");
+    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_none());
+    // The completed summary appends to the empty markdown made while the compaction ran.
+    // Let that coalesced append and parse finish before pointing at the strip it moves.
+    cx.executor()
+        .advance_clock(super::super::entries::MARKDOWN_APPEND_DELAY);
+    cx.run_until_parked();
+    let collapse = cx
+        .debug_bounds("compaction-summary-collapse-1")
+        .expect("the collapse button")
+        .center();
+    cx.simulate_mouse_move(collapse, None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Collapse Summary").is_some());
+    cx.simulate_mouse_move(compaction.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
 
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
@@ -136,6 +158,38 @@ fn options_show_as_loading_while_the_agent_starts(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("session-settings-loading").is_some());
     set_status(ConnectionStatus::Ready, cx);
     assert!(cx.debug_bounds("session-settings-loading").is_none());
+}
+
+/// An error callout copies its error and closes for this view, coming back when the error changes.
+#[gpui::test]
+fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
+        thread.set_status_for_test(ConnectionStatus::Ready, cx);
+        thread.set_turn_error_for_test("API Error: Connection error.", cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("copy-error").is_some());
+    assert!(cx.debug_bounds("dismiss-error").is_some());
+
+    click_on("copy-error", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("API Error: Connection error."));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+
+    click_on("dismiss-error", cx);
+    assert!(cx.debug_bounds("copy-error").is_none());
+    assert!(cx.debug_bounds("dismiss-error").is_none());
+
+    thread.update(cx, |thread, cx| {
+        thread.set_turn_error_for_test("API Error: Rate limited.", cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("copy-error").is_some());
+    assert!(cx.debug_bounds("dismiss-error").is_some());
 }
 
 /// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which

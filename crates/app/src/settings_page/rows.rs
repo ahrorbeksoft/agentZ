@@ -1,10 +1,10 @@
 //! The pieces every page is built of: sections with their headings, notes and actions, rows,
-//! status rows, selects, and the list items the content list lays out a row at a time.
+//! status rows, selects, steppers, and the list items the content list lays out a row at a time.
 //!
 //! Their text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865): a section's title
 //! at 16 px semibold, a row's at 14 px medium, and descriptions at 12 px in the muted color.
 
-use gpui::{AnyElement, App, Context, FontWeight, WeakEntity, Window};
+use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, WeakEntity, Window};
 use ui::{DropdownMenu, DropdownStyle, Tooltip, prelude::*};
 use util::ResultExt as _;
 
@@ -154,6 +154,82 @@ pub(super) fn render_section_with_note(
             .child(render_row_description(note))
             .into_any_element()
     })
+}
+
+/// A stepper button's click.
+type StepperClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// One end of a stepper.
+pub(super) struct StepperButton {
+    id: SharedString,
+    disabled: bool,
+    on_click: StepperClick,
+}
+
+impl StepperButton {
+    pub(super) fn new(
+        id: impl Into<SharedString>,
+        disabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            disabled,
+            on_click: Box::new(on_click),
+        }
+    }
+}
+
+/// The numeric stepper every settings row uses: Dash, the value centered, then Plus, in the
+/// same frame everywhere so a setting doesn't change the control's shape.
+pub(super) fn render_stepper(
+    id: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    decrease: StepperButton,
+    increase: StepperButton,
+    cx: &App,
+) -> AnyElement {
+    let id = id.into();
+    let value_id = format!("{id}-value");
+    let colors = cx.theme().colors().clone();
+    let button = |button: StepperButton, icon: IconName, tooltip: &'static str| {
+        let StepperButton {
+            id,
+            disabled,
+            on_click,
+        } = button;
+        let selector = id.clone();
+        div()
+            .debug_selector(move || selector.to_string())
+            .child(
+                IconButton::new(id, icon)
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::text(tooltip))
+                    .disabled(disabled)
+                    .on_click(move |event, window, cx| on_click(event, window, cx)),
+            )
+            .into_any_element()
+    };
+    h_flex()
+        .debug_selector(move || id.to_string())
+        .h(px(28.))
+        .px_0p5()
+        .gap_1()
+        .rounded_md()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.editor_background)
+        .child(button(decrease, IconName::Dash, "Decrease"))
+        .child(
+            div()
+                .debug_selector(move || value_id)
+                .min_w(px(16.))
+                .flex()
+                .justify_center()
+                .child(Label::new(value)),
+        )
+        .child(button(increase, IconName::Plus, "Increase"))
+        .into_any_element()
 }
 
 /// A setting's title and description on the left, its control on the right.

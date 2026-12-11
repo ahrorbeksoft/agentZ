@@ -3,6 +3,62 @@
 
 use super::*;
 
+/// A finished publish is the artifact's card, whose icon-only menu names itself under the
+/// pointer.
+#[gpui::test]
+fn an_artifact_cards_menu_has_a_tooltip(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    client.update(cx, |client, cx| {
+        client.set_artifacts_for_test(
+            agentz_protocol::artifacts::Artifacts {
+                artifacts: vec![Artifact {
+                    id: ArtifactId("art".into()),
+                    title: "Checkout redesign".into(),
+                    kind: ArtifactKind::Design,
+                    versions: vec![agentz_protocol::artifacts::ArtifactVersion {
+                        published_at: now,
+                        bytes: 1,
+                        files: Vec::new(),
+                    }],
+                    thread_id: Some(ThreadId(2)),
+                    project_id: Some(ProjectId(1)),
+                    agent_id: None,
+                    preview: String::new(),
+                    design: None,
+                    frame_key: "key".into(),
+                }],
+                pages: None,
+            },
+            cx,
+        )
+    });
+    let publish = mcp_call(
+        "mcp__agentz__agentz_design_publish",
+        "{}",
+        r#"{"artifactId":"art","version":1}"#,
+    );
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Design it".into()), publish], cx)
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+
+    let card = cx
+        .debug_bounds("artifact-card-1")
+        .expect("the artifact's card");
+    let menu = gpui::point(card.right() - px(12.), card.center().y);
+    assert!(cx.debug_bounds("tooltip-Artifact Options").is_none());
+    cx.simulate_mouse_move(menu, None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Artifact Options").is_some());
+}
+
 /// t3code's compact row: closed until clicked, then its output shows under it.
 #[gpui::test]
 fn a_tool_call_is_a_row_that_opens_to_its_output(cx: &mut TestAppContext) {

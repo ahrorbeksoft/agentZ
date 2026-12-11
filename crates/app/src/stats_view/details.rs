@@ -11,7 +11,7 @@ use gpui::{
     Task, Window,
 };
 use text_input::TextInput;
-use ui::{ContextMenu, DropdownMenu, DropdownStyle, prelude::*};
+use ui::{ContextMenu, DropdownMenu, DropdownStyle, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::StatsView;
@@ -316,6 +316,7 @@ impl StatsView {
                             .child(
                                 IconButton::new("stats-details-close", IconName::Close)
                                     .icon_size(IconSize::Small)
+                                    .tooltip(Tooltip::text("Close"))
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.close_details(window, cx)
                                     })),

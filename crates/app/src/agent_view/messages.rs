@@ -12,7 +12,8 @@ use gpui::{AnyElement, App, ClipboardItem, Context, Hsla, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
 use projects::{ThreadCreator, ThreadId};
 use text_input::{ChipPreview, CopiedChip};
-use ui::{Tooltip, prelude::*};
+use ui::{CopyButton, Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use crate::artifacts_list::artifact_icon;
 use crate::attachment_image::{MessagePiece, message_pieces, with_image_names};
@@ -94,6 +95,7 @@ impl AgentView {
     ) -> AnyElement {
         let expanded = self.expanded_messages.contains(&index);
         let summary = self.folded_summary(index, cx);
+        let hover = cx.theme().colors().ghost_element_hover;
         v_flex()
             .debug_selector(move || format!("folded-message-{index}"))
             .min_w_0()
@@ -111,7 +113,10 @@ impl AgentView {
                     .px_3()
                     .py_2()
                     .gap_1p5()
+                    .when(expanded, |header| header.rounded_t_xl())
+                    .when(!expanded, |header| header.rounded_xl())
                     .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(index, cx)))
                     .child(
                         Icon::new(IconName::MessagesSquare)
@@ -236,26 +241,26 @@ impl AgentView {
                                                 ),
                                         )
                                     })
-                                    .child(
-                                        IconButton::new(
-                                            ("copy-user-message", index),
-                                            IconName::Copy,
-                                        )
-                                        .icon_size(IconSize::XSmall)
-                                        .icon_color(Color::Muted)
-                                        .tooltip(Tooltip::text("Copy Message"))
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(Entry::UserMessage(text)) =
-                                                    this.thread.read(cx).entries().get(index)
-                                                {
-                                                    let item = this
-                                                        .copied_message(without_handoff(text), cx);
-                                                    cx.write_to_clipboard(item);
-                                                }
-                                            }),
-                                        ),
-                                    ),
+                                    .child({
+                                        let view = cx.weak_entity();
+                                        CopyButton::new(("copy-user-message", index), "")
+                                            .icon_size(IconSize::XSmall)
+                                            .tooltip_label("Copy Message")
+                                            .custom_on_click(move |_, cx| {
+                                                view.update(cx, |this, cx| {
+                                                    if let Some(Entry::UserMessage(text)) =
+                                                        this.thread.read(cx).entries().get(index)
+                                                    {
+                                                        let item = this.copied_message(
+                                                            without_handoff(text),
+                                                            cx,
+                                                        );
+                                                        cx.write_to_clipboard(item);
+                                                    }
+                                                })
+                                                .log_err();
+                                            })
+                                    }),
                             )
                             .children(self.render_not_sent(index, cx)),
                     );
@@ -447,18 +452,25 @@ impl AgentView {
                                 )
                             })
                             .child(
-                                h_flex().border_t_1().border_color(border).child(
-                                    IconButton::new(
-                                        ("compaction-summary-collapse", index),
-                                        IconName::ChevronUp,
-                                    )
-                                    .full_width()
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.toggle_compaction(index, cx);
-                                        },
-                                    )),
-                                ),
+                                h_flex()
+                                    .debug_selector(move || {
+                                        format!("compaction-summary-collapse-{index}")
+                                    })
+                                    .border_t_1()
+                                    .border_color(border)
+                                    .child(
+                                        IconButton::new(
+                                            ("compaction-summary-collapse", index),
+                                            IconName::ChevronUp,
+                                        )
+                                        .full_width()
+                                        .tooltip(Tooltip::text("Collapse Summary"))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.toggle_compaction(index, cx);
+                                            }),
+                                        ),
+                                    ),
                             )
                     }),
             )

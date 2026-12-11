@@ -557,3 +557,47 @@ fn the_text_size_description_names_its_shortcuts_as_key_bindings_show_them() {
         );
     }
 }
+
+/// Every settings stepper is the same control: its frame is as high and its ends as big on
+/// one page as on another, however wide what each shows is.
+#[gpui::test]
+fn settings_steppers_share_their_frame_and_buttons(cx: &mut TestAppContext) {
+    machines_with_copies(cx);
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Appearance, window, cx)
+    });
+    cx.run_until_parked();
+    let text_stepper = cx.debug_bounds("text-size").expect("the text size stepper");
+    let smaller = cx
+        .debug_bounds("smaller-text")
+        .expect("its decrease button");
+    let larger = cx.debug_bounds("larger-text").expect("its increase button");
+
+    // Icon-only stepper buttons say what they do under the pointer.
+    assert!(cx.debug_bounds("tooltip-Decrease").is_none());
+    cx.simulate_mouse_move(smaller.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tooltip-Decrease").is_some());
+
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Subthreads, window, cx)
+    });
+    cx.run_until_parked();
+    let limit_stepper = cx
+        .debug_bounds("subthread-limit")
+        .expect("the subthread limit stepper");
+    let fewer = cx
+        .debug_bounds("fewer-subthreads")
+        .expect("its decrease button");
+    let more = cx
+        .debug_bounds("more-subthreads")
+        .expect("its increase button");
+
+    assert_eq!(text_stepper.size.height, px(28.));
+    assert_eq!(text_stepper.size.height, limit_stepper.size.height);
+    assert_eq!(smaller.size, fewer.size);
+    assert_eq!(larger.size, more.size);
+}

@@ -8,7 +8,10 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
 use super::defaults::reset_app_setting;
-use super::rows::{ResetToDefault, render_row, render_row_with_reset, render_section};
+use super::rows::{
+    ResetToDefault, StepperButton, render_row, render_row_with_reset, render_section,
+    render_stepper,
+};
 use super::{MAX_SUBTHREAD_LIMIT, MIN_SUBTHREAD_LIMIT, SettingsPage};
 use crate::app_settings::{AutoArchive, UsageWindow};
 use crate::machines::{Machines, ProjectGroupingMode};
@@ -324,56 +327,31 @@ impl SettingsPage {
             }
         };
         let value = current.map_or("No limit".to_string(), |limit| limit.to_string());
-        let colors = cx.theme().colors().clone();
-        let stepper = h_flex()
-            .debug_selector(|| "subthread-limit".to_string())
-            .h(px(28.))
-            .px_0p5()
-            .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
-            .child(
-                div()
-                    .debug_selector(|| "fewer-subthreads".to_string())
-                    .child(
-                        IconButton::new("fewer-subthreads", IconName::Dash)
-                            .icon_size(IconSize::Small)
-                            .disabled(current.is_some_and(|limit| limit <= MIN_SUBTHREAD_LIMIT))
-                            .on_click(change(|limit| {
-                                Some(limit.map_or(MAX_SUBTHREAD_LIMIT, |limit| {
-                                    limit.saturating_sub(1).max(MIN_SUBTHREAD_LIMIT)
-                                }))
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "subthread-limit-value".to_string())
-                    .min_w(px(16.))
-                    .flex()
-                    .justify_center()
-                    .child(Label::new(value)),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "more-subthreads".to_string())
-                    .child(
-                        IconButton::new("more-subthreads", IconName::Plus)
-                            .icon_size(IconSize::Small)
-                            .disabled(current.is_none())
-                            .on_click(change(|limit| {
-                                limit.and_then(|limit| {
-                                    (limit < MAX_SUBTHREAD_LIMIT).then_some(limit + 1)
-                                })
-                            })),
-                    ),
-            );
+        let stepper = render_stepper(
+            "subthread-limit",
+            value,
+            StepperButton::new(
+                "fewer-subthreads",
+                current.is_some_and(|limit| limit <= MIN_SUBTHREAD_LIMIT),
+                change(|limit| {
+                    Some(limit.map_or(MAX_SUBTHREAD_LIMIT, |limit| {
+                        limit.saturating_sub(1).max(MIN_SUBTHREAD_LIMIT)
+                    }))
+                }),
+            ),
+            StepperButton::new(
+                "more-subthreads",
+                current.is_none(),
+                change(|limit| {
+                    limit.and_then(|limit| (limit < MAX_SUBTHREAD_LIMIT).then_some(limit + 1))
+                }),
+            ),
+            cx,
+        );
         render_row_with_reset(
             "Subthreads at once",
             "How many subthreads a thread runs at once; more wait their turn.",
-            stepper.into_any_element(),
+            stepper,
             reset_app_setting!(self, cx, subthread_limit),
             cx,
         )
