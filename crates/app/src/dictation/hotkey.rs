@@ -6,6 +6,8 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
+use core_foundation::base::TCFType as _;
+use core_foundation::mach_port::{CFMachPort, CFMachPortInvalidate, CFMachPortRef};
 use core_foundation::runloop::{CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use core_graphics::event::{
     CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, EventField,
@@ -140,8 +142,24 @@ impl HotkeyState {
 }
 
 struct TapGuard {
-    _tap: CGEventTap<'static>,
-    _source: CFRunLoopSource,
+    tap: CGEventTap<'static>,
+    source: CFRunLoopSource,
+}
+
+impl Drop for TapGuard {
+    /// Releasing the source isn't enough: the run loop retains it, so the tap would listen on
+    /// after its setting was turned off. Invalidate it before the callback box can drop.
+    fn drop(&mut self) {
+        unsafe {
+            CGEventTapEnable(self.tap.mach_port.as_concrete_TypeRef(), false);
+            CFRunLoop::get_main().remove_source(&self.source, kCFRunLoopCommonModes);
+            CFMachPortInvalidate(self.tap.mach_port.as_concrete_TypeRef());
+        }
+    }
+}
+
+unsafe extern "C" {
+    fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
 }
 
 struct PushMonitor {
@@ -287,6 +305,8 @@ fn install_tap(
     actions: UnboundedSender<PushAction>,
 ) -> Option<TapGuard> {
     let started = Instant::now();
+    let port = Arc::new(Mutex::new(None::<CFMachPort>));
+    let tap_port = port.clone();
     let tap = CGEventTap::new(
         CGEventTapLocation::HID,
         CGEventTapPlacement::HeadInsertEventTap,
@@ -297,6 +317,20 @@ fn install_tap(
             CGEventType::FlagsChanged,
         ],
         move |_, event_type, event| {
+            if event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA)
+                == crate::dictation::SYNTHETIC_EVENT_MARKER
+            {
+                return Some(event.clone());
+            }
+            if matches!(
+                event_type,
+                CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+            ) {
+                if let Some(port) = lock(&tap_port).as_ref() {
+                    unsafe { CGEventTapEnable(port.as_concrete_TypeRef(), true) };
+                }
+                return Some(event.clone());
+            }
             let key_code = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
             let flags = event.get_flags().bits();
             let at = started.elapsed().as_millis() as u64;
@@ -306,19 +340,26 @@ fn install_tap(
             {
                 log::info!("dictation's push-to-talk action had nowhere to go: {error}");
             }
-            if consume { None } else { Some(event.clone()) }
+            if consume {
+                // core-graphics 0.24 turns a callback's None back into the original event
+                // instead of the null the C API uses to consume it. A Null event is what the
+                // system itself passes down for no key, so changing the copy consumes it too.
+                let consumed = event.clone();
+                consumed.set_type(CGEventType::Null);
+                Some(consumed)
+            } else {
+                Some(event.clone())
+            }
         },
     )
     .ok()?;
+    *lock(&port) = Some(tap.mach_port.clone());
     let source = tap.mach_port.create_runloop_source(0).ok()?;
     unsafe {
         CFRunLoop::get_main().add_source(&source, kCFRunLoopCommonModes);
     }
     tap.enable();
-    Some(TapGuard {
-        _tap: tap,
-        _source: source,
-    })
+    Some(TapGuard { tap, source })
 }
 
 fn configure(
@@ -331,10 +372,11 @@ fn configure(
     let binding = binding(&settings.push_to_talk_key);
     let enabled = binding != PushBinding::Off;
     lock(state).configure(binding, settings.push_to_talk_mode);
+    let mut tap = lock(tap);
     if !enabled || !accessibility_trusted() {
+        tap.take();
         return;
     }
-    let mut tap = lock(tap);
     if tap.is_none() {
         *tap = install_tap(state.clone(), actions);
         if tap.is_none() {

@@ -4,7 +4,9 @@ use anyhow::{Context as _, Result};
 use gpui::{AppContext as _, TaskExt as _};
 
 /// Accessibility is only read here. Nothing calls macOS's prompt-for-permission API: the user
-/// grants it in System Settings, and the next push-to-talk key press works.
+/// grants it in System Settings, and the next push-to-talk key press works. This is the app's own
+/// permission, not the server's MacPermissions row: the event tap and typed key events live in
+/// this process, and macOS trusts each process separately.
 #[cfg(target_os = "macos")]
 pub(crate) fn accessibility_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
@@ -26,21 +28,79 @@ unsafe extern "C" {
 /// whole message.
 #[cfg(target_os = "macos")]
 fn type_text(text: &str) -> Result<()> {
-    use core_graphics::event::{CGEvent, CGEventTapLocation};
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    enum Stroke {
+        Text(String),
+        LineBreak,
+    }
+
+    // Dictator's typing events: at most twenty UTF-16 units per Unicode key event, and a
+    // shift-return for a line break so a return alone can't submit the message being typed.
+    let mut strokes = Vec::new();
+    let mut chunk = String::new();
+    let mut units = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(char) = chars.next() {
+        if char == '\r' || char == '\n' {
+            if !chunk.is_empty() {
+                strokes.push(Stroke::Text(std::mem::take(&mut chunk)));
+                units = 0;
+            }
+            if char == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            strokes.push(Stroke::LineBreak);
+            continue;
+        }
+        let length = char.len_utf16();
+        if units + length > 20 && !chunk.is_empty() {
+            strokes.push(Stroke::Text(std::mem::take(&mut chunk)));
+            units = 0;
+        }
+        units += length;
+        chunk.push(char);
+    }
+    if !chunk.is_empty() {
+        strokes.push(Stroke::Text(chunk));
+    }
 
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .map_err(|_| anyhow::anyhow!("creating the keyboard event source"))?;
-    for chunk in text.chars().collect::<Vec<_>>().chunks(20) {
-        let chunk: String = chunk.iter().collect();
-        let key_down = CGEvent::new_keyboard_event(source.clone(), 0, true)
+    let key = |key_code: u16, down: bool, shift: bool, string: Option<&str>| -> Result<CGEvent> {
+        let event = CGEvent::new_keyboard_event(source.clone(), key_code, down)
             .map_err(|_| anyhow::anyhow!("creating a keyboard event"))?;
-        key_down.set_string(&chunk);
-        key_down.post(CGEventTapLocation::Session);
-        let key_up = CGEvent::new_keyboard_event(source.clone(), 0, false)
-            .map_err(|_| anyhow::anyhow!("creating a keyboard event"))?;
-        key_up.post(CGEventTapLocation::Session);
-        std::thread::sleep(std::time::Duration::from_millis(4));
+        if shift {
+            event.set_flags(CGEventFlags::CGEventFlagShift);
+        }
+        if let Some(string) = string {
+            event.set_string(string);
+        }
+        event.set_integer_value_field(
+            EventField::EVENT_SOURCE_USER_DATA,
+            crate::dictation::SYNTHETIC_EVENT_MARKER,
+        );
+        Ok(event)
+    };
+    let mut events = Vec::new();
+    for stroke in strokes {
+        match stroke {
+            Stroke::Text(text) => {
+                for down in [true, false] {
+                    events.push(key(0, down, false, Some(&text))?);
+                }
+            }
+            Stroke::LineBreak => {
+                events.push(key(56, true, true, None)?);
+                events.push(key(36, true, true, None)?);
+                events.push(key(36, false, true, None)?);
+                events.push(key(56, false, false, None)?);
+            }
+        }
+    }
+    for event in events {
+        event.post(CGEventTapLocation::HID);
     }
     Ok(())
 }

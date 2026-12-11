@@ -11,6 +11,11 @@ pub mod insertion;
 pub(crate) mod output;
 mod push_gesture;
 pub mod session;
+
+/// Marks key events agentZ posts itself, so its own push-to-talk tap never reads typing a
+/// transcript as the user pressing its key again. Dictator uses the same marker field.
+#[cfg(target_os = "macos")]
+pub(crate) const SYNTHETIC_EVENT_MARKER: i64 = 0x0056_4f49_4345;
 #[cfg(test)]
 mod tests;
 
@@ -411,6 +416,7 @@ pub fn helper(cx: &App) -> Option<PathBuf> {
 /// Asks the helper beside the app whether this Mac can transcribe, as t3code probes its Apple
 /// Speech helper once, so the composer shows its microphone only where it works.
 pub fn init(cx: &mut App) {
+    session::init(cx);
     cx.set_global(DictationSupport {
         support: Support::Unknown,
         helper: None,
