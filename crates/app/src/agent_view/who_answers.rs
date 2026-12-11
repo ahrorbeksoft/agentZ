@@ -10,7 +10,7 @@ use gpui::{AnyElement, App, Context, Focusable, Window};
 use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::agent_icons::agent_icon;
+use crate::agent_icons::agent_logo_or;
 use crate::controls::AgentIcon;
 use crate::model_picker::{ModelPicker, model_and_effort};
 use crate::settings_page::{account_entries, account_entry};
@@ -60,10 +60,7 @@ impl AgentView {
         let Some((agent_id, account)) = self.shown_agent(cx) else {
             return self.thread_agent_icon(cx);
         };
-        let icon = agent_icon(&agent_id, cx)
-            .map(Icon::from_svg_markup)
-            .unwrap_or_else(|| Icon::new(IconName::Terminal))
-            .color(Color::Muted);
+        let icon = agent_logo_or(&agent_id, IconName::Terminal, Color::Muted, cx);
         AgentIcon::new(icon, self.account_icon_color(&agent_id, account, cx))
     }
 
