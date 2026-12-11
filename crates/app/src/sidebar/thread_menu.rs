@@ -3,6 +3,7 @@
 //! which only call into it.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, Entity, Focusable as _, PromptLevel, Window};
 use projects::{Thread, ThreadId, WorkspaceKind};
@@ -179,8 +180,8 @@ impl Sidebar {
         .detach();
     }
 
-    /// Pin or Unpin, Rename, Archive or Unarchive, the pasture's actions, Project Settings, and
-    /// Delete, each with its icon. A Workspaces thread's has Rename, Move to Threads and Delete,
+    /// Pin or Unpin, Rename, Archive or Unarchive, Snooze, Mark Unread for a finished turn
+    /// already seen, the pasture's actions, Project Settings, and Delete, each with its icon. A Workspaces thread's has Rename, Move to Threads and Delete,
     /// and a chat's no Project Settings. Everything is resolved lazily when the menu opens so
     /// rendering a row does no checkout/snooze/client work.
     pub(super) fn thread_menu(
@@ -225,6 +226,11 @@ impl Sidebar {
                         let snooze_item = (!is_archived && !is_terminal)
                             .then(|| sidebar.snooze_item(thread_id, cx))
                             .flatten();
+                        // A finished turn already seen, except the open thread's, which is
+                        // read again at once.
+                        let can_mark_unread = !is_archived
+                            && sidebar.active_thread != Some(thread_id)
+                            && store.read(cx).can_mark_unread(thread.id);
                         // Where a terminal is, when that's in no project yet.
                         let new_project = is_terminal
                             .then(|| {
@@ -245,6 +251,7 @@ impl Sidebar {
                             is_pasture,
                             snooze_item,
                             new_project,
+                            can_mark_unread,
                         ))
                     })
                     .ok()
@@ -262,6 +269,7 @@ impl Sidebar {
                     is_pasture,
                     snooze_item,
                     new_project,
+                    can_mark_unread,
                 ) = snapshot;
                 let sidebar = sidebar_for_menu.clone();
                 let pasture_action = |action: PastureAction| {
@@ -424,13 +432,18 @@ impl Sidebar {
                             Color::Muted,
                             move |menu, _, _| {
                                 let sidebar = sidebar.clone();
-                                snooze::snooze_menu(menu, thread_id, limit_reset, move |_, cx| {
-                                    sidebar
-                                        .update(cx, |_, cx| {
-                                            cx.emit(SidebarEvent::CustomSnooze(thread_id))
-                                        })
-                                        .ok();
-                                })
+                                snooze::snooze_menu(
+                                    menu,
+                                    Rc::from([thread_id]),
+                                    limit_reset,
+                                    move |_, cx| {
+                                        sidebar
+                                            .update(cx, |_, cx| {
+                                                cx.emit(SidebarEvent::CustomSnooze(vec![thread_id]))
+                                            })
+                                            .ok();
+                                    },
+                                )
                             },
                         )
                     }
@@ -450,6 +463,25 @@ impl Sidebar {
                         )
                     }
                     None => menu,
+                })
+                .when(can_mark_unread, |menu| {
+                    let sidebar = sidebar.clone();
+                    menu.item(
+                        ContextMenuEntry::new("Mark Unread")
+                            .icon(IconName::Envelope)
+                            .icon_color(Color::Muted)
+                            .handler(move |_, cx| {
+                                sidebar
+                                    .update(cx, |sidebar, cx| {
+                                        if let Some(store) = sidebar.store(machine, cx) {
+                                            store.update(cx, |store, cx| {
+                                                store.mark_unread(thread_id.thread, cx)
+                                            });
+                                        }
+                                    })
+                                    .ok();
+                            }),
+                    )
                 })
                 .when(is_pasture, |menu| {
                     menu.separator()

@@ -1,6 +1,7 @@
 //! Snoozing from the sidebar: the snooze menu a card's clock opens and Wake Now. The snoozing
 //! itself is `crate::snooze`'s, and its undo `undo`'s.
 
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
@@ -71,9 +72,11 @@ impl Sidebar {
         let sidebar = cx.entity().downgrade();
         let menu = ContextMenu::build(window, cx, move |menu, _, _| {
             let sidebar = sidebar.clone();
-            snooze::snooze_menu(menu, thread, limit_reset, move |_, cx| {
+            snooze::snooze_menu(menu, Rc::from([thread]), limit_reset, move |_, cx| {
                 sidebar
-                    .update(cx, |_, cx| cx.emit(SidebarEvent::CustomSnooze(thread)))
+                    .update(cx, |_, cx| {
+                        cx.emit(SidebarEvent::CustomSnooze(vec![thread]))
+                    })
                     .ok();
             })
         });

@@ -2,7 +2,6 @@
 //! that machine's server, and come back as a new snapshot.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -13,7 +12,7 @@ use agentz_protocol::workspace::{
     ProjectGit, RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval,
 };
 use agentz_protocol::{Request, Response};
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
@@ -28,6 +27,7 @@ use crate::server_client::ServerClient;
 
 mod attention;
 mod rename;
+mod viewed;
 
 pub use rename::RenameStart;
 
@@ -107,20 +107,18 @@ impl Deref for ProjectStore {
 
 impl ProjectStore {
     pub(crate) fn new(machine: MachineId, client: WeakEntity<ServerClient>) -> Self {
-        let viewed_path = match machine {
-            MachineId::Local => paths::data_dir().join("viewed.json"),
-            MachineId::Remote(_) => paths::data_dir()
-                .join("machines")
-                .join(format!("viewed-{}.json", machine.slug())),
-        };
-        let viewed = read_viewed(&viewed_path).log_err().unwrap_or_default();
+        let viewed_path = viewed::viewed_path(machine);
+        let viewed = viewed_path
+            .as_deref()
+            .and_then(|path| viewed::read_viewed(path).log_err())
+            .unwrap_or_default();
         Self {
             machine,
             client,
             store: projects::ProjectStore::from_snapshot(ProjectsSnapshot::default()),
             has_snapshot: false,
             viewed,
-            viewed_path: Some(viewed_path),
+            viewed_path,
             viewed_writes: projects::OrderedWrites::default(),
             _save_viewed: None,
             _wake_timer: None,
@@ -185,11 +183,8 @@ impl ProjectStore {
             return Some(ThreadStatus::Waiting);
         }
         let completed_at = self.store.thread(id)?.completed_at?;
-        let is_unseen = self
-            .viewed
-            .get(&id.0)
-            .is_none_or(|viewed| *viewed < completed_at);
-        is_unseen.then_some(ThreadStatus::Completed)
+        self.is_completion_unseen(id, completed_at)
+            .then_some(ThreadStatus::Completed)
     }
 
     /// Who an agent-started thread or agent-sent message came from, to follow "Started by" or
@@ -215,32 +210,6 @@ impl ProjectStore {
             })
             .filter_map(|thread| self.thread_status(thread.id))
             .max()
-    }
-
-    /// Records that this client displayed the thread's latest completion. A thread that woke
-    /// from a snooze is no longer marked once it's seen, as t3code's visit clears it.
-    pub fn mark_viewed(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if self.store.has_thread_woken(id, SystemTime::now()) {
-            self.wake_thread(id, cx);
-        }
-        let Some(completed_at) = self.store.thread(id).and_then(|thread| thread.completed_at)
-        else {
-            return;
-        };
-        if self.viewed.get(&id.0) == Some(&completed_at) {
-            return;
-        }
-        self.viewed.insert(id.0, completed_at);
-        self.viewed
-            .retain(|id, _| self.store.thread(ThreadId(*id)).is_some());
-        if let Some(path) = self.viewed_path.clone() {
-            let viewed = self.viewed.clone();
-            let write = self.viewed_writes.next();
-            self._save_viewed = Some(cx.background_spawn(async move {
-                write.write(|| write_viewed(&path, &viewed)).log_err();
-            }));
-        }
-        cx.notify();
     }
 
     fn send(&self, request: Request, cx: &App) {
@@ -948,27 +917,6 @@ fn message_response(response: Response) -> Option<String> {
         Response::Message(message) => Some(message),
         _ => None,
     }
-}
-
-fn read_viewed(path: &std::path::Path) -> Result<BTreeMap<u64, SystemTime>> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
-}
-
-fn write_viewed(path: &std::path::Path, viewed: &BTreeMap<u64, SystemTime>) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let json = serde_json::to_vec(viewed)?;
-    projects::write_durably(path, &path.with_extension("json.tmp"), |file| {
-        file.write_all(&json)
-    })
 }
 
 #[cfg(test)]

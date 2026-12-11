@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app_settings::AppSettingsStore;
-use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, ThreadKey};
+use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
 use crate::project_store::ProjectStore;
 use gpui::{
     App, Context, ElementId, Entity, EventEmitter, KeyBinding, ListState, MouseButton,
@@ -14,6 +14,9 @@ use projects::{GitHead, Thread, Workspace};
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 
+mod card_motion;
+#[cfg(test)]
+mod card_motion_tests;
 mod details;
 mod drag;
 #[cfg(test)]
@@ -25,8 +28,15 @@ mod emphasis_tests;
 mod focus_tests;
 mod parts;
 mod search;
+mod selection;
+mod selection_menu;
+#[cfg(test)]
+mod selection_tests;
 mod shelves;
 mod snoozing;
+mod switching;
+#[cfg(test)]
+mod switching_tests;
 #[cfg(test)]
 mod tests;
 mod thread_card;
@@ -37,6 +47,7 @@ mod undo;
 #[cfg(test)]
 mod view_tests;
 
+use card_motion::CardMotion;
 pub(crate) use details::{
     ThreadDetails, details_card, details_row, render_card_popover, render_details_popover,
 };
@@ -46,7 +57,11 @@ pub(crate) use parts::{
     render_sidebar_foot, render_status_dot, render_status_pill, repository_branch,
     thread_agent_icon, with_regenerate_title,
 };
+use selection::CardSelection;
 use snoozing::SnoozeMenu;
+#[cfg(test)]
+pub(crate) use switching::JUMP_HINT_DELAY;
+pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
 pub(crate) use thread_menu::delete_thread_detail;
 use undo::UndoNotice;
@@ -92,13 +107,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(SEARCH_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(SEARCH_KEY_CONTEXT)),
     ]);
+    switching::bind_keys(cx);
 }
 
 pub enum SidebarEvent {
     OpenThread(ThreadKey),
     OpenProjectSettings(ProjectKey),
-    /// The snooze menu's Custom…, which asks for how long.
-    CustomSnooze(ThreadKey),
+    /// The snooze menu's Custom…, which asks for how long, for one thread or those selected.
+    CustomSnooze(Vec<ThreadKey>),
     /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
     /// empty search: nothing focused, no shortcut would work.
     FocusMain,
@@ -126,7 +142,7 @@ impl ThreadCheckout {
 }
 
 /// The shelves of one-line rows under the thread cards.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Shelf {
     Snoozed,
     Shells,
@@ -182,6 +198,19 @@ pub struct Sidebar {
     thread_drag: Option<ThreadDrag>,
     /// Where the Archived header is in the window, as last drawn, for dragging onto it.
     archived_top: Rc<Cell<Option<Pixels>>>,
+    /// The cards moving to their new places after the list changed by itself.
+    card_motion: CardMotion,
+    /// The scope the list was last drawn for, and whether working threads were grouped, or
+    /// none when something else was drawn in its place or the user opened or closed a group:
+    /// its next change then appears at once.
+    card_motion_scope: Option<(Scope, bool)>,
+    /// The cards selected with ⌘-click or ⇧-click.
+    selection: CardSelection,
+    /// Whether the cards show their ⌘1–⌘9 keys, with ⌘ held for a moment.
+    jump_hints_shown: bool,
+    /// The cards showing a key, in the list's order, while they do.
+    jump_hint_cards: Vec<ThreadKey>,
+    _jump_hint_timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _activity_refresh: Task<()>,
 }
@@ -256,6 +285,12 @@ impl Sidebar {
             thread_list_frame: Rc::default(),
             thread_drag: None,
             archived_top: Rc::default(),
+            card_motion: CardMotion::default(),
+            card_motion_scope: None,
+            selection: CardSelection::default(),
+            jump_hints_shown: false,
+            jump_hint_cards: Vec::new(),
+            _jump_hint_timer: None,
             _subscriptions: subscriptions,
             _activity_refresh: activity_refresh,
         }
@@ -266,6 +301,8 @@ impl Sidebar {
         // one marked.
         let thread = thread.map(|key| self.machines.read(cx).root_thread(key, cx));
         if self.active_thread != thread {
+            // Opening a thread ends a selection, as in t3code.
+            self.selection.clear();
             self.frozen_draft = thread.and_then(|key| {
                 let store = self.store(key.machine, cx)?;
                 let thread = store.read(cx).thread(key.thread)?;

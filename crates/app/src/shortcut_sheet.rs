@@ -240,6 +240,15 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             general.push(entry("Toggle Changes", &ToggleDiff));
             general.push(entry("Toggle Terminal", &ToggleTerminalDrawer));
             general.push(entry("Open in Editor", &OpenInEditor));
+            general.push((
+                "Thread 1–9",
+                vec![
+                    Box::new(sidebar::OpenCard(1)),
+                    Box::new(sidebar::OpenCard(9)),
+                ],
+            ));
+            general.push(entry("Previous Thread", &sidebar::PreviousThread));
+            general.push(entry("Next Thread", &sidebar::NextThread));
             general.push(entry(
                 "Undo Archive, Snooze or Unpin",
                 &sidebar::UndoThreadAction,
