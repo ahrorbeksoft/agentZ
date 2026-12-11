@@ -319,3 +319,12 @@ pub(super) struct CustomAgentForm {
     /// The server is starting the agent to check it.
     saving: Option<Task<()>>,
 }
+
+impl CustomAgentForm {
+    /// Its fields in the order they show, which Tab goes through.
+    pub(super) fn fields(&self) -> Vec<&Entity<TextInput>> {
+        let mut fields = vec![&self.name, &self.command, &self.args];
+        fields.extend(self.env.iter().flat_map(|row| [&row.key, &row.value]));
+        fields
+    }
+}

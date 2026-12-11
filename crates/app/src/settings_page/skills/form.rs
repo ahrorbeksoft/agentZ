@@ -41,6 +41,12 @@ enum SkillField {
 }
 
 impl SkillForm {
+    /// Its fields in the order they show, which Tab goes through, from the body too, as in
+    /// Zed's skill creator.
+    pub(in super::super) fn fields(&self) -> [&Entity<TextInput>; 3] {
+        [&self.name, &self.description, &self.body]
+    }
+
     /// Zed's checks of a field, as it's edited and on save.
     fn check(&mut self, field: SkillField, cx: &App) {
         match field {

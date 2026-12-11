@@ -953,7 +953,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   skill of its own by that name, naming the accounts when only some do. Add Skill is Add from
   Folder… (a folder on this Mac, sent in base64 up to 32 MB without `.git`, `.DS_Store` or
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
-  a new line in its content, `Request::CreateSkill`). The server writes a skill into a hidden
+  a new line in its content, `Request::CreateSkill`). Tab and Shift-Tab go round a form's
+  fields, as Zed's forms take them (`form_fields.rs`): this one, Add Custom Agent's, an MCP
+  server's and the Add Machine dialog's; an agent's form card goes through its fields and
+  checkboxes in the window's Tab order, as Zed's elicitation card does. The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes

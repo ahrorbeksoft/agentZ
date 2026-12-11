@@ -51,6 +51,7 @@ use ui::{ScrollableHandle as _, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::confirm_dialog::ConfirmRequest;
+use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_store::ProjectStore;
@@ -126,6 +127,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
         KeyBinding::new("enter", text_input::Newline, Some("SkillBody > TextInput")),
     ]);
+    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 pub enum SettingsPageEvent {
@@ -626,6 +628,30 @@ impl SettingsPage {
     }
 }
 
+impl SettingsPage {
+    /// Tab and Shift-Tab go round the open form's fields, as in Zed's forms. Elsewhere, as in
+    /// the search, they do nothing.
+    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let fields: Vec<&Entity<TextInput>> = match (self.section, &self.agents_page) {
+            (Section::Agents, AgentsPage::CustomAgent(form)) => form.fields(),
+            (Section::McpServers, _) => match &self.mcp_servers_page {
+                mcp_servers::McpServersPage::Form(form) => form.fields(),
+                mcp_servers::McpServersPage::List => Vec::new(),
+            },
+            (Section::Skills, _) => match &self.skills_page {
+                skills::SkillsPage::Create(form) => form.fields().to_vec(),
+                skills::SkillsPage::List => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        let fields: Vec<FocusHandle> = fields
+            .into_iter()
+            .map(|input| input.focus_handle(cx))
+            .collect();
+        crate::form_fields::focus_next_field(&fields, forward, window, cx);
+    }
+}
+
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
@@ -644,6 +670,12 @@ impl Render for SettingsPage {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
+            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
+                this.focus_next_field(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
+                this.focus_next_field(false, window, cx)
+            }))
             .relative()
             .size_full()
             .rounded(SETTINGS_CORNER_RADIUS)

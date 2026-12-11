@@ -79,6 +79,13 @@ impl TextInput {
         self
     }
 
+    /// Makes it a stop of the window's Tab order ([`gpui::Window::focus_next`]), as Zed's
+    /// fields in a form are.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus_handle = self.focus_handle.tab_stop(true);
+        self
+    }
+
     /// Whether it wraps its text over several rows.
     pub fn wraps(&self) -> bool {
         self.is_multi_line()

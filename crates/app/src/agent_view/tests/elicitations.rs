@@ -295,3 +295,52 @@ fn a_page_to_open_shows_its_host_first(cx: &mut TestAppContext) {
     let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(url));
 }
+
+/// Tab and Shift-Tab go through a form's fields, as in Zed's elicitation card.
+#[gpui::test]
+fn tab_goes_through_a_forms_fields(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let request = serde_json::from_value(serde_json::json!({
+        "mode": "form",
+        "sessionId": "session",
+        "message": "Where should it deploy?",
+        "requestedSchema": {"type": "object", "properties": {
+            "host": {"type": "string", "title": "Host"},
+            "path": {"type": "string", "title": "Path"},
+        }},
+    }))
+    .expect("a form");
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Deploy it".into())], cx);
+        thread.set_working_for_test(true, cx);
+        thread.update_state_for_test(
+            |state| {
+                state.elicitations = vec![agentz_protocol::thread::Elicitation {
+                    id: 1,
+                    request,
+                    opened: false,
+                }]
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let card = view.read_with(cx, |view, _| view.elicitation_cards[0].clone());
+    let inputs = card.read_with(cx, |card, _| card.text_inputs_for_test());
+    assert_eq!(inputs.len(), 2);
+    let focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            inputs
+                .iter()
+                .position(|input| input.focus_handle(cx).is_focused(window))
+        })
+    };
+    let first = cx.update(|_, cx| inputs[0].focus_handle(cx));
+    cx.update(|window, cx| window.focus(&first, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), Some(1));
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(cx), Some(0));
+}
