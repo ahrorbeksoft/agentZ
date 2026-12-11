@@ -94,6 +94,7 @@ impl AgentView {
     ) -> AnyElement {
         let expanded = self.expanded_messages.contains(&index);
         let summary = self.folded_summary(index, cx);
+        let hover = cx.theme().colors().ghost_element_hover;
         v_flex()
             .debug_selector(move || format!("folded-message-{index}"))
             .min_w_0()
@@ -111,7 +112,10 @@ impl AgentView {
                     .px_3()
                     .py_2()
                     .gap_1p5()
+                    .when(expanded, |header| header.rounded_t_xl())
+                    .when(!expanded, |header| header.rounded_xl())
                     .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(index, cx)))
                     .child(
                         Icon::new(IconName::MessagesSquare)

@@ -364,6 +364,7 @@ impl AgentView {
             self.blocked_subthreads.iter().collect();
         subthreads.sort_by_key(|(thread_id, _)| **thread_id);
         let first_request = self.first_permission_request(cx);
+        let hover = cx.theme().colors().ghost_element_hover;
         let mut cards = Vec::new();
         for (thread_id, (thread, _)) in subthreads {
             let thread_id = *thread_id;
@@ -411,6 +412,10 @@ impl AgentView {
                                 .gap_1p5()
                                 .bg(Self::tool_card_header_bg(cx))
                                 .cursor_pointer()
+                                .debug_selector(move || {
+                                    format!("subthread-permission-{}", thread_id.0)
+                                })
+                                .hover(move |style| style.bg(hover))
                                 .child(
                                     Icon::new(IconName::Warning)
                                         .size(IconSize::Small)
