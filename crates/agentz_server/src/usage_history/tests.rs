@@ -19,6 +19,7 @@ use super::{AnswerPlan, ScanCache, ScanPlan, SourcePlan, TitleRuns, parse_time};
 use crate::accounts::HistoryFormat;
 
 mod answers;
+mod antigravity;
 mod parsers;
 mod pricing;
 mod scans;
@@ -120,6 +121,18 @@ fn rate_table() -> RateTable {
             "input_cost_per_token": 2e-7,
             "output_cost_per_token": 1.5e-6,
             "cache_read_input_token_cost": 2e-8
+        },
+        "xai/grok-4.7": {
+            "input_cost_per_token": 3e-7,
+            "output_cost_per_token": 2e-6
+        },
+        "gemini/gemini-4-neon": {
+            "input_cost_per_token": 4e-7,
+            "output_cost_per_token": 3e-6
+        },
+        "claude-opus-5-5": {
+            "input_cost_per_token": 6e-6,
+            "output_cost_per_token": 3e-5
         },
         "no-output-model": {"input_cost_per_token": 1e-6}
     }))

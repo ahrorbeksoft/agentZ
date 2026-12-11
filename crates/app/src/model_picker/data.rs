@@ -20,6 +20,8 @@ pub(crate) struct PickerTarget {
     pub color: Option<String>,
     /// The window the usage setting picks for the row's account.
     pub usage: Option<LimitWindow>,
+    /// How many threads this agent (or this account of one with several) is working in.
+    pub working: usize,
     /// The target answering now, or next.
     pub is_current: bool,
     /// Whether it's the session this composer's thread runs now, whose options are live.

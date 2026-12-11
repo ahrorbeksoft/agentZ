@@ -1197,6 +1197,10 @@ impl ScrollbarPrepaintState {
         previous: Option<&Self>,
         reveal_policy: ScrollbarRevealPolicy,
     ) -> bool {
+        // Nothing scrolls, so nothing is revealed and no autohide timer needs to run.
+        if self.thumbs.is_empty() {
+            return false;
+        }
         let Some(previous) = previous else {
             return true;
         };
@@ -1897,9 +1901,7 @@ mod tests {
     fn test_custom_theme_applies_to_track_border(cx: &mut TestAppContext) {
         let custom_border_variant = gpui::red();
         let custom_theme = cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
 
             let mut custom_theme = cx.theme().as_ref().clone();
             assert_ne!(custom_theme.colors().border_variant, custom_border_variant);

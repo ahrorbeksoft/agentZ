@@ -186,6 +186,9 @@ impl Server {
                     .threads
                     .get(thread_id)
                     .is_some_and(|running| running.is_working())
+                    // A message steered in belongs to the agent whose turn it stopped. Only
+                    // once it has gone does the switch take the messages still queued behind it.
+                    && !self.queues.is_steering(*thread_id)
             })
             .collect();
         for (thread_id, next) in due {

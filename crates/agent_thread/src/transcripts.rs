@@ -5,8 +5,8 @@
 use std::time::SystemTime;
 
 use agentz_protocol::thread::{
-    AgentUpdate, ContextUsage, EditMark, Entry, HandoffMark, KeyedPlan, PlanItem, ReplacedPart,
-    SessionDefaults, TurnTime, replaced_message_count,
+    AgentUpdate, ConnectionStatus, ContextUsage, EditMark, Entry, HandoffMark, KeyedPlan, PlanItem,
+    ReplacedPart, SessionDefaults, TurnTime, replaced_message_count,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +81,132 @@ impl From<TranscriptRef<'_>> for Transcript {
 }
 
 impl AgentThread {
+    /// The server is reading the transcript before the session opens ([`Self::transcript_loaded`]).
+    /// Call it right after starting, before any of the agent's messages are handled.
+    pub fn expect_transcript(&mut self) {
+        self.transcript_pending = true;
+    }
+
+    /// Whether the server's read of the transcript is still awaited.
+    pub fn is_transcript_pending(&self) -> bool {
+        self.transcript_pending
+    }
+
+    /// Puts in what the server read, and opens the session if the agent connected meanwhile.
+    /// `None` is a thread with nothing kept (or a read that failed, logged by the server).
+    pub fn transcript_loaded(&mut self, transcript: Option<Transcript>) {
+        if !self.transcript_pending {
+            return;
+        }
+        self.transcript_pending = false;
+        if let Some(transcript) = transcript {
+            self.restore_transcript_over_new_entries(transcript);
+        }
+        for update in std::mem::take(&mut self.pending_agent_updates) {
+            self.mark_agent_updated(&update.agent_id, &update.name, &update.version);
+        }
+        if self.view.state.status == ConnectionStatus::Connecting {
+            self.open_session();
+        }
+    }
+
+    /// [`Self::restore_transcript`], with what was added while the read was in flight kept as
+    /// newer entries. The session doesn't open before the read, so those can only be prompts
+    /// and server marks appended after the conversation the file holds.
+    fn restore_transcript_over_new_entries(&mut self, transcript: Transcript) {
+        if transcript.entries.is_empty() && transcript.edits.is_empty() {
+            return;
+        }
+        let offset = transcript.entries.len();
+        let current_entries = std::mem::take(&mut self.view.entries);
+        let current_plan = std::mem::take(&mut self.view.state.plan);
+        let current_plans = std::mem::take(&mut self.view.state.plans);
+        let current_finished_turns = std::mem::take(&mut self.view.state.finished_turns);
+        let current_prompts = std::mem::take(&mut self.view.state.prompts_from_agents);
+        let current_notices = std::mem::take(&mut self.view.state.task_notices);
+        let current_announced = std::mem::take(&mut self.view.state.announced_tasks);
+        let current_sent_times = std::mem::take(&mut self.view.state.sent_times);
+        let current_handoffs = std::mem::take(&mut self.view.state.handoffs);
+        let current_updates = std::mem::take(&mut self.view.state.agent_updates);
+        let current_usage = self.view.state.usage.take();
+        let current_edits = std::mem::take(&mut self.replaced);
+        let current_choices = self.choices.take();
+        let current_instructions = self.instructions_delivered.take();
+
+        self.view.entries = transcript.entries;
+        self.view.entries.extend(current_entries);
+        self.view.state.plan = if current_plan.is_empty() {
+            transcript.plan
+        } else {
+            current_plan
+        };
+        self.view.state.plans = if current_plans.is_empty() {
+            transcript.plans
+        } else {
+            current_plans
+        };
+        self.view.state.finished_turns = transcript.finished_turns;
+        self.view
+            .state
+            .finished_turns
+            .extend(current_finished_turns.into_iter().map(|mut turn| {
+                turn.entries_start += offset;
+                turn.entries_end += offset;
+                turn
+            }));
+        self.view.state.prompts_from_agents = transcript.prompts_from_agents;
+        self.view.state.prompts_from_agents.extend(
+            current_prompts
+                .into_iter()
+                .map(|(index, creator)| (index + offset, creator)),
+        );
+        self.view.state.task_notices = transcript.task_notices;
+        self.view
+            .state
+            .task_notices
+            .extend(current_notices.into_iter().map(|index| index + offset));
+        self.view.state.announced_tasks = transcript.announced_tasks;
+        self.view.state.announced_tasks.extend(
+            current_announced
+                .into_iter()
+                .map(|(index, tasks)| (index + offset, tasks)),
+        );
+        self.view.state.sent_times = transcript.sent_times;
+        self.view.state.sent_times.extend(
+            current_sent_times
+                .into_iter()
+                .map(|(index, time)| (index + offset, time)),
+        );
+        self.view.state.handoffs = transcript.handoffs;
+        self.view
+            .state
+            .handoffs
+            .extend(current_handoffs.into_iter().map(|mut mark| {
+                mark.entry += offset;
+                mark
+            }));
+        self.view.state.agent_updates = transcript.agent_updates;
+        self.view
+            .state
+            .agent_updates
+            .extend(current_updates.into_iter().map(|mut update| {
+                update.entry += offset;
+                update
+            }));
+        self.choices = current_choices.or(transcript.choices);
+        self.view.state.usage = current_usage.or(transcript.usage);
+        self.replaced = transcript.edits;
+        self.replaced
+            .extend(current_edits.into_iter().map(|mut part| {
+                part.mark.entry += offset;
+                part
+            }));
+        self.view.state.edits = self.replaced.iter().map(|part| part.mark).collect();
+        self.instructions_delivered = current_instructions.or(transcript.instructions);
+        self.entry_changed(0);
+        self.has_conversation = true;
+    }
+
     /// Starts with the conversation the server kept ([`Self::transcript`]). Set it right after
     /// starting: the session opens once the agent has connected.
     pub fn restore_transcript(&mut self, transcript: Transcript) {
@@ -138,6 +264,14 @@ impl AgentThread {
     /// to show it.
     pub fn mark_agent_updated(&mut self, agent_id: &str, name: &str, version: &str) {
         if self.view.entries.is_empty() {
+            if self.transcript_pending {
+                self.pending_agent_updates.push(AgentUpdate {
+                    entry: 0,
+                    agent_id: agent_id.to_string(),
+                    name: name.to_string(),
+                    version: version.to_string(),
+                });
+            }
             return;
         }
         self.view.state.agent_updates.push(AgentUpdate {

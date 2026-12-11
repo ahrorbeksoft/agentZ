@@ -2681,9 +2681,7 @@ mod tests {
         build: impl FnOnce(&mut Window, &mut App) -> Entity<ContextMenu>,
     ) -> (Entity<ContextMenu>, VisualTestContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
         let window = cx.open_window(size(px(700.), px(400.)), |window, cx| SubmenuTestView {
             menu: build(window, cx),
@@ -3239,9 +3237,7 @@ mod tests {
     #[gpui::test]
     fn submenu_opens_beside_its_trigger_on_either_side(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
 
         for (left, opens_left) in [(px(40.), false), (px(460.), true)] {
@@ -3341,9 +3337,7 @@ mod tests {
     #[gpui::test]
     fn wide_submenu_opens_on_the_side_it_fits(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
 
         let window = cx.open_window(size(px(900.), px(400.)), |window, cx| {
@@ -3429,9 +3423,7 @@ mod tests {
         + 'static,
     ) -> (Entity<ContextMenu>, VisualTestContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
 
         let window = cx.open_window(size(px(700.), px(400.)), move |window, cx| {
@@ -3670,9 +3662,7 @@ mod tests {
             cx.disable_accessibility();
         }
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
 
         let open_window = cx.update(|cx| {

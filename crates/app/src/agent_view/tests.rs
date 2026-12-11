@@ -9,6 +9,7 @@ mod composer_keys;
 mod conversation;
 mod conversation_images;
 mod delegation;
+mod dictation;
 mod elicitations;
 mod find;
 mod forks;
@@ -16,6 +17,7 @@ mod formatting;
 mod header_and_panel;
 mod limits;
 mod machines;
+mod markdown_lifecycle;
 mod message_edits;
 mod models;
 mod new_thread;
@@ -69,7 +71,8 @@ use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed
 use super::limit_notice::limit_notice_text;
 use super::model_settings::select_choice_name;
 use super::permissions::chosen_words;
-use super::rendered_markdown::as_code_block;
+use super::rendered_markdown::{as_code_block, as_streaming_code_block};
+use super::subthreads::{working_threads, working_tooltip};
 use super::turn_rail::{turn_at, turn_preview};
 use super::work_groups::{
     format_work_duration, live_thought_line, shimmering_label, summarize_work, thought_patterns,

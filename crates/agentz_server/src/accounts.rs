@@ -18,9 +18,10 @@ use std::path::{Component, Path, PathBuf};
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::AgentId;
 use anyhow::{Context as _, Result};
+use projects::Saver;
 use util::ResultExt as _;
 
-use crate::agent_settings::{read_json, write_json};
+use crate::agent_settings::read_json;
 
 pub use antigravity::{
     GOOGLE_LOGIN as ANTIGRAVITY_GOOGLE_LOGIN, STAND_IN_SSH_CONNECTION,
@@ -36,10 +37,12 @@ pub use readers::{LimitResetOutcome, LimitResetUse, RateLimited, Read, Reader, R
 /// Where an API-key account keeps its key, in its folder.
 const KEY_FILE: &str = "agentz-api-key";
 
+type SavedAccounts = BTreeMap<AgentId, AgentAccounts>;
+
 pub struct AccountStore {
-    accounts: BTreeMap<AgentId, AgentAccounts>,
+    accounts: SavedAccounts,
     /// `None` keeps the accounts in memory only.
-    path: Option<PathBuf>,
+    saver: Option<Saver<SavedAccounts>>,
     revision: u64,
 }
 
@@ -56,7 +59,7 @@ impl AccountStore {
         }
         let store = Self {
             accounts,
-            path,
+            saver: path.map(|path| Saver::new(path, "accounts-saver")),
             revision: 0,
         };
         if colors_given {
@@ -95,10 +98,23 @@ impl AccountStore {
     }
 
     fn save(&self) {
-        let Some(path) = &self.path else {
-            return;
-        };
-        write_json(path, &self.accounts).log_err();
+        if let Some(saver) = &self.saver {
+            saver.save(self.accounts.clone());
+        }
+    }
+
+    /// Writes every queued change now, for the server taking over to read them all.
+    pub fn flush_saves(&self) {
+        if let Some(saver) = &self.saver {
+            saver.flush();
+        }
+    }
+
+    /// Stops writing, dropping what's pending: another server owns the file now.
+    pub fn stop_saving(&mut self) {
+        if let Some(saver) = self.saver.take() {
+            saver.discard();
+        }
     }
 }
 
@@ -215,6 +231,7 @@ mod tests {
         });
         assert!(failed.is_err());
         assert_eq!(store.revision(), 1);
+        store.flush_saves();
 
         let store = AccountStore::load(Some(path));
         assert!(store.get(&mock).account(id).is_some());

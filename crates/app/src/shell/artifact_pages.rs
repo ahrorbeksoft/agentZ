@@ -2,7 +2,7 @@
 //! page takes from the app's.
 
 use agentz_protocol::artifacts::{Artifact, PageTheme};
-use gpui::{App, Context, Hsla, Window};
+use gpui::{App, Context, Entity, Hsla, Window};
 use ui::prelude::*;
 
 use super::{MainView, Shell};
@@ -14,7 +14,7 @@ impl Shell {
     /// The app's theme for every machine's pages server: pushed as it changes and as machines
     /// connect, so a restart or a new machine still gets it.
     pub(super) fn push_page_theme(&self, cx: &mut Context<Self>) {
-        self.machines.read(cx).push_page_theme(page_theme(cx), cx);
+        push_page_theme(&self.machines, cx);
     }
 
     /// Opens a publish's page as the setting says (`design/artifacts`, topic 3): while its
@@ -52,6 +52,13 @@ impl Shell {
             cx.open_url(&link);
         }
     }
+}
+
+/// Gives the machines the app's theme, which they send each server once it's changed or the
+/// server has connected since.
+pub(super) fn push_page_theme(machines: &Entity<Machines>, cx: &mut App) {
+    let theme = page_theme(cx);
+    machines.update(cx, |machines, cx| machines.set_page_theme(theme, cx));
 }
 
 /// The app's theme as the pages' CSS variables (`design/artifacts`, topic 10): the shell's

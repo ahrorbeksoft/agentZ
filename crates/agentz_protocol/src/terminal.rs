@@ -317,9 +317,6 @@ pub enum TerminalInput {
     /// The client's theme colors, numbered as [`TerminalColor::Named`] numbers them (0–268),
     /// so the terminal can answer programs that ask for them.
     Palette(Vec<[u8; 3]>),
-    /// From a newer client.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,7 +332,26 @@ pub struct TerminalSelectionUpdate {
 impl TerminalFrame {
     /// Applies a later frame on top of this one, as a client keeps its copy. Afterwards this
     /// frame is full: it has every row, in order.
-    pub fn apply(&mut self, frame: TerminalFrame) {
+    pub fn apply(&mut self, mut frame: TerminalFrame) {
+        let same_grid =
+            !frame.full && frame.columns == self.columns && frame.screen_lines == self.screen_lines;
+        let in_order = self.lines.len() == self.screen_lines as usize
+            && self
+                .lines
+                .iter()
+                .enumerate()
+                .all(|(index, (row, _))| *row as usize == index);
+        if same_grid && in_order {
+            // Changes come many times a second with a few rows each: replace those rows
+            // where they are rather than moving every row into a new list.
+            for (row, line) in std::mem::take(&mut frame.lines) {
+                if let Some((_, slot)) = self.lines.get_mut(row as usize) {
+                    *slot = line;
+                }
+            }
+            self.set_state_from(frame);
+            return;
+        }
         let mut rows = if frame.full
             || frame.columns != self.columns
             || frame.screen_lines != self.screen_lines
@@ -350,12 +366,11 @@ impl TerminalFrame {
             }
             rows
         };
-        for (row, line) in frame.lines {
+        for (row, line) in std::mem::take(&mut frame.lines) {
             if let Some(slot) = rows.get_mut(row as usize) {
                 *slot = line;
             }
         }
-        self.full = true;
         self.columns = frame.columns;
         self.screen_lines = frame.screen_lines;
         self.lines = rows
@@ -363,6 +378,12 @@ impl TerminalFrame {
             .enumerate()
             .map(|(row, line)| (row as u16, line))
             .collect();
+        self.set_state_from(frame);
+    }
+
+    /// Takes everything but the lines from a later frame.
+    fn set_state_from(&mut self, frame: TerminalFrame) {
+        self.full = true;
         self.cursor = frame.cursor;
         self.modes = frame.modes;
         self.display_offset = frame.display_offset;
@@ -428,5 +449,58 @@ impl TerminalRun {
         } else {
             self.text.chars().count()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str) -> TerminalLine {
+        TerminalLine {
+            runs: vec![TerminalRun {
+                column: 0,
+                text: text.into(),
+                style: TerminalStyle::default(),
+            }],
+            links: Vec::new(),
+        }
+    }
+
+    fn frame(full: bool, lines: &[(u16, &str)]) -> TerminalFrame {
+        TerminalFrame {
+            full,
+            columns: 10,
+            screen_lines: 3,
+            lines: lines.iter().map(|(row, text)| (*row, line(text))).collect(),
+            ..TerminalFrame::default()
+        }
+    }
+
+    #[test]
+    fn applying_changes_keeps_every_row_in_order() {
+        let mut copy = frame(true, &[(0, "a"), (1, "b"), (2, "c")]);
+        copy.apply(TerminalFrame {
+            title: Some("title".into()),
+            ..frame(false, &[(1, "B")])
+        });
+        let expected = TerminalFrame {
+            title: Some("title".into()),
+            ..frame(true, &[(0, "a"), (1, "B"), (2, "c")])
+        };
+        assert_eq!(copy, expected);
+
+        // A copy missing rows, or out of order, is put in order.
+        let mut copy = frame(true, &[(2, "c"), (0, "a")]);
+        copy.apply(frame(false, &[(1, "b")]));
+        assert_eq!(copy, frame(true, &[(0, "a"), (1, "b"), (2, "c")]));
+        copy.apply(frame(true, &[(1, "x")]));
+        let mut expected = frame(true, &[(1, "x")]);
+        expected.lines = vec![
+            (0, TerminalLine::default()),
+            (1, line("x")),
+            (2, TerminalLine::default()),
+        ];
+        assert_eq!(copy, expected);
     }
 }

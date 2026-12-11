@@ -45,11 +45,14 @@ impl ServerClient {
         self.native_subagents_sent = None;
         self.shared_titles_sent = None;
         self.shared_cleanup_sent = None;
+        self.page_theme_sent = None;
+        self.watches_storage_sent = false;
         self.session_loaded = false;
         self.is_outdated = is_outdated;
         self.status = MachineStatus::Online;
         self.upload_progress = None;
         self.queued_session_events = Some(Vec::new());
+        self.send_storage_watch(cx);
         self.refresh_editors(cx);
         let threads: Vec<_> = self
             .threads
@@ -225,7 +228,6 @@ impl ServerClient {
                 }
             }
             Event::RelayToolCall(call) => cx.emit(ServerClientEvent::RelayToolCall(call)),
-            Event::Unknown(event) => log::warn!("unknown event from the server: {event}"),
         }
     }
 }

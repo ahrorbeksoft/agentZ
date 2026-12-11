@@ -182,12 +182,26 @@ impl AgentThread {
                 .notice
                 .as_ref()
                 .is_some_and(|notice| notice.tasks.contains(&task))
+        }) || self.steered_prompts.iter().any(|prompt| {
+            prompt
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.tasks.contains(&task))
         })
     }
 
-    /// Drops word of `task`'s end that waits for the turn to end, as the agent read it with
-    /// `task_status` or sent the task more work. A notice of other tasks too still goes.
+    /// Drops word of `task`'s end that hasn't reached the agent, as the agent read it with
+    /// `task_status` or sent the task more work. A notice of other tasks too still goes. One
+    /// already sent into the turn still goes as a message, but no longer counts as its notice.
     pub fn forget_task_notice(&mut self, task: projects::ThreadId) {
+        for prompt in &mut self.steered_prompts {
+            if let Some(notice) = &mut prompt.notice {
+                notice.tasks.retain(|held| *held != task);
+                if notice.tasks.is_empty() {
+                    prompt.notice = None;
+                }
+            }
+        }
         self.after_turn.retain_mut(|message| {
             let Some(notice) = &mut message.notice else {
                 return true;
@@ -223,7 +237,7 @@ impl AgentThread {
 
     /// Marks the message at `index` as a notice of ended tasks: not the user's, and shown as
     /// the tasks' results.
-    fn mark_task_notice(&mut self, index: usize, notice: TaskNotice) {
+    pub(crate) fn mark_task_notice(&mut self, index: usize, notice: TaskNotice) {
         self.view
             .state
             .prompts_from_agents
@@ -291,6 +305,7 @@ impl AgentThread {
         // The prompt's turn ends the work, if the agent was working on its own.
         self.working_on_its_own = false;
         self.own_work_ending = false;
+        self.name_unnamed_turn();
         self.set_working(true);
         let Some(hook) = self.turn_hook.clone() else {
             let response = connection.send_request(request).block_task();
@@ -441,6 +456,21 @@ impl AgentThread {
         ModelChoice {
             model: self.view.model_name(),
             effort: self.view.effort_name(),
+        }
+    }
+
+    /// A message sent while the session opened started its turn before the session named its
+    /// model or had the thread's settings, so the turn would be named by nothing. It runs on
+    /// what the session has as its prompt goes, unless the user changed it in the meantime.
+    fn name_unnamed_turn(&mut self) {
+        let unnamed = self
+            .view
+            .state
+            .turn_started_on
+            .as_ref()
+            .is_some_and(|choice| choice.model.is_none() && choice.effort.is_none());
+        if unnamed && self.view.state.turn_model_changes.is_empty() {
+            self.view.state.turn_started_on = Some(self.current_model_choice());
         }
     }
 

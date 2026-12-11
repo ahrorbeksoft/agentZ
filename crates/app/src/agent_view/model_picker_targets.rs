@@ -18,6 +18,7 @@ use crate::settings_page::{account_entries, account_entry};
 use crate::usage_limits::shown_window;
 
 use super::agent_picker::PickerFor;
+use super::subthreads::working_threads;
 use super::{AgentView, PickFavorite};
 
 impl AgentView {
@@ -52,9 +53,8 @@ impl AgentView {
                 .collect()
         };
         let shown = self.shown_agent(cx);
-        let session_account = self
-            .store
-            .read(cx)
+        let store = self.store.read(cx);
+        let session_account = store
             .thread(self.thread_id)
             .and_then(|thread| thread.account);
         let session = self
@@ -90,6 +90,11 @@ impl AgentView {
             };
             for entry in account_rows {
                 let account = entry.account;
+                let working = if multi_account {
+                    working_threads(store, &agent_id, Some(account))
+                } else {
+                    working_threads(store, &agent_id, None)
+                };
                 targets.push(PickerTarget {
                     agent_id: agent_id.clone(),
                     account,
@@ -99,6 +104,7 @@ impl AgentView {
                     usage: (!entry.is_logged_out)
                         .then(|| shown_window(&entry.windows, which, now).cloned())
                         .flatten(),
+                    working,
                     is_current: shown.as_ref() == Some(&(agent_id.clone(), account)),
                     has_session: picker == PickerFor::SentThread
                         && session.as_ref() == Some(&(agent_id.clone(), account)),

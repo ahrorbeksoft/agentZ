@@ -252,6 +252,25 @@ impl TestServer {
     }
 }
 
+async fn wait_for_login_method(data_dir: &Path, expected: serde_json::Value) {
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let login_method = std::fs::read(data_dir.join("agents/accounts.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .map(|accounts| {
+                    accounts["mock"]["accounts"][0]["settings"]["login_method"].clone()
+                });
+            if login_method.as_ref() == Some(&expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for the account settings");
+}
+
 /// A folder with an `xdg-open` that notes the page it's given in `opened` there: the real one,
 /// next on the agent's `PATH` after agentZ's.
 fn real_xdg_open() -> (tempfile::TempDir, PathBuf) {
@@ -366,17 +385,11 @@ async fn remote_agents_hand_their_login_pages_to_the_clients() {
     assert_eq!(view.login_page(), None);
 
     // agentZ made this login, until it's logged out.
-    let login_method = || {
-        let accounts: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(data_dir.path().join("agents/accounts.json")).expect("accounts"),
-        )
-        .expect("JSON");
-        accounts["mock"]["accounts"][0]["settings"]["login_method"].clone()
-    };
-    assert_eq!(
-        login_method(),
-        serde_json::json!("Log in with your browser")
-    );
+    wait_for_login_method(
+        data_dir.path(),
+        serde_json::json!("Log in with your browser"),
+    )
+    .await;
 
     // A login command in the login terminal (`claude /login`) opens its page the same way.
     server
@@ -389,7 +402,7 @@ async fn remote_agents_hand_their_login_pages_to_the_clients() {
             view.logged_in() == Some(false)
         })
         .await;
-    assert_eq!(login_method(), serde_json::Value::Null);
+    wait_for_login_method(data_dir.path(), serde_json::Value::Null).await;
     server
         .client
         .request(Request::TerminalLogin {

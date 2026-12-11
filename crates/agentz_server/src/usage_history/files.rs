@@ -66,7 +66,7 @@ pub(super) struct Walked {
     pub failures: u32,
 }
 
-/// The files under `root` that `accept` takes, changed since `since_ms`. Symlinks aren't
+/// The files under `root` that `accept` takes, changed since `since_ms` when `filter_mtime`. Symlinks aren't
 /// followed, so a home that links some of the user's folders isn't read through them, and
 /// the folders in `skip` (other sources' roots) are left to their own source.
 pub(super) fn walk(
@@ -75,6 +75,7 @@ pub(super) fn walk(
     skip: &HashSet<(u64, u64)>,
     title_runs: TitleRuns,
     accept: &dyn Fn(&str) -> bool,
+    filter_mtime: bool,
 ) -> Walked {
     let mut walked = Walked::default();
     let mut folders = vec![(root.to_path_buf(), 0)];
@@ -123,7 +124,7 @@ pub(super) fn walk(
                 match entry.metadata() {
                     Ok(metadata) => {
                         let identity = FileIdentity::of(&metadata);
-                        if identity.modified_ms >= since_ms {
+                        if !filter_mtime || identity.modified_ms >= since_ms {
                             walked.files.push(Found {
                                 path: entry.path(),
                                 identity,

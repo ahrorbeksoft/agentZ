@@ -11,6 +11,8 @@ pub mod component_prelude;
 mod components;
 pub mod prelude;
 mod styles;
+#[cfg(test)]
+mod test_support;
 mod traits;
 pub mod utils;
 

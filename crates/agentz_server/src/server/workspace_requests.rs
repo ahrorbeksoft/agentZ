@@ -20,8 +20,8 @@ use futures::future::BoxFuture;
 use projects::{ProjectId, ThreadId, Workspace, WorkspaceKind};
 
 use super::{ClientId, OPEN_GRACE, Server};
+use crate::continuations;
 use crate::workspaces::{self, NewWorkspace};
-use crate::{continuations, transcripts};
 use util::ResultExt as _;
 
 /// What a new thread runs.
@@ -385,6 +385,27 @@ impl Server {
         new: NewThread,
         folder: Option<PathBuf>,
     ) -> Result<ThreadId> {
+        self.create_thread_in_starting(project_id, new, folder, true)
+    }
+
+    /// [`Self::create_thread_in`] without opening it yet: a fork writes the conversation it
+    /// begins with first, so the transcript read opening the thread doesn't beat that write.
+    fn create_thread_in_unstarted(
+        &mut self,
+        project_id: ProjectId,
+        new: NewThread,
+        folder: Option<PathBuf>,
+    ) -> Result<ThreadId> {
+        self.create_thread_in_starting(project_id, new, folder, false)
+    }
+
+    fn create_thread_in_starting(
+        &mut self,
+        project_id: ProjectId,
+        new: NewThread,
+        folder: Option<PathBuf>,
+        start: bool,
+    ) -> Result<ThreadId> {
         let thread_id = match &new {
             NewThread::Agent(agent_id, ..) => self.projects.add_thread(
                 project_id,
@@ -407,7 +428,9 @@ impl Server {
                 self.projects.set_draft(thread_id, true);
                 self.draft_due
                     .insert(thread_id, Instant::now() + OPEN_GRACE);
-                self.update_thread(ConnectionId::Thread(thread_id), |_| {})?;
+                if start {
+                    self.update_thread(ConnectionId::Thread(thread_id), |_| {})?;
+                }
                 self.sweep_drafts();
             }
             NewThread::Terminal(_) => {
@@ -581,7 +604,7 @@ impl Server {
         else {
             return Err(anyhow!("the thread's workspace isn't ready"));
         };
-        let fork = self.create_thread_in(
+        let fork = self.create_thread_in_unstarted(
             thread.project_id,
             NewThread::Agent(agent_id, thread.account, Vec::new()),
             folder,
@@ -627,26 +650,9 @@ impl Server {
             // The fork's session is told them itself.
             instructions: None,
         };
-        transcripts::save(&self.data_dir, fork, transcript).log_err();
+        self.transcript_saver.save(fork, transcript).log_err();
         continuations::save(&self.data_dir, fork, &handoffs).log_err();
-        let ThreadView { entries, state } = fork_view;
         self.update_thread(ConnectionId::Thread(fork), |thread| {
-            thread.restore_transcript(agent_thread::Transcript {
-                entries,
-                plan: state.plan,
-                plans: state.plans,
-                finished_turns: state.finished_turns,
-                prompts_from_agents: state.prompts_from_agents,
-                task_notices: state.task_notices,
-                announced_tasks: state.announced_tasks,
-                sent_times: state.sent_times,
-                handoffs: state.handoffs,
-                agent_updates: state.agent_updates,
-                choices: None,
-                usage: None,
-                edits: Vec::new(),
-                instructions: None,
-            });
             thread.set_handoffs(handoffs);
             if let Some(source_session) = source_session {
                 thread.fork_session(source_session);
@@ -736,7 +742,7 @@ impl Server {
         else {
             return Err(anyhow!("the thread's workspace isn't ready"));
         };
-        let subchat = self.create_thread_in(
+        let subchat = self.create_thread_in_unstarted(
             thread.project_id,
             NewThread::Agent(agent_id, thread.account, Vec::new()),
             folder,

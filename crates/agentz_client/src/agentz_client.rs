@@ -144,10 +144,6 @@ impl Connection {
                         Incoming::Response { id, result }
                     }
                     Ok(Some(ServerMessage::Event(event))) => Incoming::Event(event),
-                    Ok(Some(ServerMessage::Unknown(message))) => {
-                        log::warn!("the server sent an unknown message: {message}");
-                        continue;
-                    }
                     Ok(None) => break,
                     Err(error) => {
                         log::warn!("failed to read from the server: {error:#}");

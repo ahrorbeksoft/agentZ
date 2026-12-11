@@ -17,6 +17,7 @@ use projects::{Project, ProjectIcon, ProjectId, WorkspaceKind, monogram};
 use ui::{StyledImage as _, prelude::*};
 
 use crate::attachment_image::{LoadFailure, is_online};
+use crate::image_assets::{ImageAssetKey, note_image_asset};
 use crate::machines::{MachineId, Machines};
 
 /// A worktree's or pasture's icon, wherever workspaces are listed.
@@ -47,7 +48,10 @@ fn favicon(machine: MachineId, project: ProjectId, cx: &App) -> Option<ImageSour
     Some(ImageSource::Custom(Arc::new(move |window, cx| {
         let result = window.use_asset::<RemoteFaviconLoader>(&request, cx)?;
         match result {
-            Ok(image) => Some(Ok(image)),
+            Ok(image) => {
+                note_image_asset(ImageAssetKey::Favicon(request.clone()), &image, cx);
+                Some(Ok(image))
+            }
             Err(failure) => {
                 // Asked for while the machine was offline: asked for again once it's back.
                 if failure.while_offline && is_online(request.machine, cx) {
@@ -60,7 +64,7 @@ fn favicon(machine: MachineId, project: ProjectId, cx: &App) -> Option<ImageSour
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct RemoteFavicon {
+pub(crate) struct RemoteFavicon {
     machine: MachineId,
     project: ProjectId,
     /// Where the server found it, so a different icon is fetched anew.
@@ -68,7 +72,7 @@ struct RemoteFavicon {
 }
 
 /// Fetches a project's favicon from its machine's server and decodes it.
-enum RemoteFaviconLoader {}
+pub(crate) enum RemoteFaviconLoader {}
 
 impl Asset for RemoteFaviconLoader {
     type Source = RemoteFavicon;

@@ -698,6 +698,7 @@ impl SettingsPage {
         self.skill_error = None;
         self.mcp_server_error = None;
         self.storage_page.error = None;
+        self.sync_storage_watch(cx);
         self.registry(cx)
             .update(cx, |registry, cx| registry.refresh_if_stale(cx));
         cx.notify();

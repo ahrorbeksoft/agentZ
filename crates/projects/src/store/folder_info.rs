@@ -30,7 +30,7 @@ impl ProjectStore {
     pub fn set_git_heads(&mut self, heads: BTreeMap<PathBuf, GitHead>) {
         if self.git_heads != heads {
             self.git_heads = heads;
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -38,7 +38,7 @@ impl ProjectStore {
     pub fn set_git_head(&mut self, folder: PathBuf, head: GitHead) {
         if self.git_heads.get(&folder) != Some(&head) {
             self.git_heads.insert(folder, head);
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -52,7 +52,7 @@ impl ProjectStore {
         favicons.retain(|id, _| self.project(*id).is_some());
         if self.favicons != favicons {
             self.favicons = favicons;
-            self.changed();
+            self.runtime_changed();
         }
     }
 
@@ -66,7 +66,7 @@ impl ProjectStore {
         statuses.retain(|id, _| self.project(*id).is_some());
         if self.copy_statuses != statuses {
             self.copy_statuses = statuses;
-            self.changed();
+            self.runtime_changed();
         }
     }
 }

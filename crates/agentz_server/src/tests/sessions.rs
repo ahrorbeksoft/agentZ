@@ -240,7 +240,9 @@ async fn forks_a_thread_from_a_reply_and_merges_it_back() {
         })
     );
     assert!(!fork_record.is_draft);
-    assert_eq!(client.thread(fork).entries(), &entries[..end]);
+    client
+        .wait_until(|client| client.thread(fork).entries() == &entries[..end])
+        .await;
     let handoff = client
         .thread(fork)
         .pending_handoffs()

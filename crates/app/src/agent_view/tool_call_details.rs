@@ -38,7 +38,14 @@ impl AgentView {
     ) -> AnyElement {
         let colors = cx.theme().colors();
         let border = Self::tool_card_border_color(cx);
-        let (added, removed) = diff.line_counts();
+        let hunk = diff.numbered_hunk(DIFF_CONTEXT_LINES);
+        let (added, removed) =
+            hunk.iter()
+                .fold((0, 0), |(added, removed), (kind, _, _)| match kind {
+                    DiffLineKind::Added => (added + 1, removed),
+                    DiffLineKind::Removed => (added, removed + 1),
+                    DiffLineKind::Context => (added, removed),
+                });
         let icon = match tool_calls::file_icon(&diff.path, cx) {
             Some(icon_path) => Icon::from_path(icon_path),
             None => Icon::new(IconName::File),
@@ -94,7 +101,6 @@ impl AgentView {
                         })),
                     ),
             );
-        let hunk = diff.numbered_hunk(DIFF_CONTEXT_LINES);
         let widest = hunk
             .iter()
             .filter_map(|(_, number, _)| *number)

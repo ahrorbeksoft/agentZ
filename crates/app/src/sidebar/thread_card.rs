@@ -96,6 +96,7 @@ impl Sidebar {
         thread: Thread,
         project: Option<Project>,
         raised: Option<Option<DropVerb>>,
+        precomputed_status: Option<Option<ThreadStatus>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
@@ -113,11 +114,14 @@ impl Sidebar {
         let drop_verb = raised.flatten();
         // The open thread's composer shows its text already.
         let has_unsent_text = thread.unsent_text.is_some() && !is_active;
-        let thread_status = store.read(cx).thread_status(thread.id);
+        let thread_status =
+            precomputed_status.unwrap_or_else(|| store.read(cx).thread_status(thread.id));
         let has_woken = store
             .read(cx)
             .has_thread_woken(thread.id, SystemTime::now());
-        let can_snooze = store.read(cx).can_snooze_thread(thread.id);
+        let can_snooze = store
+            .read(cx)
+            .can_snooze_with_status(thread.id, thread_status);
         // Its hover buttons stay while the clock's menu is open, as t3code's do.
         let is_snooze_menu_open = raised.is_none()
             && self
@@ -136,7 +140,6 @@ impl Sidebar {
             },
             None => (project, None),
         };
-        let details = self.thread_details(machine, &thread, project.as_ref(), cx);
         let is_chat = thread.is_chat();
         let machines = self.machines.read(cx);
         // With one project or Chats selected, every card would repeat it, so the project line
@@ -494,8 +497,9 @@ impl Sidebar {
                         let this = cx.entity().downgrade();
                         move |dragged, _, window, cx| {
                             let pointer = window.mouse_position().y;
+                            let rem = window.rem_size();
                             this.update(cx, |this, cx| {
-                                this.start_thread_drag(dragged.0, pointer, None, cx)
+                                this.start_thread_drag(dragged.0, pointer, None, rem, cx)
                             })
                             .ok();
                             cx.new(|_| *dragged)
@@ -594,10 +598,13 @@ impl Sidebar {
             return card.into_any_element();
         }
 
-        // The details popover stays hidden while the thread's menu is open.
-        let details_popover = (self.details_thread == Some(thread_id) && !is_dragging)
-            .then(|| render_details_popover(details, cx));
-        let menu = self.thread_menu(machine, &thread, false, thread.terminal.is_some(), cx);
+        // The details popover stays hidden while the thread's menu is open, and its details
+        // are only gathered while the card's popover is open.
+        let details_popover = (self.details_thread == Some(thread_id) && !is_dragging).then(|| {
+            let details = self.thread_details(machine, &thread, project.as_ref(), cx);
+            render_details_popover(details, cx)
+        });
+        let menu = self.thread_menu(thread_id, false, thread.terminal.is_some(), cx);
         right_click_menu(thread_element_id("thread-menu", thread_id))
             .trigger(move |is_menu_open, _, _| {
                 div()

@@ -25,6 +25,9 @@ This file is for any agent continuing the work. Read it before changing anything
   "settle".
 - **herdr** (`references/herdr`, a read-only clone, gitignored, Apache-2.0) is the model for
   background servers, attention states, terminal panes, SSH machines and the Workspaces view.
+- **Dictator** (`references/dictator`, a read-only clone of `TelegramMessenger/Dictator`,
+  gitignored, MIT) is the model for dictation's speech recognition, push-to-talk gestures,
+  floating transcript and typing into the focused app.
 - **cow** (`references/cow`, a read-only clone, gitignored, MIT) is the model for copy-on-write
   workspaces, which cow calls pastures (instant APFS copies of a project for each thread).
 - **OpenUsage** (`references/openusage`, a read-only clone of `robinebers/openusage`,

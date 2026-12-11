@@ -324,9 +324,7 @@ mod tests {
     #[gpui::test]
     async fn test_downloading_tooltip_shows_in_preview_like_layout(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
         let tooltip_built = Rc::new(Cell::new(false));
         let tooltip_rendered = Rc::new(Cell::new(0));

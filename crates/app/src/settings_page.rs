@@ -21,6 +21,7 @@ mod appearance;
 mod artifacts;
 mod custom_agent;
 mod defaults;
+mod dictation;
 mod general;
 mod machines_page;
 mod mcp_servers;
@@ -51,6 +52,7 @@ use ui::{ScrollableHandle as _, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::confirm_dialog::ConfirmRequest;
+use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_store::ProjectStore;
@@ -126,6 +128,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
         KeyBinding::new("enter", text_input::Newline, Some("SkillBody > TextInput")),
     ]);
+    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 pub enum SettingsPageEvent {
@@ -151,6 +154,7 @@ enum Section {
     Notifications,
     /// macOS's Screen Recording and Accessibility, listed only on macOS.
     Permissions,
+    Dictation,
     Threads,
     Subthreads,
     ThreadTitles,
@@ -200,6 +204,8 @@ pub struct SettingsPage {
     lists_shared: bool,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
+    /// The next keystroke becomes Dictation's custom push-to-talk key.
+    dictation_key_capture: bool,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -277,6 +283,7 @@ impl SettingsPage {
                 {
                     this.agents_machine = MachineId::Local;
                 }
+                this.sync_storage_watch(cx);
                 cx.notify();
             }),
             cx.observe(&app_settings, |this, _, cx| {
@@ -301,6 +308,12 @@ impl SettingsPage {
                 }
             }),
         ];
+        // The server stops measuring once nothing shows its storage.
+        subscriptions.push(
+            cx.on_release(|this: &mut Self, cx| {
+                this.unwatch_storage(this.storage_page.watched, cx)
+            }),
+        );
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
             cx.subscribe(&agent_search, |this, _, _: &TextInputEvent, cx| {
@@ -319,6 +332,7 @@ impl SettingsPage {
             titles_scope: sharing::MachineScope::Shared,
             lists_shared: true,
             storage_shared: false,
+            dictation_key_capture: false,
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -447,6 +461,11 @@ impl SettingsPage {
         if section == Section::Permissions {
             self.open_permissions(window, cx);
         }
+        self.dictation_key_capture = false;
+        if section == Section::Dictation {
+            self.probe_dictation(cx);
+        }
+        self.sync_storage_watch(cx);
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));
@@ -511,6 +530,10 @@ impl SettingsPage {
                 self.render_notifications(window, cx),
             ),
             Section::Permissions => (headline("Permissions".into()), self.render_permissions(cx)),
+            Section::Dictation => (
+                headline("Dictation".into()),
+                self.render_dictation(window, cx),
+            ),
             Section::Threads => (headline("Threads".into()), self.render_threads(window, cx)),
             Section::Subthreads => (
                 headline("Subthreads".into()),
@@ -618,6 +641,30 @@ impl SettingsPage {
     }
 }
 
+impl SettingsPage {
+    /// Tab and Shift-Tab go round the open form's fields, as in Zed's forms. Elsewhere, as in
+    /// the search, they do nothing.
+    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let fields: Vec<&Entity<TextInput>> = match (self.section, &self.agents_page) {
+            (Section::Agents, AgentsPage::CustomAgent(form)) => form.fields(),
+            (Section::McpServers, _) => match &self.mcp_servers_page {
+                mcp_servers::McpServersPage::Form(form) => form.fields(),
+                mcp_servers::McpServersPage::List => Vec::new(),
+            },
+            (Section::Skills, _) => match &self.skills_page {
+                skills::SkillsPage::Create(form) => form.fields().to_vec(),
+                skills::SkillsPage::List => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        let fields: Vec<FocusHandle> = fields
+            .into_iter()
+            .map(|input| input.focus_handle(cx))
+            .collect();
+        crate::form_fields::focus_next_field(&fields, forward, window, cx);
+    }
+}
+
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
@@ -636,6 +683,15 @@ impl Render for SettingsPage {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
+            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
+                this.focus_next_field(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
+                this.focus_next_field(false, window, cx)
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                this.capture_dictation_key(event, cx)
+            }))
             .relative()
             .size_full()
             .rounded(SETTINGS_CORNER_RADIUS)

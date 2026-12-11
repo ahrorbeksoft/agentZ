@@ -10,6 +10,7 @@ use super::attention::notification_tag;
 use super::{MainView, OpenThread, OverlayKind, Shell, ThreadView};
 use crate::agent_view::{AgentView, AgentViewEvent};
 use crate::app_settings::AppSettingsStore;
+use crate::dictation::session::DictationSession;
 use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
@@ -218,9 +219,14 @@ impl Shell {
         // Leaving a thread closes its view, saving what's typed: the server runs its agent
         // without one, sends its queued messages, and stops it once no window has had the
         // thread open for a while. A draft, a new thread before its first message, is removed
-        // then, unless something is typed.
+        // then, unless something is typed. A thread dictating stays open: its view is the
+        // session's target, and returning to it must return to the same composer.
+        let dictation = DictationSession::global(cx);
+        let dictation = dictation.read(cx);
         self.open_threads.retain(|key, open_thread| {
-            *key == thread_id || matches!(open_thread.view, ThreadView::Terminal(_))
+            *key == thread_id
+                || matches!(open_thread.view, ThreadView::Terminal(_))
+                || (dictation.is_active() && dictation.is_target(*key))
         });
         self.active_thread = Some(thread_id);
         self.active_project = self.project_of(thread_id, cx);
@@ -233,6 +239,17 @@ impl Shell {
         }
         self.mark_active_thread_viewed(window, cx);
         self.sync_diff_panel(cx);
+    }
+
+    /// Hides the terminal threads kept open but not shown, so their terminals stop streaming
+    /// frames until shown again. `covered` is whether the thread's area is out of view.
+    pub(super) fn sync_hidden_terminal_threads(&self, covered: bool, cx: &mut App) {
+        for (thread_id, open_thread) in &self.open_threads {
+            if let ThreadView::Terminal(view) = &open_thread.view {
+                let hidden = covered || self.active_thread != Some(*thread_id);
+                view.update(cx, |view, cx| view.set_hidden(hidden, cx));
+            }
+        }
     }
 
     /// Whether the user can see the thread right now, as Zed's `agent_status_visible` decides.

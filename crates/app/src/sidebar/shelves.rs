@@ -114,7 +114,6 @@ impl Sidebar {
             },
             None => self.render_row_icon(machine, &thread, project.as_ref(), cx),
         };
-        let details = self.thread_details(machine, &thread, project.as_ref(), cx);
         let now = SystemTime::now();
         // A snoozed row says when it comes back rather than when it was last active.
         let time = if is_snoozed {
@@ -337,8 +336,9 @@ impl Sidebar {
                         let this = cx.entity().downgrade();
                         move |dragged, grab: gpui::Point<Pixels>, window, cx| {
                             let pointer = window.mouse_position().y;
+                            let rem = window.rem_size();
                             this.update(cx, |this, cx| {
-                                this.start_thread_drag(dragged.0, pointer, Some(grab.y), cx)
+                                this.start_thread_drag(dragged.0, pointer, Some(grab.y), rem, cx)
                             })
                             .ok();
                             cx.new(|_| *dragged)
@@ -353,10 +353,13 @@ impl Sidebar {
             return row.into_any_element();
         }
 
-        // The details popover stays hidden while the thread's menu is open.
-        let details_popover = (self.details_thread == Some(thread_id) && !is_dragging)
-            .then(|| render_details_popover(details, cx));
-        let menu = self.thread_menu(machine, &thread, is_archived, is_shell, cx);
+        // The details popover stays hidden while the thread's menu is open, and its details
+        // are only gathered while the row's popover is open.
+        let details_popover = (self.details_thread == Some(thread_id) && !is_dragging).then(|| {
+            let details = self.thread_details(machine, &thread, project.as_ref(), cx);
+            render_details_popover(details, cx)
+        });
+        let menu = self.thread_menu(thread_id, is_archived, is_shell, cx);
         right_click_menu(thread_element_id(
             &format!("{prefix}-thread-menu"),
             thread_id,
@@ -371,26 +374,20 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// t3code's Snoozed shelf, first at the bottom: the snoozed threads, the soonest to wake
-    /// first, folded at first. The open thread's row stays while it's folded.
-    pub(super) fn render_snoozed_shelf(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// t3code's Snoozed shelf entries: the snoozed threads in the list, the soonest to wake
+    /// first. Returns the total count and the rows currently shown (all while expanded, or
+    /// only the active thread while folded).
+    pub(super) fn snoozed_shelf_entries(
+        &self,
+        cx: &App,
+    ) -> (usize, Vec<(Entity<ProjectStore>, Thread)>) {
         let mut snoozed = self.machines.read(cx).snoozed_threads(cx);
         snoozed.retain(|(_, thread)| is_listed_in_sidebar(thread));
-        if snoozed.is_empty() {
-            return Vec::new();
+        let count = snoozed.len();
+        if count == 0 {
+            return (0, Vec::new());
         }
-        let mut rows = vec![Self::render_shelf_header(
-            "snoozed-shelf-toggle",
-            "Snoozed",
-            snoozed.len(),
-            self.snoozed_expanded,
-            HeaderTone::Accent,
-            |this, cx| {
-                this.snoozed_expanded = !this.snoozed_expanded;
-                cx.notify();
-            },
-            cx,
-        )];
+        let mut shown = Vec::new();
         for (machine, thread) in snoozed {
             let is_active = self.active_thread
                 == Some(ThreadKey {
@@ -400,10 +397,10 @@ impl Sidebar {
             if (self.snoozed_expanded || is_active)
                 && let Some(store) = self.store(machine, cx)
             {
-                rows.push(self.render_slim_row(&store, thread, Shelf::Snoozed, None, cx));
+                shown.push((store, thread));
             }
         }
-        rows
+        (count, shown)
     }
 
     pub(super) fn render_show_more_archived(

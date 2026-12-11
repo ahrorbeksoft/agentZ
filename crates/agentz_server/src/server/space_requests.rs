@@ -1,13 +1,15 @@
 //! The Workspaces view's spaces: their requests, their pane terminals, and their folders' git
 //! status.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentz_protocol::Response;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::spaces::{
-    Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, SpaceFolder, SpaceId, SpaceRequest,
+    Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, SpaceFolder, SpaceGit, SpaceId,
+    SpaceRequest,
 };
 use agentz_protocol::terminal::TerminalKey;
 use anyhow::{Context as _, Result, anyhow};
@@ -17,7 +19,7 @@ use util::ResultExt as _;
 use super::terminal_requests::home_relative;
 use super::{Input, Server};
 use crate::detect::{Agent, AgentState};
-use crate::spaces;
+use crate::spaces::{self, FolderGit};
 use crate::terminal_programs;
 use crate::terminals::{TerminalSize, TerminalSpawn};
 
@@ -295,20 +297,68 @@ impl Server {
     }
 
     /// Also the branches of the folders terminal threads are in, which change without the
-    /// terminal noticing (a checkout in another window).
-    fn refresh_spaces_git(&mut self) {
-        let spaces: Vec<SpaceId> = self.spaces.spaces().iter().map(|space| space.id).collect();
-        for space in spaces {
-            self.refresh_space_git(space);
+    /// terminal noticing (a checkout in another window). Only an app shows them, so nothing is
+    /// read while none is open (one opening reads them at once), and one read at a time, each
+    /// folder once however many workspaces and threads are in it.
+    pub(crate) fn refresh_spaces_git(&mut self) {
+        if self.reading_spaces_git || !self.has_session_subscribers() {
+            return;
         }
+        let spaces: Vec<(SpaceId, PathBuf)> = self
+            .spaces
+            .spaces()
+            .iter()
+            .filter_map(|space| Some((space.id, self.space_current_folder(space.id)?)))
+            .collect();
         let folders: Vec<(ThreadId, PathBuf)> = self
             .projects
             .terminal_folders()
             .map(|(thread_id, folder)| (thread_id, folder.path.clone()))
             .collect();
-        for (thread_id, path) in folders {
-            self.refresh_terminal_folder(thread_id, path);
+        if spaces.is_empty() && folders.is_empty() {
+            return;
         }
+        self.reading_spaces_git = true;
+        let read = async move {
+            let mut space_gits: BTreeMap<PathBuf, Option<SpaceGit>> = BTreeMap::new();
+            for (_, folder) in &spaces {
+                if !space_gits.contains_key(folder) {
+                    let git = spaces::space_git(folder).await;
+                    space_gits.insert(folder.clone(), git);
+                }
+            }
+            let mut folder_gits: BTreeMap<PathBuf, Option<FolderGit>> = BTreeMap::new();
+            for (_, folder) in &folders {
+                if folder_gits.contains_key(folder) {
+                    continue;
+                }
+                let git = match space_gits.get(folder) {
+                    Some(git) => git.as_ref().map(FolderGit::from),
+                    None => spaces::folder_git(folder).await,
+                };
+                folder_gits.insert(folder.clone(), git);
+            }
+            (spaces, space_gits, folders, folder_gits)
+        };
+        self.spawn_then(
+            read,
+            |server, (spaces, space_gits, folders, folder_gits)| {
+                server.reading_spaces_git = false;
+                for (space, folder) in spaces {
+                    let git = space_gits.get(&folder).cloned().flatten();
+                    server.set_space_git(space, folder, git);
+                }
+                for (thread_id, folder) in folders {
+                    let git = folder_gits.get(&folder).cloned().flatten();
+                    server.set_terminal_folder_git(thread_id, folder, git);
+                }
+            },
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_reading_spaces_git(&self) -> bool {
+        self.reading_spaces_git
     }
 
     /// Looks up where a workspace is now, the folder most of its tabs are in, and that
@@ -322,17 +372,19 @@ impl Server {
                 let git = spaces::space_git(&folder).await;
                 (folder, git)
             },
-            move |server, (folder, git)| {
-                server.spaces.set_current(
-                    space,
-                    Some(SpaceFolder {
-                        display_path: home_relative(&folder),
-                        path: folder,
-                    }),
-                );
-                server.spaces.set_git(space, git);
-            },
+            move |server, (folder, git)| server.set_space_git(space, folder, git),
         );
+    }
+
+    fn set_space_git(&mut self, space: SpaceId, folder: PathBuf, git: Option<SpaceGit>) {
+        self.spaces.set_current(
+            space,
+            Some(SpaceFolder {
+                display_path: home_relative(&folder),
+                path: folder,
+            }),
+        );
+        self.spaces.set_git(space, git);
     }
 
     pub(super) fn refresh_space_of_pane(&mut self, pane: PaneId) {
@@ -340,8 +392,18 @@ impl Server {
             .spaces
             .panes()
             .find(|(_, candidate)| candidate.id == pane)
-            .map(|(space, _)| space.id);
-        if let Some(space) = space {
+            .map(|(space, _)| {
+                (
+                    space.id,
+                    space.current.as_ref().map(|folder| folder.path.clone()),
+                    space.git.is_some(),
+                )
+            });
+        // Skip the initial shell-cwd report when the workspace already read this folder's git
+        // state on creation, and when moving a minority tab didn't change the workspace's folder.
+        if let Some((space, current, has_git)) = space
+            && (!has_git || self.space_current_folder(space) != current)
+        {
             self.refresh_space_git(space);
         }
     }

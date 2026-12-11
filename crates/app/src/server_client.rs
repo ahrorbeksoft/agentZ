@@ -10,7 +10,7 @@ use agentz_client::Connection;
 use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccounts;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
-use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings};
+use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings, PageTheme};
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
@@ -207,11 +207,20 @@ pub struct ServerClient {
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
     shared_cleanup_sent: Option<CleanupRules>,
+    /// The theme the server's pages were last given, this connection.
+    page_theme_sent: Option<PageTheme>,
+    /// Settings › Storage shows this machine, so its server measures what agentZ keeps.
+    watches_storage: bool,
+    /// What the server was last told of it, this connection.
+    watches_storage_sent: bool,
     #[cfg(test)]
     sent_for_test: std::cell::RefCell<Vec<Request>>,
     /// Answers requests as the server would, for a test client.
     #[cfg(test)]
     answer_for_test: Option<Box<dyn Fn(&Request) -> Option<Response>>>,
+    /// Leaves the requests `answer_for_test` doesn't know unanswered, as a slow server would.
+    #[cfg(test)]
+    holds_unanswered_for_test: bool,
     /// The features a test client's server says it has, as a connection's welcome would.
     #[cfg(test)]
     capabilities_for_test: Vec<String>,
@@ -275,10 +284,15 @@ impl ServerClient {
                 native_subagents_sent: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
+                page_theme_sent: None,
+                watches_storage: false,
+                watches_storage_sent: false,
                 #[cfg(test)]
                 sent_for_test: Default::default(),
                 #[cfg(test)]
                 answer_for_test: None,
+                #[cfg(test)]
+                holds_unanswered_for_test: false,
                 #[cfg(test)]
                 capabilities_for_test: Vec::new(),
                 #[cfg(test)]
@@ -551,6 +565,10 @@ impl ServerClient {
         {
             return futures::future::ready(Ok(response)).boxed();
         }
+        #[cfg(test)]
+        if self.holds_unanswered_for_test {
+            return futures::future::pending().boxed();
+        }
         match &self.connection {
             Some(connection) => connection.request(request).boxed(),
             None => {
@@ -726,6 +744,13 @@ impl ServerClient {
         self.answer_for_test = Some(Box::new(answer));
     }
 
+    /// Leaves the requests it doesn't answer waiting, as a slow server would, in place of
+    /// failing them as unconnected.
+    #[cfg(test)]
+    pub fn hold_unanswered_for_test(&mut self) {
+        self.holds_unanswered_for_test = true;
+    }
+
     /// Gives a test client's server a feature, as its welcome would.
     #[cfg(test)]
     pub fn add_capability_for_test(&mut self, capability: &str) {
@@ -753,14 +778,33 @@ impl ServerClient {
     }
 }
 
-/// The request's variant, for logs.
+/// The request's variant, for logs. Every terminal keystroke is sent as a request, so this
+/// stops formatting at the end of the variant's name rather than formatting the whole
+/// request (a prompt, a pasted image) to throw it away.
 fn request_name(request: &Request) -> String {
-    let debug = format!("{request:?}");
-    debug
-        .split(|character: char| !character.is_alphanumeric())
-        .next()
-        .unwrap_or_default()
-        .to_string()
+    let mut name = VariantName(String::new());
+    match std::fmt::write(&mut name, format_args!("{request:?}")) {
+        // A unit variant is its name alone; any other stops with an error after its name.
+        Ok(()) | Err(std::fmt::Error) => name.0,
+    }
+}
+
+/// Takes what's written up to the first character that can't be in a name.
+struct VariantName(String);
+
+impl std::fmt::Write for VariantName {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        match text.find(|character: char| !character.is_alphanumeric()) {
+            Some(end) => {
+                self.0.push_str(&text[..end]);
+                Err(std::fmt::Error)
+            }
+            None => {
+                self.0.push_str(text);
+                Ok(())
+            }
+        }
+    }
 }
 
 #[cfg(test)]

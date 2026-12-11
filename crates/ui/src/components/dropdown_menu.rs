@@ -453,9 +453,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> (Bounds<Pixels>, Bounds<Pixels>) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
         let handle = PopoverMenuHandle::default();
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {

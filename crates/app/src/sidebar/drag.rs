@@ -233,6 +233,19 @@ impl ThreadDrag {
 }
 
 impl Sidebar {
+    /// The list's scroll in ScrollHandle's terms: negative as the content moves up.
+    fn thread_list_offset(&self) -> Pixels {
+        self.thread_list.scroll_px_offset_for_scrollbar().y
+    }
+
+    /// A row's bounds in the list's content coordinates, as ScrollHandle reported them.
+    /// GPUI's list reports window coordinates instead, so the current scroll is put back.
+    fn thread_list_content_bounds(&self, index: usize) -> Option<gpui::Bounds<Pixels>> {
+        let mut bounds = self.thread_list.bounds_for_item(index)?;
+        bounds.origin.y -= self.thread_list_offset();
+        Some(bounds)
+    }
+
     /// Picks up a thread's card, or an archived thread's row held `row_grab` down from its
     /// top, as the list last drew them.
     pub(super) fn start_thread_drag(
@@ -240,6 +253,7 @@ impl Sidebar {
         key: ThreadKey,
         pointer: Pixels,
         row_grab: Option<Pixels>,
+        rem: Pixels,
         cx: &mut Context<Self>,
     ) {
         let Some(thread) = self
@@ -271,18 +285,46 @@ impl Sidebar {
             0 => 0,
             drafts => drafts + 1,
         };
-        let bounds = |index: usize| self.list_scroll.bounds_for_item(index);
-        let Some(first) = bounds(first_card) else {
+        let bounds = |index: usize| self.thread_list_content_bounds(index);
+        let card_bounds: Vec<_> = (0..cards.len())
+            .map(|index| bounds(first_card + index))
+            .collect();
+        // Cards off screen aren't measured in the virtual list. They are the same height in
+        // one scope, so the measured card the drag starts from stands in for them.
+        let reference = cards
+            .iter()
+            .position(|(card_key, _)| *card_key == key)
+            .and_then(|index| {
+                card_bounds
+                    .get(index)
+                    .and_then(|bounds| *bounds)
+                    .map(|bounds| (index, bounds))
+            })
+            .or_else(|| {
+                card_bounds
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, bounds)| bounds.map(|bounds| (index, bounds)))
+            });
+        let Some((reference_index, reference)) = reference else {
             return;
         };
+        let first = gpui::Bounds::new(
+            gpui::point(
+                reference.left(),
+                reference.top() - reference.size.height * reference_index as f32,
+            ),
+            reference.size,
+        );
         let mut lengths = HashMap::default();
         let mut pinned = Vec::new();
         let mut active = Vec::new();
         for (index, (card_key, card)) in cards.iter().enumerate() {
-            let Some(card_bounds) = bounds(first_card + index) else {
-                return;
-            };
-            lengths.insert(DragItem::Thread(*card_key), card_bounds.size.height);
+            let height = card_bounds
+                .get(index)
+                .and_then(|bounds| *bounds)
+                .map_or(reference.size.height, |bounds| bounds.size.height);
+            lengths.insert(DragItem::Thread(*card_key), height);
             if card.is_pinned() {
                 pinned.push(*card_key);
             } else {
@@ -294,12 +336,12 @@ impl Sidebar {
             .chain(std::iter::once(DragItem::ActiveLabel))
             .chain(active.iter().copied().map(DragItem::Thread))
             .collect();
-        let offset = self.list_scroll.offset().y;
+        let offset = self.thread_list_offset();
         let (height, grab, bias) = match (from, row_grab) {
             // Its place among the cards opens once it leaves Archived.
             (DragSection::Archived, Some(grab)) => {
                 order.push(DragItem::Thread(key));
-                (ARCHIVED_ROW_HEIGHT, grab, px(0.))
+                (ARCHIVED_ROW_HEIGHT.to_pixels(rem), grab, px(0.))
             }
             (DragSection::Pinned | DragSection::Active, None) => {
                 let Some(card_bounds) = cards
@@ -356,8 +398,8 @@ impl Sidebar {
     /// The dragged thread follows the pointer among the cards, which make room for it, or onto
     /// Archived.
     pub(super) fn drag_thread(&mut self, pointer: Pixels, cx: &mut Context<Self>) {
-        let list = self.list_scroll.bounds();
-        let offset = self.list_scroll.offset().y;
+        let list = self.thread_list.viewport_bounds();
+        let offset = self.thread_list_offset();
         let archived_top = self.archived_top.get();
         let Some(drag) = self.thread_drag.as_mut() else {
             return;
@@ -378,13 +420,13 @@ impl Sidebar {
 
     fn thread_scroll_direction(&self) -> Option<f32> {
         let drag = self.thread_drag.as_ref()?;
-        let list = self.list_scroll.bounds();
+        let list = self.thread_list.viewport_bounds();
         let top = drag.slide.held_start();
         drag_scroll_direction(
             (top, top + drag.height),
             (list.top(), list.bottom()),
-            self.list_scroll.offset().y,
-            self.list_scroll.max_offset().y,
+            self.thread_list_offset(),
+            self.thread_list.max_offset_for_scrollbar().y,
         )
     }
 
@@ -398,12 +440,12 @@ impl Sidebar {
             return false;
         };
         let pointer = drag.slide.pointer;
-        let offset = self.list_scroll.offset();
-        let max = self.list_scroll.max_offset().y;
-        self.list_scroll.set_offset(gpui::point(
-            offset.x,
-            (offset.y + DRAG_SCROLL_STEP * direction).clamp(-max, px(0.)),
-        ));
+        let offset = self.thread_list_offset();
+        let max = self.thread_list.max_offset_for_scrollbar().y;
+        let target = (offset + DRAG_SCROLL_STEP * direction).clamp(-max, px(0.));
+        // ListState scrolls positive distances toward the end, the opposite of
+        // ScrollHandle's negative offsets.
+        self.thread_list.scroll_by(offset - target);
         // The cards pass under the held one.
         self.drag_thread(pointer, cx);
         true
@@ -507,11 +549,11 @@ impl Sidebar {
         } else {
             let project = store.read(cx).project(thread.project_id).cloned();
             (
-                self.render_thread_card(&store, thread, project, Some(verb), cx),
+                self.render_thread_card(&store, thread, project, Some(verb), None, cx),
                 px(2.),
             )
         };
-        let list = self.list_scroll.bounds();
+        let list = self.thread_list.viewport_bounds();
         let top = drag
             .slide
             .held_start()

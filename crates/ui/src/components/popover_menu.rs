@@ -574,9 +574,7 @@ mod tests {
     #[gpui::test]
     fn popover_opens_below_its_trigger_or_above_when_it_does_not_fit(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
         for (top, opens_above) in [(px(40.), false), (px(560.), true)] {
             let handle = PopoverMenuHandle::default();

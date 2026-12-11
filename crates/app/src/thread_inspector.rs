@@ -30,21 +30,34 @@ use crate::thread_entity::AgentThread;
 use lineage::LineageGroup;
 pub(crate) use lineage::compact_elapsed;
 
-/// The panel docked at the thread's right (`design/thread-panel`, topic 1 A).
+/// The panel docked at the thread's right (`design/thread-panel`, topic 1 A), at the default
+/// text size and under it.
 pub(crate) const INSPECTOR_WIDTH: Pixels = px(280.);
+/// The same width in rems, which a larger text size grows: the foot's rows, sized in rems,
+/// clipped their values in 280 px at 24 px text.
+const INSPECTOR_WIDTH_REMS: Rems = rems(17.5);
 /// Between the floating panel and the view's edges, where the view is too narrow for it
 /// beside the conversation.
 pub(crate) const INSPECTOR_GAP: Pixels = px(12.);
 
 const KEY_CONTEXT: &str = "ThreadInspector";
 
+/// The panel's width for the window's text size: 280 px, or more as larger text needs.
+pub(crate) fn inspector_width(rem_size: Pixels) -> Pixels {
+    INSPECTOR_WIDTH.max(INSPECTOR_WIDTH_REMS.to_pixels(rem_size))
+}
+
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
-/// The foot's labels' width, so its bars line up.
-pub(crate) const METER_LABEL_WIDTH: Pixels = px(56.);
-/// The foot's values' width, the machine's widest ("178 GB / 228 GB") with Context's
-/// ("229k / 1M") and the usage's ("63% left"), so every bar there ends at one place.
-pub(crate) const METER_VALUE_WIDTH: Pixels = px(100.);
+/// The foot's labels' width (56 px at the default text size), so its bars line up; a longer
+/// label widens its column rather than being cut.
+pub(crate) const METER_LABEL_WIDTH: Rems = rems(3.5);
+/// The foot's values' width (100 px at the default text size), the machine's widest
+/// ("178 GB / 228 GB") with Context's ("229k / 1M") and the usage's ("63% left"), so every
+/// bar there ends at one place; a longer value widens its column, and its bar gives way.
+pub(crate) const METER_VALUE_WIDTH: Rems = rems(6.25);
+/// A foot row's height (28 px at the default text size), so the rows grow with their text.
+pub(crate) const METER_ROW_HEIGHT: Rems = rems(1.75);
 /// t3code's lineage lists: six rows at first, twelve more a click.
 const LINEAGE_INITIAL_ROWS: usize = 6;
 const LINEAGE_PAGE_ROWS: usize = 12;
@@ -127,8 +140,8 @@ pub struct ThreadInspector {
     server_error: Option<SharedString>,
     /// How many rows each lineage group shows: t3code's six, then twelve more a click.
     shown_rows: HashMap<LineageGroup, usize>,
-    /// How many of the subthreads' tree's rows show, the same way.
-    shown_tree_rows: Option<usize>,
+    /// Whether the lineage's finished subthreads show under "Previous agents".
+    previous_expanded: bool,
     /// The family's subthreads at work, followed for their latest line.
     followed: lineage_tree::FollowedSubthreads,
     /// The lineage row whose card shows beside it, after hovering it for a moment.
@@ -178,7 +191,7 @@ impl ThreadInspector {
             stopping_servers: HashSet::default(),
             server_error: None,
             shown_rows: HashMap::default(),
-            shown_tree_rows: None,
+            previous_expanded: false,
             followed: HashMap::default(),
             card_row: None,
             card_delay: None,
@@ -284,17 +297,22 @@ impl ThreadInspector {
             // A button centers its text, which moved a short label in from the left edge.
             .text_left()
             .child(
-                div().w(METER_LABEL_WIDTH).flex_none().child(
-                    Label::new(label)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .truncate(),
-                ),
+                div()
+                    .debug_selector(move || format!("{id}-label"))
+                    .min_w(METER_LABEL_WIDTH)
+                    .flex_none()
+                    .child(
+                        Label::new(label)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .single_line(),
+                    ),
             )
             .child(
                 div()
                     .debug_selector(move || format!("{id}-track"))
                     .flex_1()
+                    .min_w_0()
                     .h(px(4.))
                     .rounded_full()
                     .bg(cx.theme().colors().element_background)
@@ -309,10 +327,11 @@ impl ThreadInspector {
             )
             .child(
                 h_flex()
-                    .w(METER_VALUE_WIDTH)
+                    .debug_selector(move || format!("{id}-value"))
+                    .min_w(METER_VALUE_WIDTH)
                     .flex_none()
                     .justify_end()
-                    .child(Label::new(value).size(LabelSize::Small).truncate()),
+                    .child(Label::new(value).size(LabelSize::Small).single_line()),
             )
     }
 
@@ -354,7 +373,7 @@ impl ThreadInspector {
                 div()
                     .id("inspector-context")
                     .debug_selector(|| "inspector-context".into())
-                    .h(px(28.))
+                    .h(METER_ROW_HEIGHT)
                     // The usage bar under it is a button, padded as buttons are: the same
                     // inset lines the two bars up.
                     .px(DynamicSpacing::Base04.rems(cx))
@@ -378,7 +397,7 @@ impl ThreadInspector {
                         .trigger_with_tooltip(
                             ButtonLike::new("inspector-context")
                                 .style(ButtonStyle::Subtle)
-                                .height(px(28.).into())
+                                .height(METER_ROW_HEIGHT.into())
                                 .full_width()
                                 .child(meter),
                             Tooltip::text(tooltip),

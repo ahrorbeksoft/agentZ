@@ -219,6 +219,77 @@ fn the_search_and_a_rename_follow_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(height, one_line);
 }
 
+/// Long lists don't paint rows outside the view: scrolling to the middle leaves the first
+/// card out of the element tree, and the same is true of the results replacing the list.
+#[gpui::test]
+fn long_thread_and_search_lists_draw_only_rows_in_view(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        (1..=30).map(|id| thread(id, false, None)).collect(),
+        cx,
+    );
+    // With no activity times the cards are newest first: 30 at the top, 6 at row 24.
+    assert!(cx.debug_bounds("thread-card-30").is_some());
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.thread_list.scroll_to_reveal_item(24);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-card-30").is_none());
+    assert!(cx.debug_bounds("thread-card-6").is_some());
+
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("Thread", cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search_scroll
+            .scroll_to_item_strict(24, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-result-30").is_none());
+    assert!(cx.debug_bounds("search-result-6").is_some());
+}
+
+/// Cards grow with the text size (Settings › Appearance › Text size): at a larger size, in
+/// pixels, each card's last line ran into the next card.
+#[gpui::test]
+fn cards_grow_with_the_text_size(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    let card_height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("thread-card-2")
+            .expect("the first card")
+            .size
+            .height
+    };
+    let default_height = card_height(cx);
+    // 24 px text, the largest: the window's rem follows it (`text_size::apply`).
+    cx.update(|window, _| {
+        window.set_rem_size(gpui::px(24. * 16. / 14.));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let larger_height = card_height(cx);
+    assert!(
+        larger_height > default_height * 1.5,
+        "{larger_height:?} after {default_height:?}"
+    );
+    let first = cx.debug_bounds("thread-card-2").expect("the first card");
+    let second = cx.debug_bounds("thread-card-1").expect("the second card");
+    assert!(second.top() >= first.bottom(), "{second:?} under {first:?}");
+}
+
 /// The search ignores accents, as t3code's `foldSearchText`: "tim" finds "Tìm kiếm".
 #[gpui::test]
 fn the_search_ignores_accents(cx: &mut TestAppContext) {

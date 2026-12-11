@@ -85,6 +85,10 @@ actions!(
 const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 /// Edits this close together undo as one, as in Zed's buffers (`text::History`).
 const UNDO_GROUP_INTERVAL: Duration = Duration::from_millis(300);
+/// The most edits undo goes back through.
+const UNDO_LIMIT: usize = 200;
+/// The most text the undo history keeps, its latest edit's however long.
+const UNDO_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 const CURSOR_WIDTH: Pixels = px(1.5);
 const MASK: char = '•';
 const KEY_CONTEXT: &str = "TextInput";
@@ -219,6 +223,8 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    /// The guess an owner such as dictation is still replacing, drawn dimmed.
+    dimmed_range: Option<Range<usize>>,
     layout: Option<TextLayout>,
     is_selecting: bool,
     select_mode: SelectMode,

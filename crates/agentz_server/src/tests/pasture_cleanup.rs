@@ -183,6 +183,7 @@ async fn build_output_is_cleaned() {
     let (remotes, repository, _origin) = project_with_origin(&server).await;
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
+    client.ok(Request::WatchStorage(true)).await;
     let project_id = client.add_project(&repository).await;
     let (idle, idle_path) = client.thread_in_new_pasture(project_id).await;
     let (working, working_path) = client.thread_in_new_pasture(project_id).await;

@@ -65,6 +65,12 @@ fn a_tool_call_is_a_row_that_opens_to_its_output(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("tool-call-row-1").is_some());
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.tool_diff_stats.get(&acp::ToolCallId::new("call-2")),
+            Some(&(2, 1))
+        );
+    });
 }
 
 /// An opened row shows its output, with its input behind "Input" at the end.
@@ -345,6 +351,19 @@ fn a_read_file_is_one_code_block() {
         "````\n```\na\n```\nText\n```\nb\n```\n````"
     );
     assert_eq!(as_code_block(""), "");
+}
+
+/// While output streams, its fence stays open at the end, so the next chunk is a suffix of the
+/// markdown source rather than text inserted before a moving closing fence.
+#[test]
+fn streaming_output_appends_inside_its_open_fence() {
+    let first = as_streaming_code_block("PASS one");
+    let next = as_streaming_code_block(
+        "PASS one
+PASS two",
+    );
+    assert!(next.starts_with(first.as_ref()));
+    assert_eq!(as_code_block("PASS one"), format!("{first}\n```"));
 }
 
 /// Every tool's output shows as it was printed, not as markdown: a read's file, and a

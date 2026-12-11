@@ -174,6 +174,11 @@ impl Server {
         self.terminals.sessions.flush_saves();
         self.restarts.flush();
         self.save_transcripts();
+        self.transcript_saver.flush();
+        self.attachment_writer.flush();
+        self.accounts.flush_saves();
+        self.queues.flush_saves();
+        self.artifacts.flush_writes();
         let (terminals, ptys): (Vec<_>, Vec<_>) =
             self.pause_terminals(&handed_threads).into_iter().unzip();
         let keys: Vec<TerminalKey> = terminals
@@ -258,6 +263,11 @@ impl Server {
                 self.spaces.stop_saving();
                 self.terminals.sessions.stop_saving();
                 self.restarts.stop_saving();
+                self.transcript_saver.stop_saving();
+                self.attachment_writer.stop_writing();
+                self.accounts.stop_saving();
+                self.queues.stop_saving();
+                self.artifacts.stop_writing();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
                 self.respond(client, id, Ok(Response::Ok));
@@ -313,12 +323,9 @@ impl Server {
                     .thread(thread_id)
                     .and_then(|record| record.session_login.clone()),
             );
-            thread.set_attachments(agent_thread::Attachments::for_thread(
-                &self.data_dir,
-                thread_id,
-            ));
-            let queued_messages = self.queues.state(thread_id);
-            thread.set_queued_messages(queued_messages);
+            thread.set_attachments(self.attachments_for_thread(thread_id));
+            let (queued_messages, steering) = self.queues.state(thread_id);
+            thread.set_queued_messages(queued_messages, steering);
             if let Some(token) = handed.token {
                 self.tool_sessions.insert(token, thread_id);
                 give_instructions(&mut thread, self.native_subagents);

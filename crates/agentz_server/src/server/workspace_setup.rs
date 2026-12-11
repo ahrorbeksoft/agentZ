@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use agent_thread::{AgentThread, Attachments};
+use agent_thread::AgentThread;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ThreadAgent;
@@ -23,8 +23,8 @@ use projects::{PlannedWorkspace, ThreadId, Workspace};
 use util::ResultExt as _;
 
 use super::Server;
+use crate::continuations;
 use crate::workspaces::{self, NewWorkspace};
-use crate::{continuations, transcripts};
 
 /// A first message waiting for its thread's workspace.
 pub(super) struct SetupRun {
@@ -141,20 +141,12 @@ impl Server {
         if let Some(handoffs) = continuations::load(&self.data_dir, thread_id).log_err() {
             agent_thread.set_handoffs(handoffs);
         }
-        if let Some(transcript) = transcripts::load(&self.data_dir, thread_id)
-            .log_err()
-            .flatten()
-        {
-            agent_thread.restore_transcript(transcript);
-        }
-        self.end_subagent_cards(thread_id, &mut agent_thread);
+        agent_thread.expect_transcript();
         self.saved_transcripts.remove(&thread_id);
-        if let Some(revision) = agent_thread.conversation_revision() {
-            self.saved_transcripts.insert(thread_id, revision);
-        }
-        agent_thread.set_attachments(Attachments::for_thread(&self.data_dir, thread_id));
-        let queued_messages = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages);
+        self.load_transcript(thread_id);
+        agent_thread.set_attachments(self.attachments_for_thread(thread_id));
+        let (queued_messages, steering) = self.queues.state(thread_id);
+        agent_thread.set_queued_messages(queued_messages, steering);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread
     }

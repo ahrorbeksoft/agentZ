@@ -1,13 +1,15 @@
 //! The app's copy of a terminal on the server: the last frame it sent, kept whole by applying
 //! the changes that follow. Its actions are requests, as the thread copy's are.
 
+use std::rc::Rc;
+
 use agentz_protocol::terminal::{
     TerminalFrame, TerminalInput, TerminalKey, TerminalMatches, TerminalModes, TerminalRange,
     TerminalScroll, TerminalSelectionUpdate,
 };
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, EntityId, Global, SharedString, Task,
 };
@@ -46,8 +48,9 @@ pub struct Terminal {
     /// The server of the terminal's machine.
     client: Entity<ServerClient>,
     key: TerminalKey,
-    /// `None` until the server has answered the subscription.
-    frame: Option<TerminalFrame>,
+    /// `None` until the server has answered the subscription. Shared with the element that
+    /// draws it, which would otherwise copy every row on each frame.
+    frame: Option<Rc<TerminalFrame>>,
     /// Frames that arrived while the first one was on its way.
     queued_frames: Option<Vec<TerminalFrame>>,
     /// Why the terminal can't be shown: it failed to start, or the server closed it.
@@ -59,6 +62,12 @@ pub struct Terminal {
     /// The view the user last interacted with. A terminal shown in several places takes its
     /// size, as herdr sizes a terminal several clients show.
     sizing_view: Option<EntityId>,
+    /// Every view of the terminal, and those of them their owners hide: a pane in another
+    /// tab or workspace, a terminal thread not open. Once every view is hidden, the server
+    /// stops sending frames until one is shown again, as nothing would draw them.
+    views: HashSet<EntityId>,
+    hidden_views: HashSet<EntityId>,
+    is_paused: bool,
     /// Kept to unsubscribe on drop, when there's no context to look it up.
     server: Option<agentz_client::Connection>,
     _subscribe: Task<()>,
@@ -90,6 +99,9 @@ impl Terminal {
                 size: None,
                 view_sizes: HashMap::default(),
                 sizing_view: None,
+                views: HashSet::default(),
+                hidden_views: HashSet::default(),
+                is_paused: false,
                 server: None,
                 _subscribe: Task::ready(()),
             };
@@ -101,7 +113,12 @@ impl Terminal {
     }
 
     pub fn frame(&self) -> Option<&TerminalFrame> {
-        self.frame.as_ref()
+        self.frame.as_deref()
+    }
+
+    /// The frame, to keep while drawing it.
+    pub fn shared_frame(&self) -> Option<Rc<TerminalFrame>> {
+        self.frame.clone()
     }
 
     pub fn error(&self) -> Option<&SharedString> {
@@ -137,7 +154,7 @@ impl Terminal {
                     for queued in this.queued_frames.take().unwrap_or_default() {
                         frame.apply(queued);
                     }
-                    this.frame = Some(frame);
+                    this.frame = Some(Rc::new(frame));
                     this.error = None;
                     let palette = terminal_palette(cx);
                     this.input(TerminalInput::Palette(palette), cx);
@@ -151,10 +168,16 @@ impl Terminal {
     }
 
     pub(crate) fn apply_frame(&mut self, frame: TerminalFrame, cx: &mut Context<Self>) {
+        // Frames sent before the server heard of the pause may follow a subscription whose
+        // first frame was dropped; resuming brings a whole one.
+        if self.is_paused {
+            return;
+        }
         match (&mut self.queued_frames, &mut self.frame) {
             (Some(queued), _) => queued.push(frame),
             (None, Some(current)) => {
-                current.apply(frame);
+                // The element lets go of the frame once it's drawn, so this doesn't copy it.
+                Rc::make_mut(current).apply(frame);
                 cx.notify();
             }
             (None, None) => {}
@@ -162,7 +185,59 @@ impl Terminal {
     }
 
     pub(crate) fn reconnected(&mut self, cx: &mut Context<Self>) {
-        self.subscribe(cx);
+        if self.is_paused {
+            // The new connection subscribes once a view is shown.
+            self.server = self.client.read(cx).connection().cloned();
+        } else {
+            self.subscribe(cx);
+        }
+    }
+
+    /// A view of the terminal was made.
+    pub fn add_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        self.views.insert(view);
+        self.update_streaming(cx);
+    }
+
+    /// The view's owner shows or hides it.
+    pub fn set_view_hidden(&mut self, view: EntityId, hidden: bool, cx: &mut Context<Self>) {
+        let changed = if hidden {
+            self.hidden_views.insert(view)
+        } else {
+            self.hidden_views.remove(&view)
+        };
+        if changed {
+            self.update_streaming(cx);
+        }
+    }
+
+    /// Whether the server streams the terminal's frames: while a view may be drawing it.
+    /// A terminal no view shows yet keeps them, for the view about to be made.
+    #[cfg(test)]
+    pub fn is_streaming(&self) -> bool {
+        !self.is_paused
+    }
+
+    fn update_streaming(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.views.is_empty()
+            || self
+                .views
+                .iter()
+                .any(|view| !self.hidden_views.contains(view));
+        if wanted == !self.is_paused {
+            return;
+        }
+        self.is_paused = !wanted;
+        if wanted {
+            self.subscribe(cx);
+        } else {
+            self.queued_frames = None;
+            // An answer still on its way is dropped with it.
+            self._subscribe = Task::ready(());
+            self.client
+                .read(cx)
+                .send(Request::UnsubscribeTerminal(self.key.clone()), cx);
+        }
     }
 
     /// The server closed the terminal, as when its thread was deleted. The last screen stays.
@@ -224,10 +299,15 @@ impl Terminal {
     }
 
     /// The view is gone. The next view to draw sizes the terminal, if it was this one.
-    pub fn remove_view(&mut self, view: EntityId) {
+    pub fn remove_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
         self.view_sizes.remove(&view);
         if self.sizing_view == Some(view) {
             self.sizing_view = None;
+        }
+        self.views.remove(&view);
+        self.hidden_views.remove(&view);
+        if !self.views.is_empty() {
+            self.update_streaming(cx);
         }
     }
 

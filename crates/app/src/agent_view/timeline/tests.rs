@@ -98,6 +98,45 @@ fn a_finished_turn_folds_to_one_row_over_its_reply() {
     assert_eq!(timeline.entry_rows, [1, 2, 2, 2, 2, 2, 2, 3]);
 }
 
+/// Work after a finished turn's reply puts the reply's footer after it, at the turn's end,
+/// as Zed places a turn's controls; a running turn has none yet.
+#[test]
+fn a_reply_followed_by_work_has_its_footer_at_the_turns_end() {
+    let entries = vec![
+        Entry::UserMessage("fix it".into()),
+        Entry::AgentMessage("Fixed.".into()),
+        call("a"),
+        Entry::UserMessage("thanks".into()),
+        Entry::AgentMessage("Sure.".into()),
+    ];
+    let timeline = lay_out_entries(&entries, false, &[], &[]);
+    assert_eq!(
+        timeline.rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            Row::Entry(1),
+            Row::Entry(2),
+            Row::ReplyFooter(1),
+            Row::Entry(3),
+            // A reply that ends its turn draws its own footer.
+            Row::Entry(4),
+            Row::Tail
+        ]
+    );
+    assert_eq!(timeline.entry_rows, [1, 2, 3, 5, 6]);
+
+    let timeline = lay_out_entries(&entries[..3], true, &[], &[]);
+    assert!(
+        !timeline
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::ReplyFooter(_))),
+        "{:?}",
+        timeline.rows
+    );
+}
+
 #[test]
 fn an_opened_turn_groups_each_run_between_its_messages() {
     let timeline = lay_out_entries(&turn(), false, &[1], &[2]);

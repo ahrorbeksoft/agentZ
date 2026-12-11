@@ -4,7 +4,7 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::settings_sheet_tests::{shell_with_a_terminal, terminal_is_focused};
-use super::sheets::SHEET_INSET;
+use super::sheets::{SHEET_INSET, SHEET_MAX, SHEET_MIN, sheet_size};
 use super::*;
 use crate::app_settings::AppSettingsStore;
 use crate::stats_view::{StatsMetric, StatsRange};
@@ -15,18 +15,27 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pi
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
-/// A sheet covers the dimmed window under the title bar but a 24 px margin (topic 12 B).
+/// A sheet sits centered in the dimmed window under the title bar, at its size for it
+/// (topic 12 A).
 pub(super) fn assert_fills_the_window(sheet: gpui::Bounds<Pixels>, backdrop: gpui::Bounds<Pixels>) {
+    assert_eq!(sheet.size, sheet_size(backdrop.size));
+    assert_eq!(sheet.center(), backdrop.center());
+}
+
+/// 85% of the window, between the old fixed size and 1280 × 860, and never past its edges.
+#[test]
+fn sheets_grow_with_the_window_within_bounds() {
+    use gpui::size;
+    // A 1440 × 900 window's space under the title bar.
     assert_eq!(
-        sheet.origin,
-        backdrop.origin + point(SHEET_INSET, SHEET_INSET)
+        sheet_size(size(px(1440.), px(860.))),
+        size(px(1224.), px(731.))
     );
+    assert_eq!(sheet_size(size(px(3000.), px(2000.))), SHEET_MAX);
+    assert_eq!(sheet_size(size(px(1100.), px(700.))), SHEET_MIN);
     assert_eq!(
-        (sheet.size.width, sheet.size.height),
-        (
-            backdrop.size.width - SHEET_INSET * 2.,
-            backdrop.size.height - SHEET_INSET * 2.
-        )
+        sheet_size(size(px(800.), px(500.))),
+        size(px(800.) - SHEET_INSET * 2., px(500.) - SHEET_INSET * 2.)
     );
 }
 

@@ -141,6 +141,25 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     };
     assert!(is_name_focused(cx));
     assert!(cx.debug_bounds("skills-back").is_some());
+    // Tab goes round the form's fields, from the body too, as Zed's skill creator's does, and
+    // Shift-Tab back.
+    let focused_field = |cx: &mut gpui::VisualTestContext| {
+        page.update_in(cx, |page, window, cx| match &page.skills_page {
+            SkillsPage::Create(form) => form
+                .fields()
+                .iter()
+                .position(|field| field.focus_handle(cx).is_focused(window)),
+            SkillsPage::List => None,
+        })
+    };
+    for expected in [1, 2, 0] {
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused_field(cx), Some(expected));
+    }
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused_field(cx), Some(2));
+    cx.simulate_keystrokes("tab");
+    assert!(is_name_focused(cx));
 
     // Zed's checks: nothing is sent until every field is right.
     click("skill-save", cx);

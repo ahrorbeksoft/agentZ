@@ -351,7 +351,7 @@ fn a_thread_on_another_machine_opens_over_ssh(cx: &mut TestAppContext) {
 
 /// The agent and account are in the card, beside +; the machine is in the details card.
 /// The footer stays one line in a 400 px side panel: the chip truncates its model and
-/// effort rather than Stop, Steer or Send changing size (`design/thread-narrow`,
+/// effort rather than the buttons changing size (`design/thread-narrow`,
 /// topic 3 B, narrowed by the side-panel audit).
 #[gpui::test]
 fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAppContext) {
@@ -406,7 +406,8 @@ fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAp
     let footer = bounds_of("composer-footer", cx);
     let chip = bounds_of("who-answers", cx);
     let model = bounds_of("who-answers-label", cx);
-    let stop = bounds_of("stop-box", cx);
+    assert!(cx.debug_bounds("ICON-Stop").is_some());
+    let stop = bounds_of("send-box", cx);
     assert!(model.size.width > px(35.), "{model:?}");
     assert!(model.right() <= chip.right(), "{model:?} {chip:?}");
     assert!(
@@ -432,10 +433,8 @@ fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAp
     );
 }
 
-/// The foot's Context and usage bars line up: their labels, both ends of their tracks and
-/// their values.
-#[gpui::test]
-fn the_panels_meters_line_up(cx: &mut TestAppContext) {
+/// A thread with its panel's foot: Context, and its account's 5-hour window as its usage.
+fn open_with_meters(cx: &mut TestAppContext) -> (Entity<AgentView>, &mut VisualTestContext) {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
     let (view, cx) = open(2, false, cx);
@@ -472,7 +471,38 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
+    (view, cx)
+}
 
+/// Sends the panel's machine its first load sample.
+fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let feed = client
+        .read_with(cx, |client, _| client.machine_load_feed_for_test())
+        .expect("the panel follows its machine's load");
+    feed.update(cx, |feed, cx| {
+        feed.set_load_for_test(
+            agentz_protocol::machine_load::MachineLoad {
+                cpu_utilization: Some(0.05),
+                cpu_count: 8,
+                available_memory_bytes: 38 << 30,
+                total_memory_bytes: 62 << 30,
+                disk_free_bytes: Some(700 << 30),
+                disk_total_bytes: Some(1_536 << 30),
+                ..Default::default()
+            },
+            cx,
+        )
+    })
+    .expect("the feed");
+    cx.run_until_parked();
+}
+
+/// The foot's Context and usage bars line up: their labels, both ends of their tracks and
+/// their values.
+#[gpui::test]
+fn the_panels_meters_line_up(cx: &mut TestAppContext) {
+    let (view, cx) = open_with_meters(cx);
     let context = cx
         .debug_bounds("inspector-context-track")
         .expect("the context's track");
@@ -493,25 +523,7 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     // The machine's load, under the usage once its server sent a sample, its bars starting
     // with theirs.
     assert!(cx.debug_bounds("panel-machine-load").is_none());
-    let feed = client
-        .read_with(cx, |client, _| client.machine_load_feed_for_test())
-        .expect("the panel follows its machine's load");
-    feed.update(cx, |feed, cx| {
-        feed.set_load_for_test(
-            agentz_protocol::machine_load::MachineLoad {
-                cpu_utilization: Some(0.05),
-                cpu_count: 8,
-                available_memory_bytes: 38 << 30,
-                total_memory_bytes: 62 << 30,
-                disk_free_bytes: Some(700 << 30),
-                disk_total_bytes: Some(1_536 << 30),
-                ..Default::default()
-            },
-            cx,
-        )
-    })
-    .expect("the feed");
-    cx.run_until_parked();
+    sample_machine_load(&view, cx);
     let cpu = cx
         .debug_bounds("panel-machine-load-cpu-track")
         .expect("the CPU's track");
@@ -525,6 +537,77 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
     assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
     assert!(cpu.top() < disk.top());
+}
+
+/// At the largest text size the foot's rows keep their whole labels and values inside the
+/// panel, which grows with the text, and their bars take what's left.
+#[gpui::test]
+fn the_panels_meters_fit_their_text_at_the_largest_size(cx: &mut TestAppContext) {
+    let (view, cx) = open_with_meters(cx);
+    sample_machine_load(&view, cx);
+    let rows = [
+        "inspector-context",
+        "panel-usage",
+        "panel-machine-load-cpu",
+        "panel-machine-load-memory",
+        "panel-machine-load-disk",
+    ];
+    let widths = |cx: &mut VisualTestContext| {
+        rows.map(|row| {
+            let label = cx
+                .debug_bounds(format!("{row}-label").leak())
+                .unwrap_or_else(|| panic!("{row}'s label"));
+            let value = cx
+                .debug_bounds(format!("{row}-value").leak())
+                .unwrap_or_else(|| panic!("{row}'s value"));
+            (label.size.width, value.size.width)
+        })
+    };
+    let default_widths = widths(cx);
+    assert_eq!(
+        cx.debug_bounds("thread-inspector")
+            .expect("the panel")
+            .size
+            .width,
+        px(280.)
+    );
+
+    // 24 px text, the largest: the window's rem follows it (`text_size::apply`).
+    let scale = 24. / 14.;
+    cx.update(|window, _| {
+        window.set_rem_size(px(16. * scale));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("thread-inspector").expect("the panel");
+    assert_eq!(panel.size.width, px(280. * scale));
+    for (row, (label_width, value_width)) in rows.into_iter().zip(default_widths) {
+        let label = cx
+            .debug_bounds(format!("{row}-label").leak())
+            .expect("the label");
+        let track = cx
+            .debug_bounds(format!("{row}-track").leak())
+            .expect("the track");
+        let value = cx
+            .debug_bounds(format!("{row}-value").leak())
+            .expect("the value");
+        // Grown with the text, not cut.
+        assert!(
+            label.size.width >= label_width * scale - px(1.),
+            "{row}'s label: {label:?}"
+        );
+        assert!(
+            value.size.width >= value_width * scale - px(1.),
+            "{row}'s value: {value:?}"
+        );
+        assert!(label.right() <= track.left(), "{row}: {label:?} {track:?}");
+        assert!(track.size.width > px(0.), "{row}'s bar: {track:?}");
+        assert!(track.right() <= value.left(), "{row}: {track:?} {value:?}");
+        assert!(
+            value.right() <= panel.right(),
+            "{row}: {value:?} in {panel:?}"
+        );
+    }
 }
 
 /// The details card beside the conversation (t3code's): the machine and folder, the branch,
@@ -604,7 +687,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         "inspector-lineage",
         "inspector-subthread-10",
         "inspector-subthread-stop-10",
-        "inspector-subthread-11",
+        "inspector-previous",
         "inspector-chats",
         "inspector-subchat-12",
         "inspector-context",
@@ -644,8 +727,10 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
             <= foot.top()
     );
     assert!(cx.debug_bounds("inspector-new-subchat").is_none());
-    // The subthreads are one tree, the one at work first; the subchat is in Chats, a section
-    // of its own.
+    // The finished subthread is folded under "Previous agents" until it's opened; the subchat
+    // is in Chats, a section of its own.
+    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
+    click_on("inspector-previous", cx);
     assert!(
         cx.debug_bounds("inspector-subthread-10")
             .expect("the running one")
@@ -771,6 +856,19 @@ fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
     assert!(cx.debug_bounds("subthread-status").is_none());
+    // The "/" sits halfway between the two titles, as the project's does.
+    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    let parent = bounds("thread-header-parent-label", cx);
+    let slash = bounds("thread-header-crumb-slash", cx);
+    let child = bounds("thread-header-child-title-label", cx);
+    assert_eq!(
+        slash.left() - parent.right(),
+        child.left() - slash.right(),
+        "the gaps around the slash"
+    );
     let opened = opened_threads(&view, cx);
     click_on("thread-header-parent", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(2)]);

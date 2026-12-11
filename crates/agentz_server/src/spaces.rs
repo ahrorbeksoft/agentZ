@@ -1,5 +1,6 @@
 //! The Workspaces view's spaces as the server keeps them: tabs of pane trees, saved after
-//! every change and loaded when the server starts again (herdr's session snapshot).
+//! every change and loaded when the server starts again (herdr's session snapshot). What
+//! a folder shows of git in as few commands as it takes is in `folder_git`.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,10 @@ use anyhow::{Context as _, Result, anyhow};
 use projects::{ProjectId, Saver, ThreadId};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
+
+mod folder_git;
+
+pub(crate) use folder_git::{FolderGit, NO_LOCKS, folder_git};
 
 #[derive(Default, Serialize, Deserialize)]
 struct SavedSpaces {
@@ -545,14 +550,8 @@ fn clean_name(name: Option<String>) -> Option<String> {
 
 /// The folder's branch and how far it is from its upstream, as herdr shows them.
 pub(crate) async fn space_git(folder: &Path) -> Option<SpaceGit> {
-    if !crate::git::is_repository(folder).await {
-        return None;
-    }
-    let branch = crate::git::git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"], &[])
-        .await
-        .ok()
-        .map(|branch| branch.trim().to_string())
-        .filter(|branch| !branch.is_empty());
+    let checkouts = folder_git::checkouts(folder).await?;
+    let branch = crate::git::checked_out_branch(folder).await;
     let (ahead, behind) = crate::git::git(
         folder,
         &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
@@ -562,33 +561,12 @@ pub(crate) async fn space_git(folder: &Path) -> Option<SpaceGit> {
     .ok()
     .and_then(|counts| parse_ahead_behind(&counts))
     .unwrap_or_default();
-    let checkout = crate::git::git(folder, &["rev-parse", "--show-toplevel"], &[])
-        .await
-        .ok()
-        .map(|top| PathBuf::from(top.trim()))
-        .filter(|top| !top.as_os_str().is_empty());
-    // Found through the shared `.git`, so a linked worktree is named after the repository
-    // rather than itself, and grouped under it.
-    let main_checkout = crate::workspaces::main_checkout(folder).await.ok();
-    let upstream = crate::git::git(
-        folder,
-        &[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
-        &[],
-    )
-    .await
-    .ok()
-    .map(|upstream| upstream.trim().to_string())
-    .filter(|upstream| !upstream.is_empty());
-    let changed_files = crate::git::git(folder, &["status", "--porcelain"], &[])
+    let upstream = crate::git::upstream(folder).await;
+    let changed_files = crate::git::git(folder, &["status", "--porcelain"], &NO_LOCKS)
         .await
         .map(|status| status.lines().count() as u32)
         .unwrap_or_default();
-    let (added, removed) = crate::git::git(folder, &["diff", "HEAD", "--numstat"], &[])
+    let (added, removed) = crate::git::git(folder, &["diff", "HEAD", "--numstat"], &NO_LOCKS)
         .await
         .map(|numstat| sum_numstat(&numstat))
         .unwrap_or_default();
@@ -606,11 +584,9 @@ pub(crate) async fn space_git(folder: &Path) -> Option<SpaceGit> {
         branch,
         ahead,
         behind,
-        repository: main_checkout
-            .as_ref()
-            .and_then(|root| Some(root.file_name()?.to_string_lossy().into_owned())),
-        checkout,
-        main_checkout,
+        repository: checkouts.repository(),
+        checkout: Some(checkouts.checkout),
+        main_checkout: Some(checkouts.main_checkout),
         upstream,
         changes: SpaceChanges {
             files: changed_files,

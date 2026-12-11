@@ -92,6 +92,15 @@ static CONTEXT_TIER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DATE_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$").expect("a valid pattern"));
+static VARIANT_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"-(?:build-fast|build|extra-low|xhigh|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|[nrhk])$",
+    )
+    .expect("a valid pattern")
+});
+static GEMINI3_AGENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$").expect("a valid pattern")
+});
 
 fn number(entry: &Map<String, Value>, name: &str) -> Option<f64> {
     entry
@@ -184,6 +193,71 @@ fn bare_name(key: &str) -> &str {
     key.rsplit_once('/').map_or(key, |(_, bare)| bare)
 }
 
+/// The base model a variant is billed closest to (t3code's Antigravity `rateModel`, with
+/// the routers' suffixes Stats meets in other histories). Only a fallback after the exact
+/// name, so a price published for the variant itself wins.
+pub(super) fn rate_model_fallback(key: &str) -> Option<String> {
+    if GEMINI3_AGENT.is_match(key) {
+        return Some("gemini-3.5-flash".to_string());
+    }
+    match key {
+        "gemini-3.7-flash-safety-le" => return Some("gemini-3.7-flash".to_string()),
+        "gemini-pro-orchestrator-neon" => return Some("gemini-4-neon".to_string()),
+        "gemini-pro-orchestrator-argon" | "gemini-pro-orchestrator-g1-pro" => {
+            return Some("gemini-4-argon".to_string());
+        }
+        "gemini-pro-orchestrator" => return Some("gemini-4-carbon".to_string()),
+        "gemini-3-flash" => return Some("gemini-3-flash-preview".to_string()),
+        _ => {}
+    }
+    let stripped = VARIANT_SUFFIX.replace(key, "");
+    (stripped != key).then(|| stripped.into_owned())
+}
+
+fn merge_speeds(a: &SpeedRates, b: &SpeedRates) -> Option<SpeedRates> {
+    if a.standard != b.standard {
+        return None;
+    }
+    let merge_optional = |a: Option<TokenRates>, b: Option<TokenRates>| match (a, b) {
+        (Some(a), Some(b)) if a != b => None,
+        (Some(rates), _) | (_, Some(rates)) => Some(Some(rates)),
+        (None, None) => Some(None),
+    };
+    Some(SpeedRates {
+        standard: a.standard,
+        fast: merge_optional(a.fast, b.fast)?,
+        ultrafast: merge_optional(a.ultrafast, b.ultrafast)?,
+    })
+}
+
+/// Two resellers often publish complementary parts of one price list: a missing speed or
+/// tier fills from the other, while a different price for the same thing is a conflict.
+fn merge_alias_rate(a: &ModelRate, b: &ModelRate) -> Option<ModelRate> {
+    let rates = merge_speeds(&a.rates, &b.rates)?;
+    let tiers = if a.tiers.is_empty() {
+        b.tiers.clone()
+    } else if b.tiers.is_empty() {
+        a.tiers.clone()
+    } else if a.tiers.len() == b.tiers.len() {
+        a.tiers
+            .iter()
+            .zip(&b.tiers)
+            .map(|(a, b)| {
+                if a.threshold != b.threshold {
+                    return None;
+                }
+                merge_speeds(&a.rates, &b.rates).map(|rates| ContextTier {
+                    threshold: a.threshold,
+                    rates,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        return None;
+    };
+    Some(ModelRate { rates, tiers })
+}
+
 impl RateTable {
     /// The table in LiteLLM's document. Models without input and output prices are left out,
     /// rather than priced too low.
@@ -231,9 +305,10 @@ impl RateTable {
                 }
                 Some(held) if first_party && !held.1 => *held = (Some(rate.clone()), true),
                 Some(held) if held.1 == first_party => {
-                    if held.0.as_ref().is_some_and(|held| held != rate) {
-                        held.0 = None;
-                    }
+                    held.0 = held
+                        .0
+                        .as_ref()
+                        .and_then(|held| merge_alias_rate(held, rate));
                 }
                 Some(_) => {}
             }
@@ -252,13 +327,23 @@ impl RateTable {
 
     /// A model's prices: its own name, else with its maker's prefix, else without a date
     /// at its end (`claude-…-20261101`). Claude's bracketed context variants price as the
-    /// base model.
+    /// base model. A router's prefix (`devin/claude-…`) and an effort or routing suffix
+    /// (`-high`, `-build`) fall back to the base model's price rather than none: Stats are
+    /// API-equivalent estimates, and zero would hide the use altogether.
     pub fn lookup(&self, model: &str) -> Option<&ModelRate> {
         let key = normalized(model);
         let key = key.split_once('[').map_or(key.as_str(), |(base, _)| base);
         if bare_name(key).is_empty() || UNPRICEABLE.contains(&bare_name(key)) {
             return None;
         }
+        let bare = bare_name(key);
+        self.lookup_key(key)
+            .or_else(|| (bare != key).then(|| self.lookup_key(bare)).flatten())
+            .or_else(|| rate_model_fallback(key).and_then(|fallback| self.lookup_key(&fallback)))
+            .or_else(|| rate_model_fallback(bare).and_then(|fallback| self.lookup_key(&fallback)))
+    }
+
+    fn lookup_key(&self, key: &str) -> Option<&ModelRate> {
         let find = |key: &str| {
             self.rates.get(key).or_else(|| {
                 ["anthropic", "openai", "xai", "gemini"]

@@ -5,6 +5,9 @@
 //! Views of a single thread hold that thread's machine. The sidebar, the project switcher and
 //! New Thread show every machine's projects together, as t3code shows its environments.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use collections::HashMap;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 pub use projects::project_at;
@@ -18,7 +21,7 @@ use crate::server_client::{ServerClient, ServerClientEvent, Transport};
 use crate::shared_settings::ListStep;
 use crate::spaces_view::PaneKey;
 use agentz_protocol::MachineKind;
-use agentz_protocol::artifacts::Artifact;
+use agentz_protocol::artifacts::{Artifact, PageTheme};
 
 mod project_groups;
 mod relay;
@@ -204,6 +207,11 @@ pub struct Machines {
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
     shared_list_attempts: HashMap<MachineId, Vec<ListStep>>,
+    /// The app's theme for every machine's pages, given to each as it connects.
+    page_theme: Option<PageTheme>,
+    /// Cached project groups and O(1) lookups, invalidated when store revisions or grouping
+    /// settings change.
+    project_groups_cache: RefCell<Option<Rc<project_groups::CachedProjectGroups>>>,
     _settings_subscription: Subscription,
     _wake_subscription: Subscription,
 }
@@ -234,6 +242,8 @@ pub fn init(cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            page_theme: None,
+            project_groups_cache: RefCell::new(None),
             _settings_subscription: cx
                 .observe(&settings, |this: &mut Machines, _, cx| this.sync(cx)),
             _wake_subscription: Machines::observe_wake(cx),
@@ -261,6 +271,8 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            page_theme: None,
+            project_groups_cache: RefCell::new(None),
             _settings_subscription: cx.observe(&settings, |this: &mut Machines, _, cx| {
                 this.sync_servers(cx)
             }),

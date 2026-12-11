@@ -20,7 +20,9 @@ use ui::{
 
 use crate::controls::AgentIcon;
 use crate::server_client::ServerClient;
-use crate::thread_inspector::{INSPECTOR_GAP, INSPECTOR_WIDTH, ThreadInspector, rows};
+use crate::thread_inspector::{
+    INSPECTOR_GAP, METER_ROW_HEIGHT, ThreadInspector, inspector_width, rows,
+};
 use crate::usage_limits::{LOW_PERCENT, UsagePopover};
 use crate::{ToggleDiff, ToggleTerminalDrawer, open_in_editor};
 
@@ -131,7 +133,7 @@ impl AgentView {
         let has_body = !body.is_empty();
         let panel = v_flex()
             .debug_selector(|| "thread-inspector".into())
-            .w(INSPECTOR_WIDTH)
+            .w(inspector_width(window.rem_size()))
             .flex_none()
             .on_mouse_down(
                 gpui::MouseButton::Right,
@@ -441,7 +443,7 @@ impl AgentView {
                         .trigger_with_tooltip(
                             ButtonLike::new("panel-usage")
                                 .style(ButtonStyle::Subtle)
-                                .height(px(28.).into())
+                                .height(METER_ROW_HEIGHT.into())
                                 .full_width()
                                 .child(meter),
                             Tooltip::text(format!("{}: {left}% left", window.label)),

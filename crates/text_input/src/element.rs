@@ -1,7 +1,9 @@
 //! The element that lays out, scrolls and paints the text, its chips, the selection and the
 //! cursor, and the layout it leaves for the mouse and the input method.
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
@@ -22,6 +24,8 @@ pub(super) struct TextLayout {
     lines: Vec<LaidOutLine>,
     pub(super) rows: Vec<Row>,
     pub(super) chip_bounds: Vec<(ChipId, Bounds<Pixels>)>,
+    /// The lines last painted.
+    pub(super) painted: Range<usize>,
 }
 
 /// One line of the shown text, wrapped into rows.
@@ -117,12 +121,49 @@ pub(super) struct TextElement {
 }
 
 /// What the shown text is made of for a layout.
+#[derive(PartialEq)]
 struct Shaping {
     text: SharedString,
     runs: Vec<TextRun>,
     font_size: Pixels,
     line_height: Pixels,
     is_placeholder: bool,
+}
+
+/// The text as measured for the layout, kept for prepaint to use rather than shape it again.
+pub(super) struct Measured {
+    shaping: Shaping,
+    /// The last width it was shaped at, and its lines.
+    lines: RefCell<Option<(Pixels, Vec<WrappedLine>)>>,
+}
+
+impl Measured {
+    /// How many rows the text takes `width` wide, shaped again only if the width changed:
+    /// the layout measures more than once.
+    fn rows_at(&self, width: Pixels, window: &Window) -> usize {
+        let mut lines = self.lines.borrow_mut();
+        if lines.as_ref().is_none_or(|(shaped, _)| *shaped != width) {
+            *lines = Some((width, shape(&self.shaping, Some(width), window)));
+        }
+        lines.as_ref().map_or(0, |(_, lines)| {
+            lines
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum::<usize>()
+        })
+    }
+
+    /// The lines for a layout of `shaping` at `width`, if that's what was measured.
+    fn take(&self, shaping: &Shaping, width: Option<Pixels>) -> Option<Vec<WrappedLine>> {
+        if self.shaping != *shaping {
+            return None;
+        }
+        let mut lines = self.lines.borrow_mut();
+        match lines.take() {
+            Some((shaped, lines)) if Some(shaped) == width => Some(lines),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct PrepaintState {
@@ -157,19 +198,30 @@ impl TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if is_placeholder {
-            vec![base]
-        } else {
-            let chip_font = gpui::Font {
-                family: theme::theme_settings(cx).buffer_font(cx).family.clone(),
-                ..style.font()
+        let runs =
+            if is_placeholder {
+                vec![base]
+            } else {
+                let chip_font = gpui::Font {
+                    family: theme::theme_settings(cx).buffer_font(cx).family.clone(),
+                    ..style.font()
+                };
+                let marked = input.marked_range.as_ref().map(|range| {
+                    input.display_offset(range.start)..input.display_offset(range.end)
+                });
+                let dimmed = input.dimmed_range.as_ref().map(|range| {
+                    input.display_offset(range.start)..input.display_offset(range.end)
+                });
+                runs_for(
+                    &text,
+                    &base,
+                    &chip_font,
+                    &input.chips,
+                    marked,
+                    dimmed,
+                    colors.text_placeholder,
+                )
             };
-            let marked = input
-                .marked_range
-                .as_ref()
-                .map(|range| input.display_offset(range.start)..input.display_offset(range.end));
-            runs_for(&text, &base, &chip_font, &input.chips, marked)
-        };
         Shaping {
             text,
             runs,
@@ -180,13 +232,16 @@ impl TextElement {
     }
 }
 
-/// The runs for the shown text: chips in the code font, and marked text underlined.
+/// The runs for the shown text: chips in the code font, marked text underlined, and a range
+/// such as dictation's volatile guess dimmed.
 pub(super) fn runs_for(
     text: &str,
     base: &TextRun,
     chip_font: &gpui::Font,
     chips: &[Chip],
     marked: Option<Range<usize>>,
+    dimmed: Option<Range<usize>>,
+    dimmed_color: gpui::Hsla,
 ) -> Vec<TextRun> {
     let mut breaks = vec![0, text.len()];
     for chip in chips {
@@ -194,6 +249,9 @@ pub(super) fn runs_for(
     }
     if let Some(marked) = &marked {
         breaks.extend([marked.start, marked.end]);
+    }
+    if let Some(dimmed) = &dimmed {
+        breaks.extend([dimmed.start, dimmed.end]);
     }
     breaks.retain(|offset| *offset <= text.len());
     breaks.sort_unstable();
@@ -208,6 +266,9 @@ pub(super) fn runs_for(
             let is_marked = marked
                 .as_ref()
                 .is_some_and(|marked| marked.start <= range.start && range.end <= marked.end);
+            let is_dimmed = dimmed
+                .as_ref()
+                .is_some_and(|dimmed| dimmed.start <= range.start && range.end <= dimmed.end);
             TextRun {
                 len: range.end - range.start,
                 font: if in_chip {
@@ -215,6 +276,7 @@ pub(super) fn runs_for(
                 } else {
                     base.font.clone()
                 },
+                color: if is_dimmed { dimmed_color } else { base.color },
                 underline: is_marked.then(|| UnderlineStyle {
                     color: Some(base.color),
                     thickness: px(1.0),
@@ -227,15 +289,11 @@ pub(super) fn runs_for(
         .collect()
 }
 
-/// Lays out the shown text, `wrap_width` wide with several lines.
-fn lay_out(
-    shaping: &Shaping,
-    wrap_width: Option<Pixels>,
-    bounds: Bounds<Pixels>,
-    scroll_top: Pixels,
-    window: &mut Window,
-) -> TextLayout {
-    let shaped = window
+/// Shapes the shown text, `wrap_width` wide with several lines.
+fn shape(shaping: &Shaping, wrap_width: Option<Pixels>, window: &Window) -> Vec<WrappedLine> {
+    #[cfg(test)]
+    SHAPED.with(|shaped| shaped.set(shaped.get() + 1));
+    window
         .text_system()
         .shape_text(
             shaping.text.clone(),
@@ -244,7 +302,25 @@ fn lay_out(
             wrap_width,
             None,
         )
-        .unwrap_or_default();
+        .map(|lines| lines.into_vec())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the text was shaped, for tests.
+    pub(super) static SHAPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many frames laid the input out, for tests.
+    pub(super) static PREPAINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Lays out the shown text from its shaped lines.
+fn lay_out(
+    shaped: Vec<WrappedLine>,
+    shaping: &Shaping,
+    bounds: Bounds<Pixels>,
+    scroll_top: Pixels,
+) -> TextLayout {
     let mut lines = Vec::new();
     let mut rows = Vec::new();
     let mut start = 0;
@@ -283,11 +359,12 @@ fn lay_out(
         lines,
         rows,
         chip_bounds: Vec::new(),
+        painted: 0..0,
     }
 }
 
 impl Element for TextElement {
-    type RequestLayoutState = ();
+    type RequestLayoutState = Option<Rc<Measured>>;
     type PrepaintState = PrepaintState;
 
     fn id(&self) -> Option<ElementId> {
@@ -310,43 +387,31 @@ impl Element for TextElement {
         let input = self.input.read(cx);
         let Some(max_lines) = input.max_lines else {
             style.size.height = window.line_height().into();
-            return (window.request_layout(style, [], cx), ());
+            return (window.request_layout(style, [], cx), None);
         };
         let min_lines = input.min_lines.min(max_lines);
-        let shaping = TextElement::shaping(input, window, cx);
+        let measured = Rc::new(Measured {
+            shaping: TextElement::shaping(input, window, cx),
+            lines: RefCell::new(None),
+        });
         // As tall as its rows, from `min_lines` up to `max_lines`, for the width it gets.
-        let layout_id =
-            window.request_measured_layout(style, move |known, available, window, _| {
+        let layout_id = window.request_measured_layout(style, {
+            let measured = measured.clone();
+            move |known, available, window, _| {
                 let width = known.width.or(match available.width {
                     gpui::AvailableSpace::Definite(width) => Some(width),
                     _ => None,
                 });
                 let rows = width
-                    .map(|width| {
-                        window
-                            .text_system()
-                            .shape_text(
-                                shaping.text.clone(),
-                                shaping.font_size,
-                                &shaping.runs,
-                                Some(width),
-                                None,
-                            )
-                            .map(|lines| {
-                                lines
-                                    .iter()
-                                    .map(|line| line.wrap_boundaries().len() + 1)
-                                    .sum::<usize>()
-                            })
-                            .unwrap_or(1)
-                    })
+                    .map(|width| measured.rows_at(width, window).max(1))
                     .unwrap_or(1);
                 size(
                     width.unwrap_or_default(),
-                    rows.clamp(min_lines, max_lines) as f32 * shaping.line_height,
+                    rows.clamp(min_lines, max_lines) as f32 * measured.shaping.line_height,
                 )
-            });
-        (layout_id, ())
+            }
+        });
+        (layout_id, Some(measured))
     }
 
     fn prepaint(
@@ -354,14 +419,20 @@ impl Element for TextElement {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
+        measured: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        #[cfg(test)]
+        PREPAINTS.with(|prepaints| prepaints.set(prepaints.get() + 1));
         let input = self.input.read(cx);
         let shaping = TextElement::shaping(input, window, cx);
         let wrap_width = input.max_lines.map(|_| bounds.size.width);
-        let mut layout = lay_out(&shaping, wrap_width, bounds, input.scroll_top, window);
+        let shaped = measured
+            .as_ref()
+            .and_then(|measured| measured.take(&shaping, wrap_width))
+            .unwrap_or_else(|| shape(&shaping, wrap_width, window));
+        let mut layout = lay_out(shaped, &shaping, bounds, input.scroll_top);
         let line_height = layout.line_height;
 
         // Keep the cursor in view, within what can scroll.
@@ -525,7 +596,7 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        let layout = &prepaint.layout;
+        let layout = &mut prepaint.layout;
         let origin = layout.text_origin();
         let icon_color: Hsla = cx.theme().colors().icon_muted;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -535,7 +606,23 @@ impl Element for TextElement {
             for (chip, _) in &prepaint.chips {
                 window.paint_quad(chip.clone());
             }
-            for line in &layout.lines {
+            // Only the lines in view, as a few of a long text are, and with a line to spare
+            // either side for glyphs that reach past theirs.
+            let visible = window.content_mask().bounds;
+            let line_height = layout.line_height;
+            let line_bottom = |line: &LaidOutLine| {
+                origin.y + line.top + line_height * (line.line.wrap_boundaries().len() + 1) as f32
+            };
+            let first = layout
+                .lines
+                .partition_point(|line| line_bottom(line) < visible.top() - line_height);
+            let end = first
+                + layout.lines[first..]
+                    .iter()
+                    .take_while(|line| origin.y + line.top <= visible.bottom() + line_height)
+                    .count();
+            layout.painted = first..end;
+            for line in &layout.lines[first..end] {
                 if let Err(error) = line.line.paint(
                     origin + point(px(0.), line.top),
                     layout.line_height,
@@ -581,6 +668,7 @@ impl Element for TextElement {
             lines: Vec::new(),
             rows: Vec::new(),
             chip_bounds: Vec::new(),
+            painted: 0..0,
         };
         let layout = std::mem::replace(&mut prepaint.layout, empty);
         self.input.update(cx, |input, _cx| {

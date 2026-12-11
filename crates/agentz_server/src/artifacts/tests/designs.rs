@@ -9,7 +9,7 @@ use super::{design, variant};
 #[test]
 fn a_design_is_checked_before_it_is_published() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let mut publish = design(
         None,
         &[("Three tiers", "", b"a"), ("Three tiers", "", b"b")],
@@ -31,7 +31,7 @@ fn a_design_is_checked_before_it_is_published() {
 #[test]
 fn picks_carry_over_to_the_next_version_by_name() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
         .publish(design(
             None,
@@ -253,7 +253,7 @@ fn wanted(names: &[&str]) -> TopicPicks {
 #[test]
 fn a_pick_any_topic_is_told_in_words_and_wanted_variant_by_variant() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
         .publish(features(None, &["Export", "Search", "Sharing"]))
         .expect("features without pictures");
@@ -345,7 +345,7 @@ fn a_pick_any_topic_is_told_in_words_and_wanted_variant_by_variant() {
 #[test]
 fn a_pick_one_topic_takes_no_wanted_and_a_pick_any_topic_no_today() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
         .publish(design(None, &[("Three tiers", "", b"a")]))
         .expect("publish");
@@ -379,7 +379,7 @@ fn a_pick_one_topic_takes_no_wanted_and_a_pick_any_topic_no_today() {
 #[test]
 fn what_is_wanted_carries_over_to_the_next_version_by_name() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut store = ArtifactStore::load(temp.path());
+    let mut store = ArtifactStore::load_for_test(temp.path());
     let (id, _) = store
         .publish(features(None, &["Export", "Search", "Sharing"]))
         .expect("publish");

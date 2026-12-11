@@ -1,6 +1,8 @@
 //! Every machine's projects as the projects list shows them: combined into groups as the
 //! grouping settings say (t3code's `buildProjectGroups`).
 
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::{PeerCheckout, PeerCheckouts};
@@ -10,29 +12,118 @@ use projects::{Project, ProjectId, ThreadOrder};
 use ui::SharedString;
 
 use crate::app_settings::AppSettingsStore;
-use crate::project_store::ProjectStore;
 
 use super::{GroupKey, MachineId, Machines, ProjectGroup, ProjectGroupingMode, ProjectKey, Scope};
 
+#[derive(PartialEq, Eq)]
+struct ProjectGroupsCacheKey {
+    revisions: Vec<(MachineId, u64)>,
+    grouping: ProjectGroupingMode,
+    overrides: BTreeMap<GroupKey, ProjectGroupingMode>,
+    show_repository_owner: bool,
+    thread_order: Option<ThreadOrder>,
+}
+
+impl ProjectGroupsCacheKey {
+    fn capture(machines: &Machines, cx: &App) -> Self {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        let revisions = machines
+            .clients
+            .iter()
+            .map(|client| {
+                let client = client.read(cx);
+                (client.machine(), client.projects().read(cx).revision())
+            })
+            .collect();
+        Self {
+            revisions,
+            grouping: settings.project_grouping,
+            overrides: settings.project_grouping_overrides.clone(),
+            show_repository_owner: settings.show_repository_owner,
+            thread_order: machines.optional_thread_order(cx),
+        }
+    }
+
+    fn matches(&self, machines: &Machines, cx: &App) -> bool {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        if self.grouping != settings.project_grouping
+            || self.show_repository_owner != settings.show_repository_owner
+            || self.thread_order != machines.optional_thread_order(cx)
+            || self.revisions.len() != machines.clients.len()
+            || self.overrides != settings.project_grouping_overrides
+        {
+            return false;
+        }
+        self.revisions
+            .iter()
+            .zip(&machines.clients)
+            .all(|((machine, revision), client)| {
+                let client = client.read(cx);
+                client.machine() == *machine && client.projects().read(cx).revision() == *revision
+            })
+    }
+}
+
+pub(super) struct CachedProjectGroups {
+    key: ProjectGroupsCacheKey,
+    pub(super) groups: Vec<ProjectGroup>,
+    pub(super) by_key: HashMap<GroupKey, usize>,
+    pub(super) by_project: HashMap<ProjectKey, usize>,
+}
+
+impl CachedProjectGroups {
+    pub(super) fn group(&self, key: &GroupKey) -> Option<&ProjectGroup> {
+        let &index = self.by_key.get(key)?;
+        self.groups.get(index)
+    }
+
+    pub(super) fn group_of(&self, machine: MachineId, project: ProjectId) -> Option<&ProjectGroup> {
+        let &index = self.by_project.get(&ProjectKey { machine, project })?;
+        self.groups.get(index)
+    }
+}
+
 impl Machines {
-    /// Every machine's projects, combined as the grouping settings say, in the machines'
-    /// order or by latest activity.
-    pub fn project_groups(&self, cx: &App) -> Vec<ProjectGroup> {
+    fn optional_thread_order(&self, cx: &App) -> Option<ThreadOrder> {
+        self.clients
+            .first()
+            .map(|client| client.read(cx).projects().read(cx).thread_order())
+    }
+
+    pub(super) fn cached_project_groups(&self, cx: &App) -> Rc<CachedProjectGroups> {
+        if let Some(cached) = self.project_groups_cache.borrow().as_ref()
+            && cached.key.matches(self, cx)
+        {
+            return cached.clone();
+        }
+        let key = ProjectGroupsCacheKey::capture(self, cx);
         let settings = AppSettingsStore::global(cx).read(cx).settings();
         let mut projects = Vec::new();
-        let mut activity = HashMap::default();
+        let mut activity: HashMap<ProjectKey, SystemTime> = HashMap::default();
+        let sort_by_activity = key.thread_order == Some(ThreadOrder::LastActivity);
         for client in &self.clients {
             let client = client.read(cx);
             let machine = client.machine();
             let store = client.projects().read(cx);
+            if sort_by_activity {
+                for thread in store.threads() {
+                    if let Some(at) = thread.last_activity_at {
+                        let project_key = ProjectKey {
+                            machine,
+                            project: thread.project_id,
+                        };
+                        activity
+                            .entry(project_key)
+                            .and_modify(|latest| {
+                                if at > *latest {
+                                    *latest = at;
+                                }
+                            })
+                            .or_insert(at);
+                    }
+                }
+            }
             for project in store.projects() {
-                activity.insert(
-                    ProjectKey {
-                        machine,
-                        project: project.id,
-                    },
-                    latest_activity(store, project.id),
-                );
                 projects.push((machine, project.clone()));
             }
         }
@@ -42,23 +133,52 @@ impl Machines {
             &settings.project_grouping_overrides,
             settings.show_repository_owner,
         );
-        if self.thread_order(cx) == ThreadOrder::LastActivity {
+        if sort_by_activity {
             let group_activity = |group: &ProjectGroup| {
                 group
                     .members
                     .iter()
                     .filter_map(|(machine, project)| {
-                        *activity.get(&ProjectKey {
-                            machine: *machine,
-                            project: project.id,
-                        })?
+                        activity
+                            .get(&ProjectKey {
+                                machine: *machine,
+                                project: project.id,
+                            })
+                            .copied()
                     })
                     .max()
             };
             // Stable, so projects without threads keep their added order at the end.
             groups.sort_by_cached_key(|group| std::cmp::Reverse(group_activity(group)));
         }
-        groups
+        let mut by_key = HashMap::default();
+        let mut by_project = HashMap::default();
+        for (index, group) in groups.iter().enumerate() {
+            by_key.insert(group.key.clone(), index);
+            for (machine, project) in &group.members {
+                by_project.insert(
+                    ProjectKey {
+                        machine: *machine,
+                        project: project.id,
+                    },
+                    index,
+                );
+            }
+        }
+        let cached = Rc::new(CachedProjectGroups {
+            key,
+            groups,
+            by_key,
+            by_project,
+        });
+        *self.project_groups_cache.borrow_mut() = Some(cached.clone());
+        cached
+    }
+
+    /// Every machine's projects, combined as the grouping settings say, in the machines'
+    /// order or by latest activity.
+    pub fn project_groups(&self, cx: &App) -> Vec<ProjectGroup> {
+        self.cached_project_groups(cx).groups.clone()
     }
 
     /// The name the project shows under everywhere: its combined project's when it has copies
@@ -68,31 +188,21 @@ impl Machines {
             return project.name();
         }
         let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let projects = self
-            .clients
-            .iter()
-            .flat_map(|client| {
-                let client = client.read(cx);
-                let machine = client.machine();
-                client
-                    .projects()
-                    .read(cx)
-                    .projects()
-                    .iter()
-                    .filter(|project| project.repository.is_some())
-                    .map(move |project| (machine, project.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        build_project_groups(
-            projects,
-            settings.project_grouping,
-            &settings.project_grouping_overrides,
-            settings.show_repository_owner,
-        )
-        .into_iter()
-        .find(|group| group.contains(machine, project.id))
-        .map_or_else(|| project.name(), |group| group.name())
+        let physical = GroupKey::of_project(ProjectKey {
+            machine,
+            project: project.id,
+        });
+        let mode = settings
+            .project_grouping_overrides
+            .get(&physical)
+            .copied()
+            .unwrap_or(settings.project_grouping);
+        let key = logical_key(project, mode).unwrap_or(physical);
+        let cached = self.cached_project_groups(cx);
+        cached
+            .group(&key)
+            .filter(|group| group.contains(machine, project.id))
+            .map_or_else(|| project.name(), ProjectGroup::name)
     }
 
     /// The copy whose icon stands for the project, when that isn't the project itself: the
@@ -105,40 +215,25 @@ impl Machines {
         project: &Project,
         cx: &App,
     ) -> Option<(MachineId, Project)> {
-        let repository = project.repository.as_ref()?;
+        project.repository.as_ref()?;
         let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let logical = |machine: MachineId, project: &Project| {
-            let physical = GroupKey::of_project(ProjectKey {
-                machine,
-                project: project.id,
-            });
-            let mode = settings
-                .project_grouping_overrides
-                .get(&physical)
-                .copied()
-                .unwrap_or(settings.project_grouping);
-            logical_key(project, mode)
-        };
-        let key = logical(machine, project)?;
-        for client in &self.clients {
-            let client = client.read(cx);
-            let other_machine = client.machine();
-            for other in client.projects().read(cx).projects() {
-                let is_copy = other
-                    .repository
-                    .as_ref()
-                    .is_some_and(|other| other.canonical_key == repository.canonical_key)
-                    && logical(other_machine, other).as_ref() == Some(&key);
-                if !is_copy {
-                    continue;
-                }
-                if other_machine == machine && other.id == project.id {
-                    return None;
-                }
-                return Some((other_machine, other.clone()));
-            }
+        let physical = GroupKey::of_project(ProjectKey {
+            machine,
+            project: project.id,
+        });
+        let mode = settings
+            .project_grouping_overrides
+            .get(&physical)
+            .copied()
+            .unwrap_or(settings.project_grouping);
+        let key = logical_key(project, mode)?;
+        let cached = self.cached_project_groups(cx);
+        let group = cached.group(&key)?;
+        let (other_machine, other) = group.members.first()?;
+        if *other_machine == machine && other.id == project.id {
+            return None;
         }
-        None
+        Some((*other_machine, other.clone()))
     }
 
     /// The machines a group is on, for its badge (t3code's `ProjectEnvironmentBadge`):
@@ -194,9 +289,7 @@ impl Machines {
     }
 
     pub fn group(&self, key: &GroupKey, cx: &App) -> Option<ProjectGroup> {
-        self.project_groups(cx)
-            .into_iter()
-            .find(|group| &group.key == key)
+        self.cached_project_groups(cx).group(key).cloned()
     }
 
     /// The group a project belongs to.
@@ -206,25 +299,18 @@ impl Machines {
         project: ProjectId,
         cx: &App,
     ) -> Option<ProjectGroup> {
-        self.project_groups(cx)
-            .into_iter()
-            .find(|group| group.contains(machine, project))
+        self.cached_project_groups(cx)
+            .group_of(machine, project)
+            .cloned()
     }
 
     /// The groups the scope shows.
     pub fn visible_groups(&self, cx: &App) -> Vec<ProjectGroup> {
-        self.groups_in(&self.scope(cx), cx)
-    }
-
-    pub(super) fn groups_in(&self, scope: &Scope, cx: &App) -> Vec<ProjectGroup> {
-        let groups = self.project_groups(cx);
-        match scope {
-            Scope::All => groups,
+        let cached = self.cached_project_groups(cx);
+        match self.scope(cx) {
+            Scope::All => cached.groups.clone(),
             Scope::Chats => Vec::new(),
-            Scope::Group(key) => groups
-                .into_iter()
-                .filter(|group| &group.key == key)
-                .collect(),
+            Scope::Group(key) => cached.group(&key).cloned().into_iter().collect(),
         }
     }
 }
@@ -238,6 +324,7 @@ pub(super) fn build_project_groups(
     show_repository_owner: bool,
 ) -> Vec<ProjectGroup> {
     let mut groups: Vec<ProjectGroup> = Vec::new();
+    let mut by_key: HashMap<GroupKey, usize> = HashMap::default();
     for (machine, project) in projects {
         let physical = GroupKey::of_project(ProjectKey {
             machine,
@@ -245,13 +332,16 @@ pub(super) fn build_project_groups(
         });
         let mode = overrides.get(&physical).copied().unwrap_or(mode);
         let key = logical_key(&project, mode).unwrap_or(physical);
-        match groups.iter_mut().find(|group| group.key == key) {
-            Some(group) => group.members.push((machine, project)),
-            None => groups.push(ProjectGroup {
-                key,
-                label: project.name(),
-                members: vec![(machine, project)],
-            }),
+        match by_key.get(&key).copied() {
+            Some(index) => groups[index].members.push((machine, project)),
+            None => {
+                by_key.insert(key.clone(), groups.len());
+                groups.push(ProjectGroup {
+                    key,
+                    label: project.name(),
+                    members: vec![(machine, project)],
+                });
+            }
         }
     }
     for group in &mut groups {
@@ -378,13 +468,4 @@ pub(super) fn peer_checkouts(
         }
     }
     checkouts
-}
-
-fn latest_activity(store: &ProjectStore, project: ProjectId) -> Option<SystemTime> {
-    store
-        .threads()
-        .iter()
-        .filter(|thread| thread.project_id == project)
-        .filter_map(|thread| thread.last_activity_at)
-        .max()
 }

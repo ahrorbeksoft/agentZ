@@ -37,6 +37,7 @@ use crate::{NewThread, OpenFolder, OpenSettings};
 mod artifact_pages;
 mod attention;
 mod changes_panel;
+mod dictation;
 #[cfg(test)]
 mod draft_tests;
 mod drafts;
@@ -242,8 +243,24 @@ impl Shell {
                     }
                 },
             ),
+            cx.observe_in(
+                &crate::dictation::session::DictationSession::global(cx),
+                window,
+                |this, session, _, cx| {
+                    let session = session.read(cx);
+                    // Once the microphone is off, a hidden target is only a retained view.
+                    // Close it as leaving the thread ordinarily does, so its draft is saved
+                    // and the server doesn't treat the thread as open in this window.
+                    if !session.is_active()
+                        && let Some(target) = session.target_key()
+                        && this.active_thread != Some(target)
+                    {
+                        this.open_threads.remove(&target);
+                    }
+                    cx.notify();
+                },
+            ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
-                this.push_page_theme(cx);
                 // Close views (and stop their agents) for threads that were deleted, removed
                 // along with their project, or whose machine was removed. Archived threads stay
                 // open, read-only.
@@ -350,6 +367,8 @@ impl Shell {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
+                #[cfg(target_os = "macos")]
+                crate::dictation::hotkey::configure_now(cx);
                 this.mark_active_thread_viewed(window, cx)
             }),
             // t3code's notice takes Cmd-Z even in a text field until another key is pressed.
@@ -367,6 +386,7 @@ impl Shell {
                     this.open_project_settings(*project_id, window, cx)
                 }
                 SidebarEvent::CustomSnooze(thread) => this.open_custom_snooze(*thread, window, cx),
+                SidebarEvent::FocusMain => this.focus_main(window, cx),
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
             cx.observe_window_appearance(window, |_, _, cx| {
@@ -402,6 +422,9 @@ impl Shell {
                 .log_err();
             cx.activate(true);
         });
+        // Machines give it to each server as it connects, and the observers above as it
+        // changes.
+        artifact_pages::push_page_theme(&machines, cx);
         Self {
             focus_handle: cx.focus_handle(),
             machines,
@@ -545,6 +568,7 @@ impl Render for Shell {
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
         let shows_workspaces = self.view == MainView::Workspaces;
+        self.sync_hidden_terminal_threads(shows_workspaces || is_diff_full_screen, cx);
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window.window_decorations();
@@ -712,8 +736,9 @@ impl Render for Shell {
                         }),
                 )
             })
+            .children(self.render_dictation_pill(cx))
             .when_some(sheet, |shell, (name, sheet)| {
-                shell.child(self.render_sheet(name, sheet, cx))
+                shell.child(self.render_sheet(name, sheet, window, cx))
             })
             .when_some(
                 self.new_thread_modal

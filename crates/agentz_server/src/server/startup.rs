@@ -110,6 +110,8 @@ impl Server {
             .log_err()
             .unwrap_or_default();
         let artifacts = ArtifactStore::load(&data_dir);
+        let transcript_saver = transcripts::TranscriptSaver::new(data_dir.clone());
+        let attachment_writer = agent_thread::AttachmentWriter::start();
         // A handed-over socket keeps the port open links name; binding it again would fail
         // while the server before still holds it.
         #[cfg(unix)]
@@ -175,6 +177,7 @@ impl Server {
             favicon_projects: BTreeMap::new(),
             reading_favicons: false,
             reading_copy_statuses: false,
+            reading_spaces_git: false,
             storage: Storage {
                 cleanup: WorkspaceCleanup {
                     rules: cleanup_file.rules.clone(),
@@ -238,6 +241,8 @@ impl Server {
             agent_sweep_at: None,
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),
+            transcript_saver,
+            attachment_writer,
             transcript_save_scheduled: false,
             restarts,
             keep_awake: KeepAwake::new(config.keep_awake),
@@ -315,7 +320,7 @@ impl Server {
         server.delete_attachments(orphaned);
         for thread_id in transcripts::list(&server.data_dir) {
             if server.projects.thread(thread_id).is_none() {
-                transcripts::remove(&server.data_dir, thread_id).log_err();
+                server.transcript_saver.remove(thread_id);
             }
         }
         server.sweep_drafts();
@@ -329,7 +334,12 @@ impl Server {
             loop {
                 tokio::time::sleep(REPOSITORY_SWEEP_INTERVAL).await;
                 let sweep = Input::Run(Box::new(|server: &mut Server| {
-                    server.refresh_repositories()
+                    server.refresh_repositories();
+                    // An icon put in a project's folder, while an app shows them. A new
+                    // project or a chosen icon is looked at at once.
+                    if server.has_session_subscribers() {
+                        server.refresh_favicons();
+                    }
                 }));
                 if inputs.unbounded_send(sweep).is_err() {
                     break;
@@ -342,7 +352,6 @@ impl Server {
                 tokio::time::sleep(GIT_HEAD_INTERVAL).await;
                 let refresh = Input::Run(Box::new(|server: &mut Server| {
                     server.refresh_git_heads();
-                    server.refresh_favicons();
                     server.refresh_copy_statuses();
                 }));
                 if inputs.unbounded_send(refresh).is_err() {

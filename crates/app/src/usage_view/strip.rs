@@ -20,7 +20,9 @@ pub(super) fn render_strip(agents: &[UsageAgent], now: SystemTime, cx: &App) -> 
     h_flex()
         .debug_selector(|| "usage-strip".into())
         .flex_wrap()
-        .items_start()
+        // A row's tiles share its height, their lines naming who has most left at their foot,
+        // as a dashboard's cards are: one agent's extra figures made its tile alone taller.
+        .items_stretch()
         .gap_3()
         .children(agents.iter().map(|agent| render_tile(agent, now, cx)))
         .into_any_element()
@@ -60,18 +62,27 @@ fn render_tile(agent: &UsageAgent, now: SystemTime, cx: &App) -> AnyElement {
                 }),
         )
         .child(
-            h_flex().gap_5().flex_wrap().children(
-                pools
-                    .iter()
-                    .enumerate()
-                    .map(|(index, pool)| render_pooled_figure(&agent.id.0, index, pool, cx)),
-            ),
+            h_flex()
+                .flex_1()
+                .items_start()
+                .content_start()
+                .gap_5()
+                .flex_wrap()
+                .children(
+                    pools
+                        .iter()
+                        .enumerate()
+                        .map(|(index, pool)| render_pooled_figure(&agent.id.0, index, pool, cx)),
+                ),
         )
         .children(most.map(|line| {
-            Label::new(line)
-                .size(LabelSize::XSmall)
-                .color(Color::Placeholder)
-                .truncate()
+            let selector = format!("usage-tile-{}-most", agent.id.0);
+            div().debug_selector(move || selector).child(
+                Label::new(line)
+                    .size(LabelSize::XSmall)
+                    .color(Color::Placeholder)
+                    .truncate(),
+            )
         }))
         .into_any_element()
 }

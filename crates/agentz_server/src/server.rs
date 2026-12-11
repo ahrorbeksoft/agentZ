@@ -59,7 +59,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::{AgentThread, ThreadMessage, ThreadView};
+use agent_thread::{AgentThread, AttachmentWriter, ThreadMessage, ThreadView};
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpServer;
@@ -155,6 +155,8 @@ pub(crate) struct FollowUp {
 struct Client {
     outgoing: mpsc::UnboundedSender<ServerMessage>,
     subscribed_to_session: bool,
+    /// The client shows Settings › Storage ([`agentz_protocol::Request::WatchStorage`]).
+    watches_storage: bool,
     /// What the client has been sent of each thread it subscribed to.
     threads: HashMap<ConnectionId, ThreadView>,
     /// And of each terminal it watches.
@@ -238,6 +240,8 @@ pub(crate) struct Server {
     favicon_projects: BTreeMap<ProjectId, Option<PathBuf>>,
     reading_favicons: bool,
     reading_copy_statuses: bool,
+    /// The workspaces' and terminal threads' folders are being read in git.
+    reading_spaces_git: bool,
     /// A read of the local servers threads started is running.
     scanning_local_servers: bool,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
@@ -358,6 +362,10 @@ pub(crate) struct Server {
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last
     /// saved or loaded at.
     saved_transcripts: HashMap<ThreadId, u64>,
+    /// Writes and removes transcripts off the event loop, in the order each thread changed.
+    transcript_saver: crate::transcripts::TranscriptSaver,
+    /// Writes and removes attachments off the event loop, in the order they changed.
+    attachment_writer: AttachmentWriter,
     /// Transcripts that changed are saved soon.
     transcript_save_scheduled: bool,
     /// What a restart would cut short, and what the last one did ([`restarts`]).

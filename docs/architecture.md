@@ -87,8 +87,11 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   snapshot, then as changes (`Event::Projects`, `ProjectsSnapshot::update_to` and `apply`):
   only the threads that changed, with every thread's id in order, so a parent with hundreds
   of subthreads doesn't send them all, prompts and results, with each change.
-- Every enum ends in `#[serde(untagged)] Unknown(serde_json::Value)`, so newer variants don't
-  break older clients.
+- The envelope and hot payload enums (`ClientKind`, `ClientMessage`, `ServerMessage`,
+  `Request`, `Response`, `Event`, `TerminalInput` and `AgentSettingsChange`) have no `Unknown`
+  fallbacks: they forced serde to buffer every frame as a generic document before decoding it.
+  Frames are written as one buffer (length and body), and a frame a peer doesn't know is a
+  protocol error, since the app and its servers update together.
 
 ## Crates
 
@@ -162,7 +165,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
-| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo are in `content.rs`, layout and painting in `element.rs`, keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
+| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
 `tooling/bundle-mac.sh` makes `target/bundle/agentZ.app` with the icon
@@ -284,9 +287,15 @@ Both sides replace a file as herdr saves its state (`projects::write_durably`): 
 it, synced to disk, renamed into place, then the folder synced, so a crash or power loss leaves
 the old file or the whole new one. Only its owner can read it (0600): agents' settings and MCP
 servers keep API keys. Writes from background tasks go in the order they were asked for
-(`projects::OrderedWrites`), so an older one never lands over a newer. A `state.json` that's
+(`projects::OrderedWrites`), so an older one never lands over a newer. The server's own steady
+writes (threads, spaces, queues, accounts, transcripts, artifacts and attachments) go on
+saver threads too, so their `fsync`s don't stall its one state task; they're flushed when it
+exits or hands off, and a handoff then stops them before the new server owns the files. A `state.json` that's
 there but can't be read stops the server from starting, since an empty store would take every
-thread for deleted and remove its files.
+thread for deleted and remove its files. `state.json` is written only when what it keeps
+changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
+threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
+local servers: `runtime_changed`), which clients still hear of through `revision`.
 
 ## Features
 
@@ -407,9 +416,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
   projects (`ProjectStore::git_head`), so remote machines' cards show theirs too. It finds its
-  projects' favicons the same way, as t3code's server does (`favicons.rs`,
-  `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`): its well-known files in
+  projects' favicons as t3code's server does (`favicons.rs`,
+  `server/favicon_reads.rs`, t3code's `ProjectFaviconResolver`), on session subscribe, when a
+  project changes and every 60 seconds while an app is subscribed: its well-known files in
   order, then the icon an `index.html` or a root route declares, inside the project's folder.
+  Folder scans and image reads run off the server's state task, so they can't stall it.
   The app shows this Mac's from disk and fetches another machine's from its server
   (`Request::ProjectFavicon`), with the monogram while it loads or when there's none.
   Settings' Project Icon row chooses one as t3code's `ProjectIconPickerDialog` and
@@ -423,7 +434,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   its first copy's, This Mac's (`Machines::shared_icon_project`), so a thread there doesn't
   show a letter tile for an image only This Mac has.
 - **Thread cards** (`sidebar/thread_card.rs`, `sidebar/details.rs`, `sidebar/thread_menu.rs`,
-  `sidebar/search.rs`, t3code): title, agent and machine icons (the machine's only
+  `sidebar/search.rs`, t3code): the thread and search lists are virtualized with GPUI's
+  `list`, and the project groups their rows come from are cached by the store's revision. A
+  card has title, agent and machine icons (the machine's only
   mark on a card, Disconnected while it's offline; draft rows name it), the thread's own
   branch with a worktree or pasture marker, its subthreads' count by a people icon (accent
   while one runs; the details say "3 subthreads, 1 running") that folds their rows (see
@@ -622,9 +635,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Archived lists them with the chat icon, only them under Chats.
 - **Settings sheet** (`shell/sheets.rs`, `Shell::{open_settings, close_settings}` in
   `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
-  sheet; `design/composer-subthreads` topic 12 B, as t3code's Settings and Usage pages take
-  the window): Settings opens as a sheet over the window below the title bar, 24 px in from
-  its edges (`SHEET_INSET`) and following the window as it resizes, which it dims at 45%; the sidebar, the thread and its Changes
+  sheet; `design/composer-subthreads` topic 12 A, which the user took over 12 B's almost
+  the whole window): Settings opens as a sheet centered over the window below the title bar,
+  growing with it (`sheet_size`: 85% of it, between 980 × 620 and 1280 × 860, at least
+  `SHEET_INSET` from its edges), which it dims at 45%; the sidebar, the thread and its Changes
   panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at its top right (`close-settings`),
@@ -641,7 +655,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
   open_stats, close_usage_sheet}`; topic 2 B): each opens its own sheet of the Settings
-  sheet's size (almost the whole window) and behavior (the same `render_sheet`: dimmed window, a press outside, × or
+  sheet's size and behavior (the same `render_sheet`: dimmed window, a press outside, × or
   Escape closes it, focus given back). One sheet shows at a time: opening another closes the
   one open (`replace_sheet`) and keeps the focus to give back from before the first. Both
   headers are `sheet_header.rs`'s (topics 15 A, 18 B): the view's name, then t3code's
@@ -667,11 +681,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the account with most left in its tightest window and when that resets ("Most left: Side
   · 78% Weekly · resets in 4d 23h"). Under the strip, a bordered group per agent (its logo,
   name, "3 accounts") with a row per account (`rows.rs`): the avatar, name (Rename's, else
-  the email), plan and email, its machines' tags, then each window side by side (its name,
-  suffixed with its pool for an account with pools — "5-hour · Claude and GPT models" —
-  since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
+  the email), plan and email, its machines' tags, then its windows in three columns, each a
+  third of the windows area, so they line up from row to row whatever an account's window
+  count, and a fourth (Antigravity's) wraps onto a second line in the same columns. Each has
+  its name, suffixed with its pool for an account with pools — "5-hour · Claude and GPT
+  models" — since the rows have no pool tabs, "38% left", a bar with the even-pace tick,
   `usage_limits::render_bar`, and "resets in 2h" or, red with the flame, "runs out in
-  1h 42m"). A row's hover card (`hover_card.rs`, a
+  1h 42m", which is left out when it doesn't fit beside the name and what's left, so the
+  name stays whole. A row's hover card (`hover_card.rs`, a
   hoverable tooltip, so its buttons can be reached) has the account, its machines, "Read 2m
   ago on devbox1 at 14:05" from the newest of its machines' reads, whose windows it shows,
   then its limit resets with Use Reset (asking first in the shell's modal layer, then used on
@@ -940,7 +957,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   skill of its own by that name, naming the accounts when only some do. Add Skill is Add from
   Folder… (a folder on this Mac, sent in base64 up to 32 MB without `.git`, `.DS_Store` or
   linked folders, `Request::AddSkill`) and Create a Skill (Zed's form and checks, Enter making
-  a new line in its content, `Request::CreateSkill`). The server writes a skill into a hidden
+  a new line in its content, `Request::CreateSkill`). Tab and Shift-Tab go round a form's
+  fields, as Zed's forms take them (`form_fields.rs`): this one, Add Custom Agent's, an MCP
+  server's and the Add Machine dialog's; an agent's form card goes through its fields and
+  checkboxes in the window's Tab order, as Zed's elicitation card does. The server writes a skill into a hidden
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
@@ -1011,9 +1031,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
   (`Request::ClearStorage`). Only the cleanup rules (below) delete anything on their own. With
   more than one machine, a machine picker with Shared (above) sits in the header. The server
-  measures as `du` does, on a blocking thread (`storage::measure`), only while an app is
-  subscribed: threads again at most every 5 seconds after they change, worktrees, pastures and
-  agents every 5 minutes or when an agent is installed or removed, and sends it in the session
+  measures as `du` does, on a blocking thread (`storage::measure`), only while Settings ›
+  Storage shows the machine (`Request::WatchStorage`): threads again at most every 5 seconds
+  after their saved state changes, worktrees, pastures and
+  agents every 5 minutes or when an agent is installed or removed (reusing downloaded Node.js's
+  size for the same version between full checks), and sends it in the session
   snapshot and `Event::Storage`. Worktrees and pastures left in `worktrees/` and `pastures/` by
   a removed project are listed too; without `force`, the server won't remove a left pasture with
   commits on no remote, as it won't a project's.
@@ -1102,7 +1124,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   it as it renders (`text_size::apply`: 16 px at 14, GPUI's default), and the theme's UI and
   code font sizes, which menus, markdown and code read in pixels, follow (`AppThemeSettings`,
   code 0.5 px under the text). Lengths given in pixels (the sidebar's width, the title bar)
-  stay. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
+  stay, but the thread panel grows past its 280 px when larger text needs it. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
   at 14, t3code's size): they have no size of their own.
 - **Permissions** (`settings_page/permissions.rs`, `agentz_server/src/mac_permissions.rs`,
   `Request::MacPermissions`; `design/composer-subthreads` topic 15 A, t3code's
@@ -1140,6 +1162,29 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   item is cut short with an ellipsis before "N left" rather than faded under a cover as Zed's.
   The artifacts pages in the browser show the picture the same way (see Artifacts' theme).
 
+### Dictation
+
+macOS voice input follows t3code's composer UX and Telegram Dictator's recognition approach
+(both read-only references; Dictator is MIT). `crates/app/build.rs` compiles the Swift helper in
+`crates/app/native/dictation/` as `agentz-dictation` beside the app. The helper owns Apple's
+on-device recognizer, the automatic language race, microphone choice and level meter, and
+relaunches itself disclaimed so its embedded microphone and speech usage descriptions are the
+ones macOS checks. `crates/app/src/dictation.rs` is its JSON-lines protocol; `dictation/session.rs`
+owns the one app-wide dictation, which keeps its target thread's view open after the user leaves
+the thread and puts settled words in the composer with the volatile guess dimmed
+(`dictation/insertion.rs`). `agent_view/dictation.rs` is the composer's mic and ⌘⇧D: a tap
+toggles, and a hold of 300 ms or more finishes on release, as t3code's shortcut does. The pill
+away from the thread is `shell/dictation.rs`; Settings › Dictation is
+`settings_page/dictation.rs`.
+
+The optional push-to-talk key is Dictator's part of the design: `dictation/push_gesture.rs` has
+its Hold or double-tap, Hold, Tap and Double-tap modes, and `dictation/hotkey.rs` a Core
+Graphics event tap for Right ⌥, Right ⌘, Fn or the custom key while another app is focused. It
+is installed only when Accessibility is already trusted, never by asking macOS for it. A press
+aimed outside agentZ starts an external dictation: `dictation/hud.rs` shows the waveform and
+live words in a small floating panel, and `dictation/output.rs` types the final transcript into
+the focused app with Unicode key events rather than replacing the clipboard.
+
 ### Agent threads
 
 - **Thread view** (`agent_view.rs` and its feature modules in `agent_view/`, Zed's `agent_ui` thread view): messages, tool calls, diffs,
@@ -1150,7 +1195,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
   GPUI's `list` (a head row, the entries, a tail row) in Zed's tail-follow mode, so only the rows
   in view are drawn, also while typing or as the cursor blinks. The app keeps a revision per
-  entry, and the view redoes only the changed entries' markdown and row heights. The server
+  entry, and the view redoes only the changed entries' markdown and row heights. Markdown is
+  created with its parsing deferred until laid out or searched, streaming chunks collect for
+  80 ms before one append copies and reparses the growing text, and markdown entities and their
+  observers are pruned with the entries that made them. The server
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
   and sends streamed text as what was appended (`ThreadUpdate::appended`), not the whole message
   each chunk.
@@ -1211,17 +1259,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
   each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
-  its agent stops, and before the server exits or hands off. A thread starts from it, and while
+  its agent stops, and before the server exits or hands off. Saves are serialized when they're
+  due and written by one saver thread in each thread's order; opening a thread waits for any
+  queued write of it and reads it off the server's task, and the session doesn't open until
+  that read lands, so replayed messages can't be added underneath it. While
   its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
   (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
   `session/fork`. What the agent sends the session goes through the connection's handlers, in
   one order with the wire's markers.
-  Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save encodes the thread's
-  own entries straight into the file (`TranscriptRef`), without copying the conversation or
-  holding its JSON in memory: with a copy of a long conversation every 2 seconds, the server
-  held many times its size, and grew to gigabytes over a day of work.
+  Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save reads
+  the thread's entries as one borrowed view (`TranscriptRef`), without cloning the conversation;
+  its JSON is one contiguous buffer for the saver thread to write.
 - **Session settings** (`agent_thread/src/choices.rs`, `AgentThread::{apply_choices,
   remember_choices}`, `Transcript::{choices, usage}`; Zed's `apply_default_config_options`):
   each session a thread opens gets the thread's own settings (model, effort, mode, …) as it
@@ -1296,7 +1346,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
-  (`INSPECTOR_WIDTH`), under the header and beside the conversation and the drawer, with a
+  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more
+  (`thread_inspector::inspector_width`), so the foot's rows keep their text, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
@@ -1340,18 +1391,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
   open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
   `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
-  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running · 2
-  queued" over the parent (t3code's corner-up arrow, a one-line row), then one pre-order tree of
-  the whole family from its top-level thread, ordered as t3code's `compareOverviewNodes`
-  (families at work first, oldest start first so rows don't jump; then finished families, newest
-  first), and the subchats in a section of their own, "Chats" (one-line rows). Each tree row is
-  t3code's `SubagentRowLayout` (44 px, two lines), indented 18 px per level up to three levels
-  with a corner line from its parent's logo: the agent's logo with a running dot (a clock when
-  queued), the title, a muted "Subagent" mark on an agent's own subagent (topic 10 A), an accent
-  dot on the open thread, and at its right the time or state ("6m", "Done · 2m", "Queued",
-  "Failed") with Stop taking its place on hover; under the title, its latest line while running
-  (following running subthreads in `ThreadInspector::followed`) or its result's first line once
-  ended. The tree and Chats each show six rows, then "Show 12 more". Servers (t3code's
+  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running" over
+  the parent (t3code's corner-up arrow, a one-line row), then Running, the descendants of
+  this thread still working (not, inside a subthread, its siblings or its parent's other
+  children), oldest start first so rows don't jump,
+  with the queued ones in the same group after them in queue order, labeled Queued. The
+  finished ones are folded under "Previous agents", with its count, newest first, folded by
+  default, and the subchats are in a section of their own, "Chats" (one-line rows). Within a
+  group, a subthread whose parent is in the same group stays indented under it, 18 px per level
+  up to three levels with a corner line from its parent's logo; otherwise it sits at the group's
+  top level. Each subthread row is t3code's `SubagentRowLayout` (44 px, two lines): the agent's
+  logo with a running dot (a clock when queued), the title, a muted "Subagent" mark on an
+  agent's own subagent (topic 10 A), and at its right the time or state ("6m", "Done · 2m",
+  "Queued", "Failed") with Stop taking its place on hover; under
+  the title, its latest line while running (following running subthreads in
+  `ThreadInspector::followed`) or its result's first line once ended. Running, Previous agents
+  (while open) and Chats each show six rows, then "Show 12 more". Servers (t3code's
   `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
   listening, "localhost:3000" and the program, which opens the page in the browser (this Mac
   only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
@@ -1369,7 +1424,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
   model, "✓ Completed 7m 38s" and its result's first line; the parent's and subchats' the title
-  and what a click does ("Open parent agent in this chat"). Clicking a tree row or subchat opens
+  and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
   other); clicking the parent opens it full screen. The foot
   has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
@@ -1380,10 +1435,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
-  their label width, thin muted bars that turn amber or red only under pressure, values in
+  their label width (`METER_LABEL_WIDTH`, 3.5 rem), thin muted bars that turn amber or red only under pressure, values in
   the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
-  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 100 px), so
-  every bar in the foot ends at one place (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
+  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 6.25 rem: 100 px
+  at the default text size), so every bar in the foot ends at one place. The foot's rows are
+  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut,
+  and the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
   t3code's: the CPU count, the memory available, and the disk's free space with its
   warning and, with several disks or one that isn't the gauge's, each disk
   (`summarizeHostStorage`). The machine's server samples it (`agentz_server/src/machine_load.rs`,
@@ -1412,13 +1469,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   user's word: agents change, and the options aren't wanted there). Where the panel would
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
   and the header's toggle floats it over the conversation as a card, which a click outside
-  closes. The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
+  or Escape closes (Escape closes it first, without stopping the turn). The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
-  `queue_edits.rs`, `model_picker.rs` with `model_picker/data.rs`,
-  `model_picker/render.rs` and `model_picker/render/submenus.rs`,
-  `agent_view/model_picker_targets.rs`, `text_input`'s
+  `model_picker.rs` with `model_picker/data.rs`, `model_picker/render.rs` and
+  `model_picker/render/submenus.rs`, `agent_view/model_picker_targets.rs`, `text_input`'s
   several-line mode; picked in `design/composer/`, `design/composer-2/`,
   `design/composer-subthreads/` and `design/model-picker/`): Zed's message editor, in a card
   (rounded and outlined, see below) in a sent thread as on the new thread screen, 16 px in
@@ -1426,10 +1482,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   context strip). The footer's left holds +, then one chip for who answers: the agent's icon,
   its model and effort ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model),
   then the agent's mode and other session settings. While the session starts,
-  "Loading options…" stands where its choices go. The footer's right leaves the mic's place (built apart in
-  `agent_view/dictation.rs`), then Send. A thread's machine, branch and context are in its
-  panel (t3code's compact composer, the user's screenshots of December 8, 2026; on the new
-  thread screen its pickers, see Thread panel), so its composer is the card alone; in a
+  "Loading options…" stands where its choices go. The footer's right has the mic
+  (`render_dictation_control`, built apart in `agent_view/dictation.rs`), then Send. A thread's
+  machine, branch and context are in its panel (t3code's compact composer, the user's
+  screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
+  its composer is the card alone; in a
   workspace pane, which has no panel, the strip under the card (`render_composer_strip`) says
   where the thread works and carries the context ring and usage gauge the footer no longer
   has, and on its new thread screen has the checkout and machine pickers at the left and the
@@ -1449,7 +1506,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   brightens to the text under the pointer (`composer::control_label`). The chip's model,
   effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
-  before the model, and the side panel's footer stays one line while Stop, Steer and Send
+  before the model, and the side panel's footer stays one line while the buttons
   keep their size. The chip's menu is the cascading model picker of `design/model-picker/`
   (topics 1 C, 2 A to 8 C): its first menu is search, focused as it opens, then the global
   favorites and every installed agent, each account of one with several as its own row.
@@ -1497,25 +1554,25 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   The view switch's waiting count is drawn in the solid editor color
   (`window_background::solid_editor_background`), as a background picture's see-through
   theme makes it clear.
-  Send is t3code's round button in the theme's action color (`design/t3-colors` topic 3,
-  `theme_colors::action_colors`), the text at 12% with nothing to send, with a soft shadow in
-  the action color (`shadow-xs shadow-message-action/24`, `theme_colors::action_shadow`) and
-  a 5% grow under the pointer (`hover:scale-105`, over the box's edges, so nothing moves).
-  While an agent that takes steering works and there's text, Stop stays beside a worded
-  button that says what Enter does: "Steer ↵", or "Queue ⌘↵" while ⌘ (Ctrl on Linux) is held
-  (`send_button.rs`, topic 2 B). ⌘-click queues too. Stop is Zed's `Tinted(Error)`
-  (`design/theme-colors` topic 3), in the same 36 px box (t3code's `h-9 w-9` beside its 14 px
-  text, as agentZ's; `ComposerPrimaryActions.tsx`, PR #24865). An agent that can't take a
-  message into its turn keeps the round button, which queues while anything waits. While a
-  queued message is edited, the worded button is "Update queued message" (topic 3 A).
+  Send and Queue are t3code's round button in the theme's action color (`design/t3-colors`
+  topic 3, `theme_colors::action_colors`), the text at 12% with nothing to send, with a soft
+  shadow in the action color (`shadow-xs shadow-message-action/24`,
+  `theme_colors::action_shadow`) and a 5% grow under the pointer (`hover:scale-105`, over the
+  box's edges, so nothing moves). While the agent works and the composer is empty the one
+  button is Stop, Zed's `Tinted(Error)` (`design/theme-colors` topic 3); with text it is the
+  round QueueMessage button, and Send otherwise (`send_button.rs`). They sit in the same
+  36 px box (t3code's `h-9 w-9` beside its 14 px text, as agentZ's;
+  `ComposerPrimaryActions.tsx`, PR #24865), so the footer doesn't move as one replaces
+  another.
   The text is one line, growing with the text to eight, then scrolling. Shift-Enter
-  makes a new line and Enter sends; while the agent works it steers, and ⌘↵ queues. With
-  Settings › Threads' "Use modifier to send" (Zed's `use_modifier_to_send`), ⌘↵ does what
-  Enter otherwise does, Enter makes a new line, and ⌘⇧↵ queues. Pasted text keeps its
+  makes a new line and Enter sends; while the agent works the message queues, and Enter again
+  in the focused, empty composer steers the next queued message. With Settings › Threads'
+  "Use modifier to send" (Zed's `use_modifier_to_send`), ⌘↵ sends or queues as Enter
+  otherwise does, and Enter makes a new line. Pasted text keeps its
   line breaks, and Up/Down move between rows, unless a menu is open for the composer
   (`TextInput && menu`). At the composer's edges they recall (`agent_view/prompt_history.rs`,
-  caught before the text field takes them): Up in an empty composer edits the last queued
-  message in place (Zed's `handle_message_editor_move_up`), and otherwise Up from the very
+  caught before the text field takes them): Up in an empty composer takes the last queued
+  message back to edit (Zed's `handle_message_editor_move_up`), and otherwise Up from the very
   start of the text steps back through the thread's sent prompts (t3code's
   `composerPromptHistory.ts`): the user's own, not another agent's, the CLI's or a subthread's
   task, one step for a prompt sent twice in a row, their mentions as chips again
@@ -1548,7 +1605,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `server/prompt_requests.rs`; Zed's mentions
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and
   Threads: the thread folder's files and folders (`Request::ListFiles`, gitignored ones left
-  out, fuzzy-matched in the app) and the project's other threads. A pick becomes a chip, an
+  out, fuzzy-matched in the app) and the project's other threads. This menu and the slash
+  menu are drawn over everything around the composer (deferred, taking the mouse), no wider
+  than the composer and at most about Zed's dozen rows tall, scrolling to the selected row
+  (`MenuScroll`). A pick becomes a chip, an
   outlined box with the kind's icon and the name in the code font, which the cursor steps over
   and Backspace removes whole; hovering shows its path. Zed's + button (Add Context) types @
   narrowed to Files & Directories, Threads or Artifacts, or picks images. Pasting an image, or pasting or
@@ -1678,7 +1738,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
   lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
-  (`render_reply_footer`, `design/thread-timeline` topic 8 B): Copy, Fork from This Response
+  (`render_reply_footer`, `design/thread-timeline` topic 8 B), or, when work followed the reply
+  in its turn, after that work at the turn's end, as Zed places a turn's controls after its
+  last entry (`timeline::Row::ReplyFooter`): Copy, Fork from This Response
   (below), Reply to This Response (`reply_to`: the reply goes with the next message as a chip
   naming its first words), Start a Subchat, and Read Aloud (`read_aloud`: the system's voice,
   `say` on macOS and `spd-say` on Linux, until it ends or is clicked again), then the time the
@@ -1729,34 +1791,30 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
   turn is stopped, as Zed cancels them). An image a tool gave back has its name, size in
   pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
-  read from the image's header when it's kept). A tool call the agent lets the client cancel
+  read from the image's header when it's kept). While it loads it holds the room it will take,
+  that size fitted as it draws (or a 16:9 slot when it isn't known), and one that can't load
+  is "Image unavailable", so the conversation doesn't open under it; an image a turn viewed
+  likewise holds a 16:9 slot as tall as its thumbnails while it loads, and is a placeholder
+  when it can't. A tool call the agent lets the client cancel
   on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
   its Stop in the row is for a design round.
-- **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`,
-  `agent_view/queue_edits.rs`; Zed's message queue, t3code's `QueuedRunsControl` and
-  `useQueuedRunEdit`, `design/composer-subthreads` topic 3 A): a message sent while the agent
-  works, or while others wait, joins the thread's queue on its server (`Request::QueueMessage`),
-  which saves it in `queues.json` and sends one each time a turn ends, so the queue outlives
-  the app and the server. Clients show it from `ThreadState::queued_messages` as "2 queued
-  messages" over the composer, a row each with its text and, on hover, Send into the Current
-  Turn (↑), Edit (a pencil) and ×. Its images show as thumbnails. There is no disclosure or
-  Clear All button, as t3code has none; Zed's `ClearMessageQueue` key still clears it. Edit
-  keeps the message in its place and puts it in the composer with its chips (files, folders,
-  threads, images) as they were (`AgentView::restore_prompt`): its row reads "Editing in the
-  composer" with Cancel, and Send becomes "Update queued message", which sends
-  `Request::UpdateQueuedMessage` so the queue keeps the message's place. What the composer
-  held before comes back once the edit is sent or cancelled, and Escape cancels it. When the
-  message leaves the queue meanwhile (sent, or removed on another client), the edit ends as
-  t3code recovers it: unchanged, the old draft comes back; changed, it stays only where there
-  was no draft. Zed's queue keys act on the first message while there's a queue
-  (`agent::SendNextQueuedMessage`, `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends
-  it into the turn (or now, stopping the turn, for an agent that can't steer), ⌃⌘E edits it,
-  ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on Linux).
-  They're in the shortcut sheet, and in the command palette only while there's a queue. Up in
-  an empty composer edits the last message (see Composer).
+- **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`; Zed's message queue): a
+  message sent while the agent works, or while others wait, joins the thread's queue on its
+  server (`Request::QueueMessage`), which saves it in `queues.json` and sends one each time a
+  turn ends, so the queue outlives the app and the server. Clients show it from
+  `ThreadState::queued_messages`, with Edit, Steer, Send Now (`SendQueuedMessageNow`, which
+  moves it to the front and cancels the turn at once) and ×, and Clear All. The list starts
+  open, as Zed's does, and opens again whenever the user queues a message. Its images show as
+  thumbnails. Edit takes the message off the queue and back into the composer with its chips
+  (files, folders, threads, images) as they were (`AgentView::restore_prompt`). Zed's queue
+  keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
+  `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
+  edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
+  Linux). They're in the shortcut sheet, and in the command palette only while there's a
+  queue. Up in an empty composer edits the last message (see Composer).
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
-  `design/thread/` and `design/composer-subthreads`, topic 2 B): Enter in the composer sends
-  `Request::SteerMessage` while the agent works. An agent on ACP v2
+  `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
+  Enter in the focused, empty composer steers the next one. An agent on ACP v2
   (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2). So does
   `agy acp` 1.5.0 or later on v1 (`antigravity_steers_with_prompt`, from its
   `agentInfo.version`, as t3code's `antigravitySteersWithPrompt`; `is_antigravity` knows it
@@ -1764,14 +1822,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the running prompt `end_turn` and carries the turn on under the new one, so the wire
   (`Wire::steer_with_prompts`) reports the new prompt taken in (`_agentz/prompt_taken`) right
   after that answer, the prompt goes without v2's `agentz/steered` mark, and the turn ends
-  with the last such prompt's answer. A message sent into the turn stays in the queue, above
-  the queued ones, marked "Steering…" and with no buttons, until it shows in the thread
-  (`ThreadState::steering_messages`, from `AgentThread::show_steering`): while its mentions
-  and images are read, until the agent takes it in, and while it waits for the turn to end.
-  Messages typed meanwhile queue behind it. For an agent that can't steer, the composer's
-  message queues instead. A queued message's ↑ (`SteerQueuedMessage`) goes into the turn the
-  same way where the agent takes it; anywhere else it moves first and cancels the turn, which
-  is what Send Now did, so the queue sends it once the turn has ended.
+  with the last such prompt's answer.
+  Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits
+  for the step the agent is on (`ThreadState::steering_queued`): once no tool call since the
+  last message is running (or it asks for permission), the server cancels the turn and the
+  queue sends the message. Editing or removing the front message disarms it. A message sent
+  into the turn stays in the queue, above the queued ones, marked "Steering…" and with no
+  buttons, until it shows in the thread (`ThreadState::steering_messages`, from
+  `AgentThread::show_steering`): while its mentions and images are read, until the agent takes
+  it in, and while it waits for the turn to end. Messages typed meanwhile queue behind it.
 - **Retry** (`AgentThread::retry_message`, `Request::RetryMessage`, `ThreadState::failed_message`,
   `agent_view/notices.rs`'s `render_not_sent`; Zed's `retry_button`; login round topic 5, chat apps'
   "Not Delivered"): a message the agent didn't get through fails rather than waiting, and is
@@ -1872,7 +1931,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `ExpandedImageDialog`): every image in a thread is kept by its server, so every client sees
   it. Clients fetch one by id (`Request::Attachment`), as a 640-pixel PNG thumbnail (made once
   and kept) or the original, through GPUI's asset cache (`AttachmentImage`); one that failed
-  while its machine was offline is fetched again once it's back. Picked in
+  while its machine was offline is fetched again once it's back. Decoded thread, file, web and
+  remote-icon images loaded through custom sources are counted in a 128 MiB least-recently-used
+  cache (`image_assets.rs`), whose evictions remove them from GPUI's global asset cache. Picked in
   `design/tool-calls/` (topics 4–6): an agent's images (`message_pieces`) show as 100 × 75
   thumbnails cropped to fill, two to a row, where they are in its reply. The user's show in
   their message where they were written ("in this [image] it looks like that"), as the
@@ -1940,7 +2001,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   thread's menu (Pin or Unpin where it can be pinned, Rename, Regenerate Title where
   titles can be, except on a draft, Archive, Delete…), and a double-click
   renames it in place, as you type, as the sidebar does (`TitleButton`: the second click closes
-  the menu the first opened; the field takes focus after the menu's delayed focus). Then
+  the menu the first opened; the field takes focus after the menu's delayed focus). Escape
+  takes a rename back to the title it started from, the user's own or the automatic one, as
+  t3code's does (`project_store::RenameStart`); Enter keeps it, and both give the keys back
+  to the thread (in the sidebar, to the main area, `SidebarEvent::FocusMain`, as does Escape
+  in its emptied search). Then
   the panel's toggle and then the terminal's (`design/thread-panel`, topic 2 A with B's
   Terminal; `design/thread-panel-2`, topic 1 A): a bottom-panel icon drawn as the panel's
   (`ThreadsBottomPanelOpen`/`Closed`), with a dot while something runs in the hidden drawer.
@@ -1989,7 +2054,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   icon. Under 480 px the artifacts pill leaves the header for "⋯", with the artifacts. In
   the composer the chip's model, effort and settings truncate from the label's end, the
   effort before the model. The 400 px subthread side panel's footer stays one line, so
-  Stop, Steer and Send keep their size and place at the right. Under 360 px the controls
+  the buttons keep their size and place at the right. Under 360 px the controls
   take their own line and keep to the right.
 - **Switching agents** (`Request::SwitchAgent`, `Server::switch_agent` in
   `server/agent_switches.rs`, `ProjectStore::switch_agent_with_options`,
@@ -1999,18 +2064,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `design/chats-2/` and `design/composer-subthreads/`, topic 4 A): the agents are in the
   cascading model picker's first menu, after its search and favorites (Composer). Each
   account of an agent with several is a target of its own, and picking any target's model
-  or favorite switches the thread to it.
+  or favorite switches the thread to it. The row carries the target's mark, the sidebar's
+  working dot when that agent or account is working on the machine (`working_threads`,
+  `design/composer-2/` topic 9 A, the tooltip saying "Working in 2 threads"), and what's
+  left of its account at the right, red under 10% or its reset date once used up.
   The picker works while the agent does. Picked mid-turn, the agent or account waits in
   `Thread::next_agent`: the running turn goes on with the agent it started on, the composer
   chip already shows the new one ("…, from your next message" in its tooltip), a steer still
   goes to the running agent, and queued messages wait. Once the turn ends
   (`switch_agents_after_turns`), the switch is made and the next message, a queued one too,
-  goes to the new agent; picking the running agent again first cancels the wait. A model and
-  effort picked with the switch are kept in `next_agent` until then and merged into the new
-  session's choices as it starts. A subthread
-  agentZ delegated can switch too (topic 9 A); an agent's own subagent, a queued task and one
-  running elsewhere can't. Between turns, picking another agent or account (of any agent)
-  stops the thread's agent, keeping the conversation in its transcript, and starts
+  goes to the new agent; picking the running agent again first cancels the wait. A queued
+  message steered into the running turn still belongs to the agent whose turn it stopped,
+  so the waiting switch doesn't take the messages queued behind it until that steered
+  message has gone and its turn has ended. A model and effort picked with the switch are
+  kept in `next_agent` until then and merged into the new session's choices as it starts. A
+  subthread agentZ delegated can switch too (topic 9 A); an agent's own subagent, a queued
+  task and one running elsewhere can't. Between turns, picking another agent or account (of
+  any agent) stops the thread's agent, keeping the conversation in its transcript, and starts
   the new one in the same thread and folder: in the session it had in the thread, if it was
   there before (`Thread::other_sessions`, each with how many entries it saw), or in a new one.
   Nothing more shows until the next message, which brings what that session hasn't seen of
@@ -2018,8 +2088,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   since it left for one coming back, nothing when that's nothing. The message gets t3code's
   "Context handoff" divider over it, from → to with their icons (by account when it's the
   same agent), from `ThreadState::handoffs`. Each finished turn records who answered it, with
-  which model and effort, and how it ended (`TurnTime`), so the handoff names them. A task
-  keeps the agent it was given to.
+  which model and effort, and how it ended (`TurnTime`), so the handoff names them. A
+  subthread agentZ delegated can switch too; the agent's own subagents run on their parent's
+  agent, and a queued task or one running elsewhere has no agent here to switch.
 - **Forking** (`Request::{ForkThread, MergeBack}`, `Server::{fork_thread, merge_back}` in
   `server/workspace_requests.rs`, `agentz_protocol::thread::{fork_handoff, merge_handoff}`,
   `Thread::forked_from`, `agent_view/forks.rs`'s `render_fork_dividers`, `render_fork_source_pill`
@@ -2265,7 +2336,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
   kept to show its version, and its icon: the registry agent whose name or id matches, since
   ACP has no icons. A name an installed agent already has is refused, as pickers would show
-  two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. A custom
+  two alike. The id (`custom-<name>`) is fixed when it's added, since threads keep it. One
+  written into `custom.json` with a registry agent's id (`claude-acp`) replaces that agent in
+  the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
 - **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the
@@ -2673,7 +2746,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `CAPABILITY_USAGE_STATS`): the app asks every machine for a range (`UsageRange::Days`
   `since`–`until` in its time zone, or `Hours(24)` for Past 24h), its IANA time zone, the
   agents whose own homes to read (`external`: every installed agent while Stats' "Include
-  work outside agentZ" is on, else none) and `refresh`
+  work outside agentZ" is on, else none; a server reads every built-in agent's existing
+  home for any such request, since work outside agentZ needn't be on an agent agentZ
+  installed) and `refresh`
   (Refresh). The answer (`UsageStats`) has the machine's `machine-id`, `scanning` progress
   while a scan runs, its `sources` (each agent's account or own home, with its folder and
   status: Read, Missing, Not counted, Same as an account's, Partial, Failed), every `period`
@@ -2691,10 +2766,14 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   Codex's rollouts with cumulative counters and `.jsonl.zst` (`codex.rs`, t3code's parser
   ported closely: model carried from `turn_context`, rewinds, restarts, forks' copied history,
   interrupted turns, request ledgers), Grok's `updates.jsonl` split by model with its reported
-  cost (`grok.rs`), and Devin's `sessions.db`, opened read-only (`devin.rs`; its fields are the
-  plan's, not checked against a real database yet). Antigravity's protobuf databases aren't
-  read yet: its accounts' sources say Not counted. No message text leaves a parser, and
-  nothing is ever written, copied or run in an agent's folder.
+  cost (`grok.rs`), Devin's `sessions.db`, opened read-only (`devin.rs`; its fields are the
+  plan's, not checked against a real database yet), and Antigravity's conversation
+  databases (`antigravity.rs`, t3code's reader): SQLite stores read-only whose generation
+  and step metadata are protobuf, with retries' usage, model names learned from the rows or
+  filled from the known model numbers, and output the larger of its own count and reasoning
+  plus thoughts. Stores without generation or step metadata (an index's, for instance) read
+  as empty. No message text leaves a parser, and nothing is ever written, copied or run in
+  an agent's folder.
 - **Scanning** (`scan.rs`, `files.rs`, `server/usage_stats_requests.rs`): only when asked. A
   request is answered from the last scan if it's under a minute old and for the same
   `external`, else after a scan; one that waits over 2 seconds is answered with what's read so
@@ -2703,26 +2782,36 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   without following symlinks; a file with the same device, inode, size and time is taken from
   the cache, one that grew is read on from its last complete line if the 64 bytes before it
   still match (a line without its newline yet is read next time), and others are read again.
-  Lines are picked by an ASCII marker before any JSON parse. A database is read on from its
-  highest row. What it read is kept in `usage-history.json` (records, not daily totals, in
+  Lines are picked by an ASCII marker before any JSON parse. Devin's database is read on
+  from its highest row. Antigravity's databases aren't filtered by their main files' times:
+  new rows can live only in the WAL, so one is read again when the size or time of either
+  file changes. What it read is kept in `usage-history.json` (records, not daily totals, in
   t3code's compact arrays, its dedupe keys as 64-bit hashes), saved after a scan that changed
   it; a cache of another version is dropped. Calls are kept 92 days, after their files are
   deleted too (Claude Code's 30-day cleanup).
 - **External** (round topics 11–13): an agent's own home (its `CLAUDE_CONFIG_DIR`-style
   variable in the server's environment, else `normal_home`; `ServerConfig::agent_cli_home`
   stands for the user's home in tests) is read only while the request names the agent, and
-  only its history files: never a login file or the agent's CLI. Turned off, its records leave
-  the cache at the next scan. Threads from before accounts count as External, under their
-  project. agentZ's thread titles, which Claude Code's `-p` writes in its own home
+  only its history files: never a login file or the agent's CLI. Since the app names only
+  the agents installed in agentZ, any such request also covers every built-in agent whose
+  own home exists (Codex's and Grok's among them); a custom agent is read only when named.
+  Codex's `archived_sessions` beside `sessions` is read with them. Antigravity profiles
+  T3 Code keeps under `~/.t3/userdata/providers/antigravity/` are read too, including their
+  `usage-home`s; that work is outside agentZ even though it isn't in Antigravity's shared
+  home. So are Antigravity's data roots outside `.gemini` (`ANTIGRAVITY_DATA_DIR`, or
+  `.config/antigravity`). Turned off, its records leave the cache at the next scan. Threads
+  from before accounts count as External, under their project. agentZ's thread titles, which
+  Claude Code's `-p` writes in its own home
   (`agentz-title-*` folders), are read with External off too and count as Thread titles
   (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
 - **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
   that is or is inside an account's folder is Same as the account's and isn't read; a walk
   skips folders that are other sources' roots, and logs an account folder inside an own home.
   Every call has a key (Claude's message and request ids, Codex's response id or session,
-  time and counts, Grok's session, prompt, time and model, Devin's request id), and an agent's
-  calls are deduplicated across all its files, accounts' first: a call found in both counts as
-  the account's, its copies merged to each channel's largest (Grok's to the smallest).
+  time and counts, Grok's session, prompt, time and model, Devin's request id, Antigravity's
+  interaction or request id), and an agent's calls are deduplicated across all its files,
+  accounts' first: a call found in both counts as the account's, its copies merged to each
+  channel's largest (Grok's to the smallest).
 - **Places**: a call's session maps to its thread's project (earlier agents' sessions too),
   else its folder to a project's folder, worktree or pasture (a pasture whose workspace is
   gone by its repository's name), a chat's folder to Chats, a title run's to Thread titles,
@@ -2734,8 +2823,12 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   OpenAI, xAI and Google, made by `tooling/usage-prices-snapshot.py` at each release). A model
   it lacks has the list fetched early, once per model, never within an hour of the last fetch.
   A model is found by its name, its maker's prefix, or without a date at its end; bare names
-  take the maker's own price over a reseller's. Each call is priced at its tier (a prompt past
-  `above_200k` bills every token there) and speed (Claude's fast multiple, Codex's priority),
+  take the maker's own price over a reseller's, with resellers' complementary prices merged.
+  A router's prefix (`devin/claude-…`) or an effort or routing suffix (`-high`, `-build`,
+  Antigravity's orchestrator and flash-letter variants) falls back to the base model rather
+  than none: Stats are estimates, and zero would hide the use altogether. Each call is priced
+  at its tier (a prompt past `above_200k` bills every token there) and speed (Claude's fast
+  multiple, Codex's priority),
   1-hour cache writes at their rate, and a cost the agent reported wins, split as the computed
   one. A price the user set (`Request::SetModelPrice`, per million tokens or the same as
   another model; round topic 18 C) beats both and is kept on that machine in
@@ -2837,7 +2930,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   project's (the default; a chat's lists the chats') or all, on every machine the app
   reaches, each with its machine and a design's state.
 - **Kept by each machine's server** (`agentz_server::artifacts`, `ArtifactStore`): in
-  `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. A design's
+  `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. Writes go to
+  one artifact writer in order (a version's source and files before its metadata), reads wait
+  for what it has queued, and the server flushes it when it exits or hands off. A design's
   card state (`DesignState`: topics, variants, decided, submitted, the one-topic pick) rides
   along. Deleting the thread keeps its artifacts ("from a deleted thread"); Delete… removes
   one with every version (`Request::DeleteArtifact`).
@@ -2896,8 +2991,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   the same way, and the home page lists every machine's.
 - **The theme** (`Shell::push_page_theme`, `page_theme`): the app's colors and fonts as CSS
   variables (`--background`, `--text`, `--accent`, `--selected`, `--success`, …), sent to
-  every machine's server as the theme changes (`Request::SetPageTheme`) and given to pages as
-  they load and live. With a picture behind the window, agentZ's own pages show it too (the
+  every machine's server as the theme changes and as the server connects
+  (`Request::SetPageTheme`, `Machines::sync_page_theme`; once a connection until it changes,
+  since the server writes it to disk) and given to pages as they load and live. With a picture behind the window, agentZ's own pages show it too (the
   server serves the copy the theme names at `/background/<name>`, with the token, so never to
   what an agent made) under the window's see-through colors; text on a fill, covers over
   thumbnails (`--solid-background`) and menus (`--elevated`) take the solid theme's
@@ -3140,9 +3236,15 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `agentz_pending_request` call that reads and answers it. Each question is told once
   (`Server::told_questions`); a wait that returned it told it already, and one answered or
   dismissed before the parent's turn ends isn't sent (`FollowUp::question`).
-- **Results and a running turn** (`send_follow_ups`, `AgentThread::send_task_notice`): a
-  task that ends while its parent's turn runs is told to the parent once the turn ends, as a
-  message marked as a notice. A task counts as told (`Task::delivered`) only once the agent has the
+- **Results and a running turn** (`send_follow_ups`, `can_steer_task_notice`,
+  `AgentThread::steer_task_notice`): a task that ends while its parent's turn runs is told
+  to the parent in that turn when its agent takes steering (`ThreadState::supports_steering`:
+  every agent on ACP v2, and `agy acp` 1.5.0 or later on v1; see Steer), unless the turn
+  waits on a question or a user message is still being read. It goes as a steered prompt with
+  every task that ended meanwhile in one message, marked as a notice as when it starts a
+  turn, and may pass other agents' messages still waiting for the turn's end. One the agent
+  doesn't take in before the turn ends, and results to any other agent, wait for the turn
+  to end. A task counts as told (`Task::delivered`) only once the agent has the
   notice (`AgentThreadEvent::TaskNoticeSent`); until then the parent's thread holds it
   (`AgentThread::holds_task_notice`), and a notice that goes with the agent (a restart, a
   failure, the server stopping) is told again. One the parent reads with `task_status` while
@@ -3428,7 +3530,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   (`replay.rs`); `server/terminal_requests/` holds agent detection, a terminal thread's folder and
   checkpoints, and agents' terminals (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches.
   Screens stream as lines of styled runs, only changed lines, at most every 16 ms, only to
-  subscribed clients. Closing a terminal ends its whole session (herdr's pane shutdown), off
+  subscribed clients. Building a frame holds alacritty's lock only to read the cells
+  (`screen::read_screen`), since the PTY's reader waits on it to parse output; links are
+  looked for after it's let go. Closing a terminal ends its whole session (herdr's pane shutdown), off
   the server's request loop, and keeps reading the PTY until its process is gone: a program
   writing as it ends would otherwise fill the PTY and never end. An ended terminal keeps only
   its screen: its event loop, PTY and the loop's poller go as its process ends, because an
@@ -3437,7 +3541,16 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):
   Zed's element, key mappings (`agentz_protocol::terminal_keys`), IME, mouse, selection. The
+  client keeps one frame, changed rows replaced in place (`TerminalFrame::apply`), which the
+  element shares (`Terminal::shared_frame`) rather than copies. The element works out a
+  style once per run of cells and each contrast once (Zed's contrast cache), and merges
+  backgrounds into rectangles in one pass, in the order Zed's merge gives. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
+  A terminal is subscribed only while one of its views may
+  be on screen: Workspaces hides the panes of other tabs and workspaces, and all of them
+  behind the Agents view, and the shell the terminal threads kept open but not shown
+  (`TerminalView::set_hidden`). Once every view is hidden it unsubscribes, keeping its last
+  screen, and subscribes again for a whole frame when one is shown.
 - **Find** (Zed's terminal search): Cmd-F opens a find bar above a scrolling terminal, seeded
   with the selection. The server searches the screen and history as plain text (smart case:
   lowercase ignores case), returning the 1,024 matches nearest the prompt and the total
@@ -3448,7 +3561,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   outside the terminal's key context so its keys don't reach the shell.
 - **Links** (`terminals/links.rs`, `terminal_element::link_at`, `TerminalView::hover_link`;
   Zed's `hyperlinks.rs` and its terminal's mouse handling): the server finds each screen
-  line's links as it draws the frame (`TerminalLine::links`): hyperlinks the program set (OSC
+  line's links as it draws the frame (`TerminalLine::links`), only in lines with a colon or
+  a hyperlink, as every scheme has one: hyperlinks the program set (OSC
   8, always underlined, as Zed does) and URLs in the text, with Zed's regex and its trimming of
   trailing punctuation, followed across wrapped lines (up to 20 past the screen's edges).
   Zed's file paths aren't found, since there's no editor to open them in. Holding Cmd (Ctrl)
@@ -3592,8 +3706,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   each with whether the agent waits for it, `BackgroundTask::holds_turn`), whether it waits
   on a permission, a question or a login, and whether the user or the task's parent asked it
   to stop (`stop_requested`: Stop, `agentz_thread_interrupt`, `task_cancel`). With agents'
-  queued messages (`follow_ups`) it goes in `unfinished-work.json`, flushed as a turn starts
-  (a crash saves nothing at that moment) and debounced otherwise. The next server
+  queued messages (`follow_ups`) it goes in `unfinished-work.json`, written without the usual
+  debounce as a turn starts (a crash saves nothing at that moment), debounced otherwise, and
+  flushed when the server exits or hands off. The next server
   (`plan_continuations`) leaves the threads whose agents it took over live as they are, and
   continues the rest once it runs the machine (`continue_after_restart`: at once, or after a
   handoff once the server before let go, `ServerHandle::taken_over`): it starts the agent,
@@ -3655,15 +3770,19 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 herdr's model (`concepts.mdx`, `src/layout.rs`, `src/workspace/`). Called *spaces* in code,
 since a thread's workspace is its checkout.
 
-- **Server** (`spaces.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
+- **Server** (`spaces.rs`, `spaces/folder_git.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
   with tabs of split-pane trees (`agentz_protocol::layout`, herdr's `TileLayout` with its tests).
   Saved in `spaces.json` and restored after a restart: terminals as new shells in their folders
   (after a handoff, the same ones), or with the agent CLIs that ran there resumed (Terminals ›
   Resuming agents after a restart), threads reattached. A workspace is where most of its tabs are: each tab by its top-left pane's
   folder (a shell's foreground process, as terminal threads are followed; a thread pane's
   terminal folder or checkout), a tie going to the earliest tab. That folder, not the one it was
-  opened in, names it unless renamed, and its branch and ahead/behind are looked up every
-  5 seconds and whenever a pane `cd`s or tabs change (`Space::current`, not saved).
+  opened in, names it unless renamed, and its branch and ahead/behind are looked up (`space_git`,
+  with `GIT_OPTIONAL_LOCKS=0`) when a client subscribes, every 5 seconds while an app is
+  subscribed (one batched pass at a time, each folder read once across workspaces and terminal
+  threads; terminal threads in their own folders read only repository and branch via
+  `folder_git`), and whenever a pane moves the workspace to another folder or tabs change
+  (`Space::current`, not saved).
 - **App** (`spaces_view.rs`; its sidebar in `spaces_view/sidebar.rs`, `spaces_view/space_row.rs`,
   `spaces_view/space_details.rs` and `spaces_view/agents.rs`; tabs in `spaces_view/tabs.rs`;
   panes in `spaces_view/panes.rs`; dragging in `spaces_view/tab_drag.rs`,
@@ -3775,6 +3894,8 @@ since a thread's workspace is its checkout.
 - **Closing** a pane, tab or workspace asks first while a terminal there runs something in
   front of its shell (`Pane::program`: a server, an agent CLI even at its prompt), naming it,
   as Ghostty does; idle shells and thread panes close at once (`SpacesView::confirm_close`).
+  Once the server closes it, a pane that had focus gives it to the pane in its place
+  (`SpacesView::sync`), so the keys keep working.
 - **Keys** (Mac-style, in the `Workspaces` context, all with Cmd so terminals never get them):
   Cmd-T, Cmd-}/Cmd-{, Cmd-1…9 (a tab by position), Cmd-D/Cmd-Shift-D, Cmd-W, Cmd-Shift-Enter,
   Cmd-Option-arrows, Cmd-Shift-N.

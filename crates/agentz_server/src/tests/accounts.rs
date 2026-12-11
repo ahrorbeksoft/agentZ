@@ -60,10 +60,9 @@ async fn threads_on_the_agents_own_login_are_kept_to_read() {
             matches!(
                 client.thread(connection).status(),
                 ConnectionStatus::Failed(reason) if reason.contains("Mock's own login")
-            )
+            ) && agent_text(client.thread(connection)) == "Echo: hello"
         })
         .await;
-    assert_eq!(agent_text(client.thread(connection)), "Echo: hello");
     assert!(
         client
             .request(Request::Prompt {
@@ -188,11 +187,11 @@ async fn switches_a_threads_account_between_turns() {
         thread.other_sessions[0].session_id,
         first_session.clone().expect("a session")
     );
-    // It saw the whole conversation.
-    assert_eq!(
-        thread.other_sessions[0].seen,
-        client.thread(connection).entries().len()
-    );
+    // It saw the whole conversation, which the thread reads again before it opens.
+    let seen = thread.other_sessions[0].seen;
+    client
+        .wait_until(|client| client.thread(connection).entries().len() == seen)
+        .await;
     client
         .wait_until(|client| !client.thread(connection).pending_handoffs().is_empty())
         .await;
@@ -246,6 +245,8 @@ async fn switches_a_threads_account_between_turns() {
         .wait_until(|client| record(client).session_id.is_some())
         .await;
 
+    let entries_before_return = client.thread(connection).entries().len();
+
     // Back on the first account, its session is the thread's again.
     client
         .ok(Request::SwitchAgent {
@@ -261,7 +262,10 @@ async fn switches_a_threads_account_between_turns() {
         .await;
     assert_eq!(record(&client).session_id, first_session);
     client
-        .wait_until(|client| !client.thread(connection).pending_handoffs().is_empty())
+        .wait_until(|client| {
+            client.thread(connection).entries().len() == entries_before_return
+                && !client.thread(connection).pending_handoffs().is_empty()
+        })
         .await;
     let handoff = client
         .thread(connection)
@@ -428,10 +432,23 @@ async fn accounts_decide_where_new_threads_run() {
     };
     assert_eq!(account_of(&client, after), Some(work));
 
-    let saved = std::fs::read_to_string(server.data_dir.path().join("agents/accounts.json"))
-        .expect("accounts.json");
-    let saved: serde_json::Value = serde_json::from_str(&saved).expect("json");
-    assert_eq!(saved["mock"]["accounts"][0]["label"], "Work");
+    // Accounts save on their own thread now, so the file catches up in a moment.
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    let saved = loop {
+        let saved = std::fs::read_to_string(server.data_dir.path().join("agents/accounts.json"))
+            .ok()
+            .and_then(|saved| serde_json::from_str::<serde_json::Value>(&saved).ok());
+        if let Some(saved) = saved
+            && saved["mock"]["accounts"][0]["label"] == "Work"
+        {
+            break saved;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "accounts.json didn't save"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert_eq!(saved["mock"]["accounts"].as_array().map(Vec::len), Some(1));
 }
 

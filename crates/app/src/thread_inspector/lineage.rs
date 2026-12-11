@@ -1,5 +1,6 @@
-//! The thread's lineage, as t3code's: its parent, its subthreads (a tree, `lineage_tree.rs`)
-//! and its subchats, each a row with a card beside it on hover.
+//! The thread's lineage, as t3code's: its parent, its subthreads in Running and Previous
+//! agents groups (`lineage_tree.rs`) and its subchats, each a row with a card beside it on
+//! hover.
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
@@ -54,8 +55,8 @@ impl ThreadInspector {
     }
 
     /// t3code's lineage (`ThreadRelationshipsControl`): the parent, which a click goes back
-    /// to, and the subchats, which have a block of their own, "Chats". The subthreads are a
-    /// tree of their own (`lineage_tree.rs`).
+    /// to, and the subchats, which have a block of their own, "Chats". The subthreads' groups
+    /// are in `lineage_tree.rs`.
     fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let project_store = self.store.read(cx);
         let store = project_store;
@@ -93,23 +94,27 @@ impl ThreadInspector {
         LineageRows { related, chats }
     }
 
-    /// The lineage's block: "Lineage · 4 running · 2 queued" over the parent, then the tree of
-    /// subthreads (`design/composer-subthreads`, topic 7 A).
+    /// The lineage's block: "Lineage · 4 running" over the parent, then the subthreads at
+    /// work (the queued among them, marked Queued) under Running, and the finished folded
+    /// under "Previous agents" (`design/planned-ui`, topic 3 A, with
+    /// `design/composer-subthreads`' rows).
     pub(crate) fn render_lineage_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let related = self.lineage_rows(cx).related;
-        let tree = self.tree_rows(cx);
-        if related.is_empty() && tree.is_empty() {
+        let groups = self.subthread_groups(cx);
+        if related.is_empty() && groups.running.is_empty() && groups.previous.is_empty() {
             return None;
         }
-        let running = tree.iter().filter(|row| row.is_running()).count();
-        let queued = tree.iter().filter(|row| row.is_queued()).count();
-        let heading = counted_heading("Lineage", running, queued);
+        let running = groups.running.iter().filter(|row| row.is_running()).count();
+        let shows_running = !groups.running.is_empty();
+        let heading = counted_heading("Lineage", running, 0);
         Some(
             v_flex()
                 .debug_selector(|| "inspector-lineage".into())
                 .child(lineage_heading(heading))
                 .children(self.render_lineage_group(LineageGroup::Related, related, cx))
-                .children(self.render_tree(tree, cx))
+                .children(shows_running.then(|| lineage_heading("Running")))
+                .children(self.render_tree_group(LineageGroup::Running, groups.running, cx))
+                .children(self.render_previous_group(groups.previous, cx))
                 .into_any_element(),
         )
     }
@@ -151,6 +156,18 @@ impl ThreadInspector {
         rows: Vec<LineageRow>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.render_lineage_page(group, rows, |row, cx| self.render_lineage_row(row, cx), cx)
+    }
+
+    /// A group's rows, paged as t3code's lineage lists are. Only the rows that show are
+    /// rendered.
+    pub(super) fn render_lineage_page<Row>(
+        &self,
+        group: LineageGroup,
+        rows: Vec<Row>,
+        mut render_row: impl FnMut(Row, &mut Context<Self>) -> AnyElement,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if rows.is_empty() {
             return None;
         }
@@ -160,16 +177,17 @@ impl ThreadInspector {
             .copied()
             .unwrap_or(LINEAGE_INITIAL_ROWS);
         let hidden = rows.len().saturating_sub(shown);
+        let rows: Vec<_> = rows
+            .into_iter()
+            .take(shown)
+            .map(|row| render_row(row, cx))
+            .collect();
         Some(
             v_flex()
                 .child(
                     v_flex()
                         .id(("inspector-lineage-list", group as usize))
-                        .children(
-                            rows.into_iter()
-                                .take(shown)
-                                .map(|row| self.render_lineage_row(row, cx)),
-                        ),
+                        .children(rows),
                 )
                 .when(hidden > 0, |list| {
                     list.child(
@@ -519,6 +537,8 @@ pub(super) fn render_card_beside(card: AnyElement) -> AnyElement {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LineageGroup {
     Related,
+    Running,
+    Previous,
     Chats,
 }
 
@@ -526,6 +546,8 @@ impl LineageGroup {
     fn show_more_id(self) -> &'static str {
         match self {
             Self::Related => "inspector-related-more",
+            Self::Running => "inspector-running-more",
+            Self::Previous => "inspector-previous-more",
             Self::Chats => "inspector-chats-more",
         }
     }

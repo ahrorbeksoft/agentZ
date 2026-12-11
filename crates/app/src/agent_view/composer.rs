@@ -134,7 +134,6 @@ impl AgentView {
                 context
             })
             .on_action(cx.listener(Self::send))
-            .on_action(cx.listener(Self::queue_message_action))
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::select_next_command))
             .on_action(cx.listener(Self::accept_slash_command))
@@ -146,6 +145,9 @@ impl AgentView {
             .on_action(cx.listener(Self::pick_favorite_action))
             .on_action(cx.listener(Self::cycle_mode))
             .on_action(cx.listener(Self::paste_raw))
+            .on_action(cx.listener(Self::toggle_dictation))
+            .on_key_up(cx.listener(Self::dictation_key_up))
+            .on_modifiers_changed(cx.listener(Self::dictation_modifiers_changed))
             // Only while there's a queue, so the command palette lists them only then.
             .when(
                 !self.thread.read(cx).state.queued_messages.is_empty(),
@@ -158,8 +160,6 @@ impl AgentView {
             // Before the composer moves its cursor: at its edges they recall prompts.
             .capture_action(cx.listener(Self::recall_previous_prompt))
             .capture_action(cx.listener(Self::recall_next_prompt))
-            // The send button says "Queue ⌘↵" while ⌘ is held.
-            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .w_full()
             .justify_center()
             .child(
@@ -249,8 +249,7 @@ impl AgentView {
                                     .min_w_0()
                                     .justify_end()
                                     .gap_1()
-                                    // The mic (`agent_view/dictation.rs`, built apart) goes
-                                    // here, just before Send.
+                                    .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),
                     ),

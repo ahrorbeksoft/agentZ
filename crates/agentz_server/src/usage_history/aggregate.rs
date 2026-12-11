@@ -18,7 +18,7 @@ use projects::{AccountId, ProjectId};
 
 use super::pricing::{self, ModelRate, RateTable};
 use super::scan_cache::{CachedFile, ScanCache};
-use super::{Record, TITLE_RUN_MARKER};
+use super::{Record, TITLE_RUN_MARKER, reads_external_history};
 use crate::accounts::HistoryFormat;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -235,7 +235,8 @@ fn counted_once<'a>(cache: &'a ScanCache, plan: &AnswerPlan) -> Vec<Call<'a>> {
         .files
         .iter()
         .filter(|(_, file)| {
-            file.account != UsageAccount::External || plan.external.contains(&file.agent)
+            file.account != UsageAccount::External
+                || reads_external_history(&plan.external, &file.agent)
         })
         .map(|(path, file)| (path, file.as_ref(), account_of(file)))
         .collect();

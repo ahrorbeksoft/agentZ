@@ -19,7 +19,7 @@ use ui::{Tooltip, prelude::*};
 
 use super::sharing::MachineScope;
 use super::skills::render_error;
-use super::{SettingsPage, render_rows};
+use super::{Section, SettingsPage, render_rows};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::ACCOUNT_COLORS;
 use crate::machines::MachineId;
@@ -50,6 +50,8 @@ pub(super) struct StoragePage {
     cleaning_build_output: HashSet<MachineId>,
     /// What each machine's last Clean build output freed.
     build_output_freed: HashMap<MachineId, u64>,
+    /// The machine whose server was told the page shows it, so it measures.
+    pub(super) watched: Option<MachineId>,
 }
 
 /// The kinds the bar and the groups show, in their order.
@@ -115,6 +117,30 @@ struct StorageRow {
 }
 
 impl SettingsPage {
+    /// Has the machine the page shows measure what agentZ keeps there, and no other: as the
+    /// page opens, switches machines and closes (`Request::WatchStorage`).
+    pub(super) fn sync_storage_watch(&mut self, cx: &mut Context<Self>) {
+        let shown = match (self.section, self.storage_view(cx)) {
+            (Section::Storage, MachineScope::Machine(machine)) => Some(machine),
+            _ => None,
+        };
+        if shown == self.storage_page.watched {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.storage_page.watched, shown);
+        self.unwatch_storage(previous, cx);
+        if let Some(client) = shown.and_then(|machine| self.machines.read(cx).client(machine, cx)) {
+            client.update(cx, |client, cx| client.watch_storage(true, cx));
+        }
+    }
+
+    pub(super) fn unwatch_storage(&self, machine: Option<MachineId>, cx: &mut App) {
+        if let Some(client) = machine.and_then(|machine| self.machines.read(cx).client(machine, cx))
+        {
+            client.update(cx, |client, cx| client.watch_storage(false, cx));
+        }
+    }
+
     /// The page's title, and the machine it shows or Shared, whose cleanup rules machines take.
     pub(super) fn render_storage_header(
         &self,

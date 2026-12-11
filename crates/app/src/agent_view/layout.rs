@@ -381,6 +381,22 @@ impl Render for AgentView {
             .when(!self.takes_messages(cx), |this| {
                 this.track_focus(&self.focus_handle)
             })
+            // Escape closes the panel floating over the conversation before it reaches the
+            // composer, where it would stop the turn. The composer's own menus, under the
+            // keys, close first.
+            .capture_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
+                let has_composer_menu =
+                    this.mention_query.is_some() || !this.matching_commands(cx).is_empty();
+                if this.is_inspector_floating
+                    && !this.is_inspector_inline()
+                    && this.shows_inspector()
+                    && !has_composer_menu
+                {
+                    this.is_inspector_floating = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .when_some(parent, |this, parent| {
                 this.on_action(cx.listener(move |this, _: &OpenParentThread, _, cx| {
                     this.open_thread(parent, cx)
@@ -451,6 +467,7 @@ impl Render for AgentView {
             .child(container_query(move |size, window, cx| {
                 view.update(cx, |view, cx| {
                     (view.view_width, view.view_height) = (size.width, size.height);
+                    view.rem_size = window.rem_size();
                     view.render_contents(layout, window, cx)
                 })
             }))

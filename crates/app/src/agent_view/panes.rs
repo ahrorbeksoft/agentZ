@@ -11,7 +11,7 @@ use util::ResultExt as _;
 use crate::machines::{MachineId, ThreadKey};
 use crate::open_in_editor::{self, Choices, OpenWith};
 use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
-use crate::thread_inspector::{INSPECTOR_WIDTH, ThreadInspector, ThreadInspectorEvent};
+use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
 use crate::{OpenInEditor, ToggleTerminalDrawer};
 
 use super::{AgentView, AgentViewEvent, RESIZE_EDGE_SIZE};
@@ -79,7 +79,7 @@ impl AgentView {
     /// Whether the view is wide enough for the panel beside a conversation of at least
     /// `MIN_INSPECTOR_CONVERSATION_WIDTH`.
     pub(super) fn is_inspector_inline(&self) -> bool {
-        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + INSPECTOR_WIDTH)
+        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + inspector_width(self.rem_size))
     }
 
     /// Whether the panel shows, beside the conversation or over it.

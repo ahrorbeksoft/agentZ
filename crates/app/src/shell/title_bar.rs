@@ -117,8 +117,7 @@ impl Shell {
             .as_ref()
             .and_then(|group| render_machine_icons(group, cx));
         // Shown once anything has been published, anywhere.
-        let artifact_count =
-            (!machines.artifacts(cx).is_empty()).then(|| machines.scoped_artifacts(cx).len());
+        let artifact_count = machines.scoped_artifact_count(cx);
         let (scope_icon, scope_label): (AnyElement, SharedString) = match scope_group
             .as_ref()
             .and_then(|group| Some((group, group.primary()?)))

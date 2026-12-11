@@ -20,7 +20,7 @@ use crate::attachment_image::{
     image_chip, message_images, web_image,
 };
 
-use super::images::HoveredImage;
+use super::images::{HoveredImage, render_unavailable_image};
 use super::{AgentView, ImagePlace, MarkdownKey};
 
 /// The most an image in a message's markdown takes, t3code's 30rem.
@@ -176,23 +176,10 @@ fn render_markdown_image(
                 Some(alt) => format!("Image unavailable · {alt}"),
                 None => "Image unavailable".to_string(),
             };
-            h_flex()
+            render_unavailable_image(label, cx)
                 .debug_selector(move || name)
                 .mr_1()
                 .mb_1()
-                .px_2()
-                .py_1()
-                .gap_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.element_background)
-                .child(
-                    Icon::new(IconName::Warning)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
                 .into_any_element()
         }
         None => div()
@@ -259,6 +246,23 @@ pub(super) fn as_code_block(text: &str) -> Cow<'_, str> {
     let fence = "`".repeat(longest_run.max(2) + 1);
     let text = text.strip_suffix('\n').unwrap_or(text);
     Cow::Owned(format!("{fence}\n{text}\n{fence}"))
+}
+
+/// A tool's output while it still streams, fenced like [`as_code_block`] but left open: ending
+/// the document closes the fence, so it shows the same, and the next chunk appends after what
+/// was already parsed instead of moving the closing fence. The closed form replaces it when
+/// the call ends.
+pub(super) fn as_streaming_code_block(text: &str) -> Cow<'_, str> {
+    if text.trim().is_empty() || is_code_block(text) {
+        return Cow::Borrowed(text);
+    }
+    let longest_run = text
+        .split(|character: char| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(longest_run.max(2) + 1);
+    Cow::Owned(format!("{fence}\n{text}"))
 }
 
 /// Whether the text is a single fenced code block: its first line opens one, and the first line

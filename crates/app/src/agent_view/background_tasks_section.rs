@@ -10,7 +10,7 @@ use ui::{PopoverMenu, Tooltip, prelude::*};
 
 use super::AgentView;
 use super::work_groups::format_work_duration;
-use crate::background_tasks::{BackgroundTasksPopover, listed_background_tasks};
+use crate::background_tasks::{BackgroundTasksPopover, listed_background_tasks, one_line};
 
 /// The line's words, as t3code's `presentPendingBackgroundWork` puts them.
 #[derive(Debug, PartialEq)]
@@ -27,7 +27,8 @@ impl BackgroundWorkLine {
         let (title, description) = match tasks {
             [] => return None,
             [only] => {
-                let name = only.name.trim();
+                let name = one_line(&only.name);
+                let name = name.as_str();
                 let title = match (name.is_empty(), waiting) {
                     (true, true) => format!("Waiting on a {}", kind_noun(only.kind)),
                     (true, false) => format!("Running a {}", kind_noun(only.kind)),
@@ -59,7 +60,7 @@ impl BackgroundWorkLine {
                 };
                 let names = tasks
                     .iter()
-                    .map(|task| task.name.trim())
+                    .map(|task| one_line(&task.name))
                     .filter(|name| !name.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -241,6 +242,16 @@ mod tests {
                 title: "Waiting on 2 commands".into(),
                 description: Some("npm run dev, cargo test".into()),
             })
+        );
+        // A command written over several lines (a heredoc) keeps the row one line high.
+        assert_eq!(
+            line(&[task(
+                "python3 - <<'EOF'\nimport re\nEOF",
+                BackgroundTaskKind::Shell,
+                true
+            )])
+            .as_deref(),
+            Some("Waiting · python3 - <<'EOF' …")
         );
     }
 }

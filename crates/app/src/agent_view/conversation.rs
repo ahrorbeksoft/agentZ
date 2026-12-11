@@ -130,6 +130,13 @@ impl AgentView {
                         .into_any_element()
                 }
             }
+            Row::ReplyFooter(reply) => {
+                if self.has_reply_footer(reply, cx) {
+                    self.render_reply_footer(reply, cx)
+                } else {
+                    div().into_any_element()
+                }
+            }
             Row::TurnEnd(record) => self.render_turn_end(record, cx),
             Row::AgentUpdate(mark) => self.render_agent_update(mark, cx),
             Row::ModelChange(entry) => self.render_turn_model_change(entry, cx),

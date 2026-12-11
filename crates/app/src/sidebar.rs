@@ -7,8 +7,8 @@ use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, ThreadKey};
 use crate::project_store::ProjectStore;
 use gpui::{
-    App, Context, ElementId, Entity, EventEmitter, KeyBinding, MouseButton, ScrollHandle,
-    Subscription, Task, Window,
+    App, Context, ElementId, Entity, EventEmitter, KeyBinding, ListState, MouseButton,
+    Subscription, Task, UniformListScrollHandle, Window,
 };
 use projects::{GitHead, Thread, Workspace};
 use text_input::{TextInput, TextInputEvent};
@@ -21,6 +21,8 @@ mod drag_tests;
 mod emphasis;
 #[cfg(test)]
 mod emphasis_tests;
+#[cfg(test)]
+mod focus_tests;
 mod parts;
 mod search;
 mod shelves;
@@ -29,6 +31,7 @@ mod snoozing;
 mod tests;
 mod thread_card;
 mod thread_list;
+mod thread_list_rows;
 mod thread_menu;
 mod undo;
 #[cfg(test)]
@@ -44,12 +47,16 @@ pub(crate) use parts::{
     thread_agent_icon, with_regenerate_title,
 };
 use snoozing::SnoozeMenu;
+use thread_list_rows::ThreadListRowKey;
 pub(crate) use thread_menu::delete_thread_detail;
 use undo::UndoNotice;
 
 /// How often relative activity times ("5m") are re-rendered.
 const ACTIVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
-const CARD_HEIGHT: Pixels = px(78.);
+/// A card's height, and a slim row's below, in rems so they grow with Settings › Appearance ›
+/// Text size as the text in them does: 78 px and 36 px at the default size. In pixels, a
+/// larger text ran each card into the next.
+const CARD_HEIGHT: Rems = rems(4.875);
 /// t3code's Lineage shows a parent's first 6 related threads, then pages 12 at a time.
 pub(crate) const SUBTHREADS_INITIAL_COUNT: usize = 6;
 pub(crate) const SUBTHREADS_PAGE_COUNT: usize = 12;
@@ -57,7 +64,7 @@ pub(crate) const DETAILS_DELAY: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WIDTH: Pixels = px(290.);
 const RENAME_KEY_CONTEXT: &str = "SidebarRename";
 pub(crate) const SEARCH_KEY_CONTEXT: &str = "SidebarSearch";
-pub(crate) const ARCHIVED_ROW_HEIGHT: Pixels = px(36.);
+pub(crate) const ARCHIVED_ROW_HEIGHT: Rems = rems(2.25);
 /// t3code pages its settled shelf: recent history is the common lookup, the deep tail stays
 /// behind "Show more".
 const ARCHIVED_INITIAL_COUNT: usize = 10;
@@ -92,6 +99,9 @@ pub enum SidebarEvent {
     OpenProjectSettings(ProjectKey),
     /// The snooze menu's Custom…, which asks for how long.
     CustomSnooze(ThreadKey),
+    /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
+    /// empty search: nothing focused, no shortcut would work.
+    FocusMain,
 }
 
 /// An element id for a thread's row, unique across machines.
@@ -116,7 +126,7 @@ impl ThreadCheckout {
 }
 
 /// The shelves of one-line rows under the thread cards.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shelf {
     Snoozed,
     Shells,
@@ -137,7 +147,12 @@ pub struct Sidebar {
     search: Entity<TextInput>,
     /// The highlighted search result, which Enter opens.
     search_index: usize,
-    search_scroll: ScrollHandle,
+    search_scroll: UniformListScrollHandle,
+    /// Search results while the thread data and query stay as they were, so hovering a
+    /// result doesn't search every thread again.
+    search_results_cache: std::cell::RefCell<Option<(u64, String, Rc<Vec<(MachineId, Thread)>>)>>,
+    /// Raised when Machines or the app settings say the threads may have changed.
+    threads_data_revision: u64,
     archived_shown: usize,
     /// Whether the Shells shelf is open. This window's alone.
     shells_expanded: bool,
@@ -154,9 +169,16 @@ pub struct Sidebar {
     /// The row under the mouse.
     hovered_thread: Option<ThreadKey>,
     renaming_thread: Option<ThreadKey>,
+    /// The title the thread being renamed had, which Escape goes back to.
+    rename_start: Option<crate::project_store::RenameStart>,
     rename_input: Entity<TextInput>,
     _rename_blur: Option<Subscription>,
-    list_scroll: ScrollHandle,
+    thread_list: ListState,
+    thread_list_row_keys: Vec<ThreadListRowKey>,
+    /// The extra space that puts the shelves at the bottom while the list is short.
+    shelf_spacing: Rc<Cell<Pixels>>,
+    /// The list's frame, for that spacing to measure itself against.
+    thread_list_frame: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     thread_drag: Option<ThreadDrag>,
     /// Where the Archived header is in the window, as last drawn, for dragging onto it.
     archived_top: Rc<Cell<Option<Pixels>>>,
@@ -175,17 +197,24 @@ impl Sidebar {
             cx.subscribe(&rename_input, |this, _, _: &TextInputEvent, cx| {
                 this.apply_rename(cx)
             }),
-            cx.observe(&machines, |_, _, cx| cx.notify()),
+            cx.observe(&machines, |this, _, cx| {
+                this.threads_data_revision += 1;
+                cx.notify()
+            }),
             cx.subscribe(&machines, |this, _, event: &MachinesEvent, cx| {
                 if let MachinesEvent::Undoable(thread, undo) = event {
                     this.offer_undo(*thread, undo.clone(), cx);
                 }
             }),
             // Turning chats on or off in Settings › Threads.
-            cx.observe(&AppSettingsStore::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
+                this.threads_data_revision += 1;
+                cx.notify()
+            }),
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
                 this.search_index = 0;
-                this.search_scroll.set_offset(gpui::point(px(0.), px(0.)));
+                this.search_scroll
+                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
                 cx.notify();
             }),
         ];
@@ -205,7 +234,9 @@ impl Sidebar {
             frozen_draft: None,
             search,
             search_index: 0,
-            search_scroll: ScrollHandle::new(),
+            search_scroll: UniformListScrollHandle::new(),
+            search_results_cache: std::cell::RefCell::new(None),
+            threads_data_revision: 0,
             archived_shown: ARCHIVED_INITIAL_COUNT,
             shells_expanded: true,
             working_expanded: true,
@@ -216,9 +247,13 @@ impl Sidebar {
             details_delay: None,
             hovered_thread: None,
             renaming_thread: None,
+            rename_start: None,
             rename_input,
             _rename_blur: None,
-            list_scroll: ScrollHandle::new(),
+            thread_list: ListState::new(0, gpui::ListAlignment::Top, px(400.)),
+            thread_list_row_keys: Vec::new(),
+            shelf_spacing: Rc::default(),
+            thread_list_frame: Rc::default(),
             thread_drag: None,
             archived_top: Rc::default(),
             _subscriptions: subscriptions,

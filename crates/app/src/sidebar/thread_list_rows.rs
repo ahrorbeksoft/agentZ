@@ -1,0 +1,733 @@
+//! The sidebar's flat thread-list rows. Holding their data apart from their elements lets
+//! GPUI's list make elements only for the rows in view, including the shelves at the bottom.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use collections::HashMap;
+use gpui::{AnyElement, App, Context, Entity, ListState, Window, canvas, list};
+use projects::Thread;
+use ui::{WithScrollbar as _, prelude::*};
+use util::ResultExt as _;
+
+use super::drag::{DragItem, DragSection, DraggedThread, render_drag_label};
+use super::shelves::HeaderTone;
+use super::{ARCHIVED_ROW_HEIGHT, CARD_HEIGHT, Shelf, Sidebar};
+use crate::app_settings::AppSettingsStore;
+use crate::machines::{MachineId, Scope, ThreadKey};
+use crate::project_store::{ProjectStore, ThreadStatus};
+
+type CardData = (ThreadKey, Entity<ProjectStore>, Thread);
+
+/// One row in the flat virtualized list. The rows carry only data; elements are made for the
+/// rows the list is about to paint, not for every thread in the window's machines.
+enum ThreadListRow {
+    Draft(MachineId, Entity<ProjectStore>, Thread),
+    DraftDivider,
+    Card {
+        key: ThreadKey,
+        store: Entity<ProjectStore>,
+        thread: Thread,
+        status: Option<Option<ThreadStatus>>,
+    },
+    Empty {
+        has_projects: bool,
+    },
+    DragLabel(DragItem),
+    DragCard {
+        item: DragItem,
+        store: Entity<ProjectStore>,
+        thread: Thread,
+    },
+    DragThreadPlaceholder(DragItem),
+    WorkingHeader {
+        count: usize,
+    },
+    SnoozedHeader {
+        count: usize,
+    },
+    Slim {
+        key: ThreadKey,
+        store: Entity<ProjectStore>,
+        thread: Thread,
+        shelf: Shelf,
+    },
+    ShellsHeader {
+        count: usize,
+    },
+    WorkspacesHeader {
+        count: usize,
+    },
+    ArchivedHeader {
+        count: usize,
+        expanded: bool,
+        tone: Option<HeaderTone>,
+    },
+    ArchivedRowPlaceholder,
+    ShowMoreArchived {
+        hidden: usize,
+    },
+    ShelfSpacing,
+    ShelfGap,
+    ListEnd {
+        has_shelf: bool,
+    },
+}
+
+/// A row's identity, so a reorder or a shelf opening remeasures the list without resetting
+/// the place scrolled to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ThreadListRowKey {
+    Draft(ThreadKey),
+    DraftDivider,
+    Card(ThreadKey),
+    Empty,
+    DragLabel(DragItem),
+    DragCard(ThreadKey),
+    DragThreadPlaceholder(ThreadKey),
+    WorkingHeader,
+    SnoozedHeader,
+    Slim(Shelf, ThreadKey),
+    ShellsHeader,
+    WorkspacesHeader,
+    ArchivedHeader,
+    ArchivedRowPlaceholder,
+    ShowMoreArchived,
+    ShelfSpacing,
+    ShelfGap,
+    ListEnd,
+}
+
+impl ThreadListRow {
+    fn key(&self) -> ThreadListRowKey {
+        match self {
+            Self::Draft(machine, _, thread) => ThreadListRowKey::Draft(ThreadKey {
+                machine: *machine,
+                thread: thread.id,
+            }),
+            Self::DraftDivider => ThreadListRowKey::DraftDivider,
+            Self::Card { key, .. } => ThreadListRowKey::Card(*key),
+            Self::Empty { .. } => ThreadListRowKey::Empty,
+            Self::DragLabel(item) => ThreadListRowKey::DragLabel(*item),
+            Self::DragCard { item, .. } => match item {
+                DragItem::Thread(key) => ThreadListRowKey::DragCard(*key),
+                _ => ThreadListRowKey::Empty,
+            },
+            Self::DragThreadPlaceholder(item) => match item {
+                DragItem::Thread(key) => ThreadListRowKey::DragThreadPlaceholder(*key),
+                _ => ThreadListRowKey::Empty,
+            },
+            Self::WorkingHeader { .. } => ThreadListRowKey::WorkingHeader,
+            Self::SnoozedHeader { .. } => ThreadListRowKey::SnoozedHeader,
+            Self::Slim { key, shelf, .. } => ThreadListRowKey::Slim(*shelf, *key),
+            Self::ShellsHeader { .. } => ThreadListRowKey::ShellsHeader,
+            Self::WorkspacesHeader { .. } => ThreadListRowKey::WorkspacesHeader,
+            Self::ArchivedHeader { .. } => ThreadListRowKey::ArchivedHeader,
+            Self::ArchivedRowPlaceholder => ThreadListRowKey::ArchivedRowPlaceholder,
+            Self::ShowMoreArchived { .. } => ThreadListRowKey::ShowMoreArchived,
+            Self::ShelfSpacing => ThreadListRowKey::ShelfSpacing,
+            Self::ShelfGap => ThreadListRowKey::ShelfGap,
+            Self::ListEnd { .. } => ThreadListRowKey::ListEnd,
+        }
+    }
+}
+
+fn sync_list_count(list: &ListState, count: usize, rem: Pixels) {
+    let listed = list.item_count();
+    if count != listed {
+        let kept = count.min(listed);
+        list.splice_with_size_hint(
+            kept..listed,
+            count - kept,
+            gpui::size(px(0.), CARD_HEIGHT.to_pixels(rem) + px(4.)),
+        );
+    }
+}
+
+fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKey {
+    ThreadKey {
+        machine: store.read(cx).machine(),
+        thread: thread.id,
+    }
+}
+
+impl Sidebar {
+    /// The thread rows as one flat list, virtualized: rows hold their data, and elements are
+    /// made only for the rows in view. A short list still ends in the shelves at the bottom.
+    pub(super) fn render_threads(
+        &mut self,
+        has_projects: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.archived_top.set(None);
+        // While searching, t3code swaps the list for the matching threads.
+        if !self.search_query(cx).is_empty() {
+            return self.render_search_results(window, cx);
+        }
+        let rows = self.thread_list_rows(has_projects, cx);
+        let row_keys: Vec<_> = rows.iter().map(ThreadListRow::key).collect();
+        sync_list_count(&self.thread_list, rows.len(), window.rem_size());
+        if row_keys != self.thread_list_row_keys {
+            self.thread_list_row_keys = row_keys;
+            self.shelf_spacing
+                .set(self.estimated_shelf_spacing(&rows, window, cx));
+            self.thread_list.remeasure();
+        }
+        let has_shelf = rows
+            .iter()
+            .any(|row| matches!(row, ThreadListRow::ShelfSpacing));
+        if !has_shelf || self.thread_list.max_offset_for_scrollbar().y > px(0.) {
+            self.shelf_spacing.set(px(0.));
+        }
+
+        let rows = Rc::new(rows);
+        let render_rows = cx.processor(move |this, index, window, cx| {
+            rows.get(index).map_or_else(
+                || div().into_any_element(),
+                |row| this.render_thread_list_row(row, window, cx),
+            )
+        });
+        let frame = self.thread_list_frame.clone();
+        let spacing = self.shelf_spacing.clone();
+        let sidebar = cx.entity().downgrade();
+        div()
+            .id("sidebar-threads")
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .on_drag_move(
+                cx.listener(|this, event: &gpui::DragMoveEvent<DraggedThread>, _, cx| {
+                    this.drag_thread(event.event.position.y, cx)
+                }),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        let previous = frame.replace(Some(bounds));
+                        // A shorter view can put an end the spacer pushed down out of reach,
+                        // where its feedback can't run. Start from none as the size changes.
+                        if previous.is_some_and(|previous| previous.size != bounds.size)
+                            && spacing.get() != px(0.)
+                        {
+                            spacing.set(px(0.));
+                            cx.defer(move |cx| {
+                                sidebar.update(cx, |_, cx| cx.notify()).log_err();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                list(self.thread_list.clone(), render_rows)
+                    .size_full()
+                    .px_1()
+                    .pt_1()
+                    .pb_2(),
+            )
+            .vertical_scrollbar_for(&self.thread_list, window, cx)
+            .into_any_element()
+    }
+
+    /// How much space the shelf needs above it to rest at the bottom, from the rows' fixed
+    /// heights. The end row's own measurement settles the few heights that can vary, but a
+    /// close first estimate keeps the shelf from jumping when it opens during a drag.
+    fn estimated_shelf_spacing(&self, rows: &[ThreadListRow], window: &Window, cx: &App) -> Pixels {
+        let Some(frame) = self.thread_list_frame.get() else {
+            return px(0.);
+        };
+        let rem = window.rem_size();
+        // All-projects cards are fixed; scoped cards leave their project line out. The scoped
+        // height is a close estimate only: the end row's feedback settles the exact spacing.
+        let card_height = if self.machines.read(cx).scope(cx) == Scope::All {
+            CARD_HEIGHT.to_pixels(rem) + px(4.)
+        } else {
+            // 58 px at the default text size.
+            rem * 3.625
+        };
+        let row_height = |row: &ThreadListRow| match row {
+            ThreadListRow::Draft(..) => CARD_HEIGHT.to_pixels(rem) + px(4.),
+            ThreadListRow::Card { .. } | ThreadListRow::DragCard { .. } => card_height,
+            ThreadListRow::DraftDivider => px(1.) + rem * 0.75,
+            ThreadListRow::Empty { .. } => px(32.),
+            ThreadListRow::DragLabel(_) => super::drag::DRAG_LABEL_HEIGHT,
+            ThreadListRow::DragThreadPlaceholder(item) => self
+                .thread_drag
+                .as_ref()
+                .map_or(px(0.), |drag| drag.slide.length(*item)),
+            ThreadListRow::WorkingHeader { .. }
+            | ThreadListRow::SnoozedHeader { .. }
+            | ThreadListRow::ShellsHeader { .. }
+            | ThreadListRow::WorkspacesHeader { .. }
+            | ThreadListRow::ArchivedHeader { .. } => px(32.),
+            ThreadListRow::Slim {
+                shelf: Shelf::Shells,
+                ..
+            } => px(60.),
+            ThreadListRow::Slim { .. }
+            | ThreadListRow::ArchivedRowPlaceholder
+            | ThreadListRow::ShowMoreArchived { .. } => ARCHIVED_ROW_HEIGHT.to_pixels(rem),
+            ThreadListRow::ShelfGap => rem * 0.5,
+            ThreadListRow::ShelfSpacing | ThreadListRow::ListEnd { .. } => px(0.),
+        };
+        let content = rows
+            .iter()
+            .map(row_height)
+            .fold(px(0.), |sum, height| sum + height);
+        let visible = frame.size.height - rem * 0.25 - rem * 0.5;
+        (visible - content).max(px(0.))
+    }
+
+    /// The rows' data in the order they show. Keeping this flat is what lets the virtual list
+    /// use one index space, including the labels and placeholders that open while dragging.
+    fn thread_list_rows(&self, has_projects: bool, cx: &App) -> Vec<ThreadListRow> {
+        let mut rows = Vec::new();
+        let mut had_drafts = false;
+        for (machine, store, thread) in self.shown_drafts(cx) {
+            had_drafts = true;
+            rows.push(ThreadListRow::Draft(machine, store, thread));
+        }
+        if had_drafts {
+            rows.push(ThreadListRow::DraftDivider);
+        }
+
+        let machines = self.machines.read(cx);
+        let is_archived_expanded = machines.archived_expanded(cx);
+        let (archived_count, archived) = machines.archived_page(
+            if is_archived_expanded {
+                self.archived_shown
+            } else {
+                0
+            },
+            cx,
+        );
+        let (snoozed_count, snoozed_rows) = self.snoozed_shelf_entries(cx);
+        let mut cards: Vec<CardData> = self
+            .shown_cards(cx)
+            .into_iter()
+            .map(|(store, thread)| {
+                let key = card_key(&store, &thread, cx);
+                (key, store, thread)
+            })
+            .collect();
+
+        // t3code's Working shelf: threads whose agents work and need nothing from the user
+        // fold out of the list into a group of their own. Pinned ones stay where they were
+        // put, and a drag leaves the list as it is, so the order it moves is the one on screen.
+        let mut working = Vec::new();
+        let mut card_statuses = HashMap::default();
+        if self.thread_drag.is_none()
+            && AppSettingsStore::global(cx)
+                .read(cx)
+                .settings()
+                .working_group
+        {
+            let mut rest = Vec::new();
+            for (key, store, thread) in cards {
+                let status = store.read(cx).thread_status(thread.id);
+                // One waiting on its background work goes on by itself.
+                if !thread.is_pinned()
+                    && matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting))
+                {
+                    working.push((key, store, thread, status));
+                } else {
+                    card_statuses.insert(key, status);
+                    rest.push((key, store, thread));
+                }
+            }
+            cards = rest;
+        }
+
+        match self.thread_drag.as_ref() {
+            None => {
+                for (key, store, thread) in cards {
+                    let status = card_statuses.get(&key).copied();
+                    rows.push(ThreadListRow::Card {
+                        key,
+                        store,
+                        thread,
+                        status,
+                    });
+                }
+                if rows.is_empty() && working.is_empty() && snoozed_count == 0 {
+                    rows.push(ThreadListRow::Empty { has_projects });
+                }
+            }
+            // The cards in the order the drag shows them, sliding over to make room for the
+            // dragged one and the labels.
+            Some(drag) => {
+                let mut cards: HashMap<ThreadKey, (Entity<ProjectStore>, Thread)> = cards
+                    .into_iter()
+                    .map(|(key, store, thread)| (key, (store, thread)))
+                    .collect();
+                for item in &drag.slide.order {
+                    match item {
+                        DragItem::PinnedLabel | DragItem::ActiveLabel => {
+                            rows.push(ThreadListRow::DragLabel(*item));
+                        }
+                        DragItem::Thread(key) if *key == drag.thread => {
+                            rows.push(ThreadListRow::DragThreadPlaceholder(*item));
+                        }
+                        DragItem::Thread(key) => {
+                            if let Some((store, thread)) = cards.remove(key) {
+                                rows.push(ThreadListRow::DragCard {
+                                    item: *item,
+                                    store,
+                                    thread,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let shells = machines.shell_threads(cx);
+        let workspaces_threads = machines.workspaces_threads(cx);
+        let workspaces_expanded = machines.workspaces_expanded(cx);
+        // While a thread that can be archived is held, Archived reads at full strength, even
+        // with nothing in it, and takes the accent with the thread over it.
+        let archive_tone = match self.thread_drag.as_ref().filter(|drag| !drag.is_agent_cli) {
+            Some(drag) if drag.target() == DragSection::Archived => Some(HeaderTone::Accent),
+            Some(_) => Some(HeaderTone::Emphasized),
+            None => None,
+        };
+        let has_shelf = !working.is_empty()
+            || snoozed_count > 0
+            || !shells.is_empty()
+            || !workspaces_threads.is_empty()
+            || archived_count > 0
+            || archive_tone.is_some();
+        if has_shelf {
+            rows.push(ThreadListRow::ShelfSpacing);
+            rows.push(ThreadListRow::ShelfGap);
+        }
+        if !working.is_empty() {
+            rows.push(ThreadListRow::WorkingHeader {
+                count: working.len(),
+            });
+            if self.working_expanded {
+                for (key, store, thread, status) in working {
+                    rows.push(ThreadListRow::Card {
+                        key,
+                        store,
+                        thread,
+                        status: Some(status),
+                    });
+                }
+            }
+        }
+        if snoozed_count > 0 {
+            rows.push(ThreadListRow::SnoozedHeader {
+                count: snoozed_count,
+            });
+            for (store, thread) in snoozed_rows {
+                let key = card_key(&store, &thread, cx);
+                rows.push(ThreadListRow::Slim {
+                    key,
+                    store,
+                    thread,
+                    shelf: Shelf::Snoozed,
+                });
+            }
+        }
+        if !shells.is_empty() {
+            rows.push(ThreadListRow::ShellsHeader {
+                count: shells.len(),
+            });
+            if self.shells_expanded {
+                for (machine, thread) in shells {
+                    if let Some(store) = self.store(machine, cx) {
+                        rows.push(ThreadListRow::Slim {
+                            key: ThreadKey {
+                                machine,
+                                thread: thread.id,
+                            },
+                            store,
+                            thread,
+                            shelf: Shelf::Shells,
+                        });
+                    }
+                }
+            }
+        }
+        if !workspaces_threads.is_empty() {
+            rows.push(ThreadListRow::WorkspacesHeader {
+                count: workspaces_threads.len(),
+            });
+            if workspaces_expanded {
+                for (machine, thread) in workspaces_threads {
+                    if let Some(store) = self.store(machine, cx) {
+                        rows.push(ThreadListRow::Slim {
+                            key: ThreadKey {
+                                machine,
+                                thread: thread.id,
+                            },
+                            store,
+                            thread,
+                            shelf: Shelf::Workspaces,
+                        });
+                    }
+                }
+            }
+        }
+        if archived_count > 0 || archive_tone.is_some() {
+            rows.push(ThreadListRow::ArchivedHeader {
+                count: archived_count,
+                expanded: is_archived_expanded,
+                tone: archive_tone,
+            });
+            if is_archived_expanded {
+                let hidden_count = archived_count.saturating_sub(self.archived_shown);
+                for (machine, thread) in archived.into_iter().take(self.archived_shown) {
+                    let key = ThreadKey {
+                        machine,
+                        thread: thread.id,
+                    };
+                    match self.thread_drag.as_ref().filter(|drag| drag.thread == key) {
+                        // A dragged row's place stays open while it's over Archived, and moves
+                        // among the cards with it.
+                        Some(drag) if drag.over_archived => {
+                            rows.push(ThreadListRow::ArchivedRowPlaceholder);
+                        }
+                        Some(_) => {}
+                        None => {
+                            if let Some(store) = self.store(machine, cx) {
+                                rows.push(ThreadListRow::Slim {
+                                    key,
+                                    store,
+                                    thread,
+                                    shelf: Shelf::Archived,
+                                });
+                            }
+                        }
+                    }
+                }
+                if hidden_count > 0 {
+                    rows.push(ThreadListRow::ShowMoreArchived {
+                        hidden: hidden_count,
+                    });
+                }
+            }
+        }
+        rows.push(ThreadListRow::ListEnd { has_shelf });
+        rows
+    }
+
+    fn render_thread_list_row(
+        &self,
+        row: &ThreadListRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match row {
+            ThreadListRow::Draft(_, store, thread) => {
+                self.render_draft_row(store, thread.clone(), cx)
+            }
+            ThreadListRow::DraftDivider => div()
+                .mx_2p5()
+                .my_1p5()
+                .h_px()
+                .bg(cx.theme().colors().border)
+                .into_any_element(),
+            ThreadListRow::Card {
+                store,
+                thread,
+                status,
+                ..
+            } => {
+                let project = store.read(cx).project(thread.project_id).cloned();
+                self.render_thread_card(store, thread.clone(), project, None, *status, cx)
+            }
+            ThreadListRow::Empty { has_projects } => h_flex()
+                .h_8()
+                .px_2p5()
+                .child(
+                    Label::new(if *has_projects {
+                        "No threads yet"
+                    } else {
+                        "No projects yet"
+                    })
+                    .size(LabelSize::Small)
+                    .color(Color::Placeholder),
+                )
+                .into_any_element(),
+            ThreadListRow::DragLabel(item) => {
+                self.render_drag_row(*item, gpui::Empty.into_any_element(), window, cx)
+            }
+            ThreadListRow::DragCard {
+                item,
+                store,
+                thread,
+            } => {
+                let project = store.read(cx).project(thread.project_id).cloned();
+                let card = self.render_thread_card(store, thread.clone(), project, None, None, cx);
+                self.render_drag_row(*item, card, window, cx)
+            }
+            ThreadListRow::DragThreadPlaceholder(item) => {
+                self.render_drag_row(*item, gpui::Empty.into_any_element(), window, cx)
+            }
+            ThreadListRow::WorkingHeader { count } => Self::render_shelf_header(
+                "working-group-toggle",
+                "Working",
+                *count,
+                self.working_expanded,
+                HeaderTone::Muted,
+                |this, cx| {
+                    this.working_expanded = !this.working_expanded;
+                    cx.notify();
+                },
+                cx,
+            ),
+            ThreadListRow::SnoozedHeader { count } => Self::render_shelf_header(
+                "snoozed-shelf-toggle",
+                "Snoozed",
+                *count,
+                self.snoozed_expanded,
+                HeaderTone::Muted,
+                |this, cx| {
+                    this.snoozed_expanded = !this.snoozed_expanded;
+                    cx.notify();
+                },
+                cx,
+            ),
+            ThreadListRow::Slim {
+                store,
+                thread,
+                shelf,
+                ..
+            } => self.render_slim_row(store, thread.clone(), *shelf, None, cx),
+            ThreadListRow::ShellsHeader { count } => Self::render_shelf_header(
+                "shells-shelf-toggle",
+                "Shells",
+                *count,
+                self.shells_expanded,
+                HeaderTone::Muted,
+                |this, cx| {
+                    this.shells_expanded = !this.shells_expanded;
+                    cx.notify();
+                },
+                cx,
+            ),
+            ThreadListRow::WorkspacesHeader { count } => {
+                let expanded = self.machines.read(cx).workspaces_expanded(cx);
+                Self::render_shelf_header(
+                    "workspaces-shelf-toggle",
+                    "Workspaces",
+                    *count,
+                    expanded,
+                    HeaderTone::Muted,
+                    |this, cx| {
+                        // Kept by this Mac's server, as Archived's is.
+                        if let Some(store) = this.store(MachineId::Local, cx) {
+                            store.update(cx, |store, cx| store.toggle_workspaces_expanded(cx));
+                        }
+                    },
+                    cx,
+                )
+            }
+            ThreadListRow::ArchivedHeader {
+                count,
+                expanded,
+                tone,
+            } => {
+                let archived_top = self.archived_top.clone();
+                div()
+                    .relative()
+                    .child(Self::render_shelf_header(
+                        "archived-shelf-toggle",
+                        "Archived",
+                        *count,
+                        *expanded,
+                        tone.unwrap_or(HeaderTone::Muted),
+                        |this, cx| {
+                            // Kept by this Mac's server, like the thread order.
+                            if let Some(store) = this.store(MachineId::Local, cx) {
+                                store.update(cx, |store, cx| store.toggle_archived_expanded(cx));
+                            }
+                        },
+                        cx,
+                    ))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| archived_top.set(Some(bounds.top())),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                    .into_any_element()
+            }
+            ThreadListRow::ArchivedRowPlaceholder => {
+                div().flex_none().h(ARCHIVED_ROW_HEIGHT).into_any_element()
+            }
+            ThreadListRow::ShowMoreArchived { hidden } => {
+                self.render_show_more_archived(*hidden, cx)
+            }
+            ThreadListRow::ShelfSpacing => div().h(self.shelf_spacing.get()).into_any_element(),
+            ThreadListRow::ShelfGap => div().h(gpui::rems(0.5)).into_any_element(),
+            ThreadListRow::ListEnd { has_shelf } => {
+                if !has_shelf {
+                    return gpui::Empty.into_any_element();
+                }
+                let frame = self.thread_list_frame.clone();
+                let spacing = self.shelf_spacing.clone();
+                let bottom_padding = window.rem_size() * 0.5;
+                let sidebar = cx.entity().downgrade();
+                canvas(
+                    move |bounds, _, cx| {
+                        let Some(frame) = frame.get() else {
+                            return;
+                        };
+                        let delta = f32::from(frame.bottom() - bottom_padding - bounds.top());
+                        if delta.abs() <= 0.5 {
+                            return;
+                        }
+                        let adjusted = (spacing.get() + px(delta)).max(px(0.));
+                        if adjusted != spacing.get() {
+                            spacing.set(adjusted);
+                            cx.defer(move |cx| {
+                                sidebar.update(cx, |_, cx| cx.notify()).log_err();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .into_any_element()
+            }
+        }
+    }
+
+    fn render_drag_row(
+        &self,
+        item: DragItem,
+        row: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(drag) = self.thread_drag.as_ref() else {
+            return row;
+        };
+        let target = drag.target();
+        let row = match item {
+            DragItem::PinnedLabel => render_drag_label("Pinned", target == DragSection::Pinned, cx),
+            DragItem::ActiveLabel => render_drag_label("Active", target == DragSection::Active, cx),
+            DragItem::Thread(key) if key == drag.thread => div()
+                .debug_selector(|| "dragged-thread-place".into())
+                .flex_none()
+                .h(drag.slide.length(item))
+                .into_any_element(),
+            DragItem::Thread(_) => row,
+        };
+        let offset = drag.slide.offset(item, Instant::now(), cx);
+        if offset != px(0.) {
+            window.request_animation_frame();
+        }
+        div().relative().top(offset).child(row).into_any_element()
+    }
+}

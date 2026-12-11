@@ -5,6 +5,7 @@ use gpui::{AnyElement, ScrollHandle, anchored, canvas};
 use ui::{Chip, HighlightedLabel, ListItem, ListItemSpacing, Switch, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
+use crate::agent_view::subthreads::{render_working_dot, working_tooltip};
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
 
@@ -420,6 +421,11 @@ impl ModelPicker {
             .usage
             .as_ref()
             .is_some_and(|window| window.left_percent() == 0);
+        let working_selector = format!(
+            "picker-target-working-{}-{account_selector}",
+            target.agent_id.0
+        );
+        let working = target.working;
         let row = ListItem::new(("model-picker-target", index))
             .inset(true)
             .height(rems(ROW_HEIGHT))
@@ -427,13 +433,24 @@ impl ModelPicker {
             .toggle_state(is_selected || is_open)
             .start_slot(self.target_icon(&target, cx))
             .child(
-                div().min_w_0().child(
-                    Label::new(label)
-                        .when(used_up, |label| label.color(Color::Placeholder))
-                        .truncate(),
-                ),
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div().min_w_0().child(
+                            Label::new(label)
+                                .when(used_up, |label| label.color(Color::Placeholder))
+                                .truncate(),
+                        ),
+                    )
+                    .when(working > 0, |name| {
+                        name.child(render_working_dot(working_selector, cx).ml_0p5())
+                    }),
             )
             .end_slot(h_flex().gap_1p5().children(usage).child(chevron()))
+            .when(working > 0, |row| {
+                row.tooltip(Tooltip::text(working_tooltip(working)))
+            })
             .on_hover(cx.listener(move |this, hovered, _, cx| {
                 if *hovered {
                     this.open_models_on_hover(index, cx);

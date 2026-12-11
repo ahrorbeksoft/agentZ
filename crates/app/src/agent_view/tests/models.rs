@@ -602,6 +602,77 @@ fn favorites_of_a_multi_account_agent_keep_or_resolve_their_account(cx: &mut Tes
     assert_eq!(account_picks(cx), [AccountId(1), work]);
 }
 
+/// The cascade keeps the picker's working dots: an agent with several accounts marks the
+/// account working, another marks its one row, and the tooltip says how many threads.
+#[gpui::test]
+fn target_rows_mark_the_agents_and_accounts_that_are_working(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    let mut on_work = thread(5, Some("session-5"));
+    let work = AccountId(2);
+    on_work.account = Some(work);
+    let mut codex = thread(6, Some("session-6"));
+    codex.agent_id = Some("codex".into());
+    snapshot.threads.extend([on_work, codex]);
+    snapshot.working_threads = vec![ThreadId(5), ThreadId(6)];
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    cx.update(|_, cx| {
+        install_agents(
+            &client,
+            &[("mock", "Mock"), ("codex", "Codex"), ("pi", "Pi")],
+            cx,
+        )
+    });
+    let mut mock_accounts = first_account(None);
+    let added = mock_accounts.add();
+    assert_eq!(added, work);
+    if let Some(account) = mock_accounts.account_mut(work) {
+        account.choices.label = Some("Work".into());
+        account.logged_in = Some(true);
+    }
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test(
+            [
+                (AgentId::new("mock"), mock_accounts),
+                (AgentId::new("codex"), first_account(None)),
+            ]
+            .into(),
+            cx,
+        )
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx)
+    });
+    cx.run_until_parked();
+
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.read_with(cx, |store, _| {
+        let mock = AgentId::new("mock");
+        assert_eq!(working_threads(store, &mock, None), 1);
+        assert_eq!(working_threads(store, &mock, Some(Some(AccountId(1)))), 0);
+        assert_eq!(working_threads(store, &mock, Some(Some(work))), 1);
+    });
+    assert_eq!(working_tooltip(1), "Working in 1 thread");
+    assert_eq!(working_tooltip(2), "Working in 2 threads");
+
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("picker-target-working-mock-2").is_some());
+    assert!(cx.debug_bounds("picker-target-working-mock-1").is_none());
+    assert!(cx.debug_bounds("picker-target-working-codex-1").is_some());
+    assert!(
+        cx.debug_bounds("picker-target-working-pi-default")
+            .is_none()
+    );
+    let row = cx
+        .debug_bounds("picker-target-mock-2")
+        .expect("the working account's row");
+    let dot = cx
+        .debug_bounds("picker-target-working-mock-2")
+        .expect("the working account's dot");
+    assert!(row.contains(&dot.center()));
+}
+
 /// The first menu carries each target account's usage at its right. A used-up account names
 /// its reset instead.
 #[gpui::test]

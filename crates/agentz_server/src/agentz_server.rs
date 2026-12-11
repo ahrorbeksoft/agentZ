@@ -56,6 +56,7 @@ use http_client::HttpClient;
 use registry::{AgentCommand, ShellEnvironmentReady};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
+use util::ResultExt as _;
 
 pub use accounts::{
     AgentDescription, KeyLogin, LoggedIn, LoginCheck, Reader, ReaderCommand, StatusCommand,
@@ -190,6 +191,8 @@ fn binary_modified() -> Option<u64> {
 
 /// Starts the server on the runtime.
 pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<ServerHandle> {
+    #[cfg(unix)]
+    util::increase_open_file_limit().log_err();
     let machine = machine_info(&config.data_dir)?;
     #[cfg(unix)]
     let can_hand_off = config.listener.is_some() && config.agent_control.is_some();
@@ -283,6 +286,22 @@ impl ServerHandle {
     /// which listens on the socket now.
     pub fn handed_off(&self) -> bool {
         self.handed_off.load(Ordering::Acquire)
+    }
+
+    /// Runs `run` on the server, between its inputs, and returns what it returned.
+    #[cfg(test)]
+    pub(crate) async fn on_server<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(&mut server::Server) -> T + Send + 'static,
+    ) -> T {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let input = Input::Run(Box::new(move |server: &mut server::Server| {
+            sender.send(run(server)).ok();
+        }));
+        self.inputs
+            .unbounded_send(input)
+            .expect("the server is running");
+        receiver.await.expect("the server ran it")
     }
 
     /// Resolves once the server has shut down.

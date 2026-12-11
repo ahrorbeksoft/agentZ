@@ -31,6 +31,7 @@ impl AgentView {
         };
         thread.terminal.is_none()
             && self.agent_id.is_some()
+            && self.switching_agent.is_none()
             && thread.task.as_ref().is_none_or(|task| {
                 !task.is_agents_own() && task.runs_on.is_none() && !task.is_queued()
             })

@@ -996,9 +996,7 @@ mod tests {
     #[gpui::test]
     fn test_thread_action_padding_preserves_row_background(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
         let (view, cx) = cx.add_window_view(|_, _| ThreadItemTestView { clicks: 0 });
         let action_bounds = cx.debug_bounds("ACTION_SLOT").expect("action bounds");

@@ -558,9 +558,7 @@ mod tests {
     #[gpui::test]
     fn examples_open_record_actions_and_retain_values(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = settings::SettingsStore::test(cx);
-            cx.set_global(settings_store);
-            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            crate::test_support::init_test_theme(cx);
         });
 
         for example in Example::ALL {
