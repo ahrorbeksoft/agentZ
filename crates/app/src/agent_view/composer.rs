@@ -1,5 +1,5 @@
 //! The composer: the message editor, its footer (`design/composer-subthreads`, topic 1 A: +,
-//! who answers and the mode at the left, the context ring, the mic and Send at the right), the strip of
+//! who answers, the mode and the context ring at the left, the mic and Send at the right), the strip of
 //! chips under it, and switching the thread's agent.
 
 use std::time::Duration;
@@ -238,7 +238,11 @@ impl AgentView {
                                     .child(self.render_add_context_button(cx))
                                     .child(who_answers)
                                     .children(settings_loading)
-                                    .children(self.render_session_settings(cx)),
+                                    .children(self.render_session_settings(cx))
+                                    // The context ring is back in the footer, after the mode,
+                                    // on the user's word of December 12, 2026 (it had left for
+                                    // the mic in `design/composer-subthreads`, topic 1 A).
+                                    .children(self.render_context_usage(cx)),
                             )
                             .child(
                                 h_flex()
@@ -253,10 +257,6 @@ impl AgentView {
                                     .min_w_0()
                                     .justify_end()
                                     .gap_1p5()
-                                    // The context ring is back beside the mic, on the user's
-                                    // word of December 12, 2026 (it had left for the mic in
-                                    // `design/composer-subthreads`, topic 1 A).
-                                    .children(self.render_context_usage(cx))
                                     .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),

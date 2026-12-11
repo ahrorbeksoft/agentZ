@@ -1350,7 +1350,7 @@ the focused app with Unicode key events rather than replacing the clipboard.
   is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
   a quick change's answer (effort) came before Claude Agent's slower model change and showed
   the model as it was, and the turn ran on it. A change of the user's ends that and goes as
-  they pick it. The context bar's last fill is kept there too, to show while the session
+  they pick it. The context ring's last fill is kept there too, to show while the session
   loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
@@ -1398,10 +1398,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  panel's context bar opens a menu with Compact Context, which sends `/compact` (a click
-  alone compacted too easily by accident; the composer's context ring opens the same
-  menu); otherwise they only have their
-  tooltip. `agentz_thread_read` reports compactions with the
+  composer's context ring opens a menu with Compact Context, which sends `/compact` (a click
+  alone compacted too easily by accident); otherwise the ring only has its tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
   `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
@@ -1497,11 +1495,11 @@ the focused app with Unicode key events rather than replacing the clipboard.
   and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
   other); clicking the parent opens it full screen. The foot
-  has t3code's context bar, "Context ─── 170k / 1m", accent, amber from 80% and red from 90%,
-  and under it the account's usage (`render_panel_usage`): the window the usage setting picks,
+  has the account's usage (`render_panel_usage`): the window the usage setting picks,
   as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,
-  opening the account's windows as the composer's gauge did; both bars from
-  `ThreadInspector::render_meter`. Under them, the Machine load block, shown by default (the
+  opening the account's windows as the composer's gauge did, from
+  `ThreadInspector::render_meter`. The context isn't in the panel: it's the composer's ring
+  (the panel's context bar was removed on the user's word of December 12, 2026). Under them, the Machine load block, shown by default (the
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
@@ -1554,9 +1552,10 @@ the focused app with Unicode key events rather than replacing the clipboard.
   7 A, 8 A & 9 A): the left holds a 28 px circular paperclip attach button, then the 28 px
   who-answers chip ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), then
   the 28 px mode chip with a status icon (tinted accent in Plan mode) and any other session
-  settings. While the session starts, "Loading options…" stands where its choices go. The
-  footer's right has Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
-  back in the footer on the user's word of December 12, 2026; hover for tokens and cost),
+  settings, then Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
+  back in the footer on the user's word of December 12, 2026, in the panel's colors: accent,
+  amber from 80%, red from 90%; hover for tokens and cost). While the session starts,
+  "Loading options…" stands where its choices go. The footer's right has
   the matched 30 px circular mic button (`render_dictation_control` in
   `agent_view/dictation.rs`, expanding into a compact soft-red live-bars pill with a stop
   square while listening), then the 30 px Send / Stop controls. A thread's

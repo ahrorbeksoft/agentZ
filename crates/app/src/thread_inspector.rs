@@ -14,15 +14,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use gpui::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, KeyBinding, Pixels, Stateful,
+    AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyBinding, Pixels, Stateful,
     Subscription, Task, Window, px,
 };
 use projects::ThreadId;
 use text_input::TextInput;
-use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
-use util::ResultExt as _;
+use ui::{Tooltip, prelude::*};
 
-use crate::agent_view::humanize_token_count;
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
@@ -68,23 +66,13 @@ pub(crate) fn foot_column_width(width: Rems, rem_size: Pixels) -> Pixels {
     width.to_pixels(rem_size.min(largest_rem))
 }
 
-/// What's used of the context, "170k / 1m", or "170k/1m" where the values shorten.
-pub(crate) fn context_value(used: u64, size: u64, short: bool) -> String {
-    let separator = if short { "/" } else { " / " };
-    format!(
-        "{}{separator}{}",
-        humanize_token_count(used),
-        humanize_token_count(size)
-    )
-}
-
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
 /// The foot's labels' width (56 px at the default text size), so its bars line up; a longer
 /// label widens its column rather than being cut.
 pub(crate) const METER_LABEL_WIDTH: Rems = rems(3.5);
 /// The foot's values' width (100 px at the default text size), the machine's widest
-/// ("178 GB / 228 GB") with Context's ("229k / 1M") and the usage's ("63% left"), so every
+/// ("178 GB / 228 GB") with the usage's ("63% left"), so every
 /// bar there ends at one place; a longer value widens its column, and its bar gives way.
 pub(crate) const METER_VALUE_WIDTH: Rems = rems(6.25);
 /// A foot row's height (28 px at the default text size), so the rows grow with their text.
@@ -115,8 +103,6 @@ pub enum ThreadInspectorEvent {
     StopSubthread(ThreadId),
     /// The changes row: show the diff panel against the base branch.
     OpenChangesAgainstBase,
-    /// The context bar's menu, with the agent's own compact command: compact the context.
-    CompactContext,
 }
 
 /// What the thread's checkout changed against its base branch (`DiffScope::AgainstBase`).
@@ -366,99 +352,6 @@ impl ThreadInspector {
                     .child(Label::new(value).size(LabelSize::Small).single_line()),
             )
     }
-
-    /// t3code's context bar: how much of the agent's context the thread fills. With the
-    /// agent's own compact command, a click opens a menu that compacts it.
-    pub(crate) fn render_context_bar(
-        &self,
-        rem_size: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let thread = self.thread.read(cx);
-        let usage = thread.context_usage()?;
-        let can_compact = thread
-            .available_commands()
-            .iter()
-            .any(|command| command.name == "compact");
-        let ratio = context_ratio(usage.used, usage.size);
-        let colors = cx.theme().colors();
-        let status = cx.theme().status();
-        let fill = if ratio >= CONTEXT_ERROR {
-            status.error
-        } else if ratio >= CONTEXT_WARNING {
-            status.warning
-        } else {
-            colors.text_accent
-        };
-        let label = context_value(usage.used, usage.size, shortens_values(rem_size));
-        let tooltip = format!("Context: {}% used", (ratio * 100.).round() as u32);
-        let meter = Self::render_meter(
-            "inspector-context",
-            "Context".into(),
-            ratio,
-            fill,
-            label.clone().into(),
-            rem_size,
-            cx,
-        );
-        if !can_compact {
-            return Some(
-                div()
-                    .id("inspector-context")
-                    .debug_selector(|| "inspector-context".into())
-                    .h(METER_ROW_HEIGHT)
-                    // The usage bar under it is a button, padded as buttons are: the same
-                    // inset lines the two bars up.
-                    .px(DynamicSpacing::Base04.rems(cx))
-                    .flex()
-                    .items_center()
-                    .tooltip(Tooltip::text(tooltip))
-                    .child(meter)
-                    .into_any_element(),
-            );
-        }
-        // A click opens a menu that compacts, as the composer's ring does: compacting on the
-        // click itself was too easy to do by accident.
-        let inspector = cx.weak_entity();
-        let header = format!("{label} used");
-        Some(
-            div()
-                .debug_selector(|| "inspector-context".into())
-                .child(
-                    PopoverMenu::new("inspector-context-menu")
-                        .full_width(true)
-                        .trigger_with_tooltip(
-                            ButtonLike::new("inspector-context")
-                                .style(ButtonStyle::Subtle)
-                                .height(METER_ROW_HEIGHT.into())
-                                .full_width()
-                                .child(meter),
-                            Tooltip::text(tooltip),
-                        )
-                        .menu(move |window, cx| {
-                            let inspector = inspector.clone();
-                            let header = header.clone();
-                            Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                                menu.header(header).item(
-                                    ContextMenuEntry::new("Compact Context")
-                                        .icon(IconName::Compact)
-                                        .icon_color(Color::Muted)
-                                        .handler(move |_, cx| {
-                                            inspector
-                                                .update(cx, |_, cx| {
-                                                    cx.emit(ThreadInspectorEvent::CompactContext)
-                                                })
-                                                .log_err();
-                                        }),
-                                )
-                            }))
-                        })
-                        .anchor(Anchor::BottomRight)
-                        .offset(gpui::point(px(0.), px(-4.))),
-                )
-                .into_any_element(),
-        )
-    }
 }
 
 #[cfg(test)]
@@ -481,8 +374,21 @@ impl ThreadInspector {
     }
 }
 
+/// The context's color, for the panel's bar and the composer's ring alike: the accent, amber
+/// from 80% and red from 90%.
+pub(crate) fn context_color(ratio: f32, cx: &App) -> Hsla {
+    let status = cx.theme().status();
+    if ratio >= CONTEXT_ERROR {
+        status.error
+    } else if ratio >= CONTEXT_WARNING {
+        status.warning
+    } else {
+        cx.theme().colors().text_accent
+    }
+}
+
 /// How full the context is, from 0 to 1.
-fn context_ratio(used: u64, size: u64) -> f32 {
+pub(crate) fn context_ratio(used: u64, size: u64) -> f32 {
     if size == 0 {
         return 0.;
     }

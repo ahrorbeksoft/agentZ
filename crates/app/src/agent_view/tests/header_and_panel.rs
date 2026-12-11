@@ -498,27 +498,13 @@ fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The foot's Context and usage bars line up: their labels, both ends of their tracks and
-/// their values.
+/// The foot's usage and machine load bars line up. The context isn't among them: it's the
+/// composer's ring.
 #[gpui::test]
 fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
-    let context = cx
-        .debug_bounds("inspector-context-track")
-        .expect("the context's track");
-    let usage = cx
-        .debug_bounds("panel-usage-track")
-        .expect("the usage's track");
-    assert_eq!(context.left(), usage.left(), "{context:?} and {usage:?}");
-    assert_eq!(context.size.width, usage.size.width);
-    assert!(context.top() < usage.top());
-    let context_fill = cx
-        .debug_bounds("inspector-context-fill")
-        .expect("the context's fill");
-    let usage_fill = cx
-        .debug_bounds("panel-usage-fill")
-        .expect("the usage's fill");
-    assert_eq!(context_fill.left(), usage_fill.left());
+    assert!(cx.debug_bounds("inspector-context").is_none());
+    assert!(cx.debug_bounds("panel-usage-track").is_some());
 
     // The machine's load, under the usage once its server sent a sample, its bars starting
     // with theirs.
@@ -547,7 +533,6 @@ fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
     sample_machine_load(&view, cx);
     let rows = [
-        "inspector-context",
         "panel-usage",
         "panel-machine-load-cpu",
         "panel-machine-load-memory",
@@ -620,14 +605,14 @@ fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
         );
     }
     assert_fits(cx);
-    let memory_at_18 = widths(cx)[3].1;
+    let memory_at_18 = widths(cx)[2].1;
 
     // At 24, the largest, it stays 360 px, and the memory's value shortens though its text
     // grew.
     set_text_size(24., cx);
     assert_eq!(panel_width(cx), px(360.));
     assert_fits(cx);
-    let memory_at_24 = widths(cx)[3].1;
+    let memory_at_24 = widths(cx)[2].1;
     assert!(
         memory_at_24 < memory_at_18,
         "{memory_at_24:?} at 24, {memory_at_18:?} at 18"
@@ -635,8 +620,7 @@ fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
 }
 
 /// The details card beside the conversation (t3code's): the machine and folder, the branch,
-/// Commit, the changes against the base and the lineage, over a foot with the context
-/// (`design/thread-panel-2`). `/btw` starts a subchat with its question.
+/// Commit, the changes against the base and the lineage (`design/thread-panel-2`). `/btw` starts a subchat with its question.
 #[gpui::test]
 fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -714,8 +698,6 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         "inspector-previous",
         "inspector-chats",
         "inspector-subchat-12",
-        "inspector-context",
-        "inspector-context-fill",
     ] {
         let bounds = cx
             .debug_bounds(row)
@@ -727,29 +709,8 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         .debug_bounds("agent-conversation")
         .expect("the conversation");
     assert!(conversation.right() <= card.left());
-    let fill = cx.debug_bounds("inspector-context-fill").expect("the fill");
-    let bar_width = cx
-        .debug_bounds("inspector-context")
-        .expect("the bar")
-        .size
-        .width;
-    assert!(fill.size.width < bar_width * 0.3);
-    // The context is in the foot, at the panel's bottom under the lineage.
-    let foot = cx.debug_bounds("thread-panel-foot").expect("the foot");
-    assert!(
-        foot.contains(
-            &cx.debug_bounds("inspector-context")
-                .expect("the bar")
-                .center()
-        )
-    );
-    assert!(foot.bottom() >= card.bottom() - px(2.));
-    assert!(
-        cx.debug_bounds("inspector-lineage")
-            .expect("the lineage")
-            .bottom()
-            <= foot.top()
-    );
+    // The context is the composer's ring, not a bar in the panel.
+    assert!(cx.debug_bounds("inspector-context").is_none());
     assert!(cx.debug_bounds("inspector-new-subchat").is_none());
     // The finished subthread is folded under "Previous agents" until it's opened; the subchat
     // is in Chats, a section of its own.

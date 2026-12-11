@@ -51,7 +51,6 @@ impl AgentView {
             ThreadInspectorEvent::OpenChangesAgainstBase => {
                 cx.emit(AgentViewEvent::OpenChangesAgainstBase)
             }
-            ThreadInspectorEvent::CompactContext => this.compact_context(cx),
         });
         self._inspector_events = vec![observation, events];
         self.inspector = Some(inspector);

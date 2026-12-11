@@ -362,21 +362,6 @@ impl AgentView {
             .update(cx, |inspector, cx| inspector.render_chats_block(cx))
     }
 
-    fn render_context_block(
-        &self,
-        inputs: &BlockInputs,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if inputs.is_new_thread {
-            return None;
-        }
-        let rem_size = window.rem_size();
-        inputs.inspector.update(cx, |inspector, cx| {
-            inspector.render_context_bar(rem_size, cx)
-        })
-    }
-
     fn render_usage_block(
         &self,
         _: &BlockInputs,

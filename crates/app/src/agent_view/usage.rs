@@ -21,11 +21,7 @@ impl AgentView {
     pub(super) fn render_context_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let usage = thread.context_usage()?;
-        let ratio = if usage.size > 0 {
-            usage.used as f32 / usage.size as f32
-        } else {
-            0.
-        };
+        let ratio = crate::thread_inspector::context_ratio(usage.used, usage.size);
         let percentage = SharedString::from(format!("{}%", (ratio * 100.).round() as u32));
         let used = SharedString::from(humanize_token_count(usage.used));
         let size = SharedString::from(humanize_token_count(usage.size));
@@ -37,11 +33,7 @@ impl AgentView {
             };
             format!("{:.precision$} {}", cost.amount, cost.currency).into()
         });
-        let progress_color = if ratio >= 0.85 {
-            cx.theme().status().warning
-        } else {
-            cx.theme().colors().text_muted
-        };
+        let progress_color = crate::thread_inspector::context_color(ratio, cx);
         let can_compact = thread
             .available_commands()
             .iter()
