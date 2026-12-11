@@ -498,11 +498,24 @@ fn shared_model_preferences(
     })
 }
 
-/// The Models tab (`design/model-visibility`, topics 1, 7, 8 and 15 A): every model the
-/// agent offers, starred for the picker's Favorites and switched off to hide it, in the
-/// groups Favorites, All and Hidden from picker, dragged within its group, with a filter
-/// from nine models up and Hide deprecated. With one account it changes Shared's choices,
-/// the app's, and Defaults' Model menu then offers the shown models and a hidden default.
+fn global_favorite_models(
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<agentz_protocol::models::FavoriteModel> {
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .favorite_models
+            .clone()
+    })
+}
+
+/// The Models tab (`design/model-visibility`, topics 1, 7, 8 and 15 A, with
+/// `design/model-picker` topic 8 C): every model the agent offers, starred into the global
+/// favorites and switched off to hide it, in the groups All and Hidden from picker, dragged
+/// within its group, with a filter from nine models up and Hide deprecated. With one account
+/// it changes Shared's choices, the app's, and Defaults' Model menu then offers the shown
+/// models and a hidden default.
 #[gpui::test]
 fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
@@ -584,10 +597,17 @@ fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut Test
     assert!(above("model-row-auto", "model-row-opus", cx));
 
     click("model-star-sonnet", cx);
-    assert!(shared_model_preferences(&mock, cx).is_favorite("sonnet"));
-    assert!(shown("models-group-favorites", cx));
-    assert!(shown("models-group-all", cx));
-    assert!(above("model-row-sonnet", "model-row-auto", cx));
+    assert!(
+        global_favorite_models(cx).contains(&agentz_protocol::models::FavoriteModel::new(
+            mock.clone(),
+            None,
+            "sonnet"
+        ))
+    );
+    assert!(!shown("models-group-favorites", cx));
+    assert!(!shown("models-group-all", cx));
+    // Starring doesn't order the list here; favorites are ordered in the picker.
+    assert!(above("model-row-auto", "model-row-sonnet", cx));
 
     click("model-shown-gpt", cx);
     assert!(!shared_model_preferences(&mock, cx).is_shown("gpt"));
@@ -663,7 +683,7 @@ fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
     };
     let shared = ModelPreferences {
         hidden: ["haiku".to_string()].into(),
-        favorites: ["opus".to_string()].into(),
+        favorites: Default::default(),
         order: Vec::new(),
     };
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();

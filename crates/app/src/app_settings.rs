@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use agentz_protocol::artifacts::DesignDefaults;
+use agentz_protocol::models::FavoriteModel;
 use agentz_protocol::spaces::LayoutNode;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
@@ -298,13 +299,17 @@ pub struct AppSettings {
     /// Where a click opens a subthread or a subchat: the side panel by default, ⌘-click the
     /// other place (Settings › Subthreads › Where they open).
     pub subthread_open_target: SubthreadOpenTarget,
-    /// Shared's model preferences for each agent: the models its pickers leave out, its
-    /// favorites and their order (Settings › Agents › an agent › Models). Every machine's
-    /// agent follows them, unless an account sets its own; given to every machine's server.
+    /// Shared's model preferences for each agent: the models its pickers leave out, and their
+    /// order (Settings › Agents › an agent › Models). Every machine's agent follows them,
+    /// unless an account sets its own; given to every machine's server.
     pub model_preferences: std::collections::BTreeMap<
         agentz_protocol::agents::AgentId,
         agentz_protocol::models::ModelPreferences,
     >,
+    /// Every favorite model, across agents, in the order of the picker's Favorites and of
+    /// ⌘1–⌘9 (`design/model-picker`, topic 6 A).
+    #[serde(default)]
+    pub favorite_models: Vec<FavoriteModel>,
     /// Agents are asked for ACP v2 before v1, on every machine. Experimental and off by
     /// default: most agents' v2 isn't stable yet.
     pub acp_v2: bool,
@@ -392,6 +397,7 @@ impl Default for AppSettings {
             subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
             subthread_open_target: SubthreadOpenTarget::default(),
             model_preferences: Default::default(),
+            favorite_models: Vec::new(),
             acp_v2: false,
             continue_after_restarts: true,
             native_subagents: true,
@@ -434,6 +440,53 @@ impl AppSettings {
         // A machine added now takes Shared's, as it would have from the start.
         *self.shared.sharing_mut(MachineId::Remote(id)) = MachineSharing::following();
         id
+    }
+
+    /// Stars or unstars `model` on the target in the global favorites.
+    pub fn set_favorite_model(
+        &mut self,
+        agent_id: agentz_protocol::agents::AgentId,
+        account: Option<projects::AccountId>,
+        model: impl Into<String>,
+        is_favorite: bool,
+    ) {
+        let model = model.into();
+        let position = self.favorite_models.iter().position(|favorite| {
+            favorite.agent_id == agent_id && favorite.account == account && favorite.model == model
+        });
+        match (position, is_favorite) {
+            (Some(position), false) => {
+                self.favorite_models.remove(position);
+            }
+            (None, true) => self
+                .favorite_models
+                .push(FavoriteModel::new(agent_id, account, model)),
+            _ => {}
+        }
+    }
+
+    /// Moves `dragged` to `target`'s place in the global favorites, as dragging its row onto
+    /// the target's in the picker does.
+    pub fn move_favorite_model(&mut self, dragged: &FavoriteModel, target: &FavoriteModel) {
+        let Some(from) = self
+            .favorite_models
+            .iter()
+            .position(|favorite| favorite == dragged)
+        else {
+            return;
+        };
+        let Some(to) = self
+            .favorite_models
+            .iter()
+            .position(|favorite| favorite == target)
+        else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let favorite = self.favorite_models.remove(from);
+        self.favorite_models.insert(to, favorite);
     }
 
     /// Saves a layout, in place of one with the same name.
@@ -578,9 +631,24 @@ fn read_settings(path: &std::path::Path) -> Result<Option<AppSettings>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
     };
-    let settings =
+    let mut settings: AppSettings =
         serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
+    carry_per_agent_favorites(&mut settings);
     Ok(Some(settings))
+}
+
+/// The favorites agents had before they became global join it once, without losing the
+/// hidden and ordered models around them. A favorite they share isn't repeated, and their old
+/// lists go so another load doesn't bring removed ones back.
+fn carry_per_agent_favorites(settings: &mut AppSettings) {
+    for (agent_id, preferences) in &mut settings.model_preferences {
+        for model in std::mem::take(&mut preferences.favorites) {
+            let favorite = FavoriteModel::new(agent_id.clone(), None, model);
+            if !settings.favorite_models.contains(&favorite) {
+                settings.favorite_models.push(favorite);
+            }
+        }
+    }
 }
 
 fn write_settings(path: &std::path::Path, settings: &AppSettings) -> Result<()> {
@@ -678,6 +746,55 @@ mod tests {
                     target: "devbox1".into(),
                     enabled: false,
                 },
+            ]
+        );
+    }
+
+    /// Favorites from before they became global join that list as the settings load, without
+    /// losing the hiding and ordering around them or repeating one already there.
+    #[test]
+    fn per_agent_favorites_load_into_the_global_list() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("settings.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "favorite_models": [{"agent_id": "mock", "model": "opus"}],
+                "model_preferences": {
+                    "mock": {
+                        "hidden": ["haiku"],
+                        "favorites": ["opus", "sonnet"],
+                        "order": ["opus", "sonnet"],
+                    }
+                },
+            }))
+            .expect("the settings serialize"),
+        )
+        .expect("writes the settings");
+
+        let settings = read_settings(&path)
+            .expect("the settings parse")
+            .expect("the settings are there");
+        let preferences = settings
+            .model_preferences
+            .get(&agentz_protocol::agents::AgentId::new("mock"))
+            .expect("Mock's preferences");
+        assert!(preferences.favorites.is_empty());
+        assert!(preferences.hidden.contains("haiku"));
+        assert_eq!(preferences.order, ["opus", "sonnet"]);
+        assert_eq!(
+            settings.favorite_models,
+            [
+                agentz_protocol::models::FavoriteModel::new(
+                    agentz_protocol::agents::AgentId::new("mock"),
+                    None,
+                    "opus"
+                ),
+                agentz_protocol::models::FavoriteModel::new(
+                    agentz_protocol::agents::AgentId::new("mock"),
+                    None,
+                    "sonnet"
+                ),
             ]
         );
     }

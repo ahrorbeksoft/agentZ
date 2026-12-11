@@ -1,15 +1,16 @@
 //! Settings › Agents › an agent › Models (`design/model-visibility`, topics 1, 5, 7 and 8):
-//! every model the agent offers, starred for the picker's Favorites and switched off to leave
-//! it out of the pickers, in t3code's groups (Favorites, All, Hidden from picker), each dragged
+//! every model the agent offers, starred into the picker's global favorites and switched off
+//! to leave it out of the pickers, in t3code's groups (All, Hidden from picker), each dragged
 //! by its grip within its group. Shared's choices are the app's, which every machine gets; an
-//! account that sets its own keeps them on its machine.
+//! account that sets its own keeps them on its machine. Favorites themselves are ordered only
+//! in the picker (`design/model-picker`, topic 8 C), so there is no list of them here.
 
 use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings};
-use agentz_protocol::models::ModelPreferences;
+use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{Switch, Tooltip, prelude::*};
@@ -37,16 +38,13 @@ struct OfferedModel {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModelGroup {
-    Favorites,
     All,
     Hidden,
 }
 
 impl ModelGroup {
     fn of(model: &str, preferences: &ModelPreferences) -> Self {
-        if preferences.is_favorite(model) {
-            Self::Favorites
-        } else if preferences.is_shown(model) {
+        if preferences.is_shown(model) {
             Self::All
         } else {
             Self::Hidden
@@ -55,7 +53,6 @@ impl ModelGroup {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Favorites => "Favorites",
             Self::All => "All",
             Self::Hidden => "Hidden from picker",
         }
@@ -128,6 +125,91 @@ impl ModelsTarget {
             }),
         }
     }
+
+    /// The account the favorite belongs to: exact only for an agent with several, as the
+    /// picker's stars save it; one account's id would only make the favorite vanish with it.
+    fn favorite_account(&self, cx: &App) -> Option<AccountId> {
+        match self.view {
+            AccountView::Shared => None,
+            AccountView::Account(account) => {
+                let multi_account =
+                    self.client.read(cx).accounts(&self.agent_id).listed().len() >= 2;
+                multi_account.then_some(account).flatten()
+            }
+        }
+    }
+
+    /// The global favorite this row's star shows, exact first. One saved without an account
+    /// resolves on Shared, on the account new threads use, and on an agent with only one.
+    fn favorite(&self, model: &str, cx: &App) -> Option<FavoriteModel> {
+        let settings = self.app_settings.read(cx).settings();
+        let accounts = self.client.read(cx).accounts(&self.agent_id);
+        let account = self.favorite_account(cx);
+        settings
+            .favorite_models
+            .iter()
+            .find(|favorite| {
+                favorite.agent_id == self.agent_id
+                    && favorite.model == model
+                    && favorite.account == account
+            })
+            .cloned()
+            .or_else(|| {
+                let resolves_here = match self.view {
+                    AccountView::Shared => true,
+                    AccountView::Account(account) => {
+                        accounts.listed().len() < 2 || account == accounts.new_thread_account()
+                    }
+                };
+                resolves_here
+                    .then(|| {
+                        settings
+                            .favorite_models
+                            .iter()
+                            .find(|favorite| {
+                                favorite.agent_id == self.agent_id
+                                    && favorite.model == model
+                                    && favorite.account.is_none()
+                            })
+                            .cloned()
+                    })
+                    .flatten()
+            })
+    }
+
+    /// Stars or unstars the model in the global favorites, keeping every other settings
+    /// section as it is.
+    fn set_favorite(&self, model: &str, is_favorite: bool, cx: &mut App) {
+        let existing = self.favorite(model, cx);
+        let agent_id = self.agent_id.clone();
+        let account = self.favorite_account(cx);
+        let model = model.to_string();
+        self.app_settings.update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    if let Some(existing) = existing {
+                        settings.set_favorite_model(
+                            existing.agent_id,
+                            existing.account,
+                            existing.model,
+                            false,
+                        );
+                    } else if is_favorite {
+                        settings.set_favorite_model(agent_id, account, model, true);
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
+    /// How many of these models the account context has starred.
+    fn favorite_count(&self, models: &[OfferedModel], cx: &App) -> usize {
+        models
+            .iter()
+            .filter(|model| self.favorite(&model.id, cx).is_some())
+            .count()
+    }
 }
 
 /// The models the agent's model setting offers, in its order.
@@ -152,14 +234,14 @@ fn count(count: usize, one: &str, many: &str) -> String {
 }
 
 /// "16 of 66 shown · 3 favorites": what Shared has, for an account that uses it.
-fn shared_summary(models: &[OfferedModel], preferences: &ModelPreferences) -> String {
+fn shared_summary(
+    models: &[OfferedModel],
+    preferences: &ModelPreferences,
+    favorites: usize,
+) -> String {
     let shown = models
         .iter()
         .filter(|model| preferences.is_shown(&model.id))
-        .count();
-    let favorites = models
-        .iter()
-        .filter(|model| preferences.is_favorite(&model.id))
         .count();
     let mut summary = format!("{shown} of {} shown", models.len());
     if favorites > 0 {
@@ -170,11 +252,11 @@ fn shared_summary(models: &[OfferedModel], preferences: &ModelPreferences) -> St
 }
 
 /// "66 models · 3 favorites · 50 hidden", beside the list's heading, leaving out what's none.
-fn list_counts(models: &[OfferedModel], preferences: &ModelPreferences) -> String {
-    let favorites = models
-        .iter()
-        .filter(|model| preferences.is_favorite(&model.id))
-        .count();
+fn list_counts(
+    models: &[OfferedModel],
+    preferences: &ModelPreferences,
+    favorites: usize,
+) -> String {
     let hidden = models
         .iter()
         .filter(|model| !preferences.is_shown(&model.id))
@@ -288,7 +370,7 @@ impl SettingsPage {
         let use_shared = render_use_shared_models_row(
             &accounts,
             account,
-            shared_summary(&models, &shared),
+            shared_summary(&models, &shared, target.favorite_count(&models, cx)),
             &shared,
             own.is_none(),
             &target,
@@ -365,7 +447,7 @@ impl SettingsPage {
                         }),
                 )
         });
-        let counts = list_counts(models, preferences);
+        let counts = list_counts(models, preferences, target.favorite_count(models, cx));
         let heading = h_flex()
             .min_h(px(24.))
             .justify_between()
@@ -410,10 +492,7 @@ impl SettingsPage {
 
         // The card's pieces, each with the lines inside it; the card's own edges go on after.
         let mut pieces: Vec<AnyElement> = Vec::new();
-        let has_favorites = matching
-            .iter()
-            .any(|model| ModelGroup::of(&model.id, preferences) == ModelGroup::Favorites);
-        for group in [ModelGroup::Favorites, ModelGroup::All, ModelGroup::Hidden] {
+        for group in [ModelGroup::All, ModelGroup::Hidden] {
             let in_group: Vec<&OfferedModel> = matching
                 .iter()
                 .copied()
@@ -423,8 +502,8 @@ impl SettingsPage {
                 continue;
             }
             let follows_group = !pieces.is_empty();
-            // All is named only under Favorites, as t3code's list does.
-            let label = (group != ModelGroup::All || has_favorites).then(|| group.label());
+            // With no favorites group here, All needs no name; Hidden still does.
+            let label = (group != ModelGroup::All).then(|| group.label());
             if let Some(label) = label {
                 let selector = format!("models-group-{}", label.to_lowercase().replace(' ', "-"));
                 pieces.push(
@@ -507,7 +586,7 @@ impl SettingsPage {
     ) -> AnyElement {
         let id = model.id.clone();
         let is_shown = preferences.is_shown(&id);
-        let is_favorite = preferences.is_favorite(&id);
+        let is_favorite = target.favorite(&id, cx).is_some();
         let drop_background = cx.theme().colors().drop_target_background;
         // While the list is filtered, rows between those shown would move unseen.
         let grip = div()
@@ -559,12 +638,7 @@ impl SettingsPage {
         }))
         .on_click({
             let (target, id) = (target.clone(), id.clone());
-            move |_, _, cx| {
-                target.change(
-                    |preferences| preferences.set_favorite(&id, !is_favorite),
-                    cx,
-                )
-            }
+            move |_, _, cx| target.set_favorite(&id, !is_favorite, cx)
         });
         let switch = div()
             .id(SharedString::from(format!("model-shown-{id}-tooltip")))
@@ -688,17 +762,16 @@ mod tests {
     fn counts_leave_out_what_is_none() {
         let models = models(&["Opus", "Sonnet", "Haiku"]);
         let mut preferences = ModelPreferences::default();
-        assert_eq!(list_counts(&models, &preferences), "3 models");
-        assert_eq!(shared_summary(&models, &preferences), "3 of 3 shown");
-        preferences.set_favorite("opus", true);
+        assert_eq!(list_counts(&models, &preferences, 0), "3 models");
+        assert_eq!(shared_summary(&models, &preferences, 0), "3 of 3 shown");
         preferences.set_shown("haiku", false);
         preferences.set_shown("sonnet", false);
         assert_eq!(
-            list_counts(&models, &preferences),
+            list_counts(&models, &preferences, 1),
             "3 models · 1 favorite · 2 hidden"
         );
         assert_eq!(
-            shared_summary(&models, &preferences),
+            shared_summary(&models, &preferences, 1),
             "1 of 3 shown · 1 favorite"
         );
     }

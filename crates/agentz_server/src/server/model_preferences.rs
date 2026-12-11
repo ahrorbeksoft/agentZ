@@ -1,5 +1,5 @@
 //! Shared's model preferences for each agent (`Request::SetModelPreferences`): the models its
-//! pickers leave out, its favorites and their order. The setting is the app's; the server
+//! pickers leave out, and their order. The setting is the app's; the server
 //! keeps its own copy so `orchestrator_capabilities` names only the models the user shows,
 //! with the app closed too.
 

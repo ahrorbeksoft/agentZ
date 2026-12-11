@@ -1,15 +1,42 @@
 //! Which of an agent's models its pickers offer, and in what order (Settings › Agents › an
-//! agent › Models, `design/model-visibility`), as t3code keeps a provider's `hiddenModels`,
-//! `favoriteModels` and `modelOrder`. Shared's, which every account follows unless it sets its
-//! own, are the app's, given to every machine's server ([`crate::Request::SetModelPreferences`]);
-//! an account that sets its own keeps them in its settings
-//! ([`crate::agents::AgentSettings::models`]), on its machine.
+//! agent › Models, `design/model-visibility`), as t3code keeps a provider's `hiddenModels` and
+//! `modelOrder`. Shared's, which every account follows unless it sets its own, are the app's,
+//! given to every machine's server ([`crate::Request::SetModelPreferences`]); an account that
+//! sets its own keeps them in its settings ([`crate::agents::AgentSettings::models`]), on its
+//! machine. Favorites are global now (`design/model-picker`, topic 6 A), not part of these.
 
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::accounts::AgentAccounts;
+use crate::accounts::{AccountId, AgentAccounts};
+use crate::agents::AgentId;
+
+/// A favorite model anywhere agentZ can answer (`design/model-picker`, topic 6 A): its agent,
+/// the account for an agent with several, and the model setting's value id. `None` for the
+/// account is the account new threads use, which is also what favorites of before accounts
+/// were carried into.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct FavoriteModel {
+    pub agent_id: AgentId,
+    #[serde(default)]
+    pub account: Option<AccountId>,
+    pub model: String,
+}
+
+impl FavoriteModel {
+    pub fn new(
+        agent_id: impl Into<AgentId>,
+        account: Option<AccountId>,
+        model: impl Into<String>,
+    ) -> Self {
+        Self {
+            agent_id: agent_id.into(),
+            account,
+            model: model.into(),
+        }
+    }
+}
 
 /// The user's choices for one agent's models, by the value ids of its model setting.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,7 +44,8 @@ use crate::accounts::AgentAccounts;
 pub struct ModelPreferences {
     /// Left out of the pickers. A model the agent adds later isn't here, so it's shown.
     pub hidden: BTreeSet<String>,
-    /// Listed first in the picker, and what Cycle Favorite Models goes through.
+    /// The agent's favorites from before favorites became global. Loading the app's settings
+    /// carries them into that list and empties this; kept here so their file still loads.
     pub favorites: BTreeSet<String>,
     /// The user's order. Models not in it follow those that are, in the agent's order.
     pub order: Vec<String>,
