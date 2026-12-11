@@ -143,28 +143,72 @@ impl DiffPanel {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all_collapsed(cx))),
                 )
             })
-            .when_some(
+            .when(
                 self.diff
                     .as_ref()
-                    .filter(|diff| !diff.files.is_empty() && self.is_latest_turn(diff))
-                    .map(|diff| diff.restore.clone()),
-                |this, restore| {
-                    let label = "Revert Latest Turn";
-                    let (available, tooltip) = match restore {
-                        RestoreAvailability::Available => (true, SharedString::from(label)),
-                        RestoreAvailability::Unavailable(reason) => (false, reason.into()),
-                        RestoreAvailability::Unknown(_) => {
-                            (false, "This server can't restore files.".into())
-                        }
-                    };
+                    .is_some_and(|diff| self.shows_undo_revert(diff)),
+                |this| {
                     this.child(
-                        IconButton::new("diff-restore", IconName::Undo)
-                            .icon_size(IconSize::Small)
-                            .disabled(!available || self.loading)
-                            .tooltip(Tooltip::text(tooltip))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.confirm_restore(window, cx)),
+                        div()
+                            .debug_selector(|| "diff-header-undo-revert".into())
+                            .child(
+                                Button::new(
+                                    "diff-header-undo-revert-button",
+                                    undo_revert_button_label(),
+                                )
+                                .label_size(LabelSize::XSmall)
+                                .size(ButtonSize::Compact)
+                                .style(ButtonStyle::Outlined)
+                                .disabled(self.loading)
+                                .tooltip(Tooltip::text("Undo Revert"))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.undo_revert(window, cx);
+                                    },
+                                )),
                             ),
+                    )
+                },
+            )
+            .when(
+                !self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|diff| self.shows_undo_revert(diff)),
+                |this| {
+                    this.when_some(
+                        self.diff
+                            .as_ref()
+                            .filter(|diff| !diff.files.is_empty() && self.can_revert_scope(diff))
+                            .map(|diff| diff.restore.clone()),
+                        |this, restore| {
+                            let label = match self.scope {
+                                DiffScope::All => "Revert All",
+                                DiffScope::LatestTurn
+                                | DiffScope::Turn(_)
+                                | DiffScope::WorkingTree
+                                | DiffScope::Branch
+                                | DiffScope::AgainstBase => "Revert Latest Turn",
+                            };
+                            let (available, tooltip) = match restore {
+                                RestoreAvailability::Available => (true, SharedString::from(label)),
+                                RestoreAvailability::Unavailable(reason) => (false, reason.into()),
+                                RestoreAvailability::Unknown(_) => {
+                                    (false, "This server can't restore files.".into())
+                                }
+                            };
+                            this.child(
+                                div().debug_selector(|| "diff-restore".into()).child(
+                                    IconButton::new("diff-restore-button", IconName::Undo)
+                                        .icon_size(IconSize::Small)
+                                        .disabled(!available || self.loading)
+                                        .tooltip(Tooltip::text(tooltip))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.restore(window, cx)
+                                        })),
+                                ),
+                            )
+                        },
                     )
                 },
             )
@@ -203,15 +247,18 @@ impl DiffPanel {
             )
     }
 
-    /// Whether the scope shows the latest turn, the one that can be reverted.
-    fn is_latest_turn(&self, diff: &ThreadDiff) -> bool {
+    /// The reverted checkpoint belongs to the thread rather than one scope, so every turns
+    /// scope's Revert button is the undo one while the server keeps it.
+    fn shows_undo_revert(&self, diff: &ThreadDiff) -> bool {
+        diff.undo_revert && !self.undo_revert_dropped && self.scope.is_turns()
+    }
+
+    /// Whether the scope is turns the checkpoint can put back: the latest turn, or all of them.
+    fn can_revert_scope(&self, diff: &ThreadDiff) -> bool {
         match self.scope {
-            DiffScope::LatestTurn => true,
+            DiffScope::LatestTurn | DiffScope::All => true,
             DiffScope::Turn(turn) => turn == diff.turns,
-            DiffScope::All
-            | DiffScope::WorkingTree
-            | DiffScope::Branch
-            | DiffScope::AgainstBase => false,
+            DiffScope::WorkingTree | DiffScope::Branch | DiffScope::AgainstBase => false,
         }
     }
 
@@ -253,4 +300,14 @@ impl DiffPanel {
                 .into_any_element(),
         )
     }
+}
+
+#[cfg(target_os = "macos")]
+fn undo_revert_button_label() -> &'static str {
+    "Undo Revert ⌘Z"
+}
+
+#[cfg(not(target_os = "macos"))]
+fn undo_revert_button_label() -> &'static str {
+    "Undo Revert Ctrl-Z"
 }

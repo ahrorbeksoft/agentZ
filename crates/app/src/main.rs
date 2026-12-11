@@ -197,6 +197,7 @@ fn init_for_test(cx: &mut App) {
     model_picker::init(cx);
     spaces_view::init(cx);
     agent_view::init(cx);
+    diff_panel::init(cx);
     sheet_header::init(cx);
     stats_view::init(cx);
     bind_keys(cx);
@@ -322,6 +323,7 @@ fn main() {
             agent_login::init(cx);
             elicitation_card::init(cx);
             sidebar::init(cx);
+            diff_panel::init(cx);
             terminal_view::init(cx);
             terminal_thread_view::init(cx);
             settings_page::init(cx);

@@ -81,9 +81,12 @@ impl Shell {
                         .read(cx)
                         .client(key.machine, cx)
                         .map(|client| cx.new(|cx| DiffPanel::new(client, key.thread, cx)));
-                    self._diff_panel_events = panel
-                        .as_ref()
-                        .map(|panel| cx.subscribe(panel, Self::handle_diff_panel_event));
+                    self._diff_panel_events = panel.as_ref().map(|panel| {
+                        vec![
+                            cx.subscribe(panel, Self::handle_diff_panel_event),
+                            cx.observe(panel, |_, _, cx| cx.notify()),
+                        ]
+                    });
                     self.diff_panel = panel;
                 }
             }

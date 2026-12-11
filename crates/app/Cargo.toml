@@ -52,6 +52,7 @@ projects.workspace = true
 registry.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
+scheduler.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 smol.workspace = true

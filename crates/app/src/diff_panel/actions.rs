@@ -135,46 +135,33 @@ impl DiffPanel {
         cx.notify();
     }
 
-    /// Puts the files back as they were before the shown changes, after asking.
-    pub(super) fn confirm_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Puts the files back as they were before the shown changes at once, then offers Undo in
+    /// the timed toast while the server keeps the pre-revert checkpoint.
+    pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(diff) = self.diff.clone() else {
+            return;
+        };
         let scope = self.scope;
-        let (message, detail) = match scope {
+        let files = diff.files.len();
+        let files_label = if files == 1 { "file" } else { "files" };
+        let undo_label: SharedString = match scope {
+            DiffScope::All => format!("Reverted all changes · {files} {files_label}").into(),
             DiffScope::LatestTurn
             | DiffScope::Turn(_)
             | DiffScope::WorkingTree
             | DiffScope::Branch
-            | DiffScope::AgainstBase => (
-                "Revert the latest turn?",
-                "Its changes to files are undone, and it no longer counts. The conversation \
-                 stays as it is.",
-            ),
-            DiffScope::All => (
-                "Revert all changes?",
-                "Files go back to how they were before the thread's first turn. The \
-                 conversation stays as it is.",
-            ),
+            | DiffScope::AgainstBase => {
+                format!("Reverted the latest turn · {files} {files_label}").into()
+            }
         };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            message,
-            Some(detail),
-            &["Revert", "Cancel"],
-            cx,
-        );
         let thread_id = self.thread_id;
         let client = self.client.clone();
+        let request = client
+            .read(cx)
+            .request(Request::RestoreCheckpoint { thread_id, scope });
+        self.loading = true;
+        cx.notify();
         self._load = cx.spawn_in(window, async move |this, cx| {
-            if answer.await != Ok(0) {
-                return;
-            }
-            let request = client.read_with(cx, |client, _| {
-                client.request(Request::RestoreCheckpoint { thread_id, scope })
-            });
-            this.update(cx, |this, cx| {
-                this.loading = true;
-                cx.notify();
-            })
-            .ok();
             let response = request.await;
             let failure = this
                 .update(cx, |this, cx| {
@@ -182,7 +169,14 @@ impl DiffPanel {
                     cx.notify();
                     match response {
                         Ok(Response::ThreadDiff(diff)) => {
+                            let undo_available = diff.undo_revert;
                             this.set_diff(diff);
+                            if undo_available {
+                                // The server just wrote the undo refs, even when a turn was
+                                // already running: they last until the next one starts.
+                                this.undo_revert_dropped = false;
+                                this.offer_revert_undo(undo_label.clone(), cx);
+                            }
                             None
                         }
                         Ok(response) => Some(format!("Unexpected response: {response:?}")),

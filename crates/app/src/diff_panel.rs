@@ -9,7 +9,8 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, ThreadDiff};
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
-    Context, Entity, EventEmitter, ListAlignment, ListState, Subscription, Task, Window, list,
+    Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
+    Subscription, Task, Window, list,
 };
 use projects::ThreadId;
 use ui::prelude::*;
@@ -20,13 +21,35 @@ use crate::server_client::ServerClient;
 mod actions;
 mod header;
 mod rows;
+mod undo;
 
 use actions::PendingReveal;
 use rows::{Row, build_rows, content_hash, render_row};
+use undo::UndoNotice;
 
 pub const DIFF_PANEL_WIDTH: Pixels = px(520.);
 /// t3code's 5 seconds before a working tree or branch diff is asked for again.
 const LIVE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const KEY_CONTEXT: &str = "DiffPanel";
+
+gpui::actions!(
+    diff_panel,
+    [
+        /// Takes back the thread's latest revert.
+        UndoRevert,
+    ]
+);
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        // t3code's thread undo claims cmd+z while its toast shows; a revert's does too.
+        KeyBinding::new(
+            text_input::secondary!("z"),
+            UndoRevert,
+            Some("Shell && !Terminal"),
+        ),
+    ]);
+}
 
 /// What the panel asks of the shell showing it.
 pub enum DiffPanelEvent {
@@ -35,6 +58,7 @@ pub enum DiffPanelEvent {
 }
 
 pub struct DiffPanel {
+    focus_handle: FocusHandle,
     client: Entity<ServerClient>,
     thread_id: ThreadId,
     scope: DiffScope,
@@ -49,6 +73,12 @@ pub struct DiffPanel {
     /// Files marked as viewed, with their contents' hash then: a file that changes since comes
     /// back unviewed (t3code).
     viewed: HashMap<String, u64>,
+    /// The timed toast offering to undo the latest revert.
+    undo_notice: Option<UndoNotice>,
+    /// The thread's next turn has started since its last revert, so the server has dropped what
+    /// Undo Revert would put back even if a stale diff still says it's there.
+    undo_revert_dropped: bool,
+    working: bool,
     rows: Rc<Vec<Row>>,
     list_state: ListState,
     is_full_screen: bool,
@@ -77,17 +107,27 @@ impl DiffPanel {
             .read(cx)
             .thread(thread_id)
             .and_then(|thread| thread.completed_at);
+        let working = store.read(cx).is_thread_working(thread_id);
         let subscriptions = vec![cx.observe(&store, |this, store, cx| {
+            let store = store.read(cx);
             let completed_at = store
-                .read(cx)
                 .thread(this.thread_id)
                 .and_then(|thread| thread.completed_at);
+            let working = store.is_thread_working(this.thread_id);
+            if working && !this.working {
+                this.undo_revert_dropped = true;
+                this.undo_notice = None;
+            }
+            this.working = working;
             if completed_at != this.completed_at {
                 this.completed_at = completed_at;
                 this.reload(cx);
+            } else {
+                cx.notify();
             }
         })];
         let mut this = Self {
+            focus_handle: cx.focus_handle(),
             client,
             thread_id,
             scope: DiffScope::LatestTurn,
@@ -98,6 +138,9 @@ impl DiffPanel {
             completed_at,
             collapsed: HashSet::default(),
             viewed: HashMap::default(),
+            undo_notice: None,
+            undo_revert_dropped: false,
+            working,
             rows: Rc::new(Vec::new()),
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             is_full_screen: false,
@@ -216,6 +259,9 @@ impl DiffPanel {
             }
         }
         self.viewed = unchanged;
+        if !self.working {
+            self.undo_revert_dropped = false;
+        }
         let is_new_scope = self.diff.is_none();
         self.diff = Some(Rc::new(diff));
         self.update_rows(is_new_scope);
@@ -246,6 +292,12 @@ impl DiffPanel {
                 .splice(prefix..old.len() - suffix, rows.len() - prefix - suffix);
         }
         self.rows = Rc::new(rows);
+    }
+}
+
+impl Focusable for DiffPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -310,11 +362,20 @@ impl Render for DiffPanel {
         };
 
         v_flex()
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &UndoRevert, window, cx| {
+                if this.undo_revert(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .relative()
             .size_full()
             .bg(colors.editor_background)
             .child(self.render_header(cx))
             .children(summary)
             .child(body)
+            .children(self.render_undo_notice(cx))
     }
 }
 
