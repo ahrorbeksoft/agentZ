@@ -274,7 +274,7 @@ impl AgentThread {
             wire.steer_with_prompts();
         }
         if let Some(id) = &snapshot.prompt_id {
-            wire.take_answer(id);
+            wire.take_answer(id, &snapshot.session_id.0);
         }
         wire.receive_again(snapshot.unanswered);
         wire.resume(&runtime);

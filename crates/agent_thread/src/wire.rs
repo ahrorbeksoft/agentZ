@@ -267,12 +267,14 @@ impl Wire {
     /// Takes out the answer to a prompt sent before this connection was made. A marker
     /// (see [`ANSWER_MARKER_SESSION`]) follows it through the SDK; then it's
     /// [`Self::taken_answer`].
-    pub(crate) fn take_answer(&self, id: &Value) {
+    pub(crate) fn take_answer(&self, id: &Value, session: &str) {
         let mut state = lock(&self.state);
-        state
-            .sent
-            .insert(id.to_string(), "session/prompt".to_string());
-        state.taken.insert(id.to_string());
+        let id = id.to_string();
+        state.sent.insert(id.clone(), "session/prompt".to_string());
+        // Keep the adopted prompt in `prompts` so steering into a turn that was handed off
+        // mid-turn still recognizes its answer as taking in the next prompt.
+        state.prompts.push((id.clone(), session.to_string()));
+        state.taken.insert(id);
     }
 
     /// The agent carries a running turn on under the next prompt sent into it, on ACP v1, as

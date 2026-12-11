@@ -218,3 +218,65 @@ async fn hands_off_antigravity_synthetic_yolo_and_steering() {
     assert!(agent_text(&thread.thread).ends_with("Mode: default"));
     assert!(thread.thread.synthetic_yolo);
 }
+
+/// Steering into an Antigravity turn that was handed off mid-turn still moves the message out
+/// of `steering_messages` as soon as the agent takes it in (answering the adopted prompt).
+#[tokio::test(flavor = "multi_thread")]
+async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    command
+        .env
+        .insert("MOCK_ANTIGRAVITY".into(), "1.5.2".into());
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("running".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| {
+            thread
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Entry::ToolCall(call) if call.id == running))
+        })
+        .await;
+
+    let mut thread = hand_to_new_thread(thread).await;
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert!(thread.thread.is_working());
+    assert!(thread.thread.steers_with_prompts);
+
+    thread.update(|thread| {
+        thread.show_steering(agentz_protocol::thread::QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("running"),
+        });
+        thread.steer(1, "running".into());
+    });
+    // The steered message must move into the thread while the new turn is still running,
+    // not stay stuck in `steering_messages` until the whole turn ends.
+    thread
+        .wait_until(|thread| user_messages(thread) == ["running", "running"])
+        .await;
+    assert!(thread.thread.state.steering_messages.is_empty());
+    assert!(thread.thread.is_working());
+
+    thread.update(|thread| {
+        thread.show_steering(agentz_protocol::thread::QueuedMessage {
+            id: 2,
+            prompt: agentz_protocol::PromptPart::text("hello"),
+        });
+        thread.steer(2, "hello".into());
+    });
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+        })
+        .await;
+    assert!(thread.thread.state.steering_messages.is_empty());
+}
