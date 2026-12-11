@@ -433,6 +433,8 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "collections",
+ "core-foundation",
+ "core-graphics",
  "dirs",
  "env_logger",
  "futures",

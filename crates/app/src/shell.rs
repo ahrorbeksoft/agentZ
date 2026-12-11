@@ -37,6 +37,7 @@ use crate::{NewThread, OpenFolder, OpenSettings};
 mod artifact_pages;
 mod attention;
 mod changes_panel;
+mod dictation;
 #[cfg(test)]
 mod draft_tests;
 mod drafts;
@@ -246,6 +247,23 @@ impl Shell {
                     }
                 },
             ),
+            cx.observe_in(
+                &crate::dictation::session::DictationSession::global(cx),
+                window,
+                |this, session, _, cx| {
+                    let session = session.read(cx);
+                    // Once the microphone is off, a hidden target is only a retained view.
+                    // Close it as leaving the thread ordinarily does, so its draft is saved
+                    // and the server doesn't treat the thread as open in this window.
+                    if !session.is_active()
+                        && let Some(target) = session.target_key()
+                        && this.active_thread != Some(target)
+                    {
+                        this.open_threads.remove(&target);
+                    }
+                    cx.notify();
+                },
+            ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
                 // Close views (and stop their agents) for threads that were deleted, removed
                 // along with their project, or whose machine was removed. Archived threads stay
@@ -353,6 +371,8 @@ impl Shell {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
+                #[cfg(target_os = "macos")]
+                crate::dictation::hotkey::configure_now(cx);
                 this.mark_active_thread_viewed(window, cx)
             }),
             // t3code's notice takes Cmd-Z even in a text field until another key is pressed.
@@ -720,6 +740,7 @@ impl Render for Shell {
                         }),
                 )
             })
+            .children(self.render_dictation_pill(cx))
             .when_some(sheet, |shell, (name, sheet)| {
                 shell.child(self.render_sheet(name, sheet, window, cx))
             })

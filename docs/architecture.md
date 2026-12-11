@@ -1158,6 +1158,29 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   item is cut short with an ellipsis before "N left" rather than faded under a cover as Zed's.
   The artifacts pages in the browser show the picture the same way (see Artifacts' theme).
 
+### Dictation
+
+macOS voice input follows t3code's composer UX and Telegram Dictator's recognition approach
+(both read-only references; Dictator is MIT). `crates/app/build.rs` compiles the Swift helper in
+`crates/app/native/dictation/` as `agentz-dictation` beside the app. The helper owns Apple's
+on-device recognizer, the automatic language race, microphone choice and level meter, and
+relaunches itself disclaimed so its embedded microphone and speech usage descriptions are the
+ones macOS checks. `crates/app/src/dictation.rs` is its JSON-lines protocol; `dictation/session.rs`
+owns the one app-wide dictation, which keeps its target thread's view open after the user leaves
+the thread and puts settled words in the composer with the volatile guess dimmed
+(`dictation/insertion.rs`). `agent_view/dictation.rs` is the composer's mic and ⌘⇧D: a tap
+toggles, and a hold of 300 ms or more finishes on release, as t3code's shortcut does. The pill
+away from the thread is `shell/dictation.rs`; Settings › Dictation is
+`settings_page/dictation.rs`.
+
+The optional push-to-talk key is Dictator's part of the design: `dictation/push_gesture.rs` has
+its Hold or double-tap, Hold, Tap and Double-tap modes, and `dictation/hotkey.rs` a Core
+Graphics event tap for Right ⌥, Right ⌘, Fn or the custom key while another app is focused. It
+is installed only when Accessibility is already trusted, never by asking macOS for it. A press
+aimed outside agentZ starts an external dictation: `dictation/hud.rs` shows the waveform and
+live words in a small floating panel, and `dictation/output.rs` types the final transcript into
+the focused app with Unicode key events rather than replacing the clipboard.
+
 ### Agent threads
 
 - **Thread view** (`agent_view.rs` and its feature modules in `agent_view/`, Zed's `agent_ui` thread view): messages, tool calls, diffs,

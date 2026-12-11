@@ -22,6 +22,7 @@ impl TextInput {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            dimmed_range: None,
             layout: None,
             is_selecting: false,
             select_mode: SelectMode::Character,
@@ -154,6 +155,21 @@ impl TextInput {
         &self.placeholder
     }
 
+    /// Dims a range the owner is still replacing, as dictation's volatile guess; `None` is the
+    /// text's color. Ordinary edits move it with the text after them and clear it when they
+    /// touch it.
+    pub fn set_dimmed_range(&mut self, range: Option<Range<usize>>, cx: &mut Context<Self>) {
+        if self.dimmed_range != range {
+            self.dimmed_range = range;
+            cx.notify();
+        }
+    }
+
+    /// The range dimmed, as [`Self::set_dimmed_range`] last put it or an edit moved it.
+    pub fn dimmed_range(&self) -> Option<Range<usize>> {
+        self.dimmed_range.clone()
+    }
+
     /// The text, chips included as their text.
     pub fn text(&self) -> &SharedString {
         &self.content
@@ -188,6 +204,7 @@ impl TextInput {
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
+        self.dimmed_range = None;
         self.autoscroll = true;
         cx.emit(TextInputEvent::Changed);
         self.pause_blinking(cx);
@@ -212,6 +229,31 @@ impl TextInput {
         self.selection_reversed = false;
         cx.emit(TextInputEvent::Changed);
         self.pause_blinking(cx);
+    }
+
+    /// The selection, as byte offsets.
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
+    }
+
+    /// Puts `text` in place of `range`, as an edit undo takes back, with the cursor after it,
+    /// as dictation does with each transcript. Returns where the text went: a chip the range
+    /// touched is replaced whole.
+    pub fn replace_text(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Range<usize> {
+        let range = range.start.min(self.content.len())..range.end.min(self.content.len());
+        self.marked_range = None;
+        let range = self.replace_range(range, text, cx);
+        let cursor = range.start + text.len();
+        self.selected_range = cursor..cursor;
+        self.selection_reversed = false;
+        cx.emit(TextInputEvent::Changed);
+        self.pause_blinking(cx);
+        range.start..cursor
     }
 
     pub fn has_selection(&self) -> bool {
@@ -394,6 +436,17 @@ impl TextInput {
                 chip.range.end = chip.range.end - removed_len + new_text.len();
             }
         }
+        if let Some(dimmed) = self.dimmed_range.clone() {
+            let shift = new_text.len() as isize - removed_len as isize;
+            if range.end <= dimmed.start {
+                self.dimmed_range = Some(
+                    dimmed.start.saturating_add_signed(shift)
+                        ..dimmed.end.saturating_add_signed(shift),
+                );
+            } else if range.start < dimmed.end {
+                self.dimmed_range = None;
+            }
+        }
         self.goal_x = None;
         self.autoscroll = true;
         range
@@ -446,6 +499,7 @@ impl TextInput {
         self.selected_range = snapshot.selected_range;
         self.selection_reversed = snapshot.selection_reversed;
         self.marked_range = None;
+        self.dimmed_range = None;
         self.goal_x = None;
         self.autoscroll = true;
         self.last_edit_at = None;

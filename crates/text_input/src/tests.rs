@@ -680,9 +680,60 @@ fn chip_runs_use_the_code_font() {
         strikethrough: None,
     };
     let code = gpui::font("Mono");
-    let runs = runs_for("ab\u{a0}cd efgh", &base, &code, &[chip(0, 2..7)], None);
+    let runs = runs_for(
+        "ab\u{a0}cd efgh",
+        &base,
+        &code,
+        &[chip(0, 2..7)],
+        None,
+        None,
+        gpui::black(),
+    );
     let lens: Vec<usize> = runs.iter().map(|run| run.len).collect();
     assert_eq!(lens, vec![2, 5, 4]);
     assert_eq!(runs[1].font.family, code.family);
     assert_eq!(runs[0].font.family, base.font.family);
+}
+
+#[gpui::test]
+fn a_dimmed_range_moves_with_edits_before_it_and_clears_when_touched(cx: &mut TestAppContext) {
+    let (input, cx) = input(false, cx);
+    input.update(cx, |input, cx| {
+        input.set_text("before volatile after", cx);
+        input.set_dimmed_range(Some(7..15), cx);
+        input.replace_text(0..0, "xx", cx);
+        assert_eq!(input.dimmed_range(), Some(9..17));
+        input.replace_text(17..17, "!", cx);
+        assert_eq!(input.dimmed_range(), Some(9..17));
+        input.replace_text(9..10, "V", cx);
+        assert_eq!(input.dimmed_range(), None);
+    });
+}
+
+#[test]
+fn dimmed_runs_use_the_dimmed_text_color() {
+    let base = TextRun {
+        len: 6,
+        font: gpui::font("Sans"),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = runs_for(
+        "abcdef",
+        &base,
+        &gpui::font("Mono"),
+        &[],
+        None,
+        Some(2..4),
+        gpui::black().opacity(0.45),
+    );
+    assert_eq!(
+        runs.iter().map(|run| run.len).collect::<Vec<_>>(),
+        [2, 2, 2]
+    );
+    assert_eq!(runs[0].color, gpui::black());
+    assert_eq!(runs[1].color, gpui::black().opacity(0.45));
+    assert_eq!(runs[2].color, gpui::black());
 }

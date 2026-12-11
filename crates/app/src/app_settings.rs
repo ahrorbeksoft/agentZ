@@ -12,7 +12,7 @@ use std::sync::Arc;
 use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::spaces::LayoutNode;
 use anyhow::{Context as _, Result};
-use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task, WindowAppearance};
 use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, DEFAULT_DARK_THEME, GlobalTheme, ThemeRegistry};
 use util::ResultExt as _;
@@ -69,6 +69,112 @@ pub enum PlaySound {
     /// Only while another app is in front.
     WhenInAnotherApp,
     Always,
+}
+
+/// What finishing a dictation does with its transcript (`design/dictation`, topic 4 C).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictationFinish {
+    /// Leaves it in the composer to read and edit.
+    #[default]
+    Keep,
+    /// Sends it as soon as the final words are in.
+    Send,
+}
+
+impl DictationFinish {
+    pub const ALL: [Self; 2] = [Self::Keep, Self::Send];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Keep => "Keep the text",
+            Self::Send => "Send it",
+        }
+    }
+}
+
+/// Dictator's optional push-to-talk key (`design/dictation`, topic 5 C). `Custom` is a
+/// GPUI keystroke such as `ctrl-alt-v`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictationPushKey {
+    #[default]
+    Off,
+    RightOption,
+    RightCommand,
+    Fn,
+    Custom(String),
+}
+
+impl DictationPushKey {
+    pub const FIXED: [Self; 4] = [Self::Off, Self::RightOption, Self::RightCommand, Self::Fn];
+
+    pub fn label(&self) -> SharedString {
+        match self {
+            Self::Off => "Off".into(),
+            Self::RightOption => "Right ⌥".into(),
+            Self::RightCommand => "Right ⌘".into(),
+            Self::Fn => "Fn".into(),
+            Self::Custom(key) => format!("Custom: {key}").into(),
+        }
+    }
+}
+
+/// How Dictator's push-to-talk key starts and finishes (`design/dictation`, topic 5 C).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DictationPushMode {
+    #[default]
+    HoldOrDoubleTap,
+    Hold,
+    Tap,
+    DoubleTap,
+}
+
+impl DictationPushMode {
+    pub const ALL: [Self; 4] = [
+        Self::HoldOrDoubleTap,
+        Self::Hold,
+        Self::Tap,
+        Self::DoubleTap,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::HoldOrDoubleTap => "Hold or double-tap",
+            Self::Hold => "Hold",
+            Self::Tap => "Tap",
+            Self::DoubleTap => "Double-tap",
+        }
+    }
+}
+
+/// Settings › Dictation (`design/dictation`, topic 8 A).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DictationSettings {
+    pub finish: DictationFinish,
+    /// The soft rising start and falling finish tones.
+    pub sounds: bool,
+    /// The languages to race, or empty for the Mac's automatic ones.
+    pub languages: Vec<String>,
+    /// The input device's CoreAudio UID, or `None` for the automatic choice.
+    pub microphone: Option<String>,
+    pub push_to_talk_key: DictationPushKey,
+    pub push_to_talk_mode: DictationPushMode,
+}
+
+impl Default for DictationSettings {
+    fn default() -> Self {
+        Self {
+            finish: DictationFinish::Keep,
+            sounds: true,
+            languages: Vec::new(),
+            microphone: None,
+            push_to_talk_key: DictationPushKey::Off,
+            push_to_talk_mode: DictationPushMode::HoldOrDoubleTap,
+        }
+    }
 }
 
 /// When publishing an artifact opens its page in the browser (`design/artifacts`, topic 3).
@@ -323,6 +429,8 @@ pub struct AppSettings {
     /// What agents' designs are like unless they hear otherwise (`design/artifacts-2`, topic
     /// 21), given to every machine's server for its agents' design tool.
     pub design_defaults: DesignDefaults,
+    /// Voice input's finish, sounds, languages, microphone and push-to-talk key.
+    pub dictation: DictationSettings,
     /// A project's own (by its [`GroupKey`]), in place of `design_defaults`.
     pub project_design_defaults: std::collections::BTreeMap<GroupKey, DesignDefaults>,
     pub play_sound_when_finished: PlaySound,
@@ -398,6 +506,7 @@ impl Default for AppSettings {
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
             design_defaults: DesignDefaults::default(),
+            dictation: DictationSettings::default(),
             project_design_defaults: Default::default(),
             play_sound_when_finished: PlaySound::WhenInAnotherThread,
             play_sound_when_input_needed: PlaySound::Always,

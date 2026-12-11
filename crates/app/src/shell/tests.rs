@@ -1,5 +1,5 @@
-//! The shell's attention tests: notification tags, and the sounds and notifications a thread
-//! makes as the settings say.
+//! The shell's tests of attention and of the views navigation keeps open: notification tags,
+//! the sounds and notifications a thread makes as the settings say, and a dictating thread.
 
 use agentz_protocol::layout::Node;
 use agentz_protocol::spaces::SpacesSnapshot;
@@ -225,5 +225,160 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
                 pane: PaneId(7),
             })
         );
+    });
+}
+
+/// Dictation outlives leaving its thread: the shell keeps the thread's one view open until the
+/// microphone is off, so coming back shows the same composer the words went into.
+#[gpui::test]
+fn a_dictation_keeps_its_thread_open(cx: &mut TestAppContext) {
+    let _microphone = crate::dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    use std::time::Duration;
+
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        let thread = |id: u64, title: &str| {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "project_id": 1,
+                "title": title,
+                "agent_id": "mock",
+                "session_id": format!("session-{id}"),
+            }))
+            .expect("a thread")
+        };
+        client.read(cx).projects().clone().update(cx, |store, cx| {
+            store.set_snapshot(
+                ProjectsSnapshot {
+                    projects: vec![Project {
+                        id: ProjectId(1),
+                        path: "/tmp/demo".into(),
+                        custom_name: None,
+                        icon: None,
+                        workspaces: Vec::new(),
+                        repository: None,
+                    }],
+                    threads: vec![thread(1, "First"), thread(2, "Second")],
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        crate::sidebar::init(cx);
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let first = ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(1),
+    };
+    let second = ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(2),
+    };
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(first, window, cx));
+    cx.run_until_parked();
+    let view = shell.read_with(cx, |shell, _| {
+        match &shell
+            .open_threads
+            .get(&first)
+            .expect("the first thread is open")
+            .view
+        {
+            ThreadView::Agent(view) => view.clone(),
+            ThreadView::Terminal(_) => panic!("the first thread is an agent"),
+        }
+    });
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let helper = directory.path().join("hearing");
+    std::fs::write(
+        &helper,
+        r#"#!/bin/sh
+echo '{"event":"recording","locale":"en-US"}'
+echo '{"event":"text","committed":"","tentative":"hello","language":"en-US"}'
+read command
+[ "$command" = "stop" ] || exit 0
+echo '{"event":"done","text":"Hello world.","language":"en-US"}'
+"#,
+    )
+    .expect("writing the fake helper");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))
+            .expect("making it executable");
+    }
+    cx.update(|_, cx| {
+        crate::dictation::set_support_for_test(
+            crate::dictation::Support::Available,
+            Some(helper),
+            cx,
+        )
+    });
+    view.update(cx, |view, cx| view.start_dictation(cx));
+    let until =
+        |cx: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn(&gpui::App) -> bool| {
+            for _ in 0..500 {
+                cx.run_until_parked();
+                if cx.update(|_, cx| done(cx)) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("never {what}");
+        };
+    until(cx, "listened", &|cx| {
+        crate::dictation::session::DictationSession::global(cx)
+            .read(cx)
+            .is_target(first)
+    });
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(second, window, cx)
+    });
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| {
+        assert!(shell.open_threads.contains_key(&first));
+        assert!(shell.open_threads.contains_key(&second));
+        assert_eq!(shell.active_thread, Some(second));
+    });
+    assert!(cx.debug_bounds("dictation-pill").is_some());
+    let thread = cx
+        .debug_bounds("dictation-pill-thread")
+        .expect("the away pill names its thread");
+    cx.simulate_click(thread.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.active_thread, Some(first));
+    });
+    assert!(cx.debug_bounds("dictation-pill").is_none());
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(second, window, cx)
+    });
+    cx.run_until_parked();
+
+    let finish = cx
+        .debug_bounds("dictation-away-finish")
+        .expect("the away pill can finish in place");
+    cx.simulate_click(finish.center(), gpui::Modifiers::default());
+    until(cx, "finished", &|cx| {
+        crate::dictation::session::DictationSession::global(cx)
+            .read(cx)
+            .phase()
+            == &crate::dictation::session::DictationPhase::Idle
+    });
+    shell.read_with(cx, |shell, _| {
+        assert!(!shell.open_threads.contains_key(&first));
     });
 }

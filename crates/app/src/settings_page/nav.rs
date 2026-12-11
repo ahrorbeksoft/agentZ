@@ -19,6 +19,7 @@ const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
             ("Appearance", IconName::Eye, Section::Appearance),
             ("Notifications", IconName::Bell, Section::Notifications),
             ("Permissions", IconName::Lock, Section::Permissions),
+            ("Dictation", IconName::Mic, Section::Dictation),
         ],
     ),
     (
@@ -57,7 +58,7 @@ struct ProjectPage {
 
 /// Whether the page is listed here: Permissions is macOS's alone.
 fn is_listed(section: Section) -> bool {
-    section != Section::Permissions || cfg!(target_os = "macos")
+    !matches!(section, Section::Permissions | Section::Dictation) || cfg!(target_os = "macos")
 }
 
 impl SettingsPage {
@@ -208,6 +209,7 @@ impl SettingsPage {
             Section::Appearance => "settings-nav-appearance".into(),
             Section::Notifications => "settings-nav-notifications".into(),
             Section::Permissions => "settings-nav-permissions".into(),
+            Section::Dictation => "settings-nav-dictation".into(),
             Section::Threads => "settings-nav-threads".into(),
             Section::Subthreads => "settings-nav-subthreads".into(),
             Section::ThreadTitles => "settings-nav-thread-titles".into(),

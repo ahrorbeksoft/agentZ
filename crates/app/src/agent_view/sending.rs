@@ -141,6 +141,9 @@ impl AgentView {
             self.accept_mention(self.mention_index, cx);
             return;
         }
+        if self.send_after_dictation(cx) {
+            return;
+        }
         if self.steer_next_queued_message(window, cx) {
             return;
         }
@@ -171,7 +174,7 @@ impl AgentView {
         true
     }
 
-    pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
         if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }
@@ -277,6 +280,10 @@ impl AgentView {
     }
 
     pub(super) fn stop(&mut self, _: &menu::Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        // t3code's: Escape cancels a dictation before anything else.
+        if self.cancel_dictation(cx) {
+            return;
+        }
         if let Some(query) = &self.mention_query {
             self.mention_dismissed_at = Some(query.at);
             self.mention_query = None;
