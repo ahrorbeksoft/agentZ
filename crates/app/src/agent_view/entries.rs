@@ -8,7 +8,7 @@ use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{Entry, FileDiff, TurnOutcome, trim_message_text, without_handoff};
 use collections::HashSet;
 use gpui::{App, Context};
-use markdown::{Markdown, MarkdownOptions};
+use markdown::{LanguageRegistry, Markdown, MarkdownOptions};
 use ui::prelude::*;
 use util::ResultExt as _;
 
@@ -371,9 +371,10 @@ impl AgentView {
             }
             None => {
                 let markdown = cx.new(|cx| {
+                    let language_registry = LanguageRegistry::global(cx);
                     Markdown::new_with_options(
                         text.to_string().into(),
-                        None,
+                        Some(language_registry),
                         None,
                         MarkdownOptions {
                             render_mermaid_diagrams: true,

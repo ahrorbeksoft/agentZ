@@ -26,16 +26,38 @@ gpui.workspace = true
 html5ever.workspace = true
 linkify.workspace = true
 log.workspace = true
+lru.workspace = true
 markup5ever_rcdom.workspace = true
 mermaid_render.workspace = true
+parking_lot.workspace = true
 pulldown-cmark.workspace = true
 rope.workspace = true
 smallvec.workspace = true
 stacksafe.workspace = true
 sum_tree.workspace = true
 theme.workspace = true
+tree-sitter.workspace = true
+tree-sitter-language.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-css.workspace = true
+tree-sitter-diff.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-html.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-md.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-sequel.workspace = true
+tree-sitter-swift.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-yaml.workspace = true
 ui.workspace = true
 util.workspace = true
+
+[build-dependencies]
+cc.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
