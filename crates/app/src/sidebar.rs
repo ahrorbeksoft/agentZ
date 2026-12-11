@@ -26,6 +26,8 @@ mod emphasis;
 mod emphasis_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod menu_tests;
 mod parts;
 mod search;
 mod selection;

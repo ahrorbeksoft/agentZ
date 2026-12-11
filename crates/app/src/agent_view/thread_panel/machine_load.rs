@@ -14,8 +14,13 @@ use ui::{Tooltip, prelude::*};
 use super::AgentView;
 use super::blocks::BlockInputs;
 use crate::server_client::{MachineLoadFeed, ServerClient};
-use crate::thread_inspector::{METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_VALUE_WIDTH, rows};
-use storage::{PrimarySource, StorageSummary, format_bytes, percent_of, summarize_storage};
+use crate::thread_inspector::{
+    METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_VALUE_WIDTH, foot_column_width, rows,
+    shortens_values,
+};
+use storage::{
+    PrimarySource, StorageSummary, format_bytes, format_bytes_of, percent_of, summarize_storage,
+};
 
 /// As high as the foot's Context and usage meters, so the meters keep one rhythm.
 const ROW_HEIGHT: Rems = METER_ROW_HEIGHT;
@@ -89,7 +94,7 @@ pub(super) fn render_machine_load(
         move |window, cx| MachineLoadHold::new(client, window, cx),
     );
     let load = hold.read(cx).feed.as_ref()?.read(cx).load()?.clone();
-    Some(render_rows(&load, cx))
+    Some(render_rows(&load, window.rem_size(), cx))
 }
 
 /// t3code's `UsageTone`.
@@ -129,7 +134,8 @@ fn text_tooltip(text: String, color: Color) -> TooltipContent {
     })
 }
 
-fn machine_rows(load: &MachineLoad) -> Vec<Row> {
+/// The machine's rows, their values `short` where the panel stopped growing with the text.
+fn machine_rows(load: &MachineLoad, short: bool) -> Vec<Row> {
     let pressure = load.pressure;
     // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
     let cpu_tone = tone_of(pressure.cpu.max(pressure.io));
@@ -164,11 +170,7 @@ fn machine_rows(load: &MachineLoad) -> Vec<Row> {
             fill: (load.total_memory_bytes > 0)
                 .then(|| percent_of(used_memory as f64 / load.total_memory_bytes as f64)),
             tone: tone_of(pressure.memory),
-            value: format!(
-                "{} / {}",
-                format_bytes(used_memory),
-                format_bytes(load.total_memory_bytes)
-            ),
+            value: format_bytes_of(used_memory, load.total_memory_bytes, short),
             tooltip: if pressure.memory == PressureLevel::None {
                 text_tooltip(
                     format!("{} available", format_bytes(load.available_memory_bytes)),
@@ -188,10 +190,10 @@ fn machine_rows(load: &MachineLoad) -> Vec<Row> {
             label: "Disk",
             fill: Some(storage.primary.used_percent),
             tone: tone_of(pressure.disk),
-            value: format!(
-                "{} / {}",
-                format_bytes(storage.primary.used_bytes),
-                format_bytes(storage.primary.total_bytes)
+            value: format_bytes_of(
+                storage.primary.used_bytes,
+                storage.primary.total_bytes,
+                short,
             ),
             tooltip: disk_tooltip(storage, pressure.disk),
         });
@@ -314,8 +316,8 @@ fn disk_tooltip(storage: StorageSummary, level: PressureLevel) -> TooltipContent
 
 /// t3code's grid of rows: labels, bars and values in columns, so the values share the widest
 /// one's width and the bars end together, with the foot's other meters'; each row's hover and tooltip span all three.
-fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
-    let rows = machine_rows(load);
+fn render_rows(load: &MachineLoad, rem_size: Pixels, cx: &App) -> AnyElement {
+    let rows = machine_rows(load, shortens_values(rem_size));
     let colors = cx.theme().colors();
     let status = cx.theme().status();
     let fill_color = |tone: Tone| -> Hsla {
@@ -328,7 +330,7 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
     let cell = || h_flex().h(ROW_HEIGHT).flex_none();
     // Each column fits its widest text, so nothing is cut; the bars take what's left.
     let labels = v_flex()
-        .min_w(METER_LABEL_WIDTH)
+        .min_w(foot_column_width(METER_LABEL_WIDTH, rem_size))
         .flex_none()
         .children(rows.iter().map(|row| {
             let id = row.id;
@@ -367,7 +369,7 @@ fn render_rows(load: &MachineLoad, cx: &App) -> AnyElement {
     // At least as wide as Context's and the usage's values, so the bars end with theirs.
     let values = v_flex()
         .flex_none()
-        .min_w(METER_VALUE_WIDTH)
+        .min_w(foot_column_width(METER_VALUE_WIDTH, rem_size))
         .items_end()
         .children(rows.iter().map(|row| {
             let id = row.id;

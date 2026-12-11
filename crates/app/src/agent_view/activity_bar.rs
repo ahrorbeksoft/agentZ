@@ -10,6 +10,7 @@ use agentz_protocol::thread::{PlanItem, QueuedMessage};
 use gpui::{AnyElement, App, Context, Focusable, ObjectFit, ScrollHandle, Window, img};
 use ui::{CommonAnimationExt as _, Disclosure, ScrollAxes, Tooltip, prelude::*};
 
+use crate::animated_height::{Motion, animated_height};
 use crate::attachment_image::ImagePreviewTooltip;
 use crate::markdown_text::markdown_text;
 use crate::thread_find::FindTarget;
@@ -19,6 +20,10 @@ use super::{
     AgentView, ClearMessageQueue, EditFirstQueuedMessage, MAX_CONTENT_WIDTH, SendNextQueuedMessage,
     with_scrollbar,
 };
+
+/// Names the queue's rows opening or closing ([`AgentView::note_toggle`]).
+/// The queue isn't in the conversation's list, so it moves whenever it opens or closes.
+const QUEUE_MOTION_KEY: &str = "queue";
 
 impl AgentView {
     fn render_plan_section(
@@ -177,6 +182,8 @@ impl AgentView {
                     .child(Label::new(title).size(LabelSize::Small).color(Color::Muted))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.queue_expanded = !this.queue_expanded;
+                        let closing = !this.queue_expanded;
+                        this.note_toggle(QUEUE_MOTION_KEY.into(), closing, None, cx);
                         cx.notify();
                     })),
             )
@@ -353,24 +360,30 @@ impl AgentView {
                     .into_any_element(),
             );
         }
+        // Closing, its rows stay while they shrink away.
+        let messages = (expanded || self.is_closing(QUEUE_MOTION_KEY)).then(|| {
+            with_scrollbar(
+                v_flex()
+                    .id("queued-messages")
+                    .debug_selector(|| "queued-messages".into())
+                    .max_h_40()
+                    .overflow_y_scroll()
+                    .children(rows),
+                div(),
+                "queued-messages".into(),
+                ScrollAxes::Vertical,
+                window,
+                cx,
+            )
+        });
         Some(
             v_flex()
                 .child(summary)
-                .when(expanded, |this| {
-                    this.child(with_scrollbar(
-                        v_flex()
-                            .id("queued-messages")
-                            .debug_selector(|| "queued-messages".into())
-                            .max_h_40()
-                            .overflow_y_scroll()
-                            .children(rows),
-                        div(),
-                        "queued-messages".into(),
-                        ScrollAxes::Vertical,
-                        window,
-                        cx,
-                    ))
-                })
+                .child(animated_height(
+                    "queued-messages-motion",
+                    Motion::Toggle(expanded),
+                    div().children(messages),
+                ))
                 .into_any_element(),
         )
     }

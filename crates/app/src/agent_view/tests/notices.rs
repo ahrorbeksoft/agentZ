@@ -192,6 +192,60 @@ fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("dismiss-error").is_some());
 }
 
+/// A JSON error shows its message and status, cut to that until Show full error opens the
+/// rest, and Show less closes it; Copy copies all of it. A short error has nothing to open.
+#[gpui::test]
+fn a_long_error_is_cut_until_opened(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let error = "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\
+                 \"message\":\"Overloaded\"},\"request_id\":\"req_011CX4qJ7v2bNfQ8sTzK1mPa\"}\n\
+                 \x20 at APIClient.makeStatusError (node_modules/@anthropic-ai/sdk/core.js:312:21)\n\
+                 \x20 at APIClient.makeRequest (node_modules/@anthropic-ai/sdk/core.js:376:24)\n\
+                 \x20 at process.processTicksAndRejections (node:internal/process/task_queues:95:5)";
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
+        thread.set_status_for_test(ConnectionStatus::Ready, cx);
+        thread.set_turn_error_for_test(error, cx);
+    });
+    cx.run_until_parked();
+    let line = cx
+        .debug_bounds("error-text")
+        .expect("the error")
+        .size
+        .height;
+    assert!(cx.debug_bounds("toggle-full-error").is_some());
+
+    click_on("toggle-full-error", cx);
+    let opened = cx
+        .debug_bounds("error-text")
+        .expect("the error")
+        .size
+        .height;
+    assert!(opened > line * 3., "{opened:?} opened, {line:?} cut");
+    click_on("toggle-full-error", cx);
+    assert_eq!(
+        cx.debug_bounds("error-text")
+            .expect("the error")
+            .size
+            .height,
+        line
+    );
+
+    click_on("copy-error", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(error));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+
+    thread.update(cx, |thread, cx| {
+        thread.set_turn_error_for_test("API Error: Connection error.", cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("error-text").is_some());
+    assert!(cx.debug_bounds("toggle-full-error").is_none());
+}
+
 /// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which
 /// works once the agent is ready. A failed turn's message has it too.
 #[gpui::test]

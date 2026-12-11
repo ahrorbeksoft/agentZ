@@ -46,6 +46,7 @@ mod message_edits;
 mod messages;
 mod model_picker_targets;
 mod model_settings;
+mod motion;
 mod new_thread;
 mod new_thread_choices;
 mod notices;
@@ -472,6 +473,14 @@ pub struct AgentView {
     entry_rows: Vec<usize>,
     /// The finished turns the user opened, by their first entry ([`TurnHead::start`]).
     opened_turns: HashSet<usize>,
+    /// The opened turns folding, whose rows shrink away before they go.
+    closing_turns: HashSet<usize>,
+    /// The rows of turns' folds growing or shrinking as they open or fold.
+    fold_motions: Vec<motion::FoldMotion>,
+    /// What the user opened or closed in the last 200 ms (a tool call's details, a run's
+    /// steps, a folded message, the queue): when, and whether it's closing, its content then
+    /// staying drawn while its height shrinks.
+    moving_contents: HashMap<SharedString, motion::ContentMotion>,
     /// The runs of work the user opened, by their first step.
     opened_groups: HashSet<usize>,
     /// Where each opened run's steps are scrolled, by its first step: they scroll past 18 rem.
@@ -618,6 +627,8 @@ pub struct AgentView {
     limit_notice_dismissed: bool,
     /// Error callouts the user closed, by their text, until the view itself is gone.
     dismissed_errors: HashSet<SharedString>,
+    /// The error callout opened to its full text, by its text.
+    expanded_error: Option<SharedString>,
     /// The project's repository, for the new thread screen's checkout picker. Asked for the
     /// first time that screen shows.
     draft_git: Option<ProjectGit>,
@@ -790,6 +801,9 @@ impl AgentView {
             rows: Vec::new(),
             entry_rows: Vec::new(),
             opened_turns: HashSet::default(),
+            closing_turns: HashSet::default(),
+            fold_motions: Vec::new(),
+            moving_contents: HashMap::default(),
             opened_groups: HashSet::default(),
             group_scrolls: RefCell::default(),
             reading_aloud: None,
@@ -868,6 +882,7 @@ impl AgentView {
             using_limit_reset: None,
             limit_notice_dismissed: false,
             dismissed_errors: HashSet::default(),
+            expanded_error: None,
             draft_git: None,
             _draft_git_load: None,
             replacing: None,

@@ -6,6 +6,7 @@ mod entries;
 mod file_diff;
 mod handoff;
 mod login;
+mod markdown;
 mod message_text;
 mod model_switch;
 
@@ -28,6 +29,7 @@ pub use login::{
     AuthAccount, AuthStatus, LoginInput, api_key_meta, gateway_meta, login_code, login_input,
     logs_in_through_terminal, terminal_login_command,
 };
+pub use markdown::thread_markdown;
 pub use message_text::{trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
 

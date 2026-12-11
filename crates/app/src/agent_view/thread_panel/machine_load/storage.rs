@@ -29,23 +29,55 @@ fn round_scaled(value: f64) -> (f64, usize) {
     (value.round(), 0)
 }
 
-/// t3code's `formatBytes`: "839 GB", "24.7 GB", "1.50 TB".
-pub(super) fn format_bytes(value: u64) -> String {
+/// Rounded to one decimal under 10 and none above, its zero dropped: the panel's shorter
+/// values past the text size it grows with ("6.9", "8", "191").
+fn round_short(value: f64) -> (f64, usize) {
+    let one_decimal = (value * 10.).round() / 10.;
+    if one_decimal < 10. && one_decimal.fract() != 0. {
+        return (one_decimal, 1);
+    }
+    (value.round(), 0)
+}
+
+/// `value` in its unit, as `round` rounds it: the number and the unit.
+fn scale_bytes(value: u64, round: fn(f64) -> (f64, usize)) -> (String, &'static str) {
     if value < 1_024 {
-        return format!("{value} B");
+        return (value.to_string(), "B");
     }
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     let mut next = value as f64 / 1_024.;
     let mut unit = 0;
-    let mut scaled = round_scaled(next);
+    let mut scaled = round(next);
     // The unit after rounding, so 1023.6 KB reads "1.00 MB", not "1024 KB".
     while scaled.0 >= 1_024. && unit < UNITS.len() - 1 {
         next /= 1_024.;
         unit += 1;
-        scaled = round_scaled(next);
+        scaled = round(next);
     }
     let (rounded, digits) = scaled;
-    format!("{rounded:.digits$} {}", UNITS[unit])
+    (format!("{rounded:.digits$}"), UNITS[unit])
+}
+
+/// t3code's `formatBytes`: "839 GB", "24.7 GB", "1.50 TB".
+pub(super) fn format_bytes(value: u64) -> String {
+    let (number, unit) = scale_bytes(value, round_scaled);
+    format!("{number} {unit}")
+}
+
+/// What's used of a total, "6.92 GB / 8.00 GB", or shorter where the panel stopped growing
+/// with the text (`design/next-ideas`, topic 13 C): without the spaces and the repeated unit,
+/// "6.9/8 GB".
+pub(super) fn format_bytes_of(used: u64, total: u64, short: bool) -> String {
+    if !short {
+        return format!("{} / {}", format_bytes(used), format_bytes(total));
+    }
+    let (used, used_unit) = scale_bytes(used, round_short);
+    let (total, total_unit) = scale_bytes(total, round_short);
+    if used_unit == total_unit {
+        format!("{used}/{total} {total_unit}")
+    } else {
+        format!("{used} {used_unit}/{total} {total_unit}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -223,6 +255,15 @@ mod tests {
         assert_eq!(format_bytes(1_536 * GB), "1.50 TB");
         // Rounded before the unit is picked.
         assert_eq!(format_bytes(1_048_167), "1.00 MB");
+    }
+
+    #[test]
+    fn shorter_values_drop_spaces_and_repeated_units() {
+        let memory = (6.92 * GB as f64) as u64;
+        assert_eq!(format_bytes_of(memory, 8 * GB, false), "6.92 GB / 8.00 GB");
+        assert_eq!(format_bytes_of(memory, 8 * GB, true), "6.9/8 GB");
+        assert_eq!(format_bytes_of(191 * GB, 228 * GB, true), "191/228 GB");
+        assert_eq!(format_bytes_of(839 * GB, 1_536 * GB, true), "839 GB/1.5 TB");
     }
 
     #[test]

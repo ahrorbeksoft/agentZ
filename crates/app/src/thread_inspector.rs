@@ -33,8 +33,8 @@ pub(crate) use lineage::compact_elapsed;
 /// The panel docked at the thread's right (`design/thread-panel`, topic 1 A), at the default
 /// text size and under it.
 pub(crate) const INSPECTOR_WIDTH: Pixels = px(280.);
-/// The same width in rems, which a larger text size grows: the foot's rows, sized in rems,
-/// clipped their values in 280 px at 24 px text.
+/// The same width in rems, which a larger text size grows up to [`MAX_INSPECTOR_WIDTH`]: the
+/// foot's rows, sized in rems, clipped their values in 280 px at 24 px text.
 const INSPECTOR_WIDTH_REMS: Rems = rems(17.5);
 /// Between the floating panel and the view's edges, where the view is too narrow for it
 /// beside the conversation.
@@ -42,9 +42,40 @@ pub(crate) const INSPECTOR_GAP: Pixels = px(12.);
 
 const KEY_CONTEXT: &str = "ThreadInspector";
 
-/// The panel's width for the window's text size: 280 px, or more as larger text needs.
+/// The widest the panel grows, at text size 18 (`design/next-ideas`, topic 13 C): past that
+/// it stays, and the foot's values shorten.
+const MAX_INSPECTOR_WIDTH: Pixels = px(360.);
+
+/// The panel's width for the window's text size: 280 px, or more as larger text needs, up to
+/// 360 px.
 pub(crate) fn inspector_width(rem_size: Pixels) -> Pixels {
-    INSPECTOR_WIDTH.max(INSPECTOR_WIDTH_REMS.to_pixels(rem_size))
+    INSPECTOR_WIDTH
+        .max(INSPECTOR_WIDTH_REMS.to_pixels(rem_size))
+        .min(MAX_INSPECTOR_WIDTH)
+}
+
+/// Whether the text is larger than the panel grows with, so the foot's values shorten
+/// ("6.9/8 GB" for "6.92 GB / 8.00 GB").
+pub(crate) fn shortens_values(rem_size: Pixels) -> bool {
+    // Text size 18's rem doesn't come out whole, so "past" means by more than rounding.
+    INSPECTOR_WIDTH_REMS.to_pixels(rem_size) > MAX_INSPECTOR_WIDTH + px(0.5)
+}
+
+/// A foot column's least width at the window's text size: it grows with the text as the panel
+/// does, and stops where the panel does, leaving the bars their room.
+pub(crate) fn foot_column_width(width: Rems, rem_size: Pixels) -> Pixels {
+    let largest_rem = MAX_INSPECTOR_WIDTH / INSPECTOR_WIDTH_REMS.0;
+    width.to_pixels(rem_size.min(largest_rem))
+}
+
+/// What's used of the context, "170k / 1m", or "170k/1m" where the values shorten.
+pub(crate) fn context_value(used: u64, size: u64, short: bool) -> String {
+    let separator = if short { "/" } else { " / " };
+    format!(
+        "{}{separator}{}",
+        humanize_token_count(used),
+        humanize_token_count(size)
+    )
 }
 
 /// The branches the menu lists at most before it scrolls.
@@ -288,6 +319,7 @@ impl ThreadInspector {
         ratio: f32,
         fill: gpui::Hsla,
         value: SharedString,
+        rem_size: Pixels,
         cx: &App,
     ) -> Div {
         h_flex()
@@ -299,7 +331,7 @@ impl ThreadInspector {
             .child(
                 div()
                     .debug_selector(move || format!("{id}-label"))
-                    .min_w(METER_LABEL_WIDTH)
+                    .min_w(foot_column_width(METER_LABEL_WIDTH, rem_size))
                     .flex_none()
                     .child(
                         Label::new(label)
@@ -328,7 +360,7 @@ impl ThreadInspector {
             .child(
                 h_flex()
                     .debug_selector(move || format!("{id}-value"))
-                    .min_w(METER_VALUE_WIDTH)
+                    .min_w(foot_column_width(METER_VALUE_WIDTH, rem_size))
                     .flex_none()
                     .justify_end()
                     .child(Label::new(value).size(LabelSize::Small).single_line()),
@@ -337,7 +369,11 @@ impl ThreadInspector {
 
     /// t3code's context bar: how much of the agent's context the thread fills. With the
     /// agent's own compact command, a click opens a menu that compacts it.
-    pub(crate) fn render_context_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_context_bar(
+        &self,
+        rem_size: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let usage = thread.context_usage()?;
         let can_compact = thread
@@ -354,11 +390,7 @@ impl ThreadInspector {
         } else {
             colors.text_accent
         };
-        let label = format!(
-            "{} / {}",
-            humanize_token_count(usage.used),
-            humanize_token_count(usage.size)
-        );
+        let label = context_value(usage.used, usage.size, shortens_values(rem_size));
         let tooltip = format!("Context: {}% used", (ratio * 100.).round() as u32);
         let meter = Self::render_meter(
             "inspector-context",
@@ -366,6 +398,7 @@ impl ThreadInspector {
             ratio,
             fill,
             label.clone().into(),
+            rem_size,
             cx,
         );
         if !can_compact {

@@ -539,10 +539,11 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     assert!(cpu.top() < disk.top());
 }
 
-/// At the largest text size the foot's rows keep their whole labels and values inside the
-/// panel, which grows with the text, and their bars take what's left.
+/// Up to text size 18 the panel grows with the text to 360 px, its foot's labels and values
+/// growing whole; past it the panel stays 360 px, the values shorten ("24.7/62 GB") and every
+/// row still fits, its bar taking what's left (`design/next-ideas`, topic 13 C).
 #[gpui::test]
-fn the_panels_meters_fit_their_text_at_the_largest_size(cx: &mut TestAppContext) {
+fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
     sample_machine_load(&view, cx);
     let rows = [
@@ -563,51 +564,74 @@ fn the_panels_meters_fit_their_text_at_the_largest_size(cx: &mut TestAppContext)
             (label.size.width, value.size.width)
         })
     };
-    let default_widths = widths(cx);
-    assert_eq!(
+    let panel_width = |cx: &mut VisualTestContext| {
         cx.debug_bounds("thread-inspector")
             .expect("the panel")
             .size
-            .width,
-        px(280.)
-    );
+            .width
+    };
+    // The window's rem follows the text size (`text_size::apply`).
+    let set_text_size = |size: f32, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window.set_rem_size(px(16. * size / 14.));
+            window.refresh();
+        });
+        cx.run_until_parked();
+    };
+    let assert_fits = |cx: &mut VisualTestContext| {
+        let panel = cx.debug_bounds("thread-inspector").expect("the panel");
+        for row in rows {
+            let label = cx
+                .debug_bounds(format!("{row}-label").leak())
+                .expect("the label");
+            let track = cx
+                .debug_bounds(format!("{row}-track").leak())
+                .expect("the track");
+            let value = cx
+                .debug_bounds(format!("{row}-value").leak())
+                .expect("the value");
+            assert!(label.right() <= track.left(), "{row}: {label:?} {track:?}");
+            assert!(track.size.width > px(0.), "{row}'s bar: {track:?}");
+            assert!(track.right() <= value.left(), "{row}: {track:?} {value:?}");
+            assert!(
+                value.right() <= panel.right(),
+                "{row}: {value:?} in {panel:?}"
+            );
+        }
+    };
+    let default_widths = widths(cx);
+    assert_eq!(panel_width(cx), px(280.));
 
-    // 24 px text, the largest: the window's rem follows it (`text_size::apply`).
-    let scale = 24. / 14.;
-    cx.update(|window, _| {
-        window.set_rem_size(px(16. * scale));
-        window.refresh();
-    });
-    cx.run_until_parked();
-    let panel = cx.debug_bounds("thread-inspector").expect("the panel");
-    assert_eq!(panel.size.width, px(280. * scale));
-    for (row, (label_width, value_width)) in rows.into_iter().zip(default_widths) {
-        let label = cx
-            .debug_bounds(format!("{row}-label").leak())
-            .expect("the label");
-        let track = cx
-            .debug_bounds(format!("{row}-track").leak())
-            .expect("the track");
-        let value = cx
-            .debug_bounds(format!("{row}-value").leak())
-            .expect("the value");
-        // Grown with the text, not cut.
+    // At 18 it's 360 px, and nothing is cut or shortened: it grew with the text.
+    set_text_size(18., cx);
+    let scale = 18. / 14.;
+    assert_eq!(panel_width(cx), px(360.));
+    for (row, ((label_width, value_width), (label, value))) in rows
+        .into_iter()
+        .zip(default_widths.into_iter().zip(widths(cx)))
+    {
         assert!(
-            label.size.width >= label_width * scale - px(1.),
+            label >= label_width * scale - px(1.),
             "{row}'s label: {label:?}"
         );
         assert!(
-            value.size.width >= value_width * scale - px(1.),
+            value >= value_width * scale - px(1.),
             "{row}'s value: {value:?}"
         );
-        assert!(label.right() <= track.left(), "{row}: {label:?} {track:?}");
-        assert!(track.size.width > px(0.), "{row}'s bar: {track:?}");
-        assert!(track.right() <= value.left(), "{row}: {track:?} {value:?}");
-        assert!(
-            value.right() <= panel.right(),
-            "{row}: {value:?} in {panel:?}"
-        );
     }
+    assert_fits(cx);
+    let memory_at_18 = widths(cx)[3].1;
+
+    // At 24, the largest, it stays 360 px, and the memory's value shortens though its text
+    // grew.
+    set_text_size(24., cx);
+    assert_eq!(panel_width(cx), px(360.));
+    assert_fits(cx);
+    let memory_at_24 = widths(cx)[3].1;
+    assert!(
+        memory_at_24 < memory_at_18,
+        "{memory_at_24:?} at 24, {memory_at_18:?} at 18"
+    );
 }
 
 /// The details card beside the conversation (t3code's): the machine and folder, the branch,

@@ -319,6 +319,7 @@ fn a_tall_image_fits_whole(cx: &mut TestAppContext) {
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     let image = cx.debug_bounds("tool-image-1-0").expect("the tool's image");
     // In its border.
     assert_eq!(image.size.height, TOOL_IMAGE_SIZE.height + px(2.));
@@ -362,6 +363,7 @@ fn hovering_an_image_link_shows_its_thumbnail(cx: &mut TestAppContext) {
         .expect("the thought's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     let thought = cx.debug_bounds("thinking-content-1").expect("the thought");
     // Its first line, past its border.
     let on_link = gpui::point(thought.left() + px(30.), thought.top() + px(12.));
@@ -461,6 +463,7 @@ fn open_screenshot(
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
 }
 
 /// While a tool's image loads, it holds the room it will take, so the conversation doesn't

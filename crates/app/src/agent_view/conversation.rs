@@ -93,6 +93,8 @@ impl AgentView {
             return div().into_any_element();
         };
         let is_replaced = self.is_replaced_by_edit(&row, cx);
+        // Kept only while a turn's fold moves.
+        let moving_row = (!self.fold_motions.is_empty()).then(|| row.clone());
         let content = match row {
             Row::Head => match self.render_parent_divider(cx) {
                 Some(divider) => divider,
@@ -151,6 +153,10 @@ impl AgentView {
             self.with_edit_backdrop(index, content, cx)
         } else {
             content
+        };
+        let content = match &moving_row {
+            Some(row) => self.with_fold_motion(index, row, content),
+            None => content,
         };
         div()
             .debug_selector(|| format!("conversation-row-{index}"))

@@ -45,6 +45,7 @@ mod subagents;
 mod subthread_limit;
 mod terminal_requests;
 mod thread_changes;
+mod thread_markdown;
 mod title_requests;
 mod tools;
 mod usage_reads;

@@ -435,3 +435,46 @@ async fn background_work_the_restart_stopped_is_named() {
     assert!(note.ends_with("\n- shell: sleep 30"), "{note}");
     assert!(!note.contains(CONTINUE_PROMPT), "{note}");
 }
+
+/// A thread reads as Markdown in Zed's format, from its running agent's thread, and after a
+/// restart from its transcript.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_reads_as_markdown_with_its_agent_running_or_not() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello there"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread) == "Echo: hello there"
+        })
+        .await;
+    // The mock reads a file as it answers.
+    let expected = "## User\n\nhello there\n\n## Assistant\n\nEcho: hello there\n\n\
+                    **Tool Call: Read README.md**\nStatus: Completed\n\n";
+    let Response::ThreadMarkdown(markdown) = client.ok(Request::ThreadMarkdown(thread_id)).await
+    else {
+        panic!("expected the thread's Markdown");
+    };
+    assert_eq!(markdown, expected);
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    let Response::ThreadMarkdown(markdown) = client.ok(Request::ThreadMarkdown(thread_id)).await
+    else {
+        panic!("expected the thread's Markdown");
+    };
+    assert_eq!(markdown, expected);
+}

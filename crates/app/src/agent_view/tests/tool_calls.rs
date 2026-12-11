@@ -81,6 +81,7 @@ fn a_tool_call_is_a_row_that_opens_to_its_output(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-output-1").is_none());
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     assert!(cx.debug_bounds("tool-call-output-1").is_some());
 
     // A command over several lines still takes one.
@@ -154,6 +155,7 @@ fn an_opened_tool_call_keeps_its_input_behind_a_line(cx: &mut TestAppContext) {
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     assert!(cx.debug_bounds("tool-call-output-1").is_some());
     let input = cx
         .debug_bounds("tool-call-input-1")

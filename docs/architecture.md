@@ -520,6 +520,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from its transcript when its agent isn't running). The new title replaces even the user's
   own. The entry reads "Regenerating Title…", disabled, till the server answers
   (`ServerClient::regenerate_title`).
+- **A thread as Markdown** (`thread_markdown.rs`, `agentz_protocol::thread::thread_markdown`,
+  `agentz_server`'s `server/thread_markdown.rs`; Zed's Open Thread as Markdown and
+  `AcpThread::to_markdown`; design round `design/next-ideas/`, 8 A): Copy as Markdown and Open
+  as Markdown follow Regenerate Title in a card's menu and the title menu (not on drafts or
+  terminal threads). The thread's server writes the conversation in Zed's format
+  (`Request::ThreadMarkdown`, from its agent's thread while that runs with its transcript in,
+  otherwise from the transcript on disk, without starting the agent): "## User" and "##
+  Assistant" sections, the agent's text and thoughts (in `<thinking>`) under one Assistant
+  heading until its next tool call or message, each tool call as "**Tool Call: …**" with Zed's
+  status words (Completed, Failed, In Progress, Pending, Rejected for a denied permission,
+  Canceled for one stopped) and its contents: its text, a command's output in a code block,
+  each diff as "Diff: path" with its new text, and what an agent terminal still shows as
+  "Terminal:"; compactions as "## Context Compaction (Completed)" with the summary. The plan
+  isn't written, as Zed keeps it out of the thread. Copy puts it on the clipboard; Open writes
+  it to `agentZ/<title>.md` in this Mac's temporary folder (the title made a safe file name)
+  and opens it in the editor the panel's Open in names on this Mac (`Choices::preferred`),
+  or with the system's app for Markdown when none is found.
 - **Pinned threads** (`sidebar/drag.rs`, `sidebar/thread_menu.rs`, `Machines::active_threads`, `projects::order_key`; t3code's
   `pinnedAt`, order keys and `planSidebarThreadDrop`, the user's picks in `design/pins/`):
   pinned cards come first, with nothing between them and the rest, each with a muted pin
@@ -1458,8 +1475,13 @@ the focused app with Unicode key events rather than replacing the clipboard.
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
   `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
   `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
-  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more
-  (`thread_inspector::inspector_width`), so the foot's rows keep their text, under the header and beside the conversation and the drawer, with a
+  (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more, up to 360 px (text size
+  18, `MAX_INSPECTOR_WIDTH`), where it stays (`thread_inspector::inspector_width`;
+  `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 the foot's values
+  shorten, without their spaces and repeated unit ("6.9/8 GB", "839 GB/1.5 TB", "91k/200k";
+  `shortens_values`, `storage::format_bytes_of`, `context_value`), its label and value
+  columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
+  already cut them, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
@@ -1910,6 +1932,24 @@ the focused app with Unicode key events rather than replacing the clipboard.
   when it can't. A tool call the agent lets the client cancel
   on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
   its Stop in the row is for a design round.
+- **Opening and closing** (`animated_height.rs`, `agent_view/motion.rs`; t3code's
+  `AnimatedHeight`, `design/next-ideas` topic 10 A): what opens or closes in the conversation
+  (a turn's work folded under "Worked for …", a run's steps, a tool call's details, a
+  permission card, a folded message, the queue's rows) grows or shrinks to its new height
+  over 200 ms, ease-out, clipped while it moves, so what's under it slides instead of
+  jumping. GPUI has no layout animation, so `animated_height` is an element that measures its
+  child's natural height each frame and lays itself out at the eased height between the old
+  and the new, asking for frames until it's there (`Motion::Toggle`). Only what the user
+  opened or closed moves (`AgentView::note_toggle`, for 200 ms), and a permission card as it
+  comes or is answered: a list measures rows out of view too, so a change nobody saw takes its
+  height at once (`Motion::Held`). Closing keeps the content drawn while it shrinks
+  (`AgentView::is_closing`). A turn's fold changes which rows the list has, so its rows coming
+  in grow from nothing (`Motion::Appear`) and the ones going out stay, as `closing_turns`,
+  and shrink (`Motion::Leave`) until they're dropped (`AgentView::{toggle_turn,
+  settle_fold}`). While anything moves, the conversation doesn't follow its end
+  (`hold_scroll_while_moving`), so the line clicked stays put, and once it's still the rows
+  that moved are measured again, as the list keeps the heights it measured for rows off
+  screen. Under Reduce motion (Settings › Appearance) it all snaps, as before.
 - **Queued messages** (`server/queue_requests.rs`, `agent_view/activity_bar.rs`; Zed's message queue): a
   message sent while the agent works, or while others wait, joins the thread's queue on its
   server (`Request::QueueMessage`), which saves it in `queues.json` and sends one each time a
@@ -1959,6 +1999,19 @@ the focused app with Unicode key events rather than replacing the clipboard.
   place. The retried reply starts a message of its own. A message that would
   go to a session without the conversation fails too, with Resend with Context (see Lost
   conversations).
+- **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
+  `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
+  `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
+  couldn't start, its turn failed, a switch or attachment didn't work) is a red callout over
+  the composer with Copy, which copies the whole text, and Dismiss, which hides it for this
+  view until the error changes. An error carrying a JSON payload with `error.message`
+  (Anthropic's, OpenAI's, Google's APIs) shows that message with its HTTP status, from the
+  payload's `code` or the words before it: "Overloaded · 529" for "API Error: 529 {…}" and its
+  stack trace (t3code's `getThreadErrorBannerMessage`). Text shown as its message, with line
+  breaks, or longer than 180 characters is cut at three lines with an ellipsis, with "Show
+  full error" under it, which opens the whole text (scrolling past 8 rem in the callout, as
+  before) and becomes "Show less" (`AgentView::expanded_error`, by the error's text, so a new
+  error comes in cut).
 - **Work after a turn** (`AgentThread::{agent_state_reported, start_own_work, end_own_work}`):
   on ACP v2 the agent says when it works (`state_update`): what it starts with no prompt (going
   on once a background task ended) is work of its own until its `idle`, with its reply as a new

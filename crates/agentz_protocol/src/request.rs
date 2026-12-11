@@ -337,6 +337,10 @@ pub enum Request {
     /// a message on another machine, which gets it as [`PromptPart::Conversation`]:
     /// [`Response::Conversation`]. A thread whose agent isn't running starts to load it.
     MentionedThread(ThreadId),
+    /// A thread's conversation as Markdown, in Zed's format ([`crate::thread::thread_markdown`]), for
+    /// Copy as Markdown and Open as Markdown: [`Response::ThreadMarkdown`]. Read from its
+    /// transcript when its agent isn't running, which this doesn't start.
+    ThreadMarkdown(ThreadId),
     /// The icon file chosen for a project, or else the one the server found in its folder
     /// ([`projects::ProjectsSnapshot::favicons`]), for a client on another machine, which can't
     /// read it: [`Response::ProjectFavicon`].

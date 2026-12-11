@@ -444,6 +444,7 @@ fn scrolling_over_a_tool_calls_output_scrolls_only_the_output(cx: &mut TestAppCo
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     // The output opened downward, past the conversation's end.
     click_on("scroll-to-end", cx);
 
@@ -538,6 +539,7 @@ fn a_tool_calls_output_scrolls_with_its_scrollbar(cx: &mut TestAppContext) {
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     let input_top = |cx: &mut VisualTestContext| {
         f32::from(
             cx.debug_bounds("tool-call-input-1")
@@ -590,9 +592,11 @@ fn thoughts_are_closed_until_clicked(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("thinking-content-1").is_none());
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     assert!(cx.debug_bounds("thinking-content-1").is_some());
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    settle_motion(cx);
     assert!(cx.debug_bounds("thinking-content-1").is_none());
 }
 

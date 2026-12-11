@@ -24,6 +24,8 @@ use crate::mention_menu::Mention;
 use crate::project_switcher::compact_path;
 use crate::tool_calls;
 
+use crate::animated_height::animated_height;
+
 use super::AgentView;
 use super::format::day_aware_time;
 use super::rendered_markdown::{chat_style, reply_style};
@@ -94,6 +96,9 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.expanded_messages.contains(&index);
+        // Folding, its text stays while it shrinks away.
+        let motion_key = message_motion_key(index);
+        let shows_body = expanded || self.is_closing(&motion_key);
         let summary = self.folded_summary(index, cx);
         let hover = cx.theme().colors().ghost_element_hover;
         v_flex()
@@ -145,18 +150,22 @@ impl AgentView {
                         .color(Color::Muted),
                     ),
             )
-            .when(expanded, |bubble| {
-                bubble.child(
-                    div()
-                        .id(("folded-message-body", index))
-                        .debug_selector(move || format!("folded-message-body-{index}"))
-                        .px_3()
-                        .pb_3()
-                        .max_h(px(384.))
-                        .overflow_y_scroll()
-                        .child(text),
-                )
-            })
+            .child(animated_height(
+                ("folded-message-motion", index),
+                self.content_motion(&motion_key, expanded),
+                div().when(shows_body, |body| {
+                    body.child(
+                        div()
+                            .id(("folded-message-body", index))
+                            .debug_selector(move || format!("folded-message-body-{index}"))
+                            .px_3()
+                            .pb_3()
+                            .max_h(px(384.))
+                            .overflow_y_scroll()
+                            .child(text),
+                    )
+                }),
+            ))
             .into_any_element()
     }
 
@@ -479,9 +488,11 @@ impl AgentView {
 
     fn toggle_message(&mut self, index: usize, cx: &mut Context<Self>) {
         self.hold_scroll_for_toggle();
-        if !self.expanded_messages.remove(&index) {
+        let closing = self.expanded_messages.remove(&index);
+        if !closing {
             self.expanded_messages.insert(index);
         }
+        self.note_toggle(message_motion_key(index), closing, Some(index), cx);
         self.remeasure_entry(index);
         cx.notify();
     }
@@ -674,6 +685,11 @@ pub(super) fn render_mode_switch(index: usize, switch: &ModeSwitch, cx: &App) ->
 /// theme, which #25323 leaves as it was, it's the theme's color for things on the editor
 /// (`design/theme-colors`, topic 5), since a light palette's selected row is as light as the
 /// thread.
+/// Names a folded message opening or closing ([`AgentView::note_toggle`]).
+fn message_motion_key(index: usize) -> SharedString {
+    format!("message-{index}").into()
+}
+
 pub(super) fn user_message_background(cx: &App) -> Hsla {
     let theme = cx.theme();
     let colors = theme.colors();

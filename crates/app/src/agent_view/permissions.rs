@@ -10,6 +10,7 @@ use ui::prelude::*;
 use crate::thread_entity::AgentThread;
 
 use super::format::one_line;
+use super::tool_call::tool_call_motion_key;
 use super::{AgentView, AllowAlways, AllowOnce, RejectOnce};
 
 impl AgentView {
@@ -36,9 +37,8 @@ impl AgentView {
                 shows_keys,
                 move |option_id, cx| {
                     view.update(cx, |this, cx| {
-                        this.thread.update(cx, |thread, cx| {
-                            thread.respond_to_permission(&tool_call_id, option_id, cx)
-                        })
+                        let thread = this.thread.clone();
+                        this.answer_permission(&thread, &tool_call_id, option_id, cx)
                     })
                     .ok();
                 },
@@ -144,10 +144,25 @@ impl AgentView {
             .and_then(|request| request.options.iter().find(|option| option.kind == kind))
             .map(|option| option.id.clone());
         if let Some(option_id) = option_id {
-            thread.update(cx, |thread, cx| {
-                thread.respond_to_permission(&tool_call_id, option_id, cx)
-            });
+            self.answer_permission(&thread, &tool_call_id, option_id, cx);
         }
+    }
+
+    /// Answers a permission request; in this thread, its card then shrinks to the tool call's
+    /// row.
+    fn answer_permission(
+        &mut self,
+        thread: &Entity<AgentThread>,
+        tool_call_id: &acp::ToolCallId,
+        option_id: acp::PermissionOptionId,
+        cx: &mut Context<Self>,
+    ) {
+        if thread == &self.thread {
+            self.note_toggle(tool_call_motion_key(tool_call_id), false, None, cx);
+        }
+        thread.update(cx, |thread, cx| {
+            thread.respond_to_permission(tool_call_id, option_id, cx)
+        });
     }
 
     /// Whether a card shows the agent's own questions for this tool call, waiting for answers.

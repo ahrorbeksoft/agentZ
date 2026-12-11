@@ -88,42 +88,7 @@ impl AgentView {
     /// and has the list redo only the rows that changed: those between the rows that stayed,
     /// and those drawing the `changed` entries.
     pub(super) fn lay_out_rows(&mut self, changed: &[usize], cx: &mut Context<Self>) {
-        let app: &App = cx;
-        let thread = self.thread.read(app);
-        let turn_ends: Vec<(usize, usize)> = thread
-            .state
-            .finished_turns
-            .iter()
-            .enumerate()
-            .filter(|(_, turn)| {
-                matches!(
-                    turn.outcome,
-                    TurnOutcome::Refused | TurnOutcome::OutputLimit
-                )
-            })
-            .map(|(record, turn)| (record, turn.entries_end))
-            .collect();
-        let agent_updates: Vec<usize> = thread
-            .state
-            .agent_updates
-            .iter()
-            .map(|update| update.entry)
-            .collect();
-        let steers = thread.steered_messages();
-        let model_changes = thread.model_change_entries();
-        let timeline = timeline::lay_out(&timeline::Inputs {
-            entries: thread.entries(),
-            is_working: thread.is_working(),
-            thinks: self.thinks(app),
-            shows_thoughts: self.shows_thoughts,
-            keeps: &|index| self.awaits_confirmation(index, app),
-            opened_turns: &self.opened_turns,
-            opened_groups: &self.opened_groups,
-            turn_ends: &turn_ends,
-            agent_updates: &agent_updates,
-            steers: &steers,
-            model_changes: &model_changes,
-        });
+        let timeline = self.timeline(&self.opened_turns, cx);
         self.laid_out_thinking = self.thinks(cx);
         let old = std::mem::replace(&mut self.rows, timeline.rows);
         self.entry_rows = timeline.entry_rows;
@@ -167,6 +132,45 @@ impl AgentView {
         self.list_state.remeasure_items(0..1);
         self.remeasure_tail();
         self.sync_subagent_threads(cx);
+    }
+
+    /// The conversation's rows with `opened_turns` open.
+    pub(super) fn timeline(&self, opened_turns: &HashSet<usize>, app: &App) -> timeline::Timeline {
+        let thread = self.thread.read(app);
+        let turn_ends: Vec<(usize, usize)> = thread
+            .state
+            .finished_turns
+            .iter()
+            .enumerate()
+            .filter(|(_, turn)| {
+                matches!(
+                    turn.outcome,
+                    TurnOutcome::Refused | TurnOutcome::OutputLimit
+                )
+            })
+            .map(|(record, turn)| (record, turn.entries_end))
+            .collect();
+        let agent_updates: Vec<usize> = thread
+            .state
+            .agent_updates
+            .iter()
+            .map(|update| update.entry)
+            .collect();
+        let steers = thread.steered_messages();
+        let model_changes = thread.model_change_entries();
+        timeline::lay_out(&timeline::Inputs {
+            entries: thread.entries(),
+            is_working: thread.is_working(),
+            thinks: self.thinks(app),
+            shows_thoughts: self.shows_thoughts,
+            keeps: &|index| self.awaits_confirmation(index, app),
+            opened_turns,
+            opened_groups: &self.opened_groups,
+            turn_ends: &turn_ends,
+            agent_updates: &agent_updates,
+            steers: &steers,
+            model_changes: &model_changes,
+        })
     }
 
     /// Whether something is at work with nothing to show for it, for t3code's thinking row. The
