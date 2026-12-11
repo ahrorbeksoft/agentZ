@@ -15,6 +15,7 @@ use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey, project_at};
 use crate::project_store::{ProjectStore, RenameStart};
 use crate::project_switcher::compact_path;
 use crate::snooze;
+use crate::thread_markdown::with_markdown_items;
 
 #[derive(Clone, Copy)]
 enum PastureAction {
@@ -316,6 +317,7 @@ impl Sidebar {
                 };
                 let delete = {
                     let sidebar = sidebar.clone();
+                    let title = title.clone();
                     move |window: &mut Window, cx: &mut App| {
                         sidebar
                             .update(cx, |sidebar, cx| {
@@ -351,7 +353,12 @@ impl Sidebar {
                             .handler(rename),
                     );
                 let menu = match &titles_client {
-                    Some(client) => with_regenerate_title(menu, client, thread_id.thread, cx),
+                    Some(client) => with_markdown_items(
+                        with_regenerate_title(menu, client, thread_id.thread, cx),
+                        client,
+                        thread_id.thread,
+                        title,
+                    ),
                     None => menu,
                 };
                 if in_workspaces {

@@ -145,6 +145,8 @@ pub enum Response {
         title: String,
         text: String,
     },
+    /// [`Request::ThreadMarkdown`]'s answer.
+    ThreadMarkdown(String),
     /// The titles of the threads whose turns are running.
     TurnsRunning(Vec<String>),
     /// What a finished action did, to show the user.

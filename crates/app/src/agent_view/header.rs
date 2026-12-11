@@ -315,6 +315,12 @@ impl AgentView {
                         );
                     if !is_draft {
                         menu = crate::sidebar::with_regenerate_title(menu, &client, thread_id, cx);
+                        menu = crate::thread_markdown::with_markdown_items(
+                            menu,
+                            &client,
+                            thread_id,
+                            title.clone(),
+                        );
                     }
                     menu.separator()
                         .when(can_archive, |menu| {

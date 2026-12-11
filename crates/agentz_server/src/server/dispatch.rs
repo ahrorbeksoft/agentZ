@@ -163,6 +163,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::ThreadMarkdown(thread_id),
+            } => self.read_thread_markdown(client, id, thread_id),
+            Input::Request {
+                client,
+                id,
                 request: Request::ProjectFavicon(project_id),
             } => self.project_favicon(client, id, project_id),
             Input::Request {
@@ -788,6 +793,7 @@ impl Server {
             }
             Request::ListFiles(_) => Err(anyhow!("listing files is handled separately")),
             Request::MentionedThread(_) => Err(anyhow!("mentioned threads are read separately")),
+            Request::ThreadMarkdown(_) => Err(anyhow!("threads' Markdown is read separately")),
             Request::ProjectFavicon(_) => Err(anyhow!("favicons are handled separately")),
             Request::RegenerateTitle(_) => {
                 Err(anyhow!("regenerating titles is handled separately"))

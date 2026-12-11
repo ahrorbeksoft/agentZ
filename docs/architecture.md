@@ -496,6 +496,23 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from its transcript when its agent isn't running). The new title replaces even the user's
   own. The entry reads "Regenerating Title…", disabled, till the server answers
   (`ServerClient::regenerate_title`).
+- **A thread as Markdown** (`thread_markdown.rs`, `agentz_protocol::thread::thread_markdown`,
+  `agentz_server`'s `server/thread_markdown.rs`; Zed's Open Thread as Markdown and
+  `AcpThread::to_markdown`; design round `design/next-ideas/`, 8 A): Copy as Markdown and Open
+  as Markdown follow Regenerate Title in a card's menu and the title menu (not on drafts or
+  terminal threads). The thread's server writes the conversation in Zed's format
+  (`Request::ThreadMarkdown`, from its agent's thread while that runs with its transcript in,
+  otherwise from the transcript on disk, without starting the agent): "## User" and "##
+  Assistant" sections, the agent's text and thoughts (in `<thinking>`) under one Assistant
+  heading until its next tool call or message, each tool call as "**Tool Call: …**" with Zed's
+  status words (Completed, Failed, In Progress, Pending, Rejected for a denied permission,
+  Canceled for one stopped) and its contents: its text, a command's output in a code block,
+  each diff as "Diff: path" with its new text, and what an agent terminal still shows as
+  "Terminal:"; compactions as "## Context Compaction (Completed)" with the summary. The plan
+  isn't written, as Zed keeps it out of the thread. Copy puts it on the clipboard; Open writes
+  it to `agentZ/<title>.md` in this Mac's temporary folder (the title made a safe file name)
+  and opens it in the editor the panel's Open in names on this Mac (`Choices::preferred`),
+  or with the system's app for Markdown when none is found.
 - **Pinned threads** (`sidebar/drag.rs`, `sidebar/thread_menu.rs`, `Machines::active_threads`, `projects::order_key`; t3code's
   `pinnedAt`, order keys and `planSidebarThreadDrop`, the user's picks in `design/pins/`):
   pinned cards come first, with nothing between them and the rest, each with a muted pin

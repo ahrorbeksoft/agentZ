@@ -61,6 +61,7 @@ mod theme_colors;
 mod thread_entity;
 mod thread_find;
 mod thread_inspector;
+mod thread_markdown;
 mod tool_calls;
 mod usage_limits;
 mod usage_stats;
