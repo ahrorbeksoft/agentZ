@@ -24,7 +24,6 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 struct Listener {
     pid: u32,
     port: u16,
-    process_name: Option<String>,
 }
 
 /// What a process's environment says of it.
@@ -72,7 +71,6 @@ fn by_thread(
         entry.insert(LocalServer {
             port: listener.port,
             pid: listener.pid,
-            process_name: listener.process_name,
         });
     }
     servers
@@ -89,7 +87,7 @@ async fn read_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Own
         "-P",
         "-n",
         "-F",
-        "pcn",
+        "pn",
     ]))
     .await
     .context("running lsof")?;
@@ -124,21 +122,16 @@ async fn read_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Own
         .context("reading /proc")?
 }
 
-/// `lsof -F pcn`'s listeners on a loopback or wildcard address: a `p` line starts each
-/// process, `c` names it, and an `n` line each of its sockets.
+/// `lsof -F pn`'s listeners on a loopback or wildcard address: a `p` line starts each
+/// process, and an `n` line each of its sockets.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_lsof(output: &str) -> Vec<Listener> {
     let mut listeners = Vec::new();
     let mut pid = None;
-    let mut name = None;
     for line in output.lines() {
         let (field, value) = line.split_at(line.len().min(1));
         match field {
-            "p" => {
-                pid = value.parse::<u32>().ok();
-                name = None;
-            }
-            "c" => name = Some(value.to_string()).filter(|name| !name.is_empty()),
+            "p" => pid = value.parse::<u32>().ok(),
             "n" => {
                 let Some(pid) = pid else { continue };
                 let Some((host, port)) = value.rsplit_once(':') else {
@@ -148,11 +141,7 @@ fn parse_lsof(output: &str) -> Vec<Listener> {
                     continue;
                 };
                 if is_local_host(host) {
-                    listeners.push(Listener {
-                        pid,
-                        port,
-                        process_name: name.clone(),
-                    });
+                    listeners.push(Listener { pid, port });
                 }
             }
             _ => {}
@@ -244,14 +233,7 @@ fn proc_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> 
             };
             if let Some(port) = ports.get(inode) {
                 listens = true;
-                listeners.push(Listener {
-                    pid,
-                    port: *port,
-                    process_name: std::fs::read_to_string(format!("/proc/{pid}/comm"))
-                        .ok()
-                        .map(|name| name.trim().to_string())
-                        .filter(|name| !name.is_empty()),
-                });
+                listeners.push(Listener { pid, port: *port });
             }
         }
         if listens {
@@ -419,24 +401,21 @@ mod tests {
 
     #[test]
     fn reads_lsof_listeners_on_local_addresses() {
-        let output = "p501\ncnode\nn*:3000\nn127.0.0.1:9229\np502\ncpostgres\nn192.168.1.4:5432\np503\ncvite\nn[::1]:5173\n";
+        let output = "p501\nn*:3000\nn127.0.0.1:9229\np502\nn192.168.1.4:5432\np503\nn[::1]:5173\n";
         assert_eq!(
             parse_lsof(output),
             [
                 Listener {
                     pid: 501,
                     port: 3000,
-                    process_name: Some("node".into())
                 },
                 Listener {
                     pid: 501,
                     port: 9229,
-                    process_name: Some("node".into())
                 },
                 Listener {
                     pid: 503,
                     port: 5173,
-                    process_name: Some("vite".into())
                 },
             ]
         );
@@ -463,23 +442,19 @@ mod tests {
             Listener {
                 pid: 10,
                 port: 3000,
-                process_name: Some("node".into()),
             },
             Listener {
                 pid: 10,
                 port: 3000,
-                process_name: Some("node".into()),
             },
             Listener {
                 pid: 11,
                 port: 8123,
-                process_name: Some("claude".into()),
             },
             // An agent taken over from an older server, which launchd adopted.
             Listener {
                 pid: 12,
                 port: 62094,
-                process_name: Some("claude-agent-acp".into()),
             },
         ];
         let owners = HashMap::from([
@@ -513,7 +488,6 @@ mod tests {
                 vec![LocalServer {
                     port: 3000,
                     pid: 10,
-                    process_name: Some("node".into())
                 }]
             )])
         );

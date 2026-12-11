@@ -59,8 +59,6 @@ pub struct ProjectsSnapshot {
 pub struct LocalServer {
     pub port: u16,
     pub pid: u32,
-    /// The program's name, such as `node`.
-    pub process_name: Option<String>,
 }
 
 /// What a server sends its clients as the store changes, after the whole of it once: every

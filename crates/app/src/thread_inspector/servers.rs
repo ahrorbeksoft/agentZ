@@ -1,6 +1,7 @@
 //! t3code's Servers (`ThreadServersPanel.tsx`): the local servers the thread's agent and
-//! terminals started that are listening, a row each, "localhost:3000" and the program, which
-//! opens the page, with Stop. Hidden while none listen.
+//! terminals started that are listening, a row each, "localhost:3000" alone (the user's word of
+//! December 12, 2026: the program's name crowded out the port), which opens the page, with
+//! Stop. Hidden while none listen.
 
 use agentz_protocol::Request;
 use gpui::{AnyElement, Context};
@@ -73,14 +74,7 @@ impl ThreadInspector {
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1p5()
-                    .child(rows::row_label(address, cx).truncate())
-                    .children(server.process_name.map(|name| {
-                        Label::new(name)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate()
-                    })),
+                    .child(rows::row_label(address, cx).truncate()),
             )
             .child(
                 div()

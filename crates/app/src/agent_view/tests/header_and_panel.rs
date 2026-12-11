@@ -871,7 +871,6 @@ fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
         projects::LocalServer {
             port: 3000,
             pid: 4242,
-            process_name: Some("node".into()),
         },
     )];
     let (view, cx) = open_in(snapshot, 2, false, cx);
