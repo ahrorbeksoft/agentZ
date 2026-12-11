@@ -630,7 +630,7 @@ fn a_request_out_of_view_has_a_pill_to_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("waiting-pill").is_none());
 }
 
-/// Scrolled up, sending a message, or steering one into the turn, goes back to the end and
+/// Scrolled up, sending a message, or queueing one and steering it into the turn, goes back to the end and
 /// follows the reply as it comes.
 fn send_from_up_the_conversation(steers: bool, cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -663,8 +663,29 @@ fn send_from_up_the_conversation(steers: bool, cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(sent(&client, cx).iter().any(|request| matches!(
         request,
-        Request::Prompt { .. } | Request::SteerMessage { .. }
+        Request::Prompt { .. } | Request::QueueMessage { .. }
     )));
+    if steers {
+        // While it works, Enter queues the message, and Enter again steers it in.
+        thread.update(cx, |thread, cx| {
+            thread.set_queued_messages_for_test(
+                vec![QueuedMessage {
+                    id: 1,
+                    prompt: PromptPart::text("Next"),
+                }],
+                false,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            sent(&client, cx)
+                .iter()
+                .any(|request| matches!(request, Request::SteerQueuedMessage { .. }))
+        );
+    }
     // The reply comes in, longer and longer.
     entries.push(Entry::UserMessage("Next".into()));
     for words in 1..=6 {
