@@ -1,15 +1,16 @@
-//! What a thread hears of its tasks once its turn has ended: the messages queued for it, the
-//! results of tasks that ended, and the questions they wait on. A task waiting its turn
-//! starts here once its parent has room for it.
+//! What a thread hears of its tasks: the messages queued for it, the results of tasks that
+//! ended, and the questions they wait on. Results go into a running turn their agent takes
+//! messages into; the rest wait for the turn to end. A task waiting its turn starts here once
+//! its parent has room for it.
 
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::QueuedMessage;
-use agentz_protocol::{ConnectionId, PromptPart};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread::ConnectionStatus;
+use agentz_protocol::{ConnectionId, PromptPart};
 use futures::future::BoxFuture;
 use projects::{Task, TaskChanges, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::Value;
