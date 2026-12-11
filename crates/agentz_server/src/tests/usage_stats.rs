@@ -252,3 +252,217 @@ fn write_copy(from: &Path, to: &Path) {
         std::fs::copy(&path, &target).expect("copied");
     }
 }
+
+/// One Codex request at `time`, in the rollout format's cumulative counters.
+fn codex_rollout(session: &str, time: &str, input: u64, cached: u64, output: u64) -> String {
+    let usage = json!({
+        "input_tokens": input,
+        "cached_input_tokens": cached,
+        "output_tokens": output,
+        "reasoning_output_tokens": 0,
+        "total_tokens": input + output,
+    });
+    [
+        json!({
+            "timestamp": time,
+            "type": "session_meta",
+            "payload": {"id": session, "cwd": "/elsewhere"},
+        }),
+        json!({
+            "timestamp": time,
+            "type": "turn_context",
+            "payload": {"model": "gpt-5-codex"},
+        }),
+        json!({
+            "timestamp": time,
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {"total_token_usage": usage, "last_token_usage": usage},
+            },
+        }),
+    ]
+    .into_iter()
+    .map(|line| line.to_string() + "\n")
+    .collect()
+}
+
+/// An Antigravity step-only database with one usage of `input` tokens (small enough for
+/// the one-byte protobuf varints the test uses).
+fn antigravity_step_db(path: &Path, input: u8) {
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+    let connection = rusqlite::Connection::open(path).expect("the database");
+    connection
+        .execute_batch("CREATE TABLE steps (idx INTEGER, metadata BLOB)")
+        .expect("the steps table");
+    connection
+        .execute(
+            "INSERT INTO steps VALUES (?, ?)",
+            rusqlite::params![0, vec![74, 2, 16, input]],
+        )
+        .expect("a step row");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn external_reads_homes_of_agents_agentz_does_not_run_and_codexs_archive() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let own_home = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with_description(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        history_description(own_home.path()),
+    ) else {
+        return;
+    };
+    // The tests' user home is the data directory. Codex and Grok aren't installed in
+    // agentZ here, but their CLIs' own histories are work outside agentZ all the same.
+    let cli_home = server.data_dir.path();
+    let now = jiff::Timestamp::now();
+    let time = now.to_string();
+    let codex_sessions = cli_home.join(".codex/sessions");
+    let codex_archived = cli_home.join(".codex/archived_sessions");
+    std::fs::create_dir_all(&codex_sessions).expect("sessions");
+    std::fs::create_dir_all(&codex_archived).expect("archived");
+    std::fs::write(
+        codex_sessions.join("rollout-live.jsonl"),
+        codex_rollout("codex-live", &time, 1_000, 800, 100),
+    )
+    .expect("live rollout");
+    std::fs::write(
+        codex_archived.join("rollout-archived.jsonl"),
+        codex_rollout("codex-archived", &time, 100, 80, 10),
+    )
+    .expect("archived rollout");
+    let grok_session = cli_home.join(".grok/sessions/%2Felsewhere/grok-out");
+    std::fs::create_dir_all(&grok_session).expect("grok session");
+    let now_ms = now.as_millisecond();
+    std::fs::write(
+        grok_session.join("updates.jsonl"),
+        json!({
+            "timestamp": now_ms,
+            "params": {
+                "sessionId": "grok-out",
+                "_meta": {"agentTimestampMs": now_ms},
+                "update": {
+                    "sessionUpdate": "turn_completed",
+                    "prompt_id": "p-out",
+                    "usage": {
+                        "inputTokens": 1100,
+                        "cachedReadTokens": 1000,
+                        "outputTokens": 50,
+                        "modelCalls": 1,
+                        "modelUsage": {
+                            "grok-4.7": {
+                                "inputTokens": 1100,
+                                "cachedReadTokens": 1000,
+                                "outputTokens": 50,
+                                "modelCalls": 1,
+                            },
+                        },
+                    },
+                },
+            },
+        })
+        .to_string()
+            + "\n",
+    )
+    .expect("grok updates");
+
+    let mut client = server.connect().await;
+    let stats = client.usage_stats(query(&["mock"], true)).await;
+    let calls = |agent: &str| -> u64 {
+        stats
+            .buckets
+            .iter()
+            .filter(|bucket| bucket.agent == AgentId::new(agent))
+            .filter(|bucket| bucket.account == UsageAccount::External)
+            .map(|bucket| bucket.calls)
+            .sum()
+    };
+    // Two Codex requests: one still in sessions, one moved to archived_sessions.
+    assert_eq!(calls("codex-acp"), 2);
+    assert_eq!(calls("grok-build"), 1);
+    for folder in [codex_sessions, codex_archived] {
+        assert!(
+            stats.sources.iter().any(|source| {
+                source.agent == AgentId::new("codex-acp")
+                    && source.account == UsageAccount::External
+                    && source.folder == folder
+                    && source.status == SourceStatus::Read
+            }),
+            "missing Codex source {folder:?}: {:?}",
+            stats.sources
+        );
+    }
+    assert!(
+        stats.sources.iter().any(|source| {
+            source.agent == AgentId::new("grok-build")
+                && source.account == UsageAccount::External
+                && source.status == SourceStatus::Read
+        }),
+        "missing Grok source: {:?}",
+        stats.sources
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn external_reads_t3codes_antigravity_profiles() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let own_home = tempfile::tempdir().expect("temp dir");
+    let Some(server) = TestServer::start_with_description(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        history_description(own_home.path()),
+    ) else {
+        return;
+    };
+    // T3 Code's isolated Antigravity profiles are outside the CLI's shared home too.
+    let profile = server
+        .data_dir
+        .path()
+        .join(".t3/userdata/providers/antigravity/profile-one");
+    antigravity_step_db(
+        &profile.join("antigravity-acp/conversations/session.db"),
+        20,
+    );
+    // Antigravity's own data dir can be outside `.gemini` altogether.
+    let data_home = server.data_dir.path().join(".config/antigravity");
+    antigravity_step_db(&data_home.join("conversations/direct.db"), 30);
+
+    let mut client = server.connect().await;
+    let stats = client.usage_stats(query(&["mock"], true)).await;
+    let calls = stats
+        .buckets
+        .iter()
+        .filter(|bucket| bucket.agent == AgentId::new("antigravity-acp"))
+        .filter(|bucket| bucket.account == UsageAccount::External)
+        .map(|bucket| bucket.calls)
+        .sum::<u64>();
+    assert_eq!(calls, 2);
+    assert!(
+        stats.sources.iter().any(|source| {
+            source.agent == AgentId::new("antigravity-acp")
+                && source.account == UsageAccount::External
+                && source.folder == profile.join("antigravity-acp")
+                && source.status == SourceStatus::Read
+        }),
+        "missing T3 Antigravity profile source: {:?}",
+        stats.sources
+    );
+    assert!(
+        stats.sources.iter().any(|source| {
+            source.agent == AgentId::new("antigravity-acp")
+                && source.account == UsageAccount::External
+                && source.folder == data_home
+                && source.status == SourceStatus::Read
+        }),
+        "missing Antigravity data-home source: {:?}",
+        stats.sources
+    );
+}

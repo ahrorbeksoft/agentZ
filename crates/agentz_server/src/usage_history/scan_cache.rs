@@ -49,6 +49,9 @@ pub(super) struct CachedFile {
     /// The highest row of an SQLite database read.
     #[serde(default)]
     pub last_row: Option<i64>,
+    /// An Antigravity database's main-file/WAL fingerprint when it was read.
+    #[serde(default)]
+    pub database_fingerprint: String,
     pub models: Vec<String>,
     pub sessions: Vec<Session>,
     pub records: Vec<Record>,
@@ -71,6 +74,7 @@ impl CachedFile {
             resume: Resume::default(),
             codex: None,
             last_row: None,
+            database_fingerprint: String::new(),
             models: Vec::new(),
             sessions: Vec::new(),
             records: Vec::new(),

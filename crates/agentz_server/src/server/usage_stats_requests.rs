@@ -4,6 +4,7 @@
 //! ([`crate::usage_history`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,7 +22,7 @@ use super::{ClientId, Input, Server};
 use crate::accounts;
 use crate::usage_history::price_list::{self, FETCH_FLOOR, LIST_MAX_AGE, PriceList};
 use crate::usage_history::{
-    self, AnswerPlan, Progress, ScanCache, ScanPlan, SourcePlan, TitleRuns,
+    self, AnswerPlan, Progress, ScanCache, ScanPlan, SourcePlan, TitleRuns, reads_external_history,
 };
 
 /// A scan this recent answers a request without another (t3code's `maxStaleMs`).
@@ -67,6 +68,28 @@ struct Waiting {
     id: u64,
     query: UsageStatsQuery,
     since: Instant,
+}
+
+/// Adds a history source, and Codex's archive beside its live sessions when there is one.
+/// Codex moves finished rollouts there; the move must not make their usage disappear.
+fn push_history_source(sources: &mut Vec<SourcePlan>, source: SourcePlan) {
+    let archived = (source.format == accounts::HistoryFormat::Codex
+        && source
+            .folder
+            .file_name()
+            .is_some_and(|name| name == "sessions"))
+    .then(|| {
+        source
+            .folder
+            .parent()
+            .map(|home| home.join("archived_sessions"))
+    })
+    .flatten()
+    .filter(|folder| folder.exists());
+    sources.push(source.clone());
+    if let Some(folder) = archived {
+        sources.push(SourcePlan { folder, ..source });
+    }
 }
 
 impl Server {
@@ -263,6 +286,63 @@ impl Server {
         });
     }
 
+    /// T3 Code's Antigravity provider profiles. Antigravity keeps each profile's usage in
+    /// the profile rather than the shared `~/.gemini`, so the CLI's own home alone misses
+    /// work done there; removed profiles stay on disk and still count, as t3code counts them.
+    fn t3_antigravity_profiles(&self) -> Vec<PathBuf> {
+        let t3_home = match &self.agent_cli_home {
+            Some(home) => home.join(".t3"),
+            None => std::env::var_os("T3CODE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| util::paths::home_dir().join(".t3")),
+        };
+        let profiles = t3_home.join("userdata/providers/antigravity");
+        let entries: Vec<PathBuf> = match std::fs::read_dir(profiles) {
+            Ok(entries) => entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let mut result = Vec::new();
+        for profile in entries {
+            for root in [
+                profile.join("antigravity-acp"),
+                profile.join("usage-home/.gemini"),
+            ] {
+                if root.is_dir() {
+                    result.push(root);
+                }
+            }
+        }
+        result.sort();
+        result
+    }
+
+    /// Antigravity's data roots outside `.gemini` (t3code's `ANTIGRAVITY_DATA_DIR`, or the
+    /// default `.config/antigravity`). Tests' `agent_cli_home` stands for the user's home.
+    fn antigravity_data_roots(&self) -> Vec<PathBuf> {
+        if self.agent_cli_home.is_none()
+            && let Some(value) = std::env::var_os("ANTIGRAVITY_DATA_DIR")
+        {
+            let roots: Vec<PathBuf> = value
+                .to_string_lossy()
+                .split(',')
+                .map(|root| crate::directories::expand_home(std::path::Path::new(root.trim())))
+                .filter(|root| !root.as_os_str().is_empty())
+                .collect();
+            if !roots.is_empty() {
+                return roots;
+            }
+        }
+        let home = self
+            .agent_cli_home
+            .clone()
+            .unwrap_or_else(|| util::paths::home_dir().clone());
+        vec![home.join(".config/antigravity")]
+    }
+
     /// Every account's history, then the title runs in an own home, then the own homes
     /// External names; and the accounts of agents whose history isn't read, to say so.
     fn usage_scan_plan(&self, external: &BTreeSet<AgentId>) -> ScanPlan {
@@ -275,6 +355,16 @@ impl Server {
             .collect();
         agents.extend(external.iter().cloned());
         agents.extend(self.registry.installed().cloned());
+        if !external.is_empty() {
+            // Work outside agentZ needn't be on an agent agentZ has installed: the CLI's own
+            // home is there all the same. Any consent to read outside homes covers every
+            // built-in agent whose history Stats knows.
+            agents.extend(
+                accounts::BUILT_IN_DESCRIPTIONS
+                    .iter()
+                    .map(|agent_id| AgentId::new(*agent_id)),
+            );
+        }
         let mut accounts_first = Vec::new();
         let mut titles = Vec::new();
         let mut own_homes = Vec::new();
@@ -290,13 +380,16 @@ impl Server {
                 else {
                     continue;
                 };
-                accounts_first.push(SourcePlan {
-                    agent: agent_id.clone(),
-                    account: UsageAccount::Account(account.id),
-                    format: history.format,
-                    folder: home.join(&history.folder),
-                    title_runs: TitleRuns::All,
-                });
+                push_history_source(
+                    &mut accounts_first,
+                    SourcePlan {
+                        agent: agent_id.clone(),
+                        account: UsageAccount::Account(account.id),
+                        format: history.format,
+                        folder: home.join(&history.folder),
+                        title_runs: TitleRuns::All,
+                    },
+                );
             }
             let own_folder = match &self.agent_cli_home {
                 // Tests name a home of their own, and the server's environment then
@@ -320,18 +413,50 @@ impl Server {
                     title_runs: TitleRuns::Only,
                 });
             }
-            if external.contains(&agent_id) {
-                own_homes.push(SourcePlan {
-                    agent: agent_id,
-                    account: UsageAccount::External,
-                    format: history.format,
-                    folder: own_folder,
-                    title_runs: if history.title_runs {
-                        TitleRuns::Skip
-                    } else {
-                        TitleRuns::All
+            let named = external.contains(&agent_id);
+            if named
+                || (!named && reads_external_history(external, &agent_id) && own_folder.exists())
+            {
+                push_history_source(
+                    &mut own_homes,
+                    SourcePlan {
+                        agent: agent_id.clone(),
+                        account: UsageAccount::External,
+                        format: history.format,
+                        folder: own_folder,
+                        title_runs: if history.title_runs {
+                            TitleRuns::Skip
+                        } else {
+                            TitleRuns::All
+                        },
                     },
-                });
+                );
+            }
+            if agent_id.0.as_str() == "antigravity-acp"
+                && reads_external_history(external, &agent_id)
+            {
+                for profile in self.t3_antigravity_profiles() {
+                    own_homes.push(SourcePlan {
+                        agent: agent_id.clone(),
+                        account: UsageAccount::External,
+                        format: history.format,
+                        folder: profile,
+                        title_runs: TitleRuns::All,
+                    });
+                }
+                for folder in self
+                    .antigravity_data_roots()
+                    .into_iter()
+                    .filter(|root| root.is_dir())
+                {
+                    own_homes.push(SourcePlan {
+                        agent: agent_id.clone(),
+                        account: UsageAccount::External,
+                        format: history.format,
+                        folder,
+                        title_runs: TitleRuns::All,
+                    });
+                }
             }
         }
         accounts_first.extend(titles);
@@ -343,7 +468,8 @@ impl Server {
     }
 
     /// The own home of every agent with accounts or installed whose history is read, for
-    /// the External switches in Stats' agent menu.
+    /// Stats' External tooltip. Other built-ins' existing homes are read too when the
+    /// switch is on; they have no switch of their own.
     fn external_homes(&self) -> BTreeMap<AgentId, String> {
         let mut agents: BTreeSet<AgentId> = self
             .accounts

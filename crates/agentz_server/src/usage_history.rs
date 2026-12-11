@@ -11,6 +11,7 @@
 //!   `pricing` with the prices `price_list` keeps.
 
 mod aggregate;
+mod antigravity;
 mod claude;
 mod codex;
 mod devin;
@@ -23,6 +24,7 @@ mod scan_cache;
 #[cfg(test)]
 mod tests;
 
+use agentz_protocol::agents::AgentId;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use aggregate::{AnswerPlan, answer};
@@ -35,6 +37,18 @@ pub(crate) const RETENTION_DAYS: u64 = 92;
 
 /// The folders agentZ's thread titles run their CLI in (`title_generation::generate`).
 pub(crate) const TITLE_RUN_MARKER: &str = "agentz-title-";
+
+/// Whether an agent's own history is read for a Stats request. Work outside agentZ needn't
+/// be on an agent agentZ has installed, so the switch's consent covers every built-in agent
+/// whose history Stats knows; a custom agent's home is read only when it's named.
+pub(crate) fn reads_external_history(
+    external: &std::collections::BTreeSet<AgentId>,
+    agent_id: &AgentId,
+) -> bool {
+    external.contains(agent_id)
+        || (!external.is_empty()
+            && crate::accounts::BUILT_IN_DESCRIPTIONS.contains(&agent_id.0.as_str()))
+}
 
 /// Tokens of one model call, or of several added up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

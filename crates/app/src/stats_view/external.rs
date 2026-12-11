@@ -1,6 +1,6 @@
 //! "Include work outside agentZ" (`design/composer-subthreads` topic 14 A), one switch in the
 //! Stats header in place of a switch per agent and a second line under every figure: on,
-//! every machine reads the installed agents' own homes (their use outside agentZ, and
+//! every machine reads the agents' own homes it knows (their use outside agentZ, and
 //! agentZ's threads from before it kept every login) for numbers only, and their figures are
 //! added into every tile, bar and row ([`crate::usage_stats::MergedStats::with_external`]).
 //! The choice is the app's, for every machine (`StatsFilters::include_external`); its tooltip
@@ -16,7 +16,8 @@ use super::StatsView;
 use crate::usage_stats::UsageStatsStore;
 
 /// The agents whose own homes the machines are asked to read: every installed one while the
-/// switch is on, none while it's off.
+/// switch is on, none while it's off. A machine also reads every built-in agent's existing
+/// home then, since work outside agentZ needn't be on an agent agentZ installed.
 pub(super) fn external_agents(include: bool, cx: &App) -> BTreeSet<AgentId> {
     if !include {
         return BTreeSet::new();
