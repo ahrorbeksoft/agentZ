@@ -36,6 +36,11 @@ impl Server {
         // A newer server took the threads, and keeps their transcripts now.
         if !self.handed_off.load(std::sync::atomic::Ordering::Acquire) {
             self.save_transcripts();
+            self.transcript_saver.flush();
+            self.attachment_writer.flush();
+            self.accounts.flush_saves();
+            self.queues.flush_saves();
+            self.artifacts.flush_writes();
             self.restarts.flush();
         }
         log::info!("shutting down");
@@ -209,6 +214,11 @@ impl Server {
                 id,
                 request: request @ (Request::UsageStats(_) | Request::SetModelPrice { .. }),
             } => self.usage_stats_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::ReplacedEntries { thread_id, made_at },
+            } => self.replaced_entries(client, id, thread_id, made_at),
             Input::Respond { client, id, result } => {
                 self.send(client, ServerMessage::Response { id, result })
             }
@@ -506,9 +516,6 @@ impl Server {
             } => Ok(Response::ThreadCreated(
                 self.fork_subchat(thread_id, prompt, draft)?,
             )),
-            Request::ReplacedEntries { thread_id, made_at } => {
-                self.replaced_entries(thread_id, made_at)
-            }
             Request::MergeBack(thread_id) => {
                 self.merge_back(thread_id)?;
                 Ok(Response::Ok)

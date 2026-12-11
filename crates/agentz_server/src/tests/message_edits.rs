@@ -144,9 +144,10 @@ async fn an_edited_message_replaces_the_conversation_from_there() {
     };
     let mut client = server.connect().await;
     client.subscribe_thread(connection).await;
-    let thread = client.thread(connection);
-    assert_eq!(thread.entries, entries);
-    assert_eq!(thread.state.edits, [mark]);
+    client
+        .wait_until(|client| client.thread(connection).entries == entries)
+        .await;
+    assert_eq!(client.thread(connection).state.edits, [mark]);
     let Response::Entries(entries) = client
         .ok(Request::ReplacedEntries {
             thread_id,

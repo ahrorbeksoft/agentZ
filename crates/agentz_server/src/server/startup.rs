@@ -110,6 +110,8 @@ impl Server {
             .log_err()
             .unwrap_or_default();
         let artifacts = ArtifactStore::load(&data_dir);
+        let transcript_saver = transcripts::TranscriptSaver::new(data_dir.clone());
+        let attachment_writer = agent_thread::AttachmentWriter::start();
         // A handed-over socket keeps the port open links name; binding it again would fail
         // while the server before still holds it.
         #[cfg(unix)]
@@ -238,6 +240,8 @@ impl Server {
             agent_sweep_at: None,
             draft_sweep_at: None,
             saved_transcripts: HashMap::default(),
+            transcript_saver,
+            attachment_writer,
             transcript_save_scheduled: false,
             restarts,
             keep_awake: KeepAwake::new(config.keep_awake),
@@ -315,7 +319,7 @@ impl Server {
         server.delete_attachments(orphaned);
         for thread_id in transcripts::list(&server.data_dir) {
             if server.projects.thread(thread_id).is_none() {
-                transcripts::remove(&server.data_dir, thread_id).log_err();
+                server.transcript_saver.remove(thread_id);
             }
         }
         server.sweep_drafts();

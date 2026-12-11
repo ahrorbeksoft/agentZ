@@ -17,8 +17,8 @@ use super::{ClientId, Server};
 const THUMBNAIL_SIZE: u32 = 640;
 
 impl Server {
-    /// Keeps or reads an attachment. Reading, and keeping files, happen off the server's task,
-    /// since they may be large.
+    /// Keeps or reads an attachment off the server's task, since they may be large. An answer
+    /// for an image comes once it's written: clients send the message with it once they have it.
     pub(super) fn attachment_request(
         &mut self,
         client: ClientId,
@@ -41,16 +41,13 @@ impl Server {
         if let Err(error) = self.existing_thread(thread_id) {
             return self.respond(client, request_id, Err(error));
         }
-        let attachments = Attachments::for_thread(&self.data_dir, thread_id);
+        let attachments = self.attachments_for_thread(thread_id);
         let thread_folder = self.projects.thread_folder(thread_id);
-        // A client names an image itself and sends the message with it right after, so the
-        // image is kept before the server takes the client's next request.
-        let is_image = matches!(request, Request::AddAttachment { .. });
         let work = move || match request {
             Request::AddAttachment {
                 mime_type, data, ..
             } => attachments
-                .add_base64(&mime_type, &data)
+                .add_base64_synchronously(&mime_type, &data)
                 .map(Response::Attachment),
             Request::Attachment { id, thumbnail, .. } => {
                 read_attachment(&attachments, &id, thumbnail).map(Response::AttachmentData)
@@ -68,10 +65,6 @@ impl Server {
             }
             _ => Err(anyhow!("not an attachment request")),
         };
-        if is_image {
-            let result = work();
-            return self.respond(client, request_id, result);
-        }
         self.spawn_then(
             async move {
                 tokio::task::spawn_blocking(work)

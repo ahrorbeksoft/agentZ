@@ -70,25 +70,44 @@ impl Server {
     }
 
     /// [`agentz_protocol::Request::ReplacedEntries`], from the running thread, or its
-    /// transcript.
+    /// transcript read off the event loop.
     pub(super) fn replaced_entries(
-        &self,
+        &mut self,
+        client: ClientId,
+        id: u64,
         thread_id: ThreadId,
         made_at: std::time::SystemTime,
-    ) -> Result<Response> {
+    ) {
         if let Some(thread) = self.threads.get(&thread_id)
             && let Some(entries) = thread.replaced_entries(made_at)
         {
-            return Ok(Response::Entries(entries.to_vec()));
+            return self.respond(client, id, Ok(Response::Entries(entries.to_vec())));
         }
-        let transcript = transcripts::load(&self.data_dir, thread_id)?
-            .context("the thread has no saved conversation")?;
-        transcript
-            .edits
-            .into_iter()
-            .find(|part| part.mark.made_at == made_at)
-            .map(|part| Response::Entries(part.entries))
-            .context("no such edit")
+        let data_dir = self.data_dir.clone();
+        let saver = self.transcript_saver.handle();
+        self.spawn_then(
+            async move {
+                let read = tokio::task::spawn_blocking(move || {
+                    if let Some(saver) = saver {
+                        saver.flush_thread(thread_id);
+                    }
+                    transcripts::load(&data_dir, thread_id)
+                })
+                .await;
+                match read {
+                    Err(error) => Err(anyhow::Error::from(error).context("reading the transcript")),
+                    Ok(Err(error)) => Err(error),
+                    Ok(Ok(None)) => Err(anyhow!("the thread has no saved conversation")),
+                    Ok(Ok(Some(transcript))) => transcript
+                        .edits
+                        .into_iter()
+                        .find(|part| part.mark.made_at == made_at)
+                        .map(|part| Response::Entries(part.entries))
+                        .context("no such edit"),
+                }
+            },
+            move |server, result| server.respond(client, id, result),
+        );
     }
 
     /// Whether the user's message at `entry` can be edited now: Fork's rules (not a

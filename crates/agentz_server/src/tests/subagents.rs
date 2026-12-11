@@ -207,8 +207,10 @@ async fn agents_own_subagents_work_in_subthreads() {
     // Ended subagents' subthreads keep their conversations.
     for (subthread, entries) in subagent_entries {
         client.subscribe_thread(subthread).await;
+        client
+            .wait_until(|client| client.thread(subthread).entries() == entries.as_slice())
+            .await;
         assert!(!client.thread(subthread).is_working());
-        assert_eq!(client.thread(subthread).entries(), entries.as_slice());
     }
     for subagent in &stopped {
         client

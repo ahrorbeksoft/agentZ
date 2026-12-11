@@ -7,14 +7,12 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::{AgentThread, AgentThreadEvent, Attachments, Subagent};
+use agent_thread::{AgentThread, AgentThreadEvent, Subagent};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::thread::Entry;
 use gpui_shared_string::SharedString;
 use projects::{Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use util::ResultExt as _;
-
-use crate::transcripts;
 
 use super::tools::{MAX_LAST_MESSAGE_CHARS, last_agent_message, truncate};
 use super::{Server, thread_title_from_prompt};
@@ -129,7 +127,7 @@ impl Server {
             return;
         };
         let mut thread = AgentThread::subagent(agent_name, cwd);
-        thread.set_attachments(Attachments::for_thread(&self.data_dir, subthread));
+        thread.set_attachments(self.attachments_for_thread(subthread));
         thread.start_subagent(
             subagent
                 .task
@@ -333,13 +331,7 @@ impl Server {
         running: bool,
     ) -> AgentThread {
         let mut thread = AgentThread::subagent(agent_name, cwd);
-        thread.set_attachments(Attachments::for_thread(&self.data_dir, subthread));
-        if let Some(transcript) = transcripts::load(&self.data_dir, subthread)
-            .log_err()
-            .flatten()
-        {
-            thread.restore_transcript(transcript);
-        }
+        thread.set_attachments(self.attachments_for_thread(subthread));
         if running {
             thread.start_subagent(None);
         }
@@ -347,21 +339,25 @@ impl Server {
     }
 
     /// The cards of subagents that ended while the thread wasn't running, as they ended.
-    pub(super) fn end_subagent_cards(&self, thread_id: ThreadId, thread: &mut AgentThread) {
-        for subthread in self.projects.subthreads(thread_id) {
-            let Some(outcome) = subthread
-                .task
-                .as_ref()
-                .filter(|task| task.is_agents_own())
-                .and_then(|task| task.outcome.as_ref())
-            else {
-                continue;
-            };
-            let report = outcome
-                .summary
-                .clone()
-                .filter(|_| outcome.end == TaskEnd::Completed);
-            thread.end_subagent_card(subthread.id, outcome.end, report);
-        }
+    pub(super) fn ended_subagent_cards(
+        &self,
+        thread_id: ThreadId,
+    ) -> Vec<(ThreadId, TaskEnd, Option<String>)> {
+        self.projects
+            .subthreads(thread_id)
+            .into_iter()
+            .filter_map(|subthread| {
+                let outcome = subthread
+                    .task
+                    .as_ref()
+                    .filter(|task| task.is_agents_own())
+                    .and_then(|task| task.outcome.as_ref())?;
+                let report = outcome
+                    .summary
+                    .clone()
+                    .filter(|_| outcome.end == TaskEnd::Completed);
+                Some((subthread.id, outcome.end, report))
+            })
+            .collect()
     }
 }

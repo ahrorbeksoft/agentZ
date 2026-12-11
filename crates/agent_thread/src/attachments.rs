@@ -5,22 +5,32 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 
 use agentz_protocol::attachments::{AttachmentId, MAX_ATTACHMENT_SIZE, content_hash};
 use anyhow::{Context as _, Result, anyhow};
 use base64::Engine as _;
 use projects::ThreadId;
+use util::ResultExt as _;
 
 #[derive(Clone, Debug)]
 pub struct Attachments {
     directory: PathBuf,
+    writer: Option<AttachmentWriterHandle>,
 }
 
 impl Attachments {
     pub fn for_thread(data_dir: &Path, thread_id: ThreadId) -> Self {
         Self {
             directory: data_dir.join("attachments").join(thread_id.0.to_string()),
+            writer: None,
         }
+    }
+
+    /// Writes and removes through the server's attachment writer rather than the caller.
+    pub fn with_writer(mut self, writer: AttachmentWriterHandle) -> Self {
+        self.writer = Some(writer);
+        self
     }
 
     pub fn directory(&self) -> &Path {
@@ -42,15 +52,12 @@ impl Attachments {
 
     /// Keeps an image, once for the same bytes.
     pub fn add(&self, mime_type: &str, bytes: &[u8]) -> Result<AttachmentId> {
-        anyhow::ensure!(
-            bytes.len() <= MAX_ATTACHMENT_SIZE,
-            "the image is over {} MB",
-            MAX_ATTACHMENT_SIZE / 1024 / 1024
-        );
-        let id = AttachmentId::for_image(bytes, mime_type)
-            .ok_or_else(|| anyhow!("agentZ doesn't keep images of type {mime_type}"))?;
+        let id = image_id(mime_type, bytes)?;
         let path = self.path(&id);
-        if !path.exists() {
+        if let Some(writer) = &self.writer {
+            // The writer checks whether it's there already off the caller's thread.
+            writer.write(path, bytes)?;
+        } else if !path.exists() {
             write_new(&path, bytes)?;
         }
         Ok(id)
@@ -61,6 +68,20 @@ impl Attachments {
             .decode(data)
             .context("decoding the image")?;
         self.add(mime_type, &bytes)
+    }
+
+    /// [`Self::add_base64`] written before it returns, for a caller already off the server's
+    /// task whose answer means the image is kept.
+    pub fn add_base64_synchronously(&self, mime_type: &str, data: &str) -> Result<AttachmentId> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .context("decoding the image")?;
+        let id = image_id(mime_type, &bytes)?;
+        let path = self.path(&id);
+        if !path.exists() {
+            write_new(&path, &bytes)?;
+        }
+        Ok(id)
     }
 
     /// Keeps a file under its own name, and gives where.
@@ -90,11 +111,17 @@ impl Attachments {
 
     /// The PNG thumbnail of the image, once made and kept.
     pub fn thumbnail(&self, id: &AttachmentId) -> Option<Vec<u8>> {
+        self.flush_writes();
         std::fs::read(self.thumbnail_path(id)).ok()
     }
 
     pub fn keep_thumbnail(&self, id: &AttachmentId, png: &[u8]) -> Result<()> {
-        write_new(&self.thumbnail_path(id), png)
+        let path = self.thumbnail_path(id);
+        if let Some(writer) = &self.writer {
+            writer.write(path, png)
+        } else {
+            write_new(&path, png)
+        }
     }
 
     fn thumbnail_path(&self, id: &AttachmentId) -> PathBuf {
@@ -104,6 +131,7 @@ impl Attachments {
     }
 
     pub fn read(&self, id: &AttachmentId) -> Result<Vec<u8>> {
+        self.flush_writes();
         let path = self.path(id);
         std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
     }
@@ -114,12 +142,161 @@ impl Attachments {
 
     /// Forgets every attachment, with the thread.
     pub fn remove_all(&self) -> Result<()> {
+        if let Some(writer) = &self.writer {
+            return writer.remove_dir_all(self.directory.clone());
+        }
         match std::fs::remove_dir_all(&self.directory) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => {
                 Err(error).with_context(|| format!("removing {}", self.directory.display()))
             }
+        }
+    }
+
+    /// Waits until the images and thumbnails queued before now are on disk.
+    pub fn flush_writes(&self) {
+        if let Some(writer) = &self.writer {
+            writer.flush();
+        }
+    }
+}
+
+fn image_id(mime_type: &str, bytes: &[u8]) -> Result<AttachmentId> {
+    anyhow::ensure!(
+        bytes.len() <= MAX_ATTACHMENT_SIZE,
+        "the image is over {} MB",
+        MAX_ATTACHMENT_SIZE / 1024 / 1024
+    );
+    AttachmentId::for_image(bytes, mime_type)
+        .ok_or_else(|| anyhow!("agentZ doesn't keep images of type {mime_type}"))
+}
+
+/// Attachment writes on one thread, in the order they were made: an agent's update can name
+/// an image by its hash without the server task waiting on the image's `fsync`s. Reads flush
+/// first, so they never look for one still queued.
+pub struct AttachmentWriter {
+    sender: Option<mpsc::Sender<AttachmentWriteMessage>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// A shareable end of the writer, for each thread's [`Attachments`].
+#[derive(Clone, Debug)]
+pub struct AttachmentWriterHandle {
+    sender: mpsc::Sender<AttachmentWriteMessage>,
+}
+
+enum AttachmentWriteMessage {
+    Write { path: PathBuf, bytes: Vec<u8> },
+    RemoveDir(PathBuf),
+    Flush(mpsc::Sender<()>),
+    Discard,
+}
+
+impl AttachmentWriter {
+    pub fn start() -> Self {
+        let (sender, receiver) = mpsc::channel::<AttachmentWriteMessage>();
+        let thread = std::thread::Builder::new()
+            .name("attachments-writer".into())
+            .spawn(move || run_writer(receiver))
+            .log_err();
+        Self {
+            sender: thread.is_some().then_some(sender),
+            thread,
+        }
+    }
+
+    pub fn handle(&self) -> Option<AttachmentWriterHandle> {
+        Some(AttachmentWriterHandle {
+            sender: self.sender.clone()?,
+        })
+    }
+
+    /// Waits until every queued write and removal has landed.
+    pub fn flush(&self) {
+        let Some(sender) = &self.sender else {
+            return;
+        };
+        let (done, written) = mpsc::channel();
+        if sender
+            .send(AttachmentWriteMessage::Flush(done))
+            .log_err()
+            .is_some()
+        {
+            written.recv().log_err();
+        }
+    }
+
+    /// Stops writing, dropping what's pending: another server owns the files now.
+    pub fn stop_writing(&mut self) {
+        if let Some(sender) = self.sender.take() {
+            sender.send(AttachmentWriteMessage::Discard).log_err();
+        }
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("the attachments writer panicked");
+        }
+    }
+}
+
+impl Drop for AttachmentWriter {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("the attachments writer panicked");
+        }
+    }
+}
+
+impl AttachmentWriterHandle {
+    fn write(&self, path: PathBuf, bytes: &[u8]) -> Result<()> {
+        self.sender
+            .send(AttachmentWriteMessage::Write {
+                path,
+                bytes: bytes.to_vec(),
+            })
+            .context("the attachments writer stopped")
+    }
+
+    fn remove_dir_all(&self, path: PathBuf) -> Result<()> {
+        self.sender
+            .send(AttachmentWriteMessage::RemoveDir(path))
+            .context("the attachments writer stopped")
+    }
+
+    fn flush(&self) {
+        let (done, written) = mpsc::channel();
+        if self
+            .sender
+            .send(AttachmentWriteMessage::Flush(done))
+            .log_err()
+            .is_some()
+        {
+            written.recv().log_err();
+        }
+    }
+}
+
+fn run_writer(receiver: mpsc::Receiver<AttachmentWriteMessage>) {
+    while let Ok(message) = receiver.recv() {
+        match message {
+            AttachmentWriteMessage::Write { path, bytes } => {
+                if !path.exists() {
+                    write_new(&path, &bytes).log_err();
+                }
+            }
+            AttachmentWriteMessage::RemoveDir(path) => match std::fs::remove_dir_all(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => log::warn!("removing {}: {error}", path.display()),
+            },
+            AttachmentWriteMessage::Flush(done) => {
+                done.send(()).ok();
+            }
+            AttachmentWriteMessage::Discard => return,
         }
     }
 }
@@ -178,6 +355,28 @@ mod tests {
 
         attachments.remove_all().expect("removed");
         assert!(attachments.read(&id).is_err());
+        assert!(Attachments::threads_with_attachments(data_dir.path()).is_empty());
+    }
+
+    #[test]
+    fn the_writer_keeps_images_and_removes_them_in_order() {
+        let data_dir = tempfile::tempdir().expect("a temporary folder");
+        let writer = AttachmentWriter::start();
+        let attachments = Attachments::for_thread(data_dir.path(), ThreadId(8))
+            .with_writer(writer.handle().expect("the writer started"));
+        let id = attachments
+            .add("image/png", b"not really a png")
+            .expect("kept");
+        assert_eq!(
+            attachments.read(&id).expect("read back"),
+            b"not really a png"
+        );
+        attachments
+            .keep_thumbnail(&id, b"thumbnail")
+            .expect("thumbnail queued");
+        assert_eq!(attachments.thumbnail(&id), Some(b"thumbnail".to_vec()));
+        attachments.remove_all().expect("removal queued");
+        writer.flush();
         assert!(Attachments::threads_with_attachments(data_dir.path()).is_empty());
     }
 }

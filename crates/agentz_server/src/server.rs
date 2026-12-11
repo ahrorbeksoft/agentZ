@@ -58,7 +58,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
-use agent_thread::{AgentThread, ThreadMessage, ThreadView};
+use agent_thread::{AgentThread, AttachmentWriter, ThreadMessage, ThreadView};
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpServer;
@@ -358,6 +358,10 @@ pub(crate) struct Server {
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last
     /// saved or loaded at.
     saved_transcripts: HashMap<ThreadId, u64>,
+    /// Writes and removes transcripts off the event loop, in the order each thread changed.
+    transcript_saver: crate::transcripts::TranscriptSaver,
+    /// Writes and removes attachments off the event loop, in the order they changed.
+    attachment_writer: AttachmentWriter,
     /// Transcripts that changed are saved soon.
     transcript_save_scheduled: bool,
     /// What a restart would cut short, and what the last one did ([`restarts`]).

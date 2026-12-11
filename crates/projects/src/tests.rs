@@ -468,6 +468,24 @@ fn saves_after_changes_pause() {
 }
 
 #[test]
+fn save_now_writes_without_waiting_for_debounce() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("urgent.json");
+    let saver = Saver::new(path.clone(), "urgent-saver-test");
+    saver.save_now(42u32);
+    // Landing only after `flush` or SAVE_DEBOUNCE would prove nothing, so the write has half
+    // the debounce to appear by itself.
+    let deadline = std::time::Instant::now() + SAVE_DEBOUNCE / 2;
+    while std::time::Instant::now() < deadline {
+        if read_state::<u32>(&path).expect("readable") == Some(42) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("save_now waited for the debounce");
+}
+
+#[test]
 fn threads_work_in_workspaces() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut store = ProjectStore::load(None).expect("loads");

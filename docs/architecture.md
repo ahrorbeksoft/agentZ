@@ -284,7 +284,10 @@ Both sides replace a file as herdr saves its state (`projects::write_durably`): 
 it, synced to disk, renamed into place, then the folder synced, so a crash or power loss leaves
 the old file or the whole new one. Only its owner can read it (0600): agents' settings and MCP
 servers keep API keys. Writes from background tasks go in the order they were asked for
-(`projects::OrderedWrites`), so an older one never lands over a newer. A `state.json` that's
+(`projects::OrderedWrites`), so an older one never lands over a newer. The server's own steady
+writes (threads, spaces, queues, accounts, transcripts, artifacts and attachments) go on
+saver threads too, so their `fsync`s don't stall its one state task; they're flushed when it
+exits or hands off, and a handoff then stops them before the new server owns the files. A `state.json` that's
 there but can't be read stops the server from starting, since an empty store would take every
 thread for deleted and remove its files. `state.json` is written only when what it keeps
 changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
@@ -1166,17 +1169,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
   each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
-  its agent stops, and before the server exits or hands off. A thread starts from it, and while
+  its agent stops, and before the server exits or hands off. Saves are serialized when they're
+  due and written by one saver thread in each thread's order; opening a thread waits for any
+  queued write of it and reads it off the server's task, and the session doesn't open until
+  that read lands, so replayed messages can't be added underneath it. While
   its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
   (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
   `session/fork`. What the agent sends the session goes through the connection's handlers, in
   one order with the wire's markers.
-  Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save encodes the thread's
-  own entries straight into the file (`TranscriptRef`), without copying the conversation or
-  holding its JSON in memory: with a copy of a long conversation every 2 seconds, the server
-  held many times its size, and grew to gigabytes over a day of work.
+  Reload Agent keeps the conversation too. Deleting the thread deletes its transcript. A save reads
+  the thread's entries as one borrowed view (`TranscriptRef`), without cloning the conversation;
+  its JSON is one contiguous buffer for the saver thread to write.
 - **Session settings** (`agent_thread/src/choices.rs`, `AgentThread::{apply_choices,
   remember_choices}`, `Transcript::{choices, usage}`; Zed's `apply_default_config_options`):
   each session a thread opens gets the thread's own settings (model, effort, mode, …) as it
@@ -2717,7 +2722,9 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   project's (the default; a chat's lists the chats') or all, on every machine the app
   reaches, each with its machine and a design's state.
 - **Kept by each machine's server** (`agentz_server::artifacts`, `ArtifactStore`): in
-  `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. A design's
+  `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. Writes go to
+  one artifact writer in order (a version's source and files before its metadata), reads wait
+  for what it has queued, and the server flushes it when it exits or hands off. A design's
   card state (`DesignState`: topics, variants, decided, submitted, the one-topic pick) rides
   along. Deleting the thread keeps its artifacts ("from a deleted thread"); Delete… removes
   one with every version (`Request::DeleteArtifact`).
@@ -3463,8 +3470,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   each with whether the agent waits for it, `BackgroundTask::holds_turn`), whether it waits
   on a permission, a question or a login, and whether the user or the task's parent asked it
   to stop (`stop_requested`: Stop, `agentz_thread_interrupt`, `task_cancel`). With agents'
-  queued messages (`follow_ups`) it goes in `unfinished-work.json`, flushed as a turn starts
-  (a crash saves nothing at that moment) and debounced otherwise. The next server
+  queued messages (`follow_ups`) it goes in `unfinished-work.json`, written without the usual
+  debounce as a turn starts (a crash saves nothing at that moment), debounced otherwise, and
+  flushed when the server exits or hands off. The next server
   (`plan_continuations`) leaves the threads whose agents it took over live as they are, and
   continues the rest once it runs the machine (`continue_after_restart`: at once, or after a
   handoff once the server before let go, `ServerHandle::taken_over`): it starts the agent,

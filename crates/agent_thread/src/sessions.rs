@@ -34,6 +34,9 @@ impl AgentThread {
     }
 
     pub(crate) fn open_session(&mut self) {
+        if self.transcript_pending {
+            return;
+        }
         let Some(connection) = self.connection.clone() else {
             return;
         };

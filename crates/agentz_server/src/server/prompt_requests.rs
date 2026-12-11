@@ -186,10 +186,9 @@ impl Server {
     pub(super) fn send_waiting_prompts(&mut self) {
         let now = Instant::now();
         for pending in std::mem::take(&mut self.pending_mention_reads) {
-            let is_loading = self
-                .threads
-                .get(&pending.thread_id)
-                .is_some_and(|thread| *thread.status() == ConnectionStatus::Connecting);
+            let is_loading = self.threads.get(&pending.thread_id).is_some_and(|thread| {
+                *thread.status() == ConnectionStatus::Connecting || thread.is_transcript_pending()
+            });
             if is_loading && now < pending.deadline {
                 self.pending_mention_reads.push(pending);
                 continue;
@@ -218,10 +217,12 @@ impl Server {
                 continue;
             }
             let is_loading = pending.prompt.iter().any(|part| match part {
-                PromptPart::Thread(thread_id) => self
-                    .threads
-                    .get(thread_id)
-                    .is_some_and(|thread| *thread.status() == ConnectionStatus::Connecting),
+                PromptPart::Thread(thread_id) => {
+                    self.threads.get(thread_id).is_some_and(|thread| {
+                        *thread.status() == ConnectionStatus::Connecting
+                            || thread.is_transcript_pending()
+                    })
+                }
                 _ => false,
             });
             if is_loading && now < pending.deadline {
@@ -241,9 +242,7 @@ impl Server {
         steer: Option<u64>,
     ) {
         let attachments = match connection {
-            ConnectionId::Thread(thread_id) => {
-                Some(Attachments::for_thread(&self.data_dir, thread_id))
-            }
+            ConnectionId::Thread(thread_id) => Some(self.attachments_for_thread(thread_id)),
             ConnectionId::LoginSession(_) => None,
         };
         let parts: Vec<UnreadPart> = prompt

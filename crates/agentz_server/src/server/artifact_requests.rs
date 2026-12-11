@@ -409,7 +409,7 @@ impl Server {
         {
             return;
         }
-        crate::artifacts::save_theme(&self.data_dir, &theme).log_err();
+        self.artifacts.save_theme(&theme).log_err();
         if let Some(pages) = &self.pages {
             pages.set_theme(theme);
         }

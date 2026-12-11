@@ -172,9 +172,12 @@ impl Restarts {
             return;
         }
         if let Some(saver) = &self.saver {
-            saver.save(saved.clone());
+            // Skip the debounce when a turn starts so a crash soon after still finds it on
+            // disk, without blocking the event loop on fsync.
             if now {
-                saver.flush();
+                saver.save_now(saved.clone());
+            } else {
+                saver.save(saved.clone());
             }
         }
         self.saved = Some(saved);

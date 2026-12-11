@@ -20,6 +20,8 @@ pub struct Saver<T> {
 
 enum SaverMessage<T> {
     Save(T),
+    /// Write without waiting for [`SAVE_DEBOUNCE`], without blocking the caller.
+    SaveNow(T),
     /// Write what's pending now, then answer.
     Flush(mpsc::Sender<()>),
     /// Stop without writing what's pending.
@@ -43,6 +45,29 @@ impl<T: Serialize + Send + 'static> Saver<T> {
                     };
                     match message {
                         Ok(SaverMessage::Save(state)) => pending = Some(state),
+                        Ok(SaverMessage::SaveNow(state)) => {
+                            pending = Some(state);
+                            loop {
+                                match receiver.try_recv() {
+                                    Ok(
+                                        SaverMessage::Save(newer) | SaverMessage::SaveNow(newer),
+                                    ) => {
+                                        pending = Some(newer);
+                                    }
+                                    Ok(SaverMessage::Flush(done)) => {
+                                        if let Some(state) = pending.take() {
+                                            write_state(&state_path, &state).log_err();
+                                        }
+                                        done.send(()).ok();
+                                    }
+                                    Ok(SaverMessage::Discard) => return,
+                                    Err(_) => break,
+                                }
+                            }
+                            if let Some(state) = pending.take() {
+                                write_state(&state_path, &state).log_err();
+                            }
+                        }
                         Ok(SaverMessage::Flush(done)) => {
                             if let Some(state) = pending.take() {
                                 write_state(&state_path, &state).log_err();
@@ -74,6 +99,14 @@ impl<T: Serialize + Send + 'static> Saver<T> {
     pub fn save(&self, state: T) {
         if let Some(sender) = &self.sender {
             sender.send(SaverMessage::Save(state)).log_err();
+        }
+    }
+
+    /// Writes `state` on the saver thread without waiting for [`SAVE_DEBOUNCE`], and returns
+    /// without waiting for disk I/O.
+    pub fn save_now(&self, state: T) {
+        if let Some(sender) = &self.sender {
+            sender.send(SaverMessage::SaveNow(state)).log_err();
         }
     }
 

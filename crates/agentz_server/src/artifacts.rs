@@ -24,11 +24,13 @@ mod pages_config;
 mod search;
 #[cfg(test)]
 mod tests;
+mod writes;
 
 pub(crate) use design_text::{design_state, design_text, submit_summary};
 use designs::{carry_over, check_design, clean_picks};
-pub(crate) use pages_config::{PagesConfig, load_theme, save_theme};
+pub(crate) use pages_config::{PagesConfig, load_theme};
 use search::{preview_of_design, preview_of_document};
+use writes::ArtifactWrites;
 
 const MAX_TITLE_CHARS: usize = 256;
 const MAX_FILE_NAME_CHARS: usize = 256;
@@ -74,10 +76,15 @@ pub(crate) struct ArtifactStore {
     design_settings: DesignSettings,
     /// Bumped on every change, so the server's session subscribers are sent the new list.
     revision: u64,
+    writes: ArtifactWrites,
 }
 
 impl ArtifactStore {
     pub fn load(data_dir: &Path) -> Self {
+        Self::load_with_writes(data_dir, ArtifactWrites::start())
+    }
+
+    fn load_with_writes(data_dir: &Path, writes: ArtifactWrites) -> Self {
         let folder = data_dir.join("artifacts");
         let mut artifacts = Vec::new();
         if let Ok(entries) = std::fs::read_dir(&folder) {
@@ -105,9 +112,34 @@ impl ArtifactStore {
             artifacts,
             design_settings,
             revision: 0,
+            writes,
         };
         store.sort();
         store
+    }
+
+    /// Unit tests write synchronously, so a failed write is the error the call that made it
+    /// returns and direct file assertions don't race the writer.
+    #[cfg(test)]
+    pub(crate) fn load_for_test(data_dir: &Path) -> Self {
+        Self::load_with_writes(data_dir, ArtifactWrites::synchronous())
+    }
+
+    /// The theme pages opened while no app is connected use (`artifacts/theme.json`).
+    pub fn save_theme(&self, theme: &agentz_protocol::artifacts::PageTheme) -> Result<()> {
+        let bytes = serde_json::to_vec(theme).context("encoding the pages theme")?;
+        self.writes
+            .write(self.folder.clone(), "theme.json".into(), bytes)
+    }
+
+    /// Waits until every queued artifact write has landed, for a server taking over.
+    pub fn flush_writes(&self) {
+        self.writes.flush();
+    }
+
+    /// Stops writing, dropping what's pending: another server owns the files now.
+    pub fn stop_writing(&mut self) {
+        self.writes.stop_writing();
     }
 
     pub fn revision(&self) -> u64 {
@@ -225,16 +257,22 @@ impl ArtifactStore {
         };
         let folder = self.folder.join(&self.artifacts[position].id.0);
         let version = self.artifacts[position].latest() + 1;
-        // The files go first, so a version is never listed without them.
-        write(
-            &folder.join("pages"),
-            &page_name(version, kind),
-            source.as_bytes(),
+        let source_len = source.len() as u64;
+        let preview = match &design {
+            Some((design, _)) => preview_of_design(design),
+            None => preview_of_document(&source, title),
+        };
+        // The files go first, so a version is never listed without them. The writer keeps
+        // that order; the metadata queued below lands only after them.
+        self.writes.write(
+            folder.join("pages"),
+            page_name(version, kind),
+            source.into_bytes(),
         )?;
-        for (entry, (_, bytes)) in entries.iter().zip(files.iter()) {
-            write(
-                &folder.join("files").join(version.to_string()),
-                &entry.name,
+        for (entry, (_, bytes)) in entries.iter().zip(files) {
+            self.writes.write(
+                folder.join("files").join(version.to_string()),
+                entry.name.clone(),
                 bytes,
             )?;
         }
@@ -245,15 +283,12 @@ impl ArtifactStore {
         artifact.agent_id = publish.agent_id;
         artifact.versions.push(ArtifactVersion {
             published_at: now,
-            bytes: source.len() as u64,
+            bytes: source_len,
             files: entries,
         });
-        match &design {
-            Some((design, picks)) => {
-                artifact.preview = preview_of_design(design);
-                artifact.design = Some(design_state(design, picks));
-            }
-            None => artifact.preview = preview_of_document(&source, title),
+        artifact.preview = preview;
+        if let Some((design, picks)) = &design {
+            artifact.design = Some(design_state(design, picks));
         }
         let id = artifact.id.clone();
         if let Some((_, picks)) = &design {
@@ -267,6 +302,7 @@ impl ArtifactStore {
 
     /// A version's source: a document's Markdown, or a design's JSON.
     pub fn read_source(&self, id: &ArtifactId, version: u32) -> Result<String> {
+        self.writes.flush();
         let artifact = self.get(id).ok_or_else(|| anyhow!("no such artifact"))?;
         artifact
             .version(version)
@@ -294,6 +330,7 @@ impl ArtifactStore {
 
     /// A design version's picks; none yet is empty.
     pub fn read_picks(&self, id: &ArtifactId, version: u32) -> DesignPicks {
+        self.writes.flush();
         let path = self
             .folder
             .join(&id.0)
@@ -307,10 +344,10 @@ impl ArtifactStore {
 
     fn save_picks(&self, id: &ArtifactId, version: u32, picks: &DesignPicks) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(picks).context("encoding picks")?;
-        write(
-            &self.folder.join(&id.0).join("picks"),
-            &format!("{version}.json"),
-            &bytes,
+        self.writes.write(
+            self.folder.join(&id.0).join("picks"),
+            format!("{version}.json"),
+            bytes,
         )
     }
 
@@ -379,6 +416,7 @@ impl ArtifactStore {
 
     /// A file of a version: a download, or a design's picture or page.
     pub fn read_file(&self, id: &ArtifactId, version: u32, name: &str) -> Result<Vec<u8>> {
+        self.writes.flush();
         let path = self.file_path(id, version, name)?;
         std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
     }
@@ -416,10 +454,7 @@ impl ArtifactStore {
         };
         self.artifacts.remove(position);
         let folder = self.folder.join(&id.0);
-        if folder.exists() {
-            std::fs::remove_dir_all(&folder)
-                .with_context(|| format!("removing {}", folder.display()))?;
-        }
+        self.writes.remove_dir_all(folder)?;
         self.revision += 1;
         Ok(())
     }
@@ -434,7 +469,8 @@ impl ArtifactStore {
             return Ok(());
         }
         let bytes = serde_json::to_vec_pretty(&settings).context("encoding design defaults")?;
-        write(&self.folder, "design-defaults.json", &bytes)?;
+        self.writes
+            .write(self.folder.clone(), "design-defaults.json".into(), bytes)?;
         self.design_settings = settings;
         Ok(())
     }
@@ -442,7 +478,8 @@ impl ArtifactStore {
     fn save_at(&self, position: usize) -> Result<()> {
         let artifact = &self.artifacts[position];
         let bytes = serde_json::to_vec_pretty(artifact).context("encoding an artifact")?;
-        write(&self.folder.join(&artifact.id.0), "meta.json", &bytes)
+        self.writes
+            .write(self.folder.join(&artifact.id.0), "meta.json".into(), bytes)
     }
 
     fn new_id(&self) -> ArtifactId {
