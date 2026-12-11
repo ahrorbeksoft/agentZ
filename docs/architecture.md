@@ -1900,8 +1900,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
   Linux). They're in the shortcut sheet, and in the command palette only while there's a
   queue. Up in an empty composer edits the last message (see Composer).
-- **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, picked in
-  `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
+- **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
+  picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
   (`ThreadState::supports_steering`) takes it as a prompt of its own (see ACP v2). So does
   `agy acp` 1.5.0 or later on v1 (`antigravity_steers_with_prompt`, from its
@@ -1911,6 +1911,26 @@ the focused app with Unicode key events rather than replacing the clipboard.
   (`Wire::steer_with_prompts`) reports the new prompt taken in (`_agentz/prompt_taken`) right
   after that answer, the prompt goes without v2's `agentz/steered` mark, and the turn ends
   with the last such prompt's answer.
+  Claude Agent takes such a prompt in only between steps: its adapter hands it to Claude Code
+  as a `next` message (`later` while a permission request is open), which the CLI reads once
+  the tool calls it waits on return. Claude Code 2.1.337 moved a running command to the
+  background for it ("so that a message that arrived while it was running can reach you"),
+  but 2.1.341 doesn't, with any priority, so a steer or a task's result waited minutes behind
+  a build. Claude Code still backgrounds its foreground work on request (Ctrl-B, the Agent
+  SDK's `backgroundTasks`, the `background_tasks` control request); its `interrupt` with
+  `send_now` and plain `session/cancel` end the command instead. The adapter never asks, and
+  its ACP surface offers no request for it, but it runs the Claude Code that
+  `CLAUDE_CODE_EXECUTABLE` names. So the server names itself (`claude_steering`,
+  `steer_through_proxy` from `Server::agent_command`, for the registry's Claude Agent only):
+  `agentz-server` started with `AGENTZ_CLAUDE_CLI` set runs the real CLI (the `claude` beside
+  the adapter, or the one the account's Environment names) and passes every line between them
+  unchanged. It follows the CLI's foreground tasks (`task_started` with `is_backgrounded:
+  false`, until `task_updated` backgrounds or `task_notification` ends them, or the turn's
+  `result`), and when a user message (a steer, a task's result, an agent's message) reaches a
+  turn whose foreground work runs, it sends `background_tasks`, whose answer the adapter never
+  sees. The work goes on in the background, listed in v2's `background`, and the turn takes
+  the message in at once; tested by hand with the real CLI and adapter. A steer
+  never stops the turn.
   Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits
   for the step the agent is on (`ThreadState::steering_queued`): once no tool call since the
   last message is running (or it asks for permission), the server cancels the turn and the
@@ -1919,6 +1939,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   buttons, until it shows in the thread (`ThreadState::steering_messages`, from
   `AgentThread::show_steering`): while its mentions and images are read, until the agent takes
   it in, and while it waits for the turn to end. Messages typed meanwhile queue behind it.
+  Only the user's messages show there: agentZ's own (tasks' results, agents' messages) show
+  once the agent takes them in, marked as from their sender.
 - **Retry** (`AgentThread::retry_message`, `Request::RetryMessage`, `ThreadState::failed_message`,
   `agent_view/notices.rs`'s `render_not_sent`; Zed's `retry_button`; login round topic 5, chat apps'
   "Not Delivered"): a message the agent didn't get through fails rather than waiting, and is
@@ -2021,8 +2043,8 @@ the focused app with Unicode key events rather than replacing the clipboard.
   Steer shows for every agent on v2 and sends the message as a prompt of its own, marked for
   the wire (`agentz/steered`); it shows in the thread once the agent takes it in (its
   `user_message`, which the wire reports as `_agentz/prompt_taken`), and the thread works on
-  until then. Claude takes it in once the turn ends, and one cancelled before goes after the
-  turn. A handoff carries the translator's state with the wire.
+  until then. Claude takes it in at its next step, at once while a command runs, which goes
+  on in the background (see Steer); one cancelled before goes after the turn. A handoff carries the translator's state with the wire.
   `mock_agent.py` speaks v2 with `MOCK_ACP_V2`.
 - **Stop** (`AgentThread::cancel`; Zed's `cancel_inner`): Stop sends `session/cancel` and the
   turn ends when the agent answers its prompt as cancelled. Stopping work of the agent's own
@@ -3357,9 +3379,12 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   every agent on ACP v2, and `agy acp` 1.5.0 or later on v1; see Steer), unless the turn
   waits on a question or a user message is still being read. It goes as a steered prompt with
   every task that ended meanwhile in one message, marked as a notice as when it starts a
-  turn, and may pass other agents' messages still waiting for the turn's end. One the agent
-  doesn't take in before the turn ends, and results to any other agent, wait for the turn
-  to end. A task counts as told (`Task::delivered`) only once the agent has the
+  turn, and may pass other agents' messages still waiting for the turn's end. It isn't the
+  user's message, so it never shows in the composer's queue as steering: it shows in the
+  thread once the agent takes it in (agentZ's choice, kept minimal: no row of its own).
+  Claude Agent takes it in at once, its running command going on in the background, as a
+  steer (see Steer). One the agent doesn't take in before the turn ends, and results to any
+  other agent, wait for the turn to end. A task counts as told (`Task::delivered`) only once the agent has the
   notice (`AgentThreadEvent::TaskNoticeSent`); until then the parent's thread holds it
   (`AgentThread::holds_task_notice`), and a notice that goes with the agent (a restart, a
   failure, the server stopping) is told again. One the parent reads with `task_status` while

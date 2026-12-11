@@ -66,8 +66,10 @@ impl AgentThread {
                 // What the agent before it left running ended with it.
                 self.clear_background();
                 for prompt in std::mem::take(&mut self.steered_prompts) {
-                    if !prompt.taken {
-                        self.steering_ended(prompt.steering);
+                    if !prompt.taken
+                        && let Some(id) = prompt.steering
+                    {
+                        self.steering_ended(id);
                     }
                 }
                 self.view.state.auth_methods = connected.auth_methods;

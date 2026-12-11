@@ -270,6 +270,64 @@ async fn a_steered_message_shows_as_steering_until_it_goes() {
     assert!(client.thread(connection).state.steering_messages.is_empty());
 }
 
+/// Claude Agent takes a steered message in at once while a command runs, the command going
+/// on in the background (agentZ's proxy in front of its Claude Code asks for that; the mock
+/// does it by itself), so Steer doesn't wait for the command.
+#[tokio::test(flavor = "multi_thread")]
+async fn steer_reaches_a_v2_agent_while_its_command_runs() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SetAcpV2(true)).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries().iter().any(|entry| {
+                matches!(entry, Entry::ToolCall(tool_call)
+                    if tool_call.status == acp::ToolCallStatus::InProgress)
+            })
+        })
+        .await;
+    client.queue(thread_id, "later").await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
+        .await;
+    let id = client.thread(connection).state.queued_messages[0].id;
+    client
+        .ok(Request::SteerQueuedMessage { connection, id })
+        .await;
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        client.wait_until(|client| client.user_messages(thread_id) == ["running", "later"]),
+    )
+    .await
+    .expect("the steer reached the agent while its command ran");
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
+    let state = &client.thread(connection).state;
+    assert!(state.steering_messages.is_empty());
+    assert_eq!(state.background_tasks.len(), 1, "the command goes on");
+}
+
 /// `task_send` steers a running subthread directly when its agent takes messages mid-turn,
 /// keeping the parent thread as the message's sender.
 #[tokio::test(flavor = "multi_thread")]
@@ -312,16 +370,14 @@ async fn task_send_steers_a_running_subthread_when_its_agent_supports_steering()
         )
         .await;
     assert_eq!(sent["delivery"], json!("steered"), "{sent}");
-    client
-        .wait_until(|client| {
-            client
-                .thread(connection)
-                .state
-                .steering_messages
-                .iter()
-                .any(|message| message.prompt == PromptPart::text("use queue"))
-        })
-        .await;
+    // The parent's message isn't the user's: it isn't in the child's queue, and it waits for
+    // the agent's step without stopping it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let state = &client.thread(connection).state;
+    assert!(state.steering_messages.is_empty());
+    assert!(state.queued_messages.is_empty());
+    assert!(!state.permission_requests.is_empty());
+    assert_eq!(client.user_messages(child), ["permission"]);
 
     client.answer_permission(child).await;
     client

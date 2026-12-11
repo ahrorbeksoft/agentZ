@@ -92,6 +92,8 @@ impl Server {
             None => self.registry.command(agent_id),
         };
         let is_antigravity = self.is_antigravity(agent_id);
+        let is_claude_agent =
+            agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id);
         let env = self.account_settings(agent_id, account).env;
         let acp_v2 = self.acp_v2;
         async move {
@@ -108,6 +110,9 @@ impl Server {
             description.apply(&mut command, env, &home, key, acp_v2);
             if is_antigravity {
                 accounts::prepare_antigravity(&mut command, &home);
+            }
+            if is_claude_agent {
+                crate::claude_steering::steer_through_proxy(&mut command);
             }
             Ok(command)
         }

@@ -1,6 +1,6 @@
 //! Messages sent into a running turn: as prompts of their own on ACP v2 and to agents that
-//! steer with prompts, or otherwise held until the turn ends. Apart from turns because such a
-//! message shows as steering until the agent takes it in.
+//! steer with prompts, or otherwise held until the turn ends. Apart from turns because the
+//! user's such message shows as steering until the agent takes it in.
 
 use std::time::SystemTime;
 
@@ -16,24 +16,25 @@ impl AgentThread {
         self.steer_message(id, vec![MessagePart::Text(text)]);
     }
 
-    /// Steers a message an agent wrote into the running turn, marked as coming from it.
-    pub fn steer_from(&mut self, id: u64, text: String, from: projects::ThreadCreator) {
-        self.steer_message_from(id, vec![MessagePart::Text(text)], Some(from));
+    /// Sends a message an agent wrote into the running turn, marked as coming from it. It
+    /// isn't the user's, so it doesn't show as steering: it shows once the agent takes it in.
+    pub fn steer_from(&mut self, text: String, from: projects::ThreadCreator) {
+        self.steer_into_turn(vec![MessagePart::Text(text)], None, Some(from), None);
     }
 
     /// Tells the agent its delegated tasks ended, in its running turn. The notice is marked as
-    /// one once the agent takes it in, as one that starts a turn is; one the agent doesn't take
-    /// in goes once the turn ends, as [`Self::send_task_notice`] sends it.
+    /// one once the agent takes it in, as one that starts a turn is, and shows only then; one
+    /// the agent doesn't take in goes once the turn ends, as [`Self::send_task_notice`] sends
+    /// it.
     pub fn steer_task_notice(
         &mut self,
-        id: u64,
         text: String,
         from: projects::ThreadCreator,
         tasks: Vec<projects::ThreadId>,
     ) {
-        self.steer_message_with_notice(
-            id,
+        self.steer_into_turn(
             vec![MessagePart::Text(text)],
+            None,
             None,
             Some(TaskNotice { from, tasks }),
         );
@@ -59,41 +60,41 @@ impl AgentThread {
             .retain(|message| message.id != id);
     }
 
-    /// Sends the queued message `id` into the turn the agent is working on, on ACP v2 or to an
-    /// agent that steers with prompts on v1 ([`ThreadState::supports_steering`]), as an
-    /// ordinary prompt the agent takes in when it's ready. It shows in the thread once the
+    /// Sends the user's queued message `id` into the turn the agent is working on, on ACP v2
+    /// or to an agent that steers with prompts on v1 ([`ThreadState::supports_steering`]), as
+    /// an ordinary prompt the agent takes in when it's ready. It shows in the thread once the
     /// agent takes it, and as steering until then. Otherwise on v1 it goes once the turn ends,
     /// and one sent while the agent isn't working goes at once, as [`Self::send_message`]
     /// sends it.
     ///
+    /// Claude Agent takes such a prompt in only between steps (its SDK queues it as `next`).
+    /// The server's proxy in front of its Claude Code (`agentz_server::claude_steering`) moves
+    /// a running command to the background as the message arrives, so it's taken in at once
+    /// and the command goes on; the turn is never stopped for it.
+    ///
     /// [`ThreadState::supports_steering`]: crate::ThreadState::supports_steering
     pub fn steer_message(&mut self, id: u64, parts: Vec<MessagePart>) {
-        self.steer_message_from(id, parts, None);
+        self.steer_into_turn(parts, Some(id), None, None);
     }
 
-    fn steer_message_from(
+    fn steer_into_turn(
         &mut self,
-        id: u64,
         parts: Vec<MessagePart>,
-        from: Option<projects::ThreadCreator>,
-    ) {
-        self.steer_message_with_notice(id, parts, from, None);
-    }
-
-    fn steer_message_with_notice(
-        &mut self,
-        id: u64,
-        parts: Vec<MessagePart>,
+        steering: Option<u64>,
         from: Option<projects::ThreadCreator>,
         notice: Option<TaskNotice>,
     ) {
         let parts = trim_message(parts);
         if parts.is_empty() || self.runs_in_parent {
-            self.steering_ended(id);
+            if let Some(id) = steering {
+                self.steering_ended(id);
+            }
             return;
         }
         if !self.is_working() {
-            self.steering_ended(id);
+            if let Some(id) = steering {
+                self.steering_ended(id);
+            }
             let index = self.view.entries.len();
             self.send_message(parts);
             if self.view.entries.len() > index {
@@ -113,7 +114,7 @@ impl AgentThread {
         else {
             self.after_turn.push_back(AfterTurn {
                 parts,
-                steering: Some(id),
+                steering,
                 from,
                 notice,
             });
@@ -135,7 +136,7 @@ impl AgentThread {
         let prompt_id = self.next_steered_prompt;
         self.steered_prompts.push_back(SteeredPrompt {
             id: prompt_id,
-            steering: id,
+            steering,
             parts,
             from,
             notice,
@@ -171,7 +172,9 @@ impl AgentThread {
         let steering = prompt.steering;
         let from = prompt.from;
         let notice = prompt.notice.take();
-        self.steering_ended(steering);
+        if let Some(id) = steering {
+            self.steering_ended(id);
+        }
         let entry_index = self.view.entries.len();
         self.view
             .state
@@ -286,7 +289,7 @@ impl AgentThread {
         let was_working = self.is_working();
         self.send_after(AfterTurn {
             parts: prompt.parts,
-            steering: Some(prompt.steering),
+            steering: prompt.steering,
             from: prompt.from,
             notice: prompt.notice,
         });

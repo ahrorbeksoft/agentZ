@@ -306,8 +306,10 @@ struct TaskNotice {
 /// A message sent into the turn, as a prompt of its own.
 struct SteeredPrompt {
     id: u64,
-    /// The queued message it is ([`ThreadState::steering_messages`]).
-    steering: u64,
+    /// The user's queued message it is, shown as steering until the agent takes it in
+    /// ([`ThreadState::steering_messages`]). agentZ's own messages (tasks' results, agents'
+    /// messages) aren't the user's to show there.
+    steering: Option<u64>,
     parts: Vec<MessagePart>,
     /// The agent that sent it, when not the user (`prompts_from_agents`).
     from: Option<projects::ThreadCreator>,

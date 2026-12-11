@@ -264,6 +264,68 @@ async fn a_tasks_result_steers_its_parents_running_turn() {
     );
 }
 
+/// A task's result sent into a turn isn't the user's message: it never shows in the parent's
+/// queue as steering. It reaches the agent as a steer does, while the parent's command goes on
+/// in the background.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tasks_result_stays_out_of_the_queue_and_reaches_a_running_command() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SetAcpV2(true)).await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(parent);
+    client.wait_until_ready(parent).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+
+    let delegated = client
+        .tool(
+            parent,
+            "delegate_task",
+            json!({"task": "hello", "title": "Helper"}),
+        )
+        .await;
+    let helper = task_id(&delegated);
+    let notice = task_notice(&mut client, parent, helper).await;
+    client
+        .wait_until(|client| client.task(helper).is_some_and(|task| task.delivered))
+        .await;
+    assert_eq!(client.user_messages(parent), ["running", notice.as_str()]);
+    let view = client.thread(connection);
+    assert!(view.state.steering_messages.is_empty());
+    assert!(view.state.queued_messages.is_empty());
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
+    assert_eq!(
+        client.thread(connection).state.background_tasks.len(),
+        1,
+        "the parent's command goes on"
+    );
+}
+
 /// A task that ends while its parent's turn runs waits for the turn to end when the agent
 /// doesn't take messages into one.
 #[tokio::test(flavor = "multi_thread")]

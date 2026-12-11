@@ -622,7 +622,8 @@ def from_v2(message):
             active_id, active_session = v2_turn
             if running_turn == active_id and active_session == params["sessionId"]:
                 # Claude Agent takes a message sent into a running command's turn: the command
-                # goes on in the background, its turn ends, and the message is taken in at once.
+                # goes on in the background, its turn ends, and the message is taken in at once
+                # (agentZ's proxy in front of its Claude Code asks for that: `claude_steering`).
                 running_turn = None
                 v2_background.setdefault(active_session, []).append(
                     {"type": "terminal", "terminalId": "running-1",
