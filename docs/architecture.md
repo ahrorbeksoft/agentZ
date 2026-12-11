@@ -1478,7 +1478,7 @@ the focused app with Unicode key events rather than replacing the clipboard.
   `ThreadInspector::followed`) or its result's first line once ended. Running, Previous agents
   (while open) and Chats each show six rows, then "Show 12 more". Servers (t3code's
   `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
-  listening, "localhost:3000" and the program, which opens the page in the browser (this Mac
+  listening, "localhost:3000" alone, which opens the page in the browser (this Mac
   only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
   server finds them every 3 seconds while an app is open (`local_servers.rs`,
   `server/local_server_scans.rs`; t3code's `PortScanner.ts`): the processes listening on a
@@ -1644,9 +1644,10 @@ the focused app with Unicode key events rather than replacing the clipboard.
   Send is a matched 30 px high-contrast ↑ circle (foreground fill with background arrow when
   ready, dimmed at 10% when empty or unavailable) with a subtle 5% grow under the pointer
   inside its fixed 30 px box so the footer never shifts (`send_button.rs`,
-  `design/model-picker-3` topic 7 A). While the agent works, a soft-red 30 px circular ■ Stop
-  button stays visible; typing mid-turn adds a high-contrast `"Steer ↵"` (or `"Queue ↵"`) pill
-  beside Stop.
+  `design/model-picker-3` topic 7 A). It's agentZ's one button: while the agent works and the
+  composer is empty it's a soft-red 30 px circular ■ Stop, and once something's typed it's the
+  same ↑ Send, which queues (the user dropped topic 7 A's `"Steer ↵"` pill beside Stop on
+  December 12, 2026: "just make it like a regular send").
   The text is one line, growing with the text to eight, then scrolling. Shift-Enter
   makes a new line and Enter sends; while the agent works the message queues, and Enter again
   in the focused, empty composer steers the next queued message. With Settings › Threads'

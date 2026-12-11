@@ -121,7 +121,6 @@ fn send_is_30_px_and_grows_under_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_input("hello");
     cx.run_until_parked();
     assert!(cx.debug_bounds("send-icon-send").is_some());
-    assert!(cx.debug_bounds("send-icon-queue").is_none());
     assert!(cx.debug_bounds("ICON-Stop").is_none());
     let send_box = cx.debug_bounds("send-box").expect("Send's box");
     assert_eq!(send_box.size, gpui::size(px(30.), px(30.)));

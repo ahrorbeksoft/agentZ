@@ -3,7 +3,7 @@
 use super::*;
 
 /// Even when the agent can take a message into its turn, Enter first queues what's typed. The
-/// working composer's one button is Queue with text and Stop with none; Enter again in the
+/// working composer's one button is Send with text and Stop with none; Enter again in the
 /// focused, empty composer steers the first queued message.
 #[gpui::test]
 fn enter_queues_then_enter_again_steers(cx: &mut TestAppContext) {
@@ -20,15 +20,13 @@ fn enter_queues_then_enter_again_steers(cx: &mut TestAppContext) {
 
     cx.run_until_parked();
     assert!(cx.debug_bounds("ICON-Stop").is_some());
-    assert!(cx.debug_bounds("send-icon-queue").is_none());
     assert!(cx.debug_bounds("send-icon-send").is_none());
 
     cx.simulate_input("Use tabs");
     cx.run_until_parked();
-    // Topic 7 A: Stop stays beside the "Steer ↵" pill when typing mid-turn.
-    assert!(cx.debug_bounds("ICON-Stop").is_some());
-    assert!(cx.debug_bounds("send-icon-queue").is_some());
-    assert!(cx.debug_bounds("send-icon-send").is_none());
+    // One button: typing mid-turn turns Stop into the regular Send, no Steer pill.
+    assert!(cx.debug_bounds("ICON-Stop").is_none());
+    assert!(cx.debug_bounds("send-icon-send").is_some());
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(sent(&client, cx).iter().any(|request| matches!(request,
