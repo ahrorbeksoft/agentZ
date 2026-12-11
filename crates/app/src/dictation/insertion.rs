@@ -24,6 +24,7 @@ pub struct Shown {
 }
 
 /// The text to show: the decided words, then those still being heard.
+#[cfg(test)]
 pub(crate) fn transcript(committed: &str, tentative: &str) -> String {
     join_transcript(committed, tentative).0
 }
