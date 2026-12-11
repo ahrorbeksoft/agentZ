@@ -3124,7 +3124,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `AgentThread::steer_task_notice`): a task that ends while its parent's turn runs is told
   to the parent in that turn when its agent takes steering (`ThreadState::supports_steering`:
   every agent on ACP v2, and `agy acp` 1.5.0 or later on v1; see Steer), unless the turn
-  waits on a question or a user prompt waits to be sent. It goes as a steered prompt with
+  waits on a question or a user message is still being read. It goes as a steered prompt with
   every task that ended meanwhile in one message, marked as a notice as when it starts a
   turn, and may pass other agents' messages still waiting for the turn's end. One the agent
   doesn't take in before the turn ends, and results to any other agent, wait for the turn
