@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds target/bundle/agentZ.app: the app and agentz-server in Contents/MacOS, the servers
+# Builds target/bundle/agentZ.app: the app, agentz-server and agentz-dictation in
+# Contents/MacOS, the servers
 # from tooling/build-remote-servers.sh (if built) in Contents/Resources, the icon, and a
 # signature with agentZ's certificate. Run from a bundle, macOS shows agentZ's notifications, and
 # `open -g` starts it without taking focus.
@@ -61,10 +62,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 if [ -n "$target" ]; then
     cp "target/$target/release/agentz" "$app/Contents/MacOS/agentz"
+    cp "target/$target/release/agentz-dictation" "$app/Contents/MacOS/agentz-dictation"
     cp "target/remote-servers/agentz-server-$target" "$app/Contents/MacOS/agentz-server"
 else
     # Clones on APFS, so the copies take no space until they change.
-    cp -c "target/$profile/agentz" "target/$profile/agentz-server" "$app/Contents/MacOS/"
+    cp -c "target/$profile/agentz" "target/$profile/agentz-server" \
+        "target/$profile/agentz-dictation" "$app/Contents/MacOS/"
     for server in target/remote-servers/agentz-server-*; do
         if [ -f "$server" ]; then
             cp -c "$server" "$app/Contents/Resources/"
@@ -113,6 +116,10 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<string>public.app-category.developer-tools</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>agentZ connects to your machines on this network, and the commands its terminals and agents run reach devices on it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>agentZ uses the microphone for voice input when you start dictation.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>agentZ transcribes voice input on this Mac when you start dictation.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_agentz._tcp</string>
@@ -164,6 +171,7 @@ sign() {
 # Inside out: the servers, then the bundle, which seals the app and its resources. A server
 # started at login is its own app to macOS, so it gets its own identifier.
 sign --identifier dev.agentz.agentZ.server "$app/Contents/MacOS/agentz-server"
+sign --identifier dev.agentz.agentZ.dictation "$app/Contents/MacOS/agentz-dictation"
 for server in "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
     if [ -f "$server" ]; then
         sign --identifier dev.agentz.agentZ.server "$server"
