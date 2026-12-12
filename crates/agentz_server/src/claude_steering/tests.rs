@@ -122,6 +122,87 @@ fn backgrounds_foreground_work_when_a_message_arrives() {
     assert_eq!(code, 0);
 }
 
+/// A Claude Code that starts a tool call and reports its command as foreground work only after
+/// a user message came, as it does some seconds into a command.
+const LATE_REPORTING_CLI: &str = r#"
+import json, sys
+print(json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+    "role": "assistant", "content": [{"type": "tool_use", "id": "call1", "name": "Bash"}]}}),
+    flush=True)
+for line in sys.stdin:
+    message = json.loads(line)
+    print(json.dumps({"type": "got", "message": message}), flush=True)
+    if message.get("type") == "user":
+        print(json.dumps({"type": "system", "subtype": "task_started", "task_id": "t1",
+                          "tool_use_id": "call1", "is_backgrounded": False}), flush=True)
+"#;
+
+/// A message that comes before the running command is reported waits on its tool call, and
+/// the command is moved to the background once it's reported.
+#[test]
+fn backgrounds_work_reported_after_a_message_came() {
+    let python = OsString::from("python3");
+    let script = tempfile::NamedTempFile::new().expect("script");
+    std::fs::write(script.path(), LATE_REPORTING_CLI).expect("writing the script");
+    let (mut adapter, input) = UnixStream::pair().expect("pipe");
+    let output = Output::default();
+    let proxied = std::thread::spawn({
+        let output = output.clone();
+        let arguments = vec![script.path().as_os_str().to_owned()];
+        move || proxy(&python, &arguments, input, output)
+    });
+    output.wait_for(|messages| {
+        messages
+            .iter()
+            .any(|message| message["type"] == "assistant")
+    });
+
+    let steer = json!({"type": "user", "priority": "next",
+                       "message": {"role": "user", "content": "wyd?"}});
+    writeln!(adapter, "{steer}").expect("writing");
+    let messages = output.wait_for(|messages| got(messages).len() == 2);
+    let received = got(&messages);
+    assert_eq!(received[0], steer);
+    assert_eq!(
+        received[1]["request"],
+        json!({"subtype": "background_tasks"})
+    );
+
+    drop(adapter);
+    let code = proxied.join().expect("proxy thread").expect("proxy");
+    assert_eq!(code, 0);
+}
+
+/// Once a step's tool calls return, its waiting message is taken in, and the next step's
+/// command runs in the foreground.
+#[test]
+fn a_returned_tool_call_takes_its_message_in() {
+    let mut state = State::default();
+    let tool_use = json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+        "content": [{"type": "tool_use", "id": "call1"}]}});
+    assert!(note_work(&mut state, &tool_use).is_none());
+    assert!(
+        message_arrived(&mut state).is_none(),
+        "nothing reported yet"
+    );
+    let result = json!({"type": "user", "parent_tool_use_id": null, "message": {
+        "content": [{"type": "tool_result", "tool_use_id": "call1"}]}});
+    assert!(note_work(&mut state, &result).is_none());
+    let started = json!({"type": "system", "subtype": "task_started", "task_id": "t2",
+                         "is_backgrounded": false});
+    assert!(
+        note_work(&mut state, &started).is_none(),
+        "no message waits"
+    );
+
+    // A subagent's tool calls aren't the turn's step.
+    let mut state = State::default();
+    let subagent_call = json!({"type": "assistant", "parent_tool_use_id": "agent1",
+        "message": {"content": [{"type": "tool_use", "id": "call2"}]}});
+    note_work(&mut state, &subagent_call);
+    assert!(state.running_tools.is_empty());
+}
+
 /// Other lines and messages to an idle turn pass as they are.
 #[test]
 fn passes_everything_else_unchanged() {
@@ -150,8 +231,7 @@ fn passes_everything_else_unchanged() {
     );
     note_work(&mut state, &json!({"type": "result", "subtype": "success"}));
     assert!(state.foreground.is_empty(), "the turn ended");
-    let state = Mutex::new(state);
-    assert!(background_request(&state).is_none());
+    assert!(message_arrived(&mut state).is_none());
     assert!(!is_user_message(b"not json\n"));
     assert!(!is_user_message(br#"{"type":"control_request"}"#));
 }

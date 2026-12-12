@@ -1913,8 +1913,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   false`, until `task_updated` backgrounds or `task_notification` ends them, or the turn's
   `result`), and when a user message (a steer, a task's result, an agent's message) reaches a
   turn whose foreground work runs, it sends `background_tasks`, whose answer the adapter never
-  sees. The work goes on in the background, listed in v2's `background`, and the turn takes
-  the message in at once; tested by hand with the real CLI and adapter. A steer
+  sees. Claude Code reports a command as foreground work only some seconds after it starts
+  it, so a message that comes earlier waits on the main conversation's tool calls in progress
+  (`tool_use` without its `tool_result`), and the first foreground work one of them reports
+  goes to the background at once; once they return, the message is taken in. The work goes
+  on in the background, listed in v2's `background`, and the turn takes the message in at
+  once; tested by hand with the real CLI and adapter. A steer
   never stops the turn.
   Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits
   for the step the agent is on (`ThreadState::steering_queued`): once no tool call since the

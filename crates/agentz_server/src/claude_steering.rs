@@ -8,13 +8,15 @@
 //! names, so agentZ names itself: `agentz-server` with [`REAL_CLI_VARIABLE`] set passes every
 //! line between the adapter and the real CLI unchanged, and when a user message reaches a turn
 //! whose foreground work runs, it asks the CLI to move that work to the background. The work
-//! goes on, and the turn takes the message in at once.
+//! goes on, and the turn takes the message in at once. Claude Code reports a command as
+//! foreground work only some seconds after it starts it, so a message that comes before then
+//! waits on the tool calls in progress, and the command is moved once it's reported.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use agentz_protocol::agents::AgentCommand;
@@ -96,16 +98,19 @@ pub fn proxy(
         .stderr(Stdio::inherit())
         .spawn()
         .with_context(|| format!("starting {}", real_cli.to_string_lossy()))?;
-    let child_input = child.stdin.take().context("the CLI's stdin")?;
+    let to_cli: ToCli = Arc::new(Mutex::new(Some(
+        child.stdin.take().context("the CLI's stdin")?,
+    )));
     let child_output = child.stdout.take().context("the CLI's stdout")?;
     let state = Arc::new(Mutex::new(State::default()));
 
     let output_thread = std::thread::spawn({
         let state = state.clone();
-        move || pass_output(child_output, output, &state)
+        let to_cli = to_cli.clone();
+        move || pass_output(child_output, output, &state, &to_cli)
     });
     // It ends with the adapter's input, or the CLI's.
-    std::thread::spawn(move || pass_input(input, child_input, &state));
+    std::thread::spawn(move || pass_input(input, &to_cli, &state));
 
     if let Err(error) = output_thread
         .join()
@@ -117,18 +122,30 @@ pub fn proxy(
     Ok(status.code().unwrap_or(1))
 }
 
-/// What the proxy knows of the CLI's turn: its foreground work, and the requests it sent.
+/// The CLI's input, written by both threads: the adapter's lines, and the proxy's requests
+/// once the CLI reports work a message waits on. The input thread closes it as the adapter's
+/// input ends.
+type ToCli = Arc<Mutex<Option<ChildStdin>>>;
+
+/// What the proxy knows of the CLI's turn: its foreground work, the tool calls in progress,
+/// and the requests it sent.
 #[derive(Default)]
 struct State {
     /// The tasks running in the foreground (Claude Code's `task_started` with
     /// `is_backgrounded: false`): commands and subagents the turn waits on.
     foreground: HashSet<String>,
+    /// The main conversation's tool calls that haven't returned.
+    running_tools: HashSet<String>,
+    /// The tool calls a user message waits on, which ran when it came but weren't reported as
+    /// foreground work yet: the work any of them reports goes to the background at once.
+    message_waits_on: HashSet<String>,
     requests_sent: u64,
 }
 
 /// The adapter's lines, to the CLI. A user message that finds foreground work running is
-/// followed by the request to move it to the background.
-fn pass_input(input: impl Read, mut to_cli: std::process::ChildStdin, state: &Mutex<State>) {
+/// followed by the request to move it to the background; one that finds tool calls running
+/// that aren't reported yet waits on them (see [`note_work`]).
+fn pass_input(input: impl Read, to_cli: &ToCli, state: &Mutex<State>) {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     loop {
@@ -141,39 +158,70 @@ fn pass_input(input: impl Read, mut to_cli: std::process::ChildStdin, state: &Mu
                 break;
             }
         }
-        let background = is_user_message(&line)
-            .then(|| background_request(state))
-            .flatten();
-        let mut written = to_cli.write_all(&line);
-        if let Some(request) = background {
-            written = written.and_then(|()| to_cli.write_all(request.as_bytes()));
-        }
-        if let Err(error) = written.and_then(|()| to_cli.flush()) {
+        let background = if is_user_message(&line) {
+            state
+                .lock()
+                .ok()
+                .and_then(|mut state| message_arrived(&mut state))
+        } else {
+            None
+        };
+        if let Err(error) = write_to_cli(to_cli, &line, background.as_deref()) {
             log::error!("writing to the CLI: {error}");
             break;
         }
     }
-    // Dropping `to_cli` closes the CLI's input, which ends it.
+    // Dropping the CLI's input closes it, which ends the CLI.
+    if let Ok(mut to_cli) = to_cli.lock() {
+        to_cli.take();
+    }
 }
 
-/// The request that moves every foreground task to the background (Ctrl-B), if any runs.
-fn background_request(state: &Mutex<State>) -> Option<String> {
-    let mut state = state.lock().ok()?;
+fn write_to_cli(to_cli: &ToCli, line: &[u8], request: Option<&str>) -> std::io::Result<()> {
+    let mut to_cli = to_cli
+        .lock()
+        .map_err(|_| std::io::Error::other("the CLI's input lock is poisoned"))?;
+    let Some(to_cli) = to_cli.as_mut() else {
+        return Ok(());
+    };
+    to_cli.write_all(line)?;
+    if let Some(request) = request {
+        to_cli.write_all(request.as_bytes())?;
+    }
+    to_cli.flush()
+}
+
+/// A user message for the CLI: the request to background the foreground work, if any runs.
+/// Otherwise the message waits on the tool calls running, whose commands Claude Code may not
+/// have reported yet.
+fn message_arrived(state: &mut State) -> Option<String> {
     if state.foreground.is_empty() {
+        let running = state.running_tools.clone();
+        state.message_waits_on.extend(running);
         return None;
     }
+    Some(background_request(state))
+}
+
+/// The request that moves every foreground task to the background (Ctrl-B).
+fn background_request(state: &mut State) -> String {
     state.requests_sent += 1;
     let request = json!({
         "type": "control_request",
         "request_id": format!("{REQUEST_PREFIX}{}", state.requests_sent),
         "request": {"subtype": "background_tasks"},
     });
-    Some(format!("{request}\n"))
+    format!("{request}\n")
 }
 
 /// The CLI's lines, to the adapter, noting its foreground work. The answers to the proxy's own
 /// requests stay here.
-fn pass_output(child_output: impl Read, mut output: impl Write, state: &Mutex<State>) {
+fn pass_output(
+    child_output: impl Read,
+    mut output: impl Write,
+    state: &Mutex<State>,
+    to_cli: &ToCli,
+) {
     let mut child_output = BufReader::new(child_output);
     let mut line = Vec::new();
     loop {
@@ -190,8 +238,14 @@ fn pass_output(child_output: impl Read, mut output: impl Write, state: &Mutex<St
             if is_own_answer(&message) {
                 continue;
             }
-            if let Ok(mut state) = state.lock() {
-                note_work(&mut state, &message);
+            let background = state
+                .lock()
+                .ok()
+                .and_then(|mut state| note_work(&mut state, &message));
+            if let Some(request) = background
+                && let Err(error) = write_to_cli(to_cli, b"", Some(&request))
+            {
+                log::error!("writing to the CLI: {error}");
             }
         }
         if let Err(error) = output.write_all(&line).and_then(|()| output.flush()) {
@@ -214,9 +268,10 @@ fn is_own_answer(message: &Value) -> bool {
             .is_some_and(|id| id.starts_with(REQUEST_PREFIX))
 }
 
-/// Follows the CLI's tasks: started in the foreground, moved to the background, ended, and
-/// all of a turn's foreground work ended with its result.
-fn note_work(state: &mut State, message: &Value) {
+/// Follows the CLI's tool calls and tasks: started in the foreground, moved to the background,
+/// ended, and all of a turn's work ended with its result. Returns the request to background
+/// foreground work that a waiting message needs moved.
+fn note_work(state: &mut State, message: &Value) -> Option<String> {
     let task_id = || {
         message
             .get("task_id")
@@ -227,11 +282,26 @@ fn note_work(state: &mut State, message: &Value) {
         message.get("type").and_then(Value::as_str),
         message.get("subtype").and_then(Value::as_str),
     ) {
+        (Some("assistant"), _) if is_main_conversation(message) => {
+            for id in content_ids(message, "tool_use", "id") {
+                state.running_tools.insert(id);
+            }
+        }
+        (Some("user"), _) if is_main_conversation(message) => {
+            for id in content_ids(message, "tool_result", "tool_use_id") {
+                state.running_tools.remove(&id);
+                // The message is taken in once its step's tool calls return.
+                state.message_waits_on.remove(&id);
+            }
+        }
         (Some("system"), Some("task_started")) => {
             if message.get("is_backgrounded").and_then(Value::as_bool) == Some(false)
                 && let Some(task_id) = task_id()
             {
                 state.foreground.insert(task_id);
+                if !state.message_waits_on.is_empty() {
+                    return Some(background_request(state));
+                }
             }
         }
         (Some("system"), Some("task_updated")) => {
@@ -250,9 +320,32 @@ fn note_work(state: &mut State, message: &Value) {
             }
         }
         // Nothing runs in the foreground past its turn.
-        (Some("result"), _) => state.foreground.clear(),
+        (Some("result"), _) => {
+            state.foreground.clear();
+            state.running_tools.clear();
+            state.message_waits_on.clear();
+        }
         _ => {}
     }
+    None
+}
+
+/// Whether a message is the main conversation's, not a subagent's.
+fn is_main_conversation(message: &Value) -> bool {
+    message.get("parent_tool_use_id").is_none_or(Value::is_null)
+}
+
+/// The `field` of each content block of `kind` in a message.
+fn content_ids(message: &Value, kind: &str, field: &str) -> Vec<String> {
+    message
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some(kind))
+        .filter_map(|block| block.get(field).and_then(Value::as_str))
+        .map(String::from)
+        .collect()
 }
 
 #[cfg(test)]
