@@ -975,8 +975,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   picker sits in the header. Registry icons are single-color (`currentColor`), so they are
   drawn in the text color on a neutral tile.
 - **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
-  usage round topic 1): one window of an account in the Account tab, the gauge's popover and
-  (as a cell) the account lines; the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
+  usage round topic 1): one window of an account in the Account tab and (as a cell) the
+  account lines (the usage popover draws the panel's calm bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
   of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
   "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
   "resetting" until the next read, with no percentage or fill, since the last read's is out of
@@ -1492,28 +1492,46 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
   other); clicking the parent opens it full screen. The foot
-  has the account's usage (`agent_view/thread_panel/usage.rs`, `render_panel_usage`;
-  `design/usage-panel` topics 1 to 5 A): a heading with the thread's account (its color avatar
-  when the agent has several, else the agent's logo), "read 40m ago" once its read is over 15
-  minutes old, and a chip naming its pool ("Claude & GPT") when it has several, whose tooltip
-  has the other pools' numbers; then a 28 px meter per window that limits the composer's model
-  (the session's, or the one the account would start on), laid out in columns as Machine load's
-  so the bars start at one place: the window's name, a bar of what's left with a tick where even
-  spending would be, and "63%" or "Used up" in red, in a value column just wide enough for
-  "100%" (`USAGE_VALUE_WIDTH`, so the bar runs on where the load's wider values begin), in three tiers (`model_limits::usage_tone`: red at
-  10% or less, amber at 15% or less or ahead of pace, green). Hovering a row shows its reset and
-  pace; a click opens the account's windows (`UsagePopover`). A used-up window has its reset
-  under it and the limit notice's ways on: Use Reset (when the account has one) and Switch
-  Account (with other accounts, opening the model picker). The section ends there: it lists
-  no other accounts (their line was removed on the user's word of December 12, 2026). With
-  no windows it says why ("Logged
-  out", "API key · no limits", "Not reported") with Refresh on hover, and "Reading…" (dimmed
-  rows) while a read is on its way. The context isn't in the panel: it's the composer's ring
+  has the account's usage (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with
+  `usage/meters.rs` and `usage/states.rs`; `design/usage-panel`, then `design/usage-panel-2`):
+  a heading that reads as the rows' title, starting where their labels do: the thread's
+  account (its color avatar when the agent has several, else the agent's logo) in the rows'
+  text color, medium weight; on its right, in 11 px placeholder, a clock and "40m" once its
+  read is over 15 minutes old ("Read 40m ago" in its tooltip), the pool it spends when the
+  account has several ("Claude & GPT", plain text over a dashed underline, nothing to click,
+  its tooltip with the other pools' numbers), and a spinner while a Refresh reads it again
+  (the rows stay as they are). The plan is the popover's. Then a 28 px row per window that
+  limits the composer's model (the session's, or the one the account would start on: a
+  model's own window, Claude's "Weekly · Fable", shows only while that model is in use),
+  laid out in columns as Machine load's so the bars start at one place: the window's name, a
+  calm bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at
+  20%, `rows::bar_track`, which shows on every theme where `element.background` can be the
+  panel's own color; the fill in the rows' text color while there's room, amber or red only
+  when it warns; a 1 px tick 9 px tall where even spending would be), and "63%" in the same
+  color, in a value column just wide enough for "100%" (`USAGE_VALUE_WIDTH`, so the bar runs
+  on where the load's wider values begin). The tiers are `model_limits::usage_tone`'s: red
+  at 10% or less, amber at 15% or less or ahead of pace. A used-up window fades to half with
+  no tick, its reset ("15h 48m") in red where the value goes; Use Reset and Switch Account
+  are the popover's and the model picker's, not the panel's (the user's word on that round).
+  Past its reset a row says "Resetting" across its bar, with no stale figure, until the next
+  read. Hovering a row draws on its bar where spending at this rate lands by the reset (a
+  hatched span over what will be spent, red when it runs out), with a short tooltip beside the
+  panel (an anchored element, as GPUI's own follow the pointer over the rows): the pace ("Runs
+  out in 1d 12h") and "Resets in 3d 4h · Mon 10:00". A click opens the account's windows
+  (`UsagePopover`) beside the panel, its foot at the row's; its Refresh turns the heading's
+  spinner. The section lists no other accounts (their line was removed on the user's word of
+  December 12, 2026). With no windows it says what it is: "Logged out" (no Log In: the
+  user's word), "API key · no limits" and "Not reported" as quiet text; a read that failed
+  as "Couldn't read usage" in amber with Retry, its error in the tooltip, the spinner
+  turning till the read lands or fails again (the server clears the error while it reads);
+  and the first read as two grey placeholder rows, OpenUsage's skeleton without its shimmer.
+  The context isn't in the panel: it's the composer's ring
   (the panel's context bar was removed on the user's word of December 12, 2026). Under them, the Machine load block, shown by default (the
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
-  their label width (`METER_LABEL_WIDTH`, 3.5 rem), thin muted bars that turn amber or red only under pressure, values in
+  their label width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track
+  (`rows::BAR_HEIGHT`, `rows::bar_track`) that turn amber or red only under pressure, values in
   the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
   the widest and at least `METER_VALUE_WIDTH` (6.25 rem: 100 px at the default text size), so
   the load's bars end at one place; the usage's start with them and run on to their narrower
@@ -2394,12 +2412,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   follow too: the current session, the account's shortest window (the 5-hour one), unless a
   longer window is used up (then the one that resets last, since nothing works until it does),
   or the lowest of them all. It shows once the account has a
-  read, and not while it's found logged out. A click opens that account's windows (avatar,
-  name, plan, the limit rows; an account with pools has every pool's rows flattened in the
-  same way as the Usage sheet's) with Usage ↗ for the agent's usage page, the card's limit
-  resets line, whose Use Reset closes it for the thread's question
-  (`usage_limits::LimitResetAction`), and a footer with when the account was read ("Read 2m
-  ago") and Refresh (`Request::RefreshUsage`). It redraws every 5 seconds, so its countdowns
+  read, and not while it's found logged out. A click opens that account's windows, as
+  OpenUsage's card (`design/usage-panel-2` topic 6 C, `usage_limits/popover.rs`, 320 px): the
+  avatar, name, plan and ↗ for the agent's usage page; pool tabs for an account with several
+  (`design/model-picker-4`); a 24 px row a window (its label, the panel's calm bar, "63%" and
+  its reset lane, "3d 4h"; a used-up one faded with its reset in red, one past its reset
+  "Resetting"), the pace note on a line under a row off pace only; the card's limit resets
+  line, whose Use Reset closes it for the thread's question (`usage_limits::LimitResetAction`),
+  and extra usage; and a footer with when the account was read ("Updated 2m ago") and Refresh
+  (`Request::RefreshUsage`). It redraws every 5 seconds, so its countdowns
   move on. Escape or a click outside closes it without stopping the turn. A new thread shows the
   accounts' limits in its agent picker instead.
 - **New Thread** (`Shell::new_thread`, `Shell::start_draft`, `new_thread_modal.rs`; t3code's

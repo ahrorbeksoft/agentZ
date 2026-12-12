@@ -1,6 +1,7 @@
-//! Tests of the panel's Usage section and the Usage Popover (`design/usage-panel` and
-//! `design/model-picker-4`): the selected model's pool, a model's own window, a used-up
-//! window's ways on, and the pool-tabbed usage popover.
+//! Tests of the panel's Usage section and the Usage Popover (`design/usage-panel`,
+//! `design/usage-panel-2` and `design/model-picker-4`): the selected model's pool, a model's
+//! own window, a used-up window, the states with no windows, a window past its reset, the
+//! hover's projection, and the pool-tabbed usage popover.
 
 use super::*;
 
@@ -178,10 +179,11 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
     );
 }
 
-/// A used-up window says so with Use Reset, which asks first, and Switch Account, which opens
-/// the picker of agents and accounts. Nothing lists the other accounts.
+/// A used-up window fades with no tick, its reset in red where the value goes; Use Reset and
+/// Switch Account are the popover's and the picker's, not the panel's (`design/usage-panel-2`,
+/// topic 3 A with the user's comment). Logged out, the section says so, with no Log In.
 #[gpui::test]
-fn a_used_up_window_offers_a_reset_and_a_switch(cx: &mut TestAppContext) {
+fn a_used_up_window_fades_with_its_reset(cx: &mut TestAppContext) {
     let now = SystemTime::now();
     let status = AccountStatus {
         windows: vec![window("5-hour", 30., now), window("Weekly", 100., now)],
@@ -196,66 +198,240 @@ fn a_used_up_window_offers_a_reset_and_a_switch(cx: &mut TestAppContext) {
     if let Some(account) = accounts.account_mut(work) {
         account.choices.label = Some("ci-bot".into());
         account.logged_in = Some(true);
-        account.status = Some(read(
-            AccountStatus {
-                windows: vec![window("Weekly", 39., now)],
-                ..AccountStatus::default()
-            },
-            now,
-        ));
     }
     let (view, cx) = open_with_usage(accounts.clone(), CLAUDE_MODELS, "opus", cx);
-    let confirms: Rc<RefCell<usize>> = Rc::default();
-    cx.update(|_, cx| {
-        let confirms = confirms.clone();
-        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
-            if let AgentViewEvent::Confirm(_) = event {
-                *confirms.borrow_mut() += 1;
-            }
-        })
-        .detach();
-    });
     assert_left(1, 0., cx);
-    assert!(cx.debug_bounds("panel-usage-used-up").is_some());
-    assert!(cx.debug_bounds("panel-usage-others").is_none());
-
-    click_on("panel-usage-use-reset", cx);
-    assert_eq!(*confirms.borrow(), 1);
-
-    click_on("panel-usage-switch-account", cx);
-    assert!(cx.debug_bounds("model-picker").is_some());
-    dismiss_menu(cx);
-
-    // With room left, nothing to do.
-    if let Some(account) = accounts.account_mut(AccountId(1))
-        && let Some(read) = &mut account.status
-    {
-        read.status.windows[1].used_percent = 40.;
-    }
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    client.update(cx, |client, cx| {
-        client.set_accounts_for_test([(AgentId::new("mock"), accounts.clone())].into(), cx)
-    });
-    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-1-track").is_some());
+    assert!(cx.debug_bounds("panel-usage-1-tick").is_none());
+    assert!(cx.debug_bounds("panel-usage-0-tick").is_some());
+    assert!(cx.debug_bounds("panel-usage-1-value").is_some());
+    assert!(cx.debug_bounds("panel-usage-use-reset").is_none());
+    assert!(cx.debug_bounds("panel-usage-switch-account").is_none());
     assert!(cx.debug_bounds("panel-usage-used-up").is_none());
 
-    // Logged out, the section says so, with Refresh on hover.
+    // The card offers the reset.
+    click_on("panel-usage-1", cx);
+    assert!(cx.debug_bounds("limit-resets-gauge").is_some());
+    dismiss_menu(cx);
+
+    // Logged out, it says so, and that's all.
     if let Some(account) = accounts.account_mut(AccountId(1)) {
         account.logged_in = Some(false);
     }
+    let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, cx| {
         client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx)
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("panel-usage-0-track").is_none());
     assert!(cx.debug_bounds("panel-usage-unknown").is_some());
+    assert!(cx.debug_bounds("panel-usage-retry").is_none());
 }
 
-/// The redesigned UsagePopover (`design/model-picker-4`, topics 5 B & 6 A): multi-pool accounts
-/// show segmented pool tabs with a red dot on any used-up pool, open on the active model's pool,
+/// Each state with no windows says what it is (`design/usage-panel-2`, topic 4 B): the first
+/// read draws grey rows; a failed read says so with Retry, which reads again with the heading's
+/// spinner turning till it fails or lands; an API key's login is quiet text.
+#[gpui::test]
+fn each_state_without_windows_says_what_it_is(cx: &mut TestAppContext) {
+    let now = SystemTime::now();
+    let mut accounts = first_account(None);
+    let (view, cx) = open_with_usage(accounts.clone(), CLAUDE_MODELS, "opus", cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let set = |accounts: &AgentAccounts, cx: &mut VisualTestContext| {
+        client.update(cx, |client, cx| {
+            client.set_accounts_for_test([(AgentId::new("mock"), accounts.clone())].into(), cx)
+        });
+        cx.run_until_parked();
+    };
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            matches!(request, Request::RefreshUsage { .. }).then_some(Response::Ok)
+        });
+    });
+    assert!(cx.debug_bounds("panel-usage-reading").is_some());
+    assert!(cx.debug_bounds("panel-usage-unknown").is_none());
+
+    if let Some(account) = accounts.account_mut(AccountId(1)) {
+        account.read_error = Some("HTTP 500".into());
+    }
+    set(&accounts, cx);
+    assert!(cx.debug_bounds("panel-usage-failed").is_some());
+    assert!(cx.debug_bounds("panel-usage-spinner").is_none());
+    click_on("panel-usage-retry", cx);
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::RefreshUsage { .. }))
+    );
+    assert!(cx.debug_bounds("panel-usage-spinner").is_some());
+    // The server clears the error as it reads, then the read fails again.
+    if let Some(account) = accounts.account_mut(AccountId(1)) {
+        account.read_error = None;
+    }
+    set(&accounts, cx);
+    assert!(cx.debug_bounds("panel-usage-spinner").is_some());
+    if let Some(account) = accounts.account_mut(AccountId(1)) {
+        account.read_error = Some("HTTP 500".into());
+    }
+    set(&accounts, cx);
+    assert!(cx.debug_bounds("panel-usage-spinner").is_none());
+    assert!(cx.debug_bounds("panel-usage-failed").is_some());
+
+    // A read with windows shows them, though the last read's error lingers.
+    if let Some(account) = accounts.account_mut(AccountId(1)) {
+        account.status = Some(read(
+            AccountStatus {
+                windows: vec![window("Weekly", 40., now)],
+                ..AccountStatus::default()
+            },
+            now,
+        ));
+    }
+    set(&accounts, cx);
+    assert!(cx.debug_bounds("panel-usage-0-track").is_some());
+
+    if let Some(account) = accounts.account_mut(AccountId(1)) {
+        account.status = None;
+        account.read_error = None;
+        account.logs_in_with_key = true;
+    }
+    set(&accounts, cx);
+    assert!(cx.debug_bounds("panel-usage-unknown").is_some());
+    assert!(cx.debug_bounds("panel-usage-retry").is_none());
+    assert!(cx.debug_bounds("panel-usage-reading").is_none());
+}
+
+/// Past its reset a row says "Resetting" across its bar, with no stale figure; the popover's
+/// Refresh keeps the rows and turns the heading's spinner till the read is in
+/// (`design/usage-panel-2`, topic 7 A).
+#[gpui::test]
+fn past_its_reset_a_row_says_resetting_and_refresh_keeps_it(cx: &mut TestAppContext) {
+    let now = SystemTime::now();
+    let mut past = window("Weekly", 96., now);
+    past.resets_at = Some(now - Duration::from_secs(60));
+    let mut accounts = first_account(Some(read(
+        AccountStatus {
+            windows: vec![window("5-hour", 37., now), past],
+            ..AccountStatus::default()
+        },
+        now,
+    )));
+    let (view, cx) = open_with_usage(accounts.clone(), CLAUDE_MODELS, "opus", cx);
+    assert!(cx.debug_bounds("panel-usage-1-resetting").is_some());
+    assert!(cx.debug_bounds("panel-usage-1-track").is_none());
+    let value = cx
+        .debug_bounds("panel-usage-1-value")
+        .expect("its value's cell");
+    let shown = cx.debug_bounds("panel-usage-0-value").expect("a value");
+    assert!(value.size.width < shown.size.width, "{value:?} {shown:?}");
+
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| {
+            matches!(request, Request::RefreshUsage { .. }).then_some(Response::Ok)
+        })
+    });
+    click_on("panel-usage-0", cx);
+    click_on("usage-gauge-refresh", cx);
+    assert!(cx.debug_bounds("panel-usage-spinner").is_some());
+    assert!(cx.debug_bounds("panel-usage-0-track").is_some());
+    assert!(cx.debug_bounds("panel-usage-reading").is_none());
+
+    // The read lands.
+    if let Some(account) = accounts.account_mut(AccountId(1))
+        && let Some(read) = &mut account.status
+    {
+        read.read_at = now + Duration::from_secs(1);
+        read.status.windows[1].resets_at = Some(now + 168 * HOUR);
+        read.status.windows[1].used_percent = 0.;
+    }
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-spinner").is_none());
+    assert!(cx.debug_bounds("panel-usage-1-resetting").is_none());
+    assert_left(1, 100., cx);
+}
+
+/// Hovering a row draws where spending at this rate lands by the reset on its bar, with a short
+/// tooltip beside the panel, not over its rows (topic 5 D); a click opens the account's windows
+/// beside the panel too, a row each with its reset lane (topic 6 C). The heading's mark starts
+/// where the rows' labels do (topic 1 A).
+#[gpui::test]
+fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
+    let now = SystemTime::now();
+    // Two hours into a 5-hour window, 72% used: it runs out before its reset.
+    let accounts = first_account(Some(read(
+        AccountStatus {
+            plan: Some("Max".into()),
+            windows: vec![window("5-hour", 72., now), window("Weekly", 10., now)],
+            ..AccountStatus::default()
+        },
+        now,
+    )));
+    let (_view, cx) = open_with_usage(accounts, CLAUDE_MODELS, "opus", cx);
+    let mark = cx
+        .debug_bounds("panel-usage-mark")
+        .expect("the heading's mark");
+    let label = cx
+        .debug_bounds("panel-usage-0-label")
+        .expect("a row's label");
+    assert_eq!(mark.left(), label.left());
+    assert!(cx.debug_bounds("panel-usage-0-projection").is_none());
+    assert!(cx.debug_bounds("panel-usage-tooltip").is_none());
+
+    let row = cx.debug_bounds("panel-usage-0").expect("the 5-hour row");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let projection = cx
+        .debug_bounds("panel-usage-0-projection")
+        .expect("the hovered row's projection");
+    let track = cx.debug_bounds("panel-usage-0-track").expect("its track");
+    // It runs out, so the hatching covers all that's left.
+    assert!(
+        (projection.left() - track.left()).abs() < px(1.),
+        "{projection:?} {track:?}"
+    );
+    assert!(cx.debug_bounds("panel-usage-1-projection").is_none());
+    let panel = cx.debug_bounds("thread-inspector").expect("the panel");
+    let tooltip = cx
+        .debug_bounds("panel-usage-tooltip")
+        .expect("the row's tooltip");
+    assert!(tooltip.right() <= panel.left(), "{tooltip:?} {panel:?}");
+
+    // Off the rows, it goes.
+    cx.simulate_mouse_move(gpui::point(px(4.), px(400.)), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-usage-0-projection").is_none());
+    assert!(cx.debug_bounds("panel-usage-tooltip").is_none());
+
+    click_on("panel-usage-0", cx);
+    let popover = cx
+        .debug_bounds("usage-gauge-popover")
+        .expect("the account's windows");
+    assert!(popover.right() <= panel.left(), "{popover:?} {panel:?}");
+    let rows = (
+        cx.debug_bounds("limit-gauge-window-0").expect("a row"),
+        cx.debug_bounds("limit-gauge-window-1").expect("a row"),
+    );
+    // Off pace, the 5-hour row has its note on a line under it.
+    assert!(cx.debug_bounds("limit-gauge-pace-0").is_some());
+    assert!(cx.debug_bounds("limit-gauge-pace-1").is_none());
+    assert!(rows.1.top() - rows.0.top() > px(24.), "{rows:?}");
+    assert!(cx.debug_bounds("limit-gauge-reset-0").is_some());
+    assert!(cx.debug_bounds("limit-gauge-0-track").is_some());
+}
+
+/// The UsagePopover's pool tabs (`design/model-picker-4`, topic 5 B): multi-pool accounts show
+/// segmented pool tabs with a red dot on any used-up pool, open on the active model's pool,
 /// switch pools without closing, and single-pool accounts omit the tabs.
 #[gpui::test]
-fn usage_popover_uses_pool_tabs_and_two_line_rows(cx: &mut TestAppContext) {
+fn usage_popover_uses_pool_tabs(cx: &mut TestAppContext) {
     let now = SystemTime::now();
     let mut status = antigravity_status(now);
     status.plan = Some("AI Pro".into());

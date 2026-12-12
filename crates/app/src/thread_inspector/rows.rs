@@ -20,6 +20,14 @@ const DARK_HOVER_SHARE: f32 = 0.08;
 const LIGHT_HOVER_ALPHA: f32 = 0.035;
 /// t3code's `border-border/65`.
 const HAIRLINE_SHARE: f32 = 0.65;
+/// t3code's meters' `h-[3px]`: the foot's usage and machine load bars.
+pub(crate) const BAR_HEIGHT: Pixels = px(3.);
+/// t3code's track, `dark:bg-muted-foreground/20`.
+const DARK_TRACK_SHARE: f32 = 0.2;
+/// t3code's track on a light theme, `bg-muted-foreground/30`.
+const LIGHT_TRACK_SHARE: f32 = 0.3;
+/// t3code's tick, `bg-foreground/75`.
+const TICK_SHARE: f32 = 0.75;
 
 /// A row's fill while hovered, pressed, or while its menu is open.
 pub(crate) fn row_hover(cx: &App) -> Hsla {
@@ -34,6 +42,23 @@ pub(crate) fn row_hover(cx: &App) -> Hsla {
 /// A row's text color.
 pub(crate) fn row_text(cx: &App) -> Hsla {
     cx.theme().colors().text.opacity(ROW_TEXT_SHARE)
+}
+
+/// A bar's track, in the muted text's color so it shows on every theme: `element.background`
+/// can match the panel (One Dark's #2e343e on #2f343e), which left a bar a floating stub.
+pub(crate) fn bar_track(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let share = if theme.appearance().is_light() {
+        LIGHT_TRACK_SHARE
+    } else {
+        DARK_TRACK_SHARE
+    };
+    theme.colors().text_muted.opacity(share)
+}
+
+/// A bar's tick, where even spending would be.
+pub(crate) fn bar_tick(cx: &App) -> Hsla {
+    cx.theme().colors().text.opacity(TICK_SHARE)
 }
 
 /// The line between the panel's sections, and a split row's divider.

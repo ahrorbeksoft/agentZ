@@ -2,9 +2,11 @@
 //! and what's left, a bar of what's left with a hairline where even spending would be, and when
 //! it resets. The bar is colored by pace, as OpenUsage's meters are: whether the window lasts
 //! until its reset at the rate it's been used. Also the cell tables show a window in, and the
-//! popover of the composer's usage gauge. `model_limits` says which of an account's limits a
-//! model spends.
+//! usage popover the panel's rows and the composer's gauge open, whose rows draw `meter`'s
+//! calm bars as the panel's do. `model_limits` says which of an account's limits a model
+//! spends.
 
+pub(crate) mod meter;
 pub(crate) mod model_limits;
 mod popover;
 
@@ -450,7 +452,7 @@ pub(crate) fn render_bar(
         .into_any_element()
 }
 
-pub(super) fn capitalize(text: &str) -> String {
+pub(crate) fn capitalize(text: &str) -> String {
     let mut characters = text.chars();
     match characters.next() {
         Some(first) => first.to_uppercase().chain(characters).collect(),
