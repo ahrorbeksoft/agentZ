@@ -176,7 +176,7 @@ impl StatsView {
             "Stats",
             vec![machines, agents],
             vec![tabs],
-            refresh,
+            Some(refresh),
             cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::Close)),
             cx,
         )

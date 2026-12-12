@@ -228,7 +228,7 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pi
 
 /// One login on three machines is one row, named as This Mac names it and showing devbox1's
 /// newer read; the rows sit one under another in their unified agent card, the timeline under
-/// them, and a click on a row opens the account on This Mac's agent page.
+/// them, and a click on a row opens nothing.
 #[gpui::test]
 fn a_login_on_several_machines_is_one_row(cx: &mut TestAppContext) {
     let (view, cx) = usage_sheet(cx);
@@ -267,22 +267,67 @@ fn a_login_on_several_machines_is_one_row(cx: &mut TestAppContext) {
         assert_eq!(dana.entry.windows[0].used_percent, 64.);
     });
 
-    let opened = std::rc::Rc::new(RefCell::new(Vec::new()));
+    // A row is no link: a stray click must not leave the sheet.
+    let opened = std::rc::Rc::new(RefCell::new(0));
     cx.update(|_, cx| {
         let opened = opened.clone();
         cx.subscribe(&view, move |_, event, _| {
-            if let UsageViewEvent::OpenAccount { machine, agent_id } = event {
-                opened.borrow_mut().push((*machine, agent_id.clone()));
+            if let UsageViewEvent::OpenAccount { .. } = event {
+                *opened.borrow_mut() += 1;
             }
         })
         .detach();
     });
     cx.simulate_click(dana.center(), Modifiers::none());
     cx.run_until_parked();
+    assert_eq!(*opened.borrow(), 0);
+}
+
+/// Each agent's card has its own ↻, which reads that agent's accounts again on every
+/// machine that's in, and spins until the reads come in; the sheet's header has none.
+#[gpui::test]
+fn each_agent_refreshes_its_own_accounts(cx: &mut TestAppContext) {
+    let (view, cx) = usage_sheet(cx);
+    assert!(cx.debug_bounds("usage-refresh").is_none());
+    let requests: std::rc::Rc<RefCell<Vec<(MachineId, Request)>>> = Default::default();
+    cx.update(|_, cx| {
+        for client in Machines::global(cx).read(cx).clients().to_vec() {
+            let machine = client.read(cx).machine();
+            let requests = requests.clone();
+            client.update(cx, |client, _| {
+                client.answer_for_test(move |request| {
+                    requests.borrow_mut().push((machine, request.clone()));
+                    matches!(request, Request::RefreshUsage { .. })
+                        .then_some(agentz_protocol::Response::Ok)
+                })
+            });
+        }
+    });
+    let refresh = bounds(cx, "usage-refresh-mock");
+    cx.simulate_click(refresh.center(), Modifiers::none());
+    cx.run_until_parked();
+    let mut refreshed: Vec<_> = requests
+        .borrow()
+        .iter()
+        .filter_map(|(machine, request)| match request {
+            Request::RefreshUsage { agent_id, account } => {
+                Some((*machine, agent_id.0.to_string(), *account))
+            }
+            _ => None,
+        })
+        .collect();
+    refreshed.sort_by_key(|(machine, _, account)| (format!("{machine:?}"), *account));
+    // proton is still connecting, so only This Mac's and devbox1's are read.
     assert_eq!(
-        opened.borrow().as_slice(),
-        &[(MachineId::Local, AgentId::new("mock"))]
+        refreshed,
+        vec![
+            (MachineId::Local, "mock".to_string(), Some(AccountId(1))),
+            (MachineId::Local, "mock".to_string(), Some(AccountId(2))),
+            (MachineId::Remote(1), "mock".to_string(), Some(AccountId(1))),
+            (MachineId::Remote(1), "mock".to_string(), Some(AccountId(2))),
+        ]
     );
+    assert!(view.read_with(cx, |view, _| view.is_refreshing(&AgentId::new("mock"))));
 }
 
 /// The unified agent card's header pools each window with its pool qualifier (Dana's

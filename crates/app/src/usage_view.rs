@@ -41,8 +41,7 @@ use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
     self, CloseSheet, MachineFilter, Reach, join_names, machine_items, machine_reach,
-    machine_state, render_filter_menu, render_refresh_button, render_sheet_header,
-    render_usage_stats_tabs,
+    machine_state, render_filter_menu, render_sheet_header, render_usage_stats_tabs,
 };
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
 use accounts::{
@@ -85,7 +84,7 @@ struct ReadMark {
     read_error: Option<String>,
 }
 
-/// The reads ↻ asked for that haven't come in.
+/// The reads an agent's ↻ asked for that haven't come in.
 struct Refresh {
     waiting: HashMap<CopyKey, ReadMark>,
     _timeout: Task<()>,
@@ -97,7 +96,8 @@ pub struct UsageView {
     timeline_zoom: TimelineZoom,
     /// The timeline's tracks' width when last drawn.
     timeline_width: Pixels,
-    refresh: Option<Refresh>,
+    /// Each agent's ↻ in progress.
+    refreshes: HashMap<AgentId, Refresh>,
     /// Accounts whose Use Reset is on its way.
     using_resets: HashSet<CopyKey>,
     scroll: ScrollHandle,
@@ -137,7 +137,7 @@ impl UsageView {
             machines,
             timeline_zoom: TimelineZoom::default(),
             timeline_width: px(488.),
-            refresh: None,
+            refreshes: HashMap::new(),
             using_resets: HashSet::new(),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -204,8 +204,8 @@ impl UsageView {
         usage_agents(&machines)
     }
 
-    /// ↻ (topic 18 B): every account shown is read again, as Refresh Usage reads one.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// An agent's ↻: each of its accounts shown is read again, as Refresh Usage reads one.
+    pub(super) fn refresh(&mut self, agent_id: &AgentId, cx: &mut Context<Self>) {
         let mut waiting = HashMap::new();
         let mut requests = Vec::new();
         for machine in self.shown_machines(cx) {
@@ -217,6 +217,9 @@ impl UsageView {
                 continue;
             }
             for agent in client.registry().read(cx).agents() {
+                if agent.id() != agent_id {
+                    continue;
+                }
                 let reads_usage = agent
                     .accounts
                     .as_ref()
@@ -254,7 +257,7 @@ impl UsageView {
                 // A read that couldn't start won't come in.
                 if response.await.log_err().is_none() {
                     this.update(cx, |this, cx| {
-                        if let Some(refresh) = &mut this.refresh {
+                        if let Some(refresh) = this.refreshes.get_mut(&key.1) {
                             refresh.waiting.remove(&key);
                         }
                         this.check_refresh(cx);
@@ -264,57 +267,68 @@ impl UsageView {
             })
             .detach();
         }
-        let timeout = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(REFRESH_TIMEOUT).await;
-            this.update(cx, |this, cx| {
-                this.refresh = None;
-                cx.notify();
-            })
-            .log_err();
+        let timeout = cx.spawn({
+            let agent_id = agent_id.clone();
+            async move |this, cx| {
+                cx.background_executor().timer(REFRESH_TIMEOUT).await;
+                this.update(cx, |this, cx| {
+                    this.refreshes.remove(&agent_id);
+                    cx.notify();
+                })
+                .log_err();
+            }
         });
-        self.refresh = Some(Refresh {
-            waiting,
-            _timeout: timeout,
-        });
+        self.refreshes.insert(
+            agent_id.clone(),
+            Refresh {
+                waiting,
+                _timeout: timeout,
+            },
+        );
         cx.notify();
+    }
+
+    pub(super) fn is_refreshing(&self, agent_id: &AgentId) -> bool {
+        self.refreshes.contains_key(agent_id)
     }
 
     /// Lets go of the reads that came in (a newer read, or a failure) and those of machines
     /// that went away.
     fn check_refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(refresh) = &mut self.refresh else {
+        if self.refreshes.is_empty() {
             return;
-        };
-        let machines = self.machines.read(cx);
-        refresh
-            .waiting
-            .retain(|(machine, agent_id, account), mark| {
-                let Some(client) = machines
-                    .client(*machine, cx)
-                    .filter(|client| client.read(cx).is_online())
-                else {
-                    return false;
-                };
-                let accounts = client.read(cx).accounts(agent_id);
-                let Some(account) = accounts.account(*account) else {
-                    return false;
-                };
-                let now = ReadMark {
-                    read_at: account.status.as_ref().map(|read| read.read_at),
-                    read_error: account.read_error.clone(),
-                };
-                let read = now.read_at.is_some_and(|at| Some(at) > mark.read_at);
-                let failed = now.read_error.is_some() && now != *mark;
-                !read && !failed && account.logged_in != Some(false)
-            });
-        if refresh.waiting.is_empty() {
-            self.refresh = None;
         }
+        let machines = self.machines.read(cx);
+        for refresh in self.refreshes.values_mut() {
+            refresh
+                .waiting
+                .retain(|(machine, agent_id, account), mark| {
+                    let Some(client) = machines
+                        .client(*machine, cx)
+                        .filter(|client| client.read(cx).is_online())
+                    else {
+                        return false;
+                    };
+                    let accounts = client.read(cx).accounts(agent_id);
+                    let Some(account) = accounts.account(*account) else {
+                        return false;
+                    };
+                    let now = ReadMark {
+                        read_at: account.status.as_ref().map(|read| read.read_at),
+                        read_error: account.read_error.clone(),
+                    };
+                    let read = now.read_at.is_some_and(|at| Some(at) > mark.read_at);
+                    let failed = now.read_error.is_some() && now != *mark;
+                    !read && !failed && account.logged_in != Some(false)
+                });
+        }
+        self.refreshes
+            .retain(|_, refresh| !refresh.waiting.is_empty());
         cx.notify();
     }
 
     fn is_reading(&self, machine: MachineId) -> bool {
-        self.refresh.as_ref().is_some_and(|refresh| {
+        self.refreshes.values().any(|refresh| {
             refresh
                 .waiting
                 .keys()
@@ -324,7 +338,7 @@ impl UsageView {
 
     /// Whether any of the account's machines is reading it again.
     fn is_reading_account(&self, agent_id: &AgentId, account: &UsageAccount) -> bool {
-        self.refresh.as_ref().is_some_and(|refresh| {
+        self.refreshes.get(agent_id).is_some_and(|refresh| {
             account.copies.iter().any(|copy| {
                 refresh
                     .waiting
@@ -431,17 +445,11 @@ impl UsageView {
             |_, _, _| {},
             cx.listener(|_, _, _, cx| cx.emit(UsageViewEvent::OpenStats)),
         );
-        let refresh = render_refresh_button(
-            "usage-refresh",
-            "Refresh Usage",
-            self.refresh.is_some(),
-            cx.listener(|this, _, _, cx| this.refresh(cx)),
-        );
         render_sheet_header(
             "Usage",
             vec![menu],
             vec![tabs],
-            refresh,
+            None,
             cx.listener(|_, _, _, cx| cx.emit(UsageViewEvent::Close)),
             cx,
         )

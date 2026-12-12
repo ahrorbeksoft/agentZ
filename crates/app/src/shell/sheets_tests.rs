@@ -81,7 +81,8 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     assert_fills_the_window(sheet, bounds(cx, "usage-backdrop"));
     assert!(sheet.contains(&bounds(cx, "close-usage").center()));
     assert!(cx.debug_bounds("usage-machines").is_some());
-    assert!(cx.debug_bounds("usage-refresh").is_some());
+    // Each agent's card has its own ↻ in place of the header's.
+    assert!(cx.debug_bounds("usage-refresh").is_none());
     // Clicking "Activity & Cost" in the sheet's header tabs switches to Stats in place.
     let tabs = bounds(cx, "usage-sheet-tabs");
     cx.simulate_click(

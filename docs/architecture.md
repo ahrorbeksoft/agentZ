@@ -750,7 +750,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
   in the 56 px header to jump between them in place. One sheet shows at a time (`replace_sheet`).
   Both headers are `sheet_header.rs`'s: the view's name, breadcrumb menus of ticks (`render_filter_menu`),
-  the tab switch, ↻ (spinning while it works) and ×.
+  the tab switch, Stats' ↻ (spinning while it works; Usage has one per agent instead) and ×.
 - **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card}.rs`,
   `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A): centered in a `960 px`
   reading column of cards filled as Settings' groups of rows (`panel_background`, with
@@ -760,9 +760,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   its figures on the app's headline scale (`controls::render_figure_text`), so they grow with
   the text size; the Stats sheet's are set the same way.
   Each agent is one unified elevated card (`rows.rs`): its header holds the agent icon, name,
-  account count, and pooled remaining percentages (pooled with full pool qualifiers via
-  `pool.rs` and `windows_with_pool_labels`). Underneath sit spacious account rows (one row per
-  merged login across machines) whose recessed window meter cards adapt cleanly to the account's
+  account count, pooled remaining percentages (pooled with full pool qualifiers via
+  `pool.rs` and `windows_with_pool_labels`), and the agent's own ↻, which reads its accounts
+  again on every machine that's in and spins until they come in (`UsageView::refresh`, the
+  user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
+  spacious account rows (one row per merged login across machines; not links, since a stray
+  click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
   window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 12 px rounded
   bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
   `UsageTone::hsla`, shared with the panel: green, amber at 15% or less or ahead of pace, red
@@ -1002,7 +1005,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   now. A Codex account's limit resets put a yellow tick where the first expires. An account
   with no window counting down says "All left · no window counting down". The current bar's
   tooltip has the window's times, when it runs out at this pace and the projection; clicking
-  a lane opens the account, as the cards do. A legend and a sentence on what a bar is close it.
+  a lane opens the account. A legend and a sentence on what a bar is close it.
   The tracks' width is measured each frame (a canvas) so labels know whether they fit.
 - **Settings › Skills** (`settings_page/skills.rs`, `settings_page/skills/form.rs`,
   `settings_page/skills/changes.rs`, `agentz_server::skills`,

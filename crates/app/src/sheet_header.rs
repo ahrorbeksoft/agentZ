@@ -272,7 +272,7 @@ pub(crate) fn render_sheet_header(
     name: &'static str,
     crumbs: Vec<AnyElement>,
     controls: Vec<AnyElement>,
-    refresh: AnyElement,
+    refresh: Option<AnyElement>,
     on_close: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
@@ -302,7 +302,7 @@ pub(crate) fn render_sheet_header(
         }))
         .child(div().flex_1())
         .child(h_flex().gap_2().children(controls))
-        .child(refresh)
+        .children(refresh)
         .child(
             div().debug_selector(move || close_selector).child(
                 IconButton::new(SharedString::from(format!("close-{name}")), IconName::Close)
@@ -318,7 +318,7 @@ pub(crate) fn render_sheet_header(
 
 /// t3code's Refresh: ↻, spinning while what it asked for comes in.
 pub(crate) fn render_refresh_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     tooltip: &'static str,
     refreshing: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
@@ -326,8 +326,12 @@ pub(crate) fn render_refresh_button(
     let icon = Icon::new(IconName::RotateCw)
         .size(IconSize::Small)
         .color(Color::Muted);
+    let id = id.into();
     div()
-        .debug_selector(move || id.to_string())
+        .debug_selector({
+            let id = id.clone();
+            move || id.to_string()
+        })
         .child(
             ButtonLike::new(id)
                 .size(ButtonSize::Medium)

@@ -12,16 +12,17 @@ use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, FontWeight, relative};
 use ui::prelude::*;
 
+use super::UsageView;
 use super::accounts::{UsageAccount, UsageAgent};
 use super::hover_card::AccountHoverCard;
 use super::pool::{PooledWindow, pooled_windows};
-use super::{UsageView, UsageViewEvent};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::render_figure_text;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::{
     render_entry_avatar, render_row_description, render_row_title, render_section_title,
 };
+use crate::sheet_header::render_refresh_button;
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_limits::model_limits::{UsageTone, tone_of, usage_tone};
 use crate::usage_limits::{
@@ -130,7 +131,16 @@ impl UsageView {
                         .enumerate()
                         .map(|(index, pool)| render_pooled_badge(&agent.id.0, index, pool, cx)),
                 ),
-            );
+            )
+            .child(render_refresh_button(
+                format!("usage-refresh-{}", agent.id.0),
+                "Refresh Usage",
+                self.is_refreshing(&agent.id),
+                cx.listener({
+                    let agent_id = agent.id.clone();
+                    move |this, _, _, cx| this.refresh(&agent_id, cx)
+                }),
+            ));
         v_flex()
             .debug_selector(move || selector)
             .rounded(px(14.))
@@ -163,7 +173,6 @@ impl UsageView {
         let detail = account_detail(account);
         let is_dimmed =
             self.is_reading_account(&agent.id, account) || self.is_unreachable_account(account, cx);
-        let machine = account.first_copy().machine;
         let status_windows = windows_with_pool_labels(&account.newest_copy().read.status);
         let windows = if status_windows.is_empty() {
             account.entry.windows.clone()
@@ -175,7 +184,6 @@ impl UsageView {
             2 | 4 => 2.,
             _ => 3.,
         };
-        let agent_id = agent.id.clone();
         let view = cx.weak_entity();
         let card = (agent.id.clone(), account.key.clone());
         let selector = key.clone();
@@ -188,14 +196,7 @@ impl UsageView {
             .items_center()
             .border_t_1()
             .border_color(colors.border)
-            .cursor_pointer()
-            .hover(|row| row.bg(colors.ghost_element_hover))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(UsageViewEvent::OpenAccount {
-                    machine,
-                    agent_id: agent_id.clone(),
-                })
-            }))
+            // Not a link: a stray click took the user to Settings, with no way back here.
             .hoverable_tooltip(move |_, cx| {
                 let (agent, account) = card.clone();
                 cx.new(|cx| AccountHoverCard::new(view.clone(), agent, account, cx))
