@@ -32,6 +32,9 @@ pub struct ClientHello {
     pub protocol_version: u32,
     pub client_version: String,
     pub client_kind: ClientKind,
+    /// The hostname of the machine the client runs on, which `agentz-server status` lists.
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +65,14 @@ pub struct ServerWelcome {
     /// read as it started. A client next to a rebuilt binary can tell the server is older.
     #[serde(default)]
     pub binary_modified: Option<u64>,
+    /// The binary the server runs, so a client can tell it runs from another path than the
+    /// one it would install (an app's server where the script installed one).
+    #[serde(default)]
+    pub executable: Option<PathBuf>,
+    /// Whether the server runs under `agentz-server service run`, which starts it at boot and
+    /// again if it stops.
+    #[serde(default)]
+    pub service: bool,
     /// Set when the server refuses the client, e.g. for an unsupported protocol version.
     #[serde(default)]
     pub error: Option<String>,
@@ -165,6 +176,8 @@ pub enum Response {
     UsageStats(UsageStats),
     /// [`Request::SearchMessages`]'s answer, the most recently written first.
     MessageMatches(Vec<MessageMatch>),
+    /// [`Request::ServerStatus`]'s answer.
+    ServerStatus(crate::server_status::ServerStatus),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

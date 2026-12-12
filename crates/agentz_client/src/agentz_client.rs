@@ -97,6 +97,7 @@ impl Connection {
             protocol_version: PROTOCOL_VERSION,
             client_version,
             client_kind,
+            machine: hostname(),
         };
         let welcome = runtime
             .spawn(async move {
@@ -327,6 +328,18 @@ pub struct Branches {
 pub struct GitCommitted {
     pub sha: String,
     pub pushed: bool,
+}
+
+/// This machine's name, which the client gives the server in its hello.
+pub fn hostname() -> Option<String> {
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is as long as the length given.
+    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+        return None;
+    }
+    let length = buffer.iter().position(|byte| *byte == 0)?;
+    let name = String::from_utf8_lossy(&buffer[..length]).into_owned();
+    Some(name).filter(|name| !name.is_empty())
 }
 
 /// Connects to the server listening on `socket`.

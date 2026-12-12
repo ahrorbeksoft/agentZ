@@ -37,8 +37,15 @@ pub(crate) struct PendingHandOff {
 }
 
 impl Server {
-    pub(super) fn hand_off(&mut self, client: ClientId, id: u64, stop_running_turns: bool) {
-        if let Err(error) = self.start_hand_off(client, id, stop_running_turns) {
+    /// Hands off to `executable`, or else the binary at this server's own path.
+    pub(super) fn hand_off(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        stop_running_turns: bool,
+        executable: Option<PathBuf>,
+    ) {
+        if let Err(error) = self.start_hand_off(client, id, stop_running_turns, executable) {
             self.respond(client, id, Err(error));
         }
     }
@@ -49,15 +56,17 @@ impl Server {
         client: ClientId,
         id: u64,
         stop_running_turns: bool,
+        executable: Option<PathBuf>,
     ) -> Result<()> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
-        let executable = self
+        let own = self
             .agent_control
             .as_ref()
             .map(|control| control.executable.clone())
             .context("this server doesn't know its binary")?;
+        let executable = executable.unwrap_or(own);
         let listener = self
             .listener
             .context("this server doesn't know its socket")?;

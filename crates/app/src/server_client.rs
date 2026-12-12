@@ -508,7 +508,10 @@ impl ServerClient {
     /// server handoff does. Agents start again in the new server and load their sessions. A
     /// turn that's running stops only with `stop_running_turns`.
     pub fn update_server(&self, stop_running_turns: bool, cx: &App) -> Task<Result<ServerUpdate>> {
-        let response = self.request(Request::HandOff { stop_running_turns });
+        let response = self.request(Request::HandOff {
+            stop_running_turns,
+            executable: None,
+        });
         cx.background_spawn(async move {
             match response.await? {
                 Response::Ok => Ok(ServerUpdate::Started),

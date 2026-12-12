@@ -1,5 +1,6 @@
 //! One client's connection: the handshake, then requests in and messages out.
 
+use agentz_protocol::server_status::ConnectedClient;
 use agentz_protocol::{
     ClientHello, ClientMessage, PROTOCOL_VERSION, ServerMessage, ServerWelcome, read_message,
     write_message,
@@ -39,7 +40,15 @@ pub(crate) async fn serve(
 
     let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ServerMessage>();
     inputs
-        .unbounded_send(Input::Connected { client, outgoing })
+        .unbounded_send(Input::Connected {
+            client,
+            outgoing,
+            hello: ConnectedClient {
+                kind: hello.client_kind,
+                version: hello.client_version,
+                machine: hello.machine,
+            },
+        })
         .map_err(|_| anyhow!("the server has stopped"))?;
 
     let write = async {

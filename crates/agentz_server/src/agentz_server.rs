@@ -34,6 +34,8 @@ pub mod orchestration_instructions;
 mod pages;
 mod repositories;
 mod server;
+#[cfg(unix)]
+pub mod service;
 mod skills;
 mod spaces;
 mod storage;
@@ -133,6 +135,8 @@ pub struct ServerHandle {
     next_client_id: Arc<AtomicU64>,
     stopped: tokio::sync::watch::Receiver<bool>,
     handed_off: Arc<AtomicBool>,
+    /// Where a launcher running the server notes itself ([`service::running_launcher`]).
+    data_dir: PathBuf,
 }
 
 /// Reads `agents/custom.json`: agent ids, each with a `name` and a `command` (`path`, `args`,
@@ -222,8 +226,13 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         .collect(),
         build: installed_build(),
         binary_modified: binary_modified(),
+        executable: std::env::current_exe()
+            .ok()
+            .map(|executable| std::fs::canonicalize(&executable).unwrap_or(executable)),
+        service: false,
         error: None,
     };
+    let data_dir = config.data_dir.clone();
     let (inputs, inbox) = mpsc::unbounded();
     let (stopped_sender, stopped) = tokio::sync::watch::channel(false);
     let handed_off = Arc::new(AtomicBool::new(false));
@@ -251,6 +260,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         next_client_id,
         stopped,
         handed_off,
+        data_dir,
     })
 }
 
@@ -262,7 +272,12 @@ impl ServerHandle {
     /// Serves one client on the stream until either side closes it.
     pub fn serve(&self, stream: impl AsyncRead + AsyncWrite + Send + 'static) {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
-        let welcome = ServerWelcome::clone(&self.welcome);
+        let mut welcome = ServerWelcome::clone(&self.welcome);
+        // Read for each client: a launcher may adopt a server that's running.
+        #[cfg(unix)]
+        {
+            welcome.service = service::running_launcher(&self.data_dir).is_some();
+        }
         let inputs = self.inputs.clone();
         self.runtime.spawn(async move {
             if let Err(error) = connection::serve(stream, client, welcome, inputs).await {

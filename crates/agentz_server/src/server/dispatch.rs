@@ -67,11 +67,16 @@ impl Server {
 
     fn handle(&mut self, input: Input) {
         match input {
-            Input::Connected { client, outgoing } => {
+            Input::Connected {
+                client,
+                outgoing,
+                hello,
+            } => {
                 self.clients.insert(
                     client,
                     Client {
                         outgoing,
+                        hello: Some(hello),
                         subscribed_to_session: false,
                         watches_storage: false,
                         threads: HashMap::default(),
@@ -101,8 +106,12 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::HandOff { stop_running_turns },
-            } => self.hand_off(client, id, stop_running_turns),
+                request:
+                    Request::HandOff {
+                        stop_running_turns,
+                        executable,
+                    },
+            } => self.hand_off(client, id, stop_running_turns, executable),
             Input::Request {
                 client,
                 id,
@@ -837,6 +846,7 @@ impl Server {
             }
 
             Request::Ping => Ok(Response::Ok),
+            Request::ServerStatus => Ok(Response::ServerStatus(self.server_status())),
             Request::Shutdown => {
                 self.stopping = true;
                 Ok(Response::Ok)

@@ -1,6 +1,6 @@
 //! `agentz-server`: the background process that runs agents for agentZ. It listens on a socket
-//! in the data directory; the app starts it with `start`, and clients on other machines reach it
-//! through `proxy` over SSH.
+//! in the data directory; the app starts it with `start`, clients on other machines reach it
+//! through `proxy` over SSH, and `service install` has the system start it at boot.
 
 use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
@@ -12,13 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::{
-    CAPABILITY_HAND_OFF, ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, Request,
-    Response, ServerMessage, ServerWelcome, ToolCaller, read_message, write_message,
-};
+use agentz_protocol::{ClientKind, Request, Response, ToolCaller};
 use agentz_server::handoff::{HandedOver, Takeover};
+use agentz_server::service::launcher::RESTART_DELAY;
+use agentz_server::service::{self, ServiceDefinition};
 use agentz_server::{AgentControl, CustomAgent, ServerConfig};
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use clap::{Parser, Subcommand};
 use futures::FutureExt as _;
 use projects::ThreadId;
@@ -27,11 +26,12 @@ use tokio::net::{UnixListener, UnixStream};
 use util::ResultExt as _;
 
 mod mcp_bridge;
+mod server_requests;
+mod service_commands;
+mod status;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-/// A log over this size is cleared when the server next starts in the background.
-const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
 
 #[derive(Parser)]
 #[command(
@@ -53,12 +53,30 @@ enum Command {
         #[arg(long, hide = true)]
         handoff: bool,
     },
-    /// Starts the server in the background unless it's running, and returns once it accepts
-    /// connections.
+    /// Starts the server in the background unless it's running, through the boot service when
+    /// it's installed, and returns once it accepts connections.
     Start,
+    /// Shows whether the server runs, what runs in it, the boot service and the log, with each
+    /// problem and the command that fixes it. Exits 0 when it runs with no problems, 1 when it
+    /// isn't running and 2 when it runs with problems.
+    Status {
+        /// Prints it as one JSON object.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The boot service, which starts the server at boot (Linux, with lingering) or login
+    /// (macOS) and again if it stops.
+    Service {
+        #[command(subcommand)]
+        command: service_commands::ServiceCommand,
+    },
+    /// Stops the server and removes the boot service, the installed binary and its link in
+    /// ~/.local/bin. Keeps the data directory: threads, accounts and logins.
+    Uninstall,
     /// Connects stdin and stdout to the server, starting it if needed.
     Proxy,
-    /// Asks the running server to stop its agents and exit.
+    /// Asks the running server to stop its agents and exit, through the boot service when it's
+    /// installed, so the service doesn't start it again until `start`, the next boot or login.
     Stop,
     /// Asks the running server to hand its terminals and agents to the binary installed at its
     /// path now and exit, as Update Server does in the app. When handing off fails, the old
@@ -122,8 +140,13 @@ fn main() {
         Command::Run { handoff } => run(handoff),
         Command::Start => start(),
         Command::Proxy => start().and_then(|()| run_proxy()),
-        Command::Stop => block_on(stop()),
-        Command::Update { stop_running_turns } => block_on(update(stop_running_turns)),
+        Command::Status { json } => block_on(status::run(json)),
+        Command::Service { command } => service_commands::run(command),
+        Command::Uninstall => block_on(service_commands::uninstall()),
+        Command::Stop => block_on(server_requests::stop()),
+        Command::Update { stop_running_turns } => {
+            block_on(server_requests::update(stop_running_turns))
+        }
         Command::McpBridge => block_on(mcp_bridge::run()),
         Command::Tools => block_on(tools()),
         Command::Call {
@@ -143,7 +166,7 @@ fn main() {
     }
 }
 
-fn block_on(future: impl Future<Output = Result<()>>) -> Result<()> {
+pub(crate) fn block_on(future: impl Future<Output = Result<()>>) -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -340,7 +363,8 @@ fn prepare_socket_path(path: &Path) -> Result<()> {
     }
 }
 
-/// Starts the server in the background unless one is listening, and waits until it is.
+/// Starts the server in the background unless one is listening, and waits until it is. With
+/// the boot service installed, the service starts it, so it's kept running.
 #[allow(
     clippy::disallowed_methods,
     reason = "runs before any async runtime, so there's nothing to block"
@@ -351,7 +375,19 @@ fn start() -> Result<()> {
         return Ok(());
     }
     let log_path = paths::server_log_file();
-    let log = open_log(&log_path)?;
+    let definition = ServiceDefinition::current()?;
+    if service::is_installed(&definition) {
+        match block_on(service::start(&definition)) {
+            // A launcher waiting to start the server again after a crash takes this long.
+            Ok(()) => match wait_for_socket(&socket, START_TIMEOUT + RESTART_DELAY, || Ok(())) {
+                Ok(()) => return Ok(()),
+                Err(error) => log::warn!("the service didn't start the server: {error:#}"),
+            },
+            Err(error) => log::warn!("couldn't start the service: {error:#}"),
+        }
+        log::warn!("starting the server by itself");
+    }
+    let log = service::open_log(&log_path)?;
     let executable = std::env::current_exe().context("finding this executable")?;
     let mut child = std::process::Command::new(executable)
         .arg("run")
@@ -362,40 +398,35 @@ fn start() -> Result<()> {
         .process_group(0)
         .spawn()
         .context("starting the server")?;
+    wait_for_socket(&socket, START_TIMEOUT, || {
+        match child.try_wait().context("waiting for the server")? {
+            Some(status) => bail!("the server exited ({status}); see {}", log_path.display()),
+            None => Ok(()),
+        }
+    })
+}
 
-    let deadline = Instant::now() + START_TIMEOUT;
+/// Waits for a server to listen on the socket, checking `check` meanwhile.
+fn wait_for_socket(
+    socket: &Path,
+    timeout: Duration,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let deadline = Instant::now() + timeout;
     loop {
-        if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
             return Ok(());
         }
-        if let Some(status) = child.try_wait().context("waiting for the server")? {
-            bail!("the server exited ({status}); see {}", log_path.display());
-        }
+        check()?;
         if Instant::now() >= deadline {
             bail!(
                 "the server didn't start listening within {} seconds; see {}",
-                START_TIMEOUT.as_secs(),
-                log_path.display()
+                timeout.as_secs(),
+                paths::server_log_file().display()
             );
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn open_log(path: &Path) -> Result<std::fs::File> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    // Always appended to, so Settings › Storage's Clear can empty it while the server writes.
-    if std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_SIZE) {
-        std::fs::File::create(path).with_context(|| format!("emptying {}", path.display()))?;
-    }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .with_context(|| format!("opening {}", path.display()))
 }
 
 fn run_proxy() -> Result<()> {
@@ -548,137 +579,4 @@ fn print_json(value: &serde_json::Value) -> Result<()> {
     let text = serde_json::to_string_pretty(value).context("encoding the result")?;
     println!("{text}");
     Ok(())
-}
-
-type Reader = tokio::net::unix::OwnedReadHalf;
-type Writer = tokio::net::unix::OwnedWriteHalf;
-
-/// Connects to the server on this data directory as a command-line client; `None` when none is
-/// running. Done by hand rather than with `agentz_client`, so a server refusing the connection
-/// (one on another protocol version) can be told apart.
-async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer, ServerWelcome)>> {
-    let Ok(stream) = UnixStream::connect(socket).await else {
-        return Ok(None);
-    };
-    let (mut reader, mut writer) = stream.into_split();
-    let hello = ClientHello {
-        protocol_version: PROTOCOL_VERSION,
-        client_version: VERSION.to_string(),
-        client_kind: ClientKind::Cli,
-    };
-    write_message(&mut writer, &hello).await?;
-    let welcome: ServerWelcome = read_message(&mut reader)
-        .await?
-        .context("the server closed the connection")?;
-    Ok(Some((reader, writer, welcome)))
-}
-
-/// Sends `request` and returns its answer, or `None` when the server closes the connection
-/// first.
-async fn request_once(
-    reader: &mut Reader,
-    writer: &mut Writer,
-    request: Request,
-) -> Result<Option<Result<Response, agentz_protocol::ErrorResponse>>> {
-    write_message(writer, &ClientMessage::Request { id: 1, request }).await?;
-    while let Some(message) = read_message::<ServerMessage>(reader).await? {
-        if let ServerMessage::Response { id: 1, result } = message {
-            return Ok(Some(result));
-        }
-    }
-    Ok(None)
-}
-
-async fn stop() -> Result<()> {
-    let socket = paths::server_socket();
-    let Some((mut reader, mut writer, welcome)) = connect_cli(&socket).await? else {
-        log::info!("no server is running");
-        return Ok(());
-    };
-    if let Some(error) = welcome.error {
-        bail!("the server refused the connection: {error}");
-    }
-    if let Some(result) = request_once(&mut reader, &mut writer, Request::Shutdown).await? {
-        result.map_err(|error| anyhow!("the server refused to stop: {}", error.message))?;
-        // The server closes the connection once it has stopped.
-        while read_message::<ServerMessage>(&mut reader).await?.is_some() {}
-    }
-    // It removes its socket just after.
-    let deadline = Instant::now() + START_TIMEOUT;
-    while socket.exists() {
-        if Instant::now() >= deadline {
-            bail!("the server didn't exit (pid {})", welcome.pid);
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    log::info!("stopped the server (pid {})", welcome.pid);
-    Ok(())
-}
-
-/// Has the running server hand off to the binary installed at its path, as the app's Update
-/// Server does, and waits for the new server to answer.
-async fn update(stop_running_turns: bool) -> Result<()> {
-    let socket = paths::server_socket();
-    let Some((mut reader, mut writer, welcome)) = connect_cli(&socket).await? else {
-        println!("No server is running on {}.", socket.display());
-        return Ok(());
-    };
-    let old_pid = welcome.pid;
-    if let Some(error) = welcome.error {
-        bail!(
-            "the server (pid {old_pid}) refused the connection, so it can't be asked to hand \
-             off: {error}. `agentz-server stop` stops it, ending its terminals and turns"
-        );
-    }
-    if !welcome
-        .capabilities
-        .iter()
-        .any(|capability| capability == CAPABILITY_HAND_OFF)
-    {
-        bail!(
-            "the server (pid {old_pid}) can't hand off. `agentz-server stop` stops it, ending \
-             its terminals and turns"
-        );
-    }
-    let request = Request::HandOff { stop_running_turns };
-    match request_once(&mut reader, &mut writer, request).await? {
-        Some(Ok(Response::Ok)) => {}
-        Some(Ok(Response::TurnsRunning(threads))) => bail!(
-            "the server (pid {old_pid}) wasn't updated: turns that can't be handed over are \
-             running in {}. `agentz-server update --stop-running-turns` stops them and updates",
-            threads.join(", ")
-        ),
-        Some(Ok(response)) => bail!("unexpected response: {response:?}"),
-        Some(Err(error)) => bail!(
-            "handing off failed, so the server (pid {old_pid}) keeps running: {}",
-            error.message
-        ),
-        None => bail!(
-            "the server (pid {old_pid}) closed the connection before it answered; see {}",
-            paths::server_log_file().display()
-        ),
-    }
-    drop((reader, writer));
-    // The new server listens on the same socket; the old one may still accept a connection
-    // as it exits.
-    let deadline = Instant::now() + START_TIMEOUT;
-    loop {
-        if let Some((_, _, welcome)) = connect_cli(&socket).await.ok().flatten()
-            && welcome.pid != old_pid
-        {
-            println!(
-                "Updated the server: pid {old_pid} handed its terminals and agents to pid {} \
-                 ({}).",
-                welcome.pid, welcome.server_version
-            );
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            bail!(
-                "the server (pid {old_pid}) handed off, but the new one doesn't answer; see {}",
-                paths::server_log_file().display()
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }

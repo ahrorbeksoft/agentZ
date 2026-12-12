@@ -214,6 +214,7 @@ impl TestClient {
             protocol_version,
             client_version: "0.0.0-test".into(),
             client_kind: ClientKind::App,
+            machine: None,
         };
         write_message(&mut writer, &hello).await.expect("hello");
         let welcome: ServerWelcome = read_message(&mut reader)
