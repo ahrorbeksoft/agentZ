@@ -8,7 +8,7 @@ use search_folding::fuzzy_match;
 use super::*;
 
 /// An agent, or one account of an agent with several, as a tab in the left rail.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PickerTarget {
     pub agent_id: AgentId,
     pub account: Option<AccountId>,
@@ -232,13 +232,16 @@ impl TargetData {
         client: &Entity<ServerClient>,
         cx: &App,
     ) -> Self {
+        // While the session starts, its options aren't in yet: the account's, from its last
+        // session, show until they are, with nothing shown loading.
+        let live = target.has_session && !thread.read(cx).config_options().is_empty();
         let start_options;
-        let account_settings = (!target.has_session).then(|| {
+        let account_settings = (!live).then(|| {
             client
                 .read(cx)
                 .account_settings(&target.agent_id, target.account)
         });
-        let options: &[acp::SessionConfigOption] = if target.has_session {
+        let options: &[acp::SessionConfigOption] = if live {
             thread.read(cx).config_options()
         } else {
             start_options = account_settings
@@ -269,7 +272,7 @@ impl TargetData {
         let effort = model.and(effort).and_then(Setting::new);
         let mode = read_mode_setting(
             options,
-            if target.has_session {
+            if live {
                 thread.read(cx).modes()
             } else {
                 account_settings

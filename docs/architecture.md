@@ -1200,8 +1200,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Thread view** (`agent_view.rs` and its feature modules in `agent_view/`, Zed's `agent_ui` thread view): messages, tool calls, diffs,
   plan, permissions, composer with config selectors, context usage, queued messages, slash
   commands, the "…" menu with Zed's Reauthenticate, Log Out and Reload Agent. The config
-  selectors come with the agent's session, so while the agent starts "Loading options…" with a
-  spinner stands in for them.
+  selectors come with the agent's session; while the agent starts, the chip and the picker
+  show the account's options from its last session (`model_picker::session_start_options`),
+  with nothing shown loading, and the session's replace them as they come.
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
   GPUI's `list` (a head row, the entries, a tail row) in Zed's tail-follow mode, so only the rows
   in view are drawn, also while typing or as the cursor blinks. The app keeps a revision per
@@ -1584,7 +1585,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   corners), a quiet violet-tinted
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
-  settings. While the session starts, "Loading options…" stands where its choices go. The
+  settings. The
   footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
   in the panel's colors: accent, amber from 80%, red from 90%; hover for tokens and cost) right
   before the 30 px Send / Stop action button. A thread's
@@ -1632,7 +1633,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
   and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
   ← and → step between left-rail tabs when search is empty; and Escape closes an open flyout,
-  clears search, or dismisses the picker. Favorites are global (`AppSettings::favorite_models`),
+  clears search, or dismisses the picker. A pick, by click or Enter, leaves the picker open, as
+  t3code's docked picker does: only a click outside or Escape closes it. It follows the thread
+  to the agent or account picked (`AgentView::sync_open_model_picker`), and a draft made again
+  with the pick opens it again on the new draft (`NewThreadScreen::is_model_menu_open`). Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
   tab dragging rows orders them and ⌘1–⌘9 badges mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.

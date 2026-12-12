@@ -11,7 +11,7 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, ExternalPaths, Focusable, Window,
     pulsating_between,
 };
-use ui::{ButtonLike, LOOPING_ANIMATION_FPS, SpinnerLabel, Tooltip, prelude::*};
+use ui::{ButtonLike, LOOPING_ANIMATION_FPS, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::controls::AgentIcon;
@@ -101,24 +101,6 @@ impl AgentView {
         let who_answers = self.render_who_answers(style, cx);
         let thread = self.thread.read(cx);
         let needs_login = thread.status() == &ConnectionStatus::AuthRequired;
-        // The agent's options come with its session, which opens only once the agent has
-        // started, so until then their place says they're coming.
-        let settings_loading = (thread.status() == &ConnectionStatus::Connecting).then(|| {
-            h_flex()
-                .debug_selector(|| "session-settings-loading".into())
-                .px_1()
-                .gap_1()
-                .child(
-                    SpinnerLabel::dots()
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .child(
-                    Label::new("Loading options…")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-        });
         let send_controls = self.render_send_controls(window, cx);
         h_flex()
             .key_context({
@@ -241,7 +223,6 @@ impl AgentView {
                                     .gap_1()
                                     .child(self.render_add_context_button(cx))
                                     .child(who_answers)
-                                    .children(settings_loading)
                                     .children(self.render_session_settings(cx)),
                             )
                             .child(

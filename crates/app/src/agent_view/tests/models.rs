@@ -483,7 +483,8 @@ fn another_targets_switch_becomes_its_accounts_last_choice(cx: &mut TestAppConte
 }
 
 /// ⌥⌘/ opens the unified picker on the current agent; ↑/↓ step through its models, ←/→ step
-/// through the left-rail tabs, Enter picks the highlighted model, and Escape dismisses it.
+/// through the left-rail tabs, Enter picks the highlighted model and leaves the picker open,
+/// and Escape dismisses it.
 #[gpui::test]
 fn keys_navigate_tabs_and_pick_models(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -499,12 +500,10 @@ fn keys_navigate_tabs_and_pick_models(cx: &mut TestAppContext) {
     // Current model is Sonnet (index 1); ↑ moves to Opus (index 0) and Enter picks it.
     cx.simulate_keystrokes("up enter");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("model-picker").is_none());
+    assert!(cx.debug_bounds("model-picker").is_some());
     assert_eq!(config_values_sent(&client, "model", cx), ["opus"]);
 
     // → moves to Codex's tab, ← back to Mock's tab, Escape closes.
-    cx.simulate_keystrokes("secondary-alt-/");
-    cx.run_until_parked();
     cx.simulate_keystrokes("right");
     cx.run_until_parked();
     assert!(cx.debug_bounds("picker-models-1").is_some());
@@ -516,9 +515,66 @@ fn keys_navigate_tabs_and_pick_models(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("model-picker").is_none());
 }
 
+/// A click on a model picks it and leaves the picker open, on this agent or another, as
+/// t3code's does; only a click outside closes it.
+#[gpui::test]
+fn clicking_a_model_keeps_the_picker_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+    let requests = record_switch_requests(&client, cx);
+
+    click_on("who-answers", cx);
+    click_selector("picker-model-0-opus", cx);
+    assert!(cx.debug_bounds("model-picker").is_some());
+    assert_eq!(config_values_sent(&client, "model", cx), ["opus"]);
+
+    click_selector("picker-target-codex-1", cx);
+    click_selector("picker-model-1-gpt-5", cx);
+    assert!(cx.debug_bounds("model-picker").is_some());
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::SwitchAgent { agent_id, .. } if agent_id == &AgentId::new("codex")
+    )));
+
+    let card = cx.debug_bounds("model-picker").expect("the picker");
+    cx.simulate_click(
+        card.origin - gpui::point(px(8.), px(8.)),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("model-picker").is_none());
+}
+
+/// While the agent starts, the picker shows the models the account's last session offered,
+/// rather than waiting on the new session's.
+#[gpui::test]
+fn the_picker_shows_the_accounts_models_while_the_session_starts(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    cx.update(|_, cx| install_agents(&client, &[("mock", "Mock")], cx));
+    let mut mock_accounts = first_account(None);
+    if let Some(account) = mock_accounts.account_mut(AccountId(1)) {
+        account.settings.known_config_options = mock_models("haiku", false);
+    }
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(AgentId::new("mock"), mock_accounts)].into(), cx)
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
+        thread.set_status_for_test(ConnectionStatus::Connecting, cx);
+    });
+    cx.run_until_parked();
+
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("picker-model-0-haiku").is_some());
+    assert!(cx.debug_bounds("picker-model-0-opus").is_some());
+}
+
 /// Typing in the search field searches across every agent and account at once
 /// (`design/model-picker-3`, topic 5 A), even while another agent's tab is open; Escape
-/// clears search first, and Enter picks the top match on its agent.
+/// clears search first, and Enter picks the top match on its agent, leaving the picker open.
 #[gpui::test]
 fn search_filters_across_all_agents_and_accounts(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -538,7 +594,7 @@ fn search_filters_across_all_agents_and_accounts(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
 
-    assert!(cx.debug_bounds("model-picker").is_none());
+    assert!(cx.debug_bounds("model-picker").is_some());
     assert!(requests.borrow().iter().any(|request| matches!(
         request,
         Request::SwitchAgent {

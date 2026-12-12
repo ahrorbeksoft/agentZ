@@ -642,7 +642,9 @@ impl ModelPicker {
         self.pick(target, choices, window, cx);
     }
 
-    /// Closes the menu, then picks: what's picked may replace the view the menu came from.
+    /// Picks, and stays open as t3code's picker does: only a click outside or Escape closes
+    /// it. A pick that makes a draft again replaces the view the menu came from, which opens
+    /// it again on the new draft.
     fn pick(
         &mut self,
         target: usize,
@@ -653,8 +655,23 @@ impl ModelPicker {
         let Some(target) = self.targets.get(target).cloned() else {
             return;
         };
-        cx.emit(DismissEvent);
         (self.pick_model)(target, choices, window, cx);
+    }
+
+    /// Who answers, again: picking another agent or account moves the thread to it, so which
+    /// target is current and which has the session change while the picker is open.
+    pub(crate) fn set_targets(&mut self, targets: Vec<PickerTarget>, cx: &mut Context<Self>) {
+        if targets == self.targets {
+            return;
+        }
+        self.targets = targets;
+        if let PickerTab::Target(target) = self.active_tab
+            && target >= self.targets.len()
+        {
+            self.active_tab = PickerTab::Favorites;
+            self.selected_index = 0;
+        }
+        self.rebuild(cx);
     }
 
     pub(super) fn manage_models(

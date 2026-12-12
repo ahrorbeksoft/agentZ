@@ -642,14 +642,13 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     click("picker-model-0-sonnet", cx);
     assert!(switched(&requests).is_empty());
     assert_eq!(model_sets(cx), 0);
-    click("who-answers", cx);
+    // The picker stays open after a pick.
     click("picker-target-mock-1", cx);
     click("picker-model-0-opus", cx);
     assert!(switched(&requests).is_empty());
     assert_eq!(model_sets(cx), 1);
 
     // Work is the second account tab, and picking its model switches to Work with it.
-    click("who-answers", cx);
     click("picker-target-mock-2", cx);
     click("picker-model-1-sonnet", cx);
     assert_eq!(
@@ -669,7 +668,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     on_work.threads[1].account = Some(work);
     store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
     cx.run_until_parked();
-    click("who-answers", cx);
+    // Still open, it follows the thread to Work.
     assert!(top("picker-target-mock-1", cx) < top("picker-target-mock-2", cx));
     dismiss_menu(cx);
     assert!(cx.debug_bounds("picker-target-mock-1").is_none());
@@ -687,7 +686,6 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     requests.borrow_mut().clear();
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
     cx.run_until_parked();
-    click("who-answers", cx);
     click("picker-target-codex-1", cx);
     click("picker-model-2-sonnet", cx);
     assert_eq!(

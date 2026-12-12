@@ -106,6 +106,21 @@ impl AgentView {
         targets
     }
 
+    /// The open picker's targets, again: what's picked in it moves the thread to another
+    /// agent or account, or a turn's end starts the one it waited for.
+    pub(super) fn sync_open_model_picker(&mut self, cx: &mut Context<Self>) {
+        let open = self.open_model_picker.borrow().clone();
+        let Some((picker, menu)) = open else {
+            return;
+        };
+        let Some(menu) = menu.upgrade() else {
+            self.open_model_picker.borrow_mut().take();
+            return;
+        };
+        let targets = self.model_picker_targets(picker, cx);
+        menu.update(cx, |menu, cx| menu.set_targets(targets, cx));
+    }
+
     /// The global favorites resolved against `targets`, reading the data only of the
     /// targets a favorite names the agent of, with that data by target.
     fn favorite_entries(

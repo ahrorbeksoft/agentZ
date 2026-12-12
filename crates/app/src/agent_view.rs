@@ -602,6 +602,12 @@ pub struct AgentView {
     title_menu: PopoverMenuHandle<ContextMenu>,
     /// The who-answers chip's picker, which ⌥⌘/ opens.
     model_menu: PopoverMenuHandle<ModelPicker>,
+    /// The picker while it's open, and for which composer, so it follows the thread to the
+    /// agent or account picked in it.
+    open_model_picker:
+        Rc<RefCell<Option<(agent_picker::PickerFor, gpui::WeakEntity<ModelPicker>)>>>,
+    /// Opens the picker once drawn: this view replaced a draft whose picker was open.
+    pending_model_menu: bool,
     /// The header's title, while it's renamed in place.
     rename_input: Entity<TextInput>,
     renaming: bool,
@@ -709,6 +715,7 @@ impl AgentView {
             cx.observe(&registry, |_, _, cx| cx.notify()),
             cx.observe(&store, |this, _, cx| {
                 this.sync_agent(cx);
+                this.sync_open_model_picker(cx);
                 this.sync_fork_dividers(cx);
                 this.sync_blocked_subthreads(cx);
                 this.load_subthread_changes(cx);
@@ -883,6 +890,8 @@ impl AgentView {
             elicitation_cards: Vec::new(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
+            open_model_picker: Rc::default(),
+            pending_model_menu: false,
             rename_input,
             renaming: false,
             rename_start: None,

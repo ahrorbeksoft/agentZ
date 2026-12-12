@@ -151,21 +151,6 @@ fn an_archived_thread_shows_its_conversation(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread").is_none());
 }
 
-#[gpui::test]
-fn options_show_as_loading_while_the_agent_starts(cx: &mut TestAppContext) {
-    let (view, cx) = open(1, false, cx);
-    let set_status = |status: ConnectionStatus, cx: &mut VisualTestContext| {
-        let thread = view.read_with(cx, |view, _| view.thread.clone());
-        thread.update(cx, |thread, cx| thread.set_status_for_test(status, cx));
-        cx.run_until_parked();
-    };
-    set_status(ConnectionStatus::Connecting, cx);
-    assert!(cx.debug_bounds("new-thread").is_some());
-    assert!(cx.debug_bounds("session-settings-loading").is_some());
-    set_status(ConnectionStatus::Ready, cx);
-    assert!(cx.debug_bounds("session-settings-loading").is_none());
-}
-
 /// An error callout copies its error and closes for this view, coming back when the error changes.
 #[gpui::test]
 fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {

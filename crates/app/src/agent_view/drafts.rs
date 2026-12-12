@@ -144,6 +144,7 @@ impl AgentView {
             }
             self.is_inspector_open = screen.is_inspector_open;
             self.is_inspector_floating = screen.is_inspector_floating;
+            self.pending_model_menu = screen.is_model_menu_open;
             cx.notify();
         }
         self.restore_prompt(&draft.prompt, cx);
@@ -275,6 +276,8 @@ pub(super) struct NewThreadScreen {
     pub(super) git: Option<agentz_protocol::workspace::ProjectGit>,
     pub(super) is_inspector_open: bool,
     pub(super) is_inspector_floating: bool,
+    /// The model picker stays open across the pick that made the draft again.
+    pub(super) is_model_menu_open: bool,
 }
 
 #[cfg(test)]

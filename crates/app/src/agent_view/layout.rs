@@ -317,6 +317,11 @@ impl Render for AgentView {
             super::COMPOSER_PLACEHOLDER
         };
         self.sync_prompt_suggestion(placeholder, cx);
+        if std::mem::take(&mut self.pending_model_menu) {
+            // After this frame, once the chip's menu has its handle.
+            let menu = self.model_menu.clone();
+            window.defer(cx, move |window, cx| menu.show(window, cx));
+        }
         if let Some(position) = self.pending_composer_menu.take() {
             self.deploy_composer_menu(position, window, cx);
         }

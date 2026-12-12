@@ -546,6 +546,9 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
 
     // Personal's model makes the draft again with its plan, on Personal.
     requests.borrow_mut().clear();
+    // The picker stays open after a pick; Escape closes it before it's opened again.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
     click_on("who-answers", cx);
     let personal_row = cx
         .debug_bounds("picker-target-mock-1")
@@ -565,6 +568,9 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
     store.update(cx, |store, cx| store.set_snapshot(on_work, cx));
     cx.run_until_parked();
     requests.borrow_mut().clear();
+    // The picker stays open after a pick; Escape closes it before it's opened again.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
     click_on("who-answers", cx);
     let other_row = cx
         .debug_bounds("picker-target-other-1")

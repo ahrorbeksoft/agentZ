@@ -12,7 +12,7 @@ use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::controls::AgentIcon;
-use crate::model_picker::{ModelPicker, ModelPickerInput, model_and_effort};
+use crate::model_picker::{ModelPicker, ModelPickerInput, model_and_effort, session_start_options};
 
 use super::agent_picker::PickerFor;
 use super::composer::{ComposerStyle, control_label};
@@ -78,8 +78,18 @@ impl AgentView {
             PickerFor::NewThread
         };
         let next_agent = self.next_agent(cx);
-        let thread = self.thread.read(cx);
-        let options = thread.config_options();
+        // Until the session's options come in, the account's from its last session show, so
+        // the chip never waits on the agent starting.
+        let start_options;
+        let options = match self.shown_agent(cx) {
+            Some((agent_id, account)) if self.thread.read(cx).config_options().is_empty() => {
+                start_options = session_start_options(
+                    &self.client.read(cx).account_settings(&agent_id, account),
+                );
+                &start_options
+            }
+            _ => self.thread.read(cx).config_options(),
+        };
         let (model, effort) = model_and_effort(options);
         let model = model.filter(|_| next_agent.is_none());
         let label = match (&next_agent, model) {
@@ -117,6 +127,7 @@ impl AgentView {
                         }
                         let thread = thread.clone();
                         let client = client.clone();
+                        let open_picker = view.upgrade()?.read(cx).open_model_picker.clone();
                         let view_for_pick = view.clone();
                         let pick_model =
                             Rc::new(move |target, choices, _: &mut Window, cx: &mut App| {
@@ -135,7 +146,7 @@ impl AgentView {
                                     })
                                     .log_err();
                             }) as crate::model_picker::ManageModels;
-                        Some(cx.new(|cx| {
+                        let menu = cx.new(|cx| {
                             ModelPicker::new(
                                 thread,
                                 client,
@@ -147,7 +158,9 @@ impl AgentView {
                                 window,
                                 cx,
                             )
-                        }))
+                        });
+                        *open_picker.borrow_mut() = Some((picker, menu.downgrade()));
+                        Some(menu)
                     })
                     .trigger(chip)
                     .anchor(picker.menu_anchor())
