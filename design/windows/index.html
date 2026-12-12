@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="windows" data-title="Windows">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Windows <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You asked for <b>agentZ on Windows, natively</b> (“windows should be native, not through WSL”): the app and <code>agentz-server</code> both running on Windows, for the next big release. Today nothing builds for Windows. <code>crates/gpui_windows</code> (GPUI’s Windows platform, Direct3D 11) is copied from Zed but unused, and the server is built on Unix: the <code>server.sock</code> socket, process groups and signals, the live handoff passing PTYs over a Unix socket, APFS pastures, <code>caffeinate</code>/<code>systemd-inhibit</code>, the login item. There are no Windows screenshots of today, since nothing runs there: each topic’s “now” says what a Windows build would meet, and the mocks show Windows’ own chrome (caption buttons, its title bar, Windows Terminal, the setup wizard) around agentZ’s UI.</p>
+<p><b>How it works underneath</b> (the porting work per crate is in <code>design/windows/plan.md</code>): the app is GPUI’s Windows platform with the views as they are and Linux’s Ctrl keys. The server speaks the same protocol over a named pipe instead of a Unix socket, runs terminals through ConPTY (alacritty’s, which agentZ already uses, has it), runs agents in job objects instead of process groups, and keeps the machine awake with <code>SetThreadExecutionState</code>. What can’t carry over is the live handoff of terminals: updates restart the server and continue turns, which agentZ already does after a crash.</p>
+<p><b>The models</b>: <b>herdr</b> (Rust, the closest) for ConPTY with a bundled <code>conpty.dll</code>, named pipes with owner-only security, job objects, a detached server, <code>install.ps1</code> and SSH to Windows hosts, and for saying plainly that live handoff isn’t supported on Windows; <b>t3code</b> for the default shell order (pwsh, powershell, cmd), the Task Scheduler start at logon and restart-and-continue updates; <b>Zed</b> for the title bar’s caption buttons, the Windows keymap, the Inno Setup installer and full paths. Options marked <b>new</b> come from none of them.</p>
+<p>The mocks use <b>This Computer</b>, a Windows 11 PC (user <code>sam</code>); <b>devbox1</b>, a Linux box over SSH; <b>studio</b>, a Mac over SSH; and <b>winbox</b>, a Windows mini PC with OpenSSH Server. Today’s images are reused from other rounds and show the Mac app.</p>`;
+</script>
+<script src="mock-base.js"></script>
+<script src="mock-windows.js"></script>
+<script src="topics-window.js"></script>
+<script src="topics-install.js"></script>
+<script src="topics-terminals.js"></script>
+<script src="topics-machines.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
