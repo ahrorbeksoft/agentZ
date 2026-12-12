@@ -24,6 +24,7 @@ mod custom_agent;
 mod defaults;
 mod general;
 mod header;
+mod keep_running;
 mod machines_page;
 mod mcp_servers;
 mod nav;
@@ -213,8 +214,8 @@ pub struct SettingsPage {
     search: search::SearchState,
     /// Machines whose server is being updated, so a second click doesn't restart it midway.
     updating: HashSet<MachineId>,
-    /// Whether this Mac's server has a launch agent, so it starts at login.
-    starts_at_login: bool,
+    /// This Mac's boot service, General's Keep running.
+    keep_running: crate::boot_service::KeepRunning,
     agents_page: AgentsPage,
     registry_filter: RegistryFilter,
     skills_page: skills::SkillsPage,
@@ -322,7 +323,7 @@ impl SettingsPage {
                 cx.notify();
             }),
         );
-        Self {
+        let mut page = Self {
             focus_handle: cx.focus_handle(),
             machines,
             app_settings,
@@ -337,7 +338,7 @@ impl SettingsPage {
             search_input,
             search: search::SearchState::default(),
             updating: Default::default(),
-            starts_at_login: crate::login_item::is_enabled(),
+            keep_running: Default::default(),
             agents_page: AgentsPage::Installed,
             registry_filter: RegistryFilter::All,
             skills_page: skills::SkillsPage::List,
@@ -354,7 +355,10 @@ impl SettingsPage {
             content_scroll_top: ListOffset::default(),
             registry_scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
-        }
+        };
+        // It opens on General.
+        page.read_keep_running(cx);
+        page
     }
 
     pub fn show_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -460,6 +464,9 @@ impl SettingsPage {
         self.storage_page.error = None;
         if section == Section::Permissions {
             self.open_permissions(window, cx);
+        }
+        if section == Section::General {
+            self.read_keep_running(cx);
         }
         self.sync_storage_watch(cx);
         if section == Section::Agents {

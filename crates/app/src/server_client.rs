@@ -443,6 +443,24 @@ impl ServerClient {
         self.is_outdated && self.is_online()
     }
 
+    /// Whether the machine's server runs under its boot service's launcher.
+    pub fn runs_as_service(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|connection| connection.welcome().service)
+    }
+
+    /// This Mac's server when it runs from another binary than the app's (one the install
+    /// script or a shell started), with its version: Update Server hands it over to the app's.
+    pub fn runs_elsewhere(&self) -> Option<(std::path::PathBuf, String)> {
+        if self.transport != Transport::Local {
+            return None;
+        }
+        let welcome = self.connection.as_ref()?.welcome();
+        connection::runs_elsewhere(welcome)
+            .map(|executable| (executable, welcome.server_version.clone()))
+    }
+
     /// What restarting the machine's server would stop: turns in progress, programs running in
     /// front of a terminal's shell, and agent CLIs in workspace panes. Idle shells come back.
     pub fn running(&self, cx: &App) -> Vec<String> {
@@ -508,9 +526,14 @@ impl ServerClient {
     /// server handoff does. Agents start again in the new server and load their sessions. A
     /// turn that's running stops only with `stop_running_turns`.
     pub fn update_server(&self, stop_running_turns: bool, cx: &App) -> Task<Result<ServerUpdate>> {
+        // This Mac's server goes over to the app's binary, wherever it runs from now.
+        let executable = match self.transport {
+            Transport::Local => server_binary().log_err(),
+            Transport::Ssh(_) => None,
+        };
         let response = self.request(Request::HandOff {
             stop_running_turns,
-            executable: None,
+            executable,
         });
         cx.background_spawn(async move {
             match response.await? {

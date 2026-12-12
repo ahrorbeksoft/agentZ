@@ -238,7 +238,40 @@ pub(super) fn render_row(
     control: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    render_row_layout(title.into(), None, None, description.into(), control, cx)
+    render_row_layout(
+        title.into(),
+        None,
+        None,
+        description.into(),
+        None,
+        control,
+        cx,
+    )
+}
+
+/// A row with a line under its description saying how the setting stands, in `color`.
+pub(super) fn render_row_with_status(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    status: Option<(SharedString, Color)>,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let status = status.map(|(text, color)| {
+        Label::new(text)
+            .size(LabelSize::Small)
+            .color(color)
+            .into_any_element()
+    });
+    render_row_layout(
+        title.into(),
+        None,
+        None,
+        description.into(),
+        status,
+        control,
+        cx,
+    )
 }
 
 /// A row with Reset to Default after its title, given while the setting differs from its
@@ -250,7 +283,15 @@ pub(super) fn render_row_with_reset(
     reset: Option<ResetToDefault>,
     cx: &App,
 ) -> AnyElement {
-    render_row_layout(title.into(), None, reset, description.into(), control, cx)
+    render_row_layout(
+        title.into(),
+        None,
+        reset,
+        description.into(),
+        None,
+        control,
+        cx,
+    )
 }
 
 /// A row with a note after its title, as Zed's rows say where a value was set.
@@ -261,7 +302,15 @@ pub(super) fn render_row_with_note(
     control: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    render_row_layout(title.into(), note, None, description.into(), control, cx)
+    render_row_layout(
+        title.into(),
+        note,
+        None,
+        description.into(),
+        None,
+        control,
+        cx,
+    )
 }
 
 /// Zed's `render_settings_item_layout`: the title, then Reset to Default and the note, over the
@@ -272,6 +321,7 @@ fn render_row_layout(
     note: Option<AnyElement>,
     reset: Option<ResetToDefault>,
     description: SharedString,
+    status: Option<AnyElement>,
     control: AnyElement,
     cx: &App,
 ) -> AnyElement {
@@ -313,7 +363,8 @@ fn render_row_layout(
                 )
                 .when(!description.is_empty(), |column| {
                     column.child(render_row_description(description.clone()))
-                }),
+                })
+                .children(status),
         )
         .child(div().flex_none().child(control))
         .into_any_element();

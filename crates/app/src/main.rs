@@ -7,6 +7,7 @@ mod app_settings;
 mod artifacts_list;
 mod attachment_image;
 mod background_tasks;
+mod boot_service;
 mod branch_picker;
 mod command_palette;
 mod confirm_dialog;
@@ -18,7 +19,6 @@ mod form_fields;
 mod go_to_picker;
 mod image_assets;
 mod image_markup;
-mod login_item;
 mod machine_icon_picker;
 mod machine_modal;
 mod machines;
@@ -83,7 +83,6 @@ use reqwest_client::ReqwestClient;
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
-use util::ResultExt as _;
 
 use crate::shell::Shell;
 
@@ -334,8 +333,6 @@ fn main() {
             agent_icons::init(cx);
             machines::init(cx);
             init_actions(cx);
-            cx.background_spawn(async { login_item::refresh().log_err() })
-                .detach();
 
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
             let window = cx.open_window(

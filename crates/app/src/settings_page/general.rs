@@ -5,7 +5,6 @@
 use gpui::{AnyElement, App, Context, Window};
 use projects::ThreadOrder;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
-use util::ResultExt as _;
 
 use super::defaults::reset_app_setting;
 use super::rows::{
@@ -30,21 +29,7 @@ impl SettingsPage {
             render_section(
                 "Server",
                 vec![
-                    render_row(
-                        "Start at login",
-                        "Starts the server when you log in, before agentZ opens, so scripts \
-                         using agentz-server call can reach it.",
-                        Switch::new("start-at-login", self.starts_at_login.into())
-                            .on_click(cx.listener(|this, state, _, cx| {
-                                let enabled = *state == ToggleState::Selected;
-                                if crate::login_item::set_enabled(enabled).log_err().is_some() {
-                                    this.starts_at_login = enabled;
-                                    cx.notify();
-                                }
-                            }))
-                            .into_any_element(),
-                        cx,
-                    ),
+                    self.render_keep_running_row(cx),
                     self.render_continue_after_restarts_row(cx),
                 ],
                 cx,
