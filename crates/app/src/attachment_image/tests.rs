@@ -250,3 +250,31 @@ fn scrolling_zooms_and_dragging_moves_the_image(cx: &mut TestAppContext) {
         "no smaller than the whole image"
     );
 }
+
+#[gpui::test]
+fn decode_image_scales_large_thumbnails_and_keeps_originals(cx: &mut TestAppContext) {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(1600, 1000, image::Rgba([200, 40, 10, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encoded test png");
+
+    let svg_renderer = cx.update(|cx| cx.svg_renderer());
+    let thumbnail = decode_image(ImageFormat::Png, png.clone(), true, svg_renderer.clone())
+        .expect("thumbnail decoded");
+    let thumb_size = thumbnail.size(0);
+    assert_eq!((thumb_size.width.0, thumb_size.height.0), (640, 400));
+    // GPUI expects BGRA pixel order.
+    assert_eq!(
+        &thumbnail.as_bytes(0).expect("frame bytes")[..4],
+        &[10, 40, 200, 255]
+    );
+
+    let original =
+        decode_image(ImageFormat::Png, png, false, svg_renderer).expect("original decoded");
+    let orig_size = original.size(0);
+    assert_eq!((orig_size.width.0, orig_size.height.0), (1600, 1000));
+    assert_eq!(
+        &original.as_bytes(0).expect("frame bytes")[..4],
+        &[10, 40, 200, 255]
+    );
+}

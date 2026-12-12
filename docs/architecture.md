@@ -2035,7 +2035,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and kept) or the original, through GPUI's asset cache (`AttachmentImage`); one that failed
   while its machine was offline is fetched again once it's back. Decoded thread, file, web and
   remote-icon images loaded through custom sources are counted in a 128 MiB least-recently-used
-  cache (`image_assets.rs`), whose evictions remove them from GPUI's global asset cache. Picked in
+  cache (`image_assets.rs`), whose deferred end-of-frame evictions remove inactive entries from
+  GPUI's global asset cache without evicting images drawn in the current frame. Picked in
   `design/tool-calls/` (topics 4–6): an agent's images (`message_pieces`) show as 100 × 75
   thumbnails cropped to fill, two to a row, where they are in its reply. The user's show in
   their message where they were written ("in this [image] it looks like that"), as the
@@ -2053,7 +2054,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `viewed_work_images`; t3code's `ViewedImagesTimelineRow` and `workEntriesViewedImages`):
   each distinct image once, in viewing order, those tools gave back and the image files
   (`png`, `jpg`, `webp`, `svg`, …) a read or another tool's locations name, fetched from the
-  thread's machine (`FileImage`). Failed and stopped tools viewed nothing, and an image only a
+  thread's machine (`FileImage`, decoded at most 640 px as thumbnails in the strip and full size in
+  the viewer). Failed and stopped tools viewed nothing, and an image only a
   running read opens is a placeholder until it's done. Each is at most 160 px high, and a
   click opens the viewer with arrows through the row's images. Markdown images in messages, thoughts and tool output
   load as t3code's `classifyMarkdownImageSource` sorts them (`classify_markdown_image`):

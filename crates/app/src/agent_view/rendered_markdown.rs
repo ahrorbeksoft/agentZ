@@ -4,12 +4,13 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::Entry;
 use gpui::{
-    AbsoluteLength, AnyElement, App, Context, FontWeight, ImageSource, ObjectFit, Pixels, Point,
-    WeakEntity, Window, point,
+    AbsoluteLength, AnyElement, App, Context, FontWeight, ImageCacheError, ImageSource, ObjectFit,
+    Pixels, Point, RenderImage, WeakEntity, Window, point,
 };
 use markdown::{MarkdownElement, MarkdownFont, MarkdownImage, MarkdownStyle};
 use text_input::FittedImage;
@@ -17,7 +18,7 @@ use ui::prelude::*;
 
 use crate::attachment_image::{
     AttachmentImage, FileImage, MarkdownImageSource, ViewedImage, classify_markdown_image,
-    image_chip, message_images, web_image,
+    image_chip, load_image, message_images, web_image,
 };
 
 use super::images::{HoveredImage, render_unavailable_image};
@@ -75,10 +76,7 @@ impl AgentView {
                         part,
                         offset: image.source_offset,
                     };
-                    let loaded = match &image.source {
-                        ImageSource::Custom(load) => load(window, cx).map(|result| result.is_ok()),
-                        _ => Some(true),
-                    };
+                    let loaded = load_image(&image.source, window, cx);
                     if loaded.is_none() {
                         loading_images
                             .borrow_mut()
@@ -164,7 +162,7 @@ impl AgentView {
 fn render_markdown_image(
     key: MarkdownKey,
     image: MarkdownImage,
-    loaded: Option<bool>,
+    loaded: Option<Result<Arc<RenderImage>, ImageCacheError>>,
     view: WeakEntity<AgentView>,
     cx: &App,
 ) -> AnyElement {
@@ -172,7 +170,7 @@ fn render_markdown_image(
     let name = format!("markdown-image-{}-{}-{}", key.0, key.1, image.source_offset);
     let alt_text = image.alt_text.filter(|alt| !alt.trim().is_empty());
     match loaded {
-        Some(false) => {
+        Some(Err(_)) => {
             let label = match &alt_text {
                 Some(alt) => format!("Image unavailable · {alt}"),
                 None => "Image unavailable".to_string(),
@@ -195,12 +193,12 @@ fn render_markdown_image(
             .border_color(colors.border)
             .bg(colors.element_background)
             .into_any_element(),
-        Some(true) => {
+        Some(Ok(render_image)) => {
             let file_name = Path::new(image.dest_url.as_ref())
                 .file_name()
                 .map(|name| SharedString::from(name.to_string_lossy().into_owned()));
             let viewed = ViewedImage {
-                source: image.source.clone(),
+                source: image.source,
                 name: alt_text.or(file_name).unwrap_or_else(|| "Image".into()),
             };
             div()
@@ -215,12 +213,13 @@ fn render_markdown_image(
                 .overflow_hidden()
                 .cursor_zoom_in()
                 .child(
-                    FittedImage::new(image.source, MARKDOWN_IMAGE_SIZE).map_image(|image| {
-                        image
-                            .max_w_full()
-                            .object_fit(ObjectFit::Contain)
-                            .rounded(px(7.))
-                    }),
+                    FittedImage::new(ImageSource::Render(render_image), MARKDOWN_IMAGE_SIZE)
+                        .map_image(|image| {
+                            image
+                                .max_w_full()
+                                .object_fit(ObjectFit::Contain)
+                                .rounded(px(7.))
+                        }),
                 )
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| this.view_images(vec![viewed.clone()], 0, cx))
