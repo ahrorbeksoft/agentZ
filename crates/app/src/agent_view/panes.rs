@@ -232,9 +232,9 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A link in a message. A file it names opens in the editor Open in Editor opens, at its
-    /// line, as Zed opens one in its own editor; with no editor found, a file on this Mac
-    /// opens in its app. Anything else goes to the OS.
+    /// A link in a message. A file on this machine opens in its OS default app; a file on
+    /// another machine opens in the editor Open in Editor opens, at its line. Anything else
+    /// goes to the OS.
     pub(super) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let machine = store.machine();
@@ -244,9 +244,13 @@ impl AgentView {
             return;
         };
         let choices = Choices::of(machine, cx);
+        if !choices.is_remote() {
+            cx.open_with_system(&link.path);
+            return;
+        }
         match choices.preferred() {
             Some(editor) => self.open_path_in(machine, &link.path, editor, link.line, cx),
-            None if choices.is_remote() => {
+            None => {
                 self.continue_error = Some(
                     format!(
                         "Couldn't open {}: no editor here opens files on another machine",
@@ -256,7 +260,6 @@ impl AgentView {
                 );
                 cx.notify();
             }
-            None => cx.open_with_system(&link.path),
         }
     }
 
