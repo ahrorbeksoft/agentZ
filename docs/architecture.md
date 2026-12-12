@@ -781,8 +781,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   bar chart with clean 3-step round Y-axis gridlines, 4-hour X-axis ticks on 24 h, and agent
   totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (the theme's blue, cyan, yellow and magenta; `14 px` bar + 4 stat
   blocks with percentages), and a framed `Breakdown` table with a dedicated tracked `Share` bar
-  column and 52 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`).
-  unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
+  column, each bar filling its row's share of the track (`share_bar_width`, a sliver at the
+  least), and 52 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`),
+  held to the sheet's height and scrolling, so at a large text size its name and Close stay
+  in view. A model with unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
   cache read and cache write tokens, or priced as another model, sent to each machine its
   row's figures come from, which are then asked again. Figures still coming are dimmed while
   the header's Refresh icon spins (no partial banner shifts the layout), an empty range says

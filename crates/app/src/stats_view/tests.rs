@@ -494,3 +494,27 @@ fn scanning_keeps_layout_steady_and_waits_for_empty_state(cx: &mut TestAppContex
     assert!(!drawn(cx, "stats-partial"));
     assert!(drawn(cx, "stats-empty"));
 }
+
+/// A row's dialog stays in a window too short for it, its name and Close at the top, and
+/// scrolls: centered as it was, it outgrew the window and hid them above its top.
+#[gpui::test]
+fn a_row_dialog_fits_a_short_window(cx: &mut TestAppContext) {
+    let sheet = stats_sheet(cx, mac_answer(), false);
+    let cx = sheet.cx;
+    click(cx, "stats-row-0");
+    cx.simulate_resize(gpui::size(px(980.), px(300.)));
+    cx.run_until_parked();
+    let dialog = cx.debug_bounds("stats-details").expect("the dialog");
+    assert!(dialog.top() >= px(0.), "{dialog:?}");
+    assert!(dialog.bottom() <= px(300.), "{dialog:?}");
+}
+
+/// A row's share bar fills as much of its track as its share: a half fills half, and a
+/// share too small to see still shows a sliver.
+#[test]
+fn share_bars_fill_their_share() {
+    use super::breakdown::share_bar_width;
+    assert_eq!(share_bar_width(0.5), 0.5);
+    assert_eq!(share_bar_width(1.), 1.);
+    assert_eq!(share_bar_width(0.001), 0.02);
+}

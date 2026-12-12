@@ -285,8 +285,13 @@ impl StatsView {
             ),
             None => None,
         };
-        // The app's dialog frame, as Add Account's.
+        // The app's dialog frame, as Add Account's. It's held to the sheet's height and
+        // scrolls: at a large text size its cards outgrew the window, and the backdrop's
+        // centering pushed its name and Close above the top.
         let card = dialog_frame(cx)
+            .id("stats-details")
+            .max_h_full()
+            .overflow_y_scroll()
             .debug_selector(|| "stats-details".into())
             .key_context(KEY_CONTEXT)
             .track_focus(&details.focus_handle)

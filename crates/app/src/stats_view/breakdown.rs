@@ -138,7 +138,13 @@ fn split<K>(rows: &[Row<K>], look: impl Fn(&Row<K>) -> Look) -> Vec<Line> {
         .collect()
 }
 
-/// A line's share of the whole.
+/// How much of its track a share's bar fills: the share itself, a fraction as `line_share`
+/// gives it, with a sliver for one too small to see.
+pub(super) fn share_bar_width(share: f64) -> f32 {
+    (share.clamp(0., 1.) as f32).max(0.02)
+}
+
+/// A line's share of the whole, as a fraction.
 pub(super) fn line_share(line: &Line, merged: &MergedStats, metric: StatsMetric) -> f64 {
     format::share(
         format::value(metric, &line.figures),
@@ -208,7 +214,7 @@ pub(super) fn render_breakdown(
     let rows = lines.iter().enumerate().map(|(index, line)| {
         let value = format::value(metric, &line.figures);
         let share = line_share(line, merged, metric);
-        let share_frac = (share / 100.).clamp(0., 1.) as f32;
+        let bar_width = share_bar_width(share);
         let unpriced = line.figures.cost_usd == 0. && line.figures.unpriced_tokens > 0;
         let opened = line.clone();
         let hit_rate = line.figures.cache_hit_rate();
@@ -283,7 +289,7 @@ pub(super) fn render_breakdown(
                                 track.child(
                                     div()
                                         .h_full()
-                                        .w(relative(share_frac.max(0.02)))
+                                        .w(relative(bar_width))
                                         .rounded_full()
                                         .bg(line.color),
                                 )
