@@ -62,6 +62,8 @@ Picked on the design board (`design/network-access/`, see `design/README.md`). E
 
 **A. The whole app** (from GPUI’s web platform (gpui_web, already in crates/), as Zed builds for the web): The same app compiled to WebAssembly, loaded from agent.1lc.uz (topic 8) and drawn by GPUI in the page (WebGPU, or WebGL2 where it’s missing). Every view is there: threads, Workspaces, terminals, Settings. It talks to each server over a WebSocket with the same protocol the app uses.
 
+**Note:** The web app has all the functionality the desktop app has, as t3code's web app does (the user's word, December 13).
+
 ## 8. Where the web app is loaded from: A. agent.1lc.uz only
 
 *Browser*
