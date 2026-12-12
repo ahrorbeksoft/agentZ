@@ -65,7 +65,9 @@ pub(super) fn accent_check() -> Icon {
         .color(Color::Accent)
 }
 
-fn menu_heading(label: impl Into<SharedString>) -> gpui::Div {
+/// A muted 22 px heading over a group: the model list's older models, the right column's
+/// Mode and Speed.
+pub(super) fn menu_heading(label: impl Into<SharedString>) -> gpui::Div {
     div()
         .px(sized(ROW_PADDING))
         .pt(sized(4.))

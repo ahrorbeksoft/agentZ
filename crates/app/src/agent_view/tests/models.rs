@@ -294,6 +294,19 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     for row in [effort_row, mode, speed, ultracode, model_row] {
         assert_eq!(row.size.height, px(28.), "{row:?}");
     }
+    // Mode and Speed name themselves in a 22 px heading above their row, so a long value has
+    // the whole row (`design/model-picker-7`, topic 1 D).
+    for (heading, row) in [
+        ("picker-mode-0-heading", mode),
+        ("picker-setting-0-fast-heading", speed),
+    ] {
+        let heading = cx.debug_bounds(heading).expect("a heading");
+        assert_eq!(heading.size.height, px(22.), "{heading:?}");
+        assert!(
+            (heading.bottom() - row.top()).abs() <= px(1.),
+            "{heading:?} over {row:?}"
+        );
+    }
 
     // One click on an Effort radio row switches effort immediately without closing the picker.
     assert!(cx.debug_bounds("picker-setting-choice-0").is_some());
@@ -304,6 +317,12 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     // Clicking Mode opens the side flyout; choosing Plan sets mode and closes only the flyout.
     click_selector("picker-mode-0", cx);
     let mode_flyout = cx.debug_bounds("picker-flyout").expect("the Mode flyout");
+    // 216 px wide, its 10 px descriptions on tight lines (round 7, topic 2 A).
+    assert_eq!(mode_flyout.size.width, px(216.));
+    let choice = cx
+        .debug_bounds("picker-mode-choice-0")
+        .expect("a mode choice");
+    assert!(choice.size.height < px(44.), "{choice:?}");
     click_selector("picker-mode-choice-1", cx);
     assert!(cx.debug_bounds("picker-flyout").is_none());
     assert!(cx.debug_bounds("model-picker").is_some());

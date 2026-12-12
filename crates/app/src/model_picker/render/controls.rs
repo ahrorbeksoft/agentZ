@@ -3,10 +3,12 @@
 //! - Aligned 36 px header: `"Thinking"` (or `"Effort"`) + active model name.
 //! - Vertical 28 px Effort radio list, or quiet `"No effort levels"` when the model has none
 //!   (topic 3 A).
-//! - Hairline + single canonical `Mode ……… <current> ›` row (topic 2 A, fixing t3code's
-//!   duplicate access bug), `Speed ……… <Standard|Fast> ›` row, and inline `Ultracode` / boolean
-//!   switch rows, each on one 28 px line as tall as the Effort rows (round 6, topic 3 B).
-//! - Side flyout menu floating beside the clicked Mode / Speed / Select option row.
+//! - Hairline + single canonical Mode (topic 2 A, fixing t3code's duplicate access bug) and
+//!   Speed: each a 22 px muted heading over a 28 px row of its value and › alone, so a long
+//!   value never squeezes the name out (`design/model-picker-7`, topic 1 D); and inline
+//!   `Ultracode` / boolean switch rows on one 28 px line (round 6, topic 3 B).
+//! - Side flyout menu floating beside the clicked Mode / Speed / Select option row: 216 px,
+//!   10 px descriptions on 1.35 lines (round 7, topic 2 A).
 
 use agent_client_protocol::v1::schema as acp;
 use gpui::{Anchor, AnyElement, FontWeight, Window, anchored, deferred, point};
@@ -16,11 +18,13 @@ use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
 use super::super::{FlyoutKey, ModelPicker};
 use super::{
     CARD_RADIUS, CARD_WIDTH, HEADER_HEIGHT, HEADER_PADDING, LIST_GAP, LIST_PADDING,
-    RIGHT_COL_WIDTH, ROW_HEIGHT, ROW_PADDING, ROW_RADIUS, accent_check, record_bounds,
-    secondary_size, sized,
+    RIGHT_COL_WIDTH, ROW_HEIGHT, ROW_PADDING, ROW_RADIUS, accent_check, menu_heading,
+    record_bounds, secondary_size, sized,
 };
 
-const FLYOUT_WIDTH: f32 = 188.;
+const FLYOUT_WIDTH: f32 = 216.;
+/// The flyout's names and descriptions, tighter than GPUI's default 1.618.
+const FLYOUT_LINE_HEIGHT: f32 = 1.35;
 /// How far the flyout sits right of its row, and above its top.
 const FLYOUT_GAP: f32 = 14.;
 const FLYOUT_RISE: f32 = 6.;
@@ -303,7 +307,8 @@ impl ModelPicker {
         let row_bounds = self.row_bounds.clone();
         let key_for_bounds = key.clone();
 
-        h_flex()
+        let selector_for_heading = selector.clone();
+        let row = h_flex()
             .id(element_id)
             .relative()
             .debug_selector(move || selector)
@@ -322,14 +327,6 @@ impl ModelPicker {
             })
             .child(
                 div().flex_1().min_w_0().child(
-                    Label::new(label)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .truncate(),
-                ),
-            )
-            .child(
-                div().min_w_0().child(
                     Label::new(value)
                         .size(LabelSize::Small)
                         .color(Color::Default)
@@ -348,7 +345,11 @@ impl ModelPicker {
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_flyout(key.clone(), cx);
-            }))
+            }));
+        let heading_selector = format!("{selector_for_heading}-heading");
+        v_flex()
+            .child(menu_heading(label).debug_selector(move || heading_selector))
+            .child(row)
             .into_any_element()
     }
 
@@ -652,7 +653,7 @@ impl ModelPicker {
             .id(element_id)
             .debug_selector(move || selector)
             .px(sized(8.))
-            .py(sized(6.))
+            .py(sized(5.))
             .gap(sized(8.))
             .rounded(sized(ROW_RADIUS))
             .items_center()
@@ -666,6 +667,7 @@ impl ModelPicker {
                     .flex_1()
                     .min_w_0()
                     .gap(sized(1.))
+                    .line_height(relative(FLYOUT_LINE_HEIGHT))
                     .child(
                         Label::new(name)
                             .size(LabelSize::Small)
@@ -678,7 +680,11 @@ impl ModelPicker {
                             .truncate(),
                     )
                     .when_some(description, |col, desc| {
-                        col.child(Label::new(desc).size(secondary_size()).color(Color::Muted))
+                        col.child(
+                            Label::new(desc)
+                                .size(LabelSize::Custom(sized(10.)))
+                                .color(Color::Muted),
+                        )
                     }),
             )
             .when(is_selected, |row| row.child(accent_check()))

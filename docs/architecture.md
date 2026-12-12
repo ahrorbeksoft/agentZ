@@ -1668,11 +1668,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   - Right `176 px` docked column (`model_picker/render/controls.rs`): `36 px` header aligned on
     the same top rule (`Thinking` / `Effort` + active model name), vertical `28 px` Effort radio
     list (or calm `"No effort levels"` on models without Effort, topic 3 A; on Favorites and
-    Search, bound to the active thread's model), hairline, one single canonical
-    `Mode ……… <current> ›` row opening a floating `188 px` side flyout (topic 2 A, fixing
-    t3code's duplicate `Session Mode` + `Permissions` bug), `Speed ……… <Standard|Fast> ›`
-    flyout row, and inline toggle switch rows (such as `Ultracode`, its switch where the value
-    would be), each on one `28 px` line with the label muted. Zero footer bar.
+    Search, bound to the active thread's model), hairline, one single canonical Mode (topic 2
+    A, fixing t3code's duplicate `Session Mode` + `Permissions` bug) and Speed, each a `22 px`
+    muted heading over a `28 px` row of its value and › alone, so a long value such as
+    "Bypass permissions" never squeezes the name out (`design/model-picker-7`, topic 1 D),
+    opening a floating `216 px` side flyout whose 12 px names and 10 px muted descriptions sit
+    on 1.35 lines (topic 2 A), and inline toggle switch rows (such as `Ultracode`, its switch
+    where the value would be) on one `28 px` line with the label muted. Zero footer bar.
   A setting or mode of the thread's target changes its session; another target has no session,
   so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
   and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
