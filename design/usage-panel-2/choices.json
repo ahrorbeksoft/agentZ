@@ -1,0 +1,67 @@
+{
+  "topics": {
+    "heading": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "rows": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "A": "show fable on when fable is in use"
+      },
+      "note": "",
+      "also": []
+    },
+    "used-up": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "A": "no switch, no use reset, can be done in the card, not here"
+      },
+      "note": "",
+      "also": []
+    },
+    "no-windows": {
+      "pick": "B",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "B": "so, no login button there"
+      },
+      "note": "",
+      "also": []
+    },
+    "hover": {
+      "pick": "D",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "popover": {
+      "pick": "C",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "reset-refresh": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    }
+  },
+  "updated": "2026-12-12T16:30:08.895Z"
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../board/mock.css">
+<style>body { margin: 0; background: #282c33; } .m { margin: 0; }</style>
+</head>
+<body>
+<!-- Draws one of today's views for its screenshot, render-now.html?<topic id>, or a topic's
+     options stacked to check them, render-now.html?<topic id>/options. -->
+<script src="../board/mock.js"></script>
+<script>const TOPICS = [];</script>
+<script src="../planned-ui/mock-planned-ui.js"></script>
+<script src="../composer-subthreads/mock-composer-subthreads.js"></script>
+<script src="mock-usage-panel-2.js"></script>
+<script src="topics-rows.js"></script>
+<script src="topics-states.js"></script>
+<script src="topics-hover.js"></script>
+<script src="nows.js"></script>
+<script>
+const [id, what] = location.search.slice(1).split('/');
+document.body.innerHTML = what === 'options'
+  ? TOPICS.find((t) => t.id === id).options.map((o) => `<div style="color:#dce0e5;font:13px sans-serif;padding:10px 4px 4px">${o.key}. ${o.name}</div>${o.mock()}`).join('')
+  : U2_NOW[id]();
+</script>
+</body>
+</html>

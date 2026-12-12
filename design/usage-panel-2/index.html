@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Thread Panel’s Usage Section Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="usage-panel-2" data-title="The Thread Panel’s Usage Section">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · The Thread Panel’s Usage Section <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You find the usage section at the foot of the thread panel poor, in every view. Your screenshot of a used-up account: the avatar and email, “Weekly”, a long empty track with a lone thin tick near its left end, “Used up” in red, “Resets Sun 13:00 · in 15h 48m” under it, and a plain Switch Account button. The empty track with a stray tick reads as broken.</p>
+<p>Seven topics, one per view: the <b>heading</b>, a <b>window row</b> and several, a <b>used-up window</b> (your screenshot), <b>hovering a row</b>, the <b>popover</b> a click opens, <b>no windows</b> (logged out, API key, not reported, a failed read, the first read), and one the code has that the others miss: <b>past a reset and while it reads again</b>.</p>
+<p>Everything is at the panel’s real width (280 px at the default text size) in One Dark, with Machine load under the usage rows as the panel draws it. “Today” images are mocks of the current code (the previous round’s images predate the section). In One Dark the bars’ track is <code>element.background</code> #2e343e on a #2f343e panel, so today’s mocks show it as near-invisible as it is. Made-up accounts throughout; click a card to see it 1:1. The options build on each other where it says so: topic 1 and topics 3 to 7 draw the rows as 2 D, and topics 2 to 7 the heading as today.</p>`;
+</script>
+<script src="../planned-ui/mock-planned-ui.js"></script>
+<script src="../composer-subthreads/mock-composer-subthreads.js"></script>
+<script src="mock-usage-panel-2.js"></script>
+<script src="topics-rows.js"></script>
+<script src="topics-states.js"></script>
+<script src="topics-hover.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
