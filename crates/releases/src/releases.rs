@@ -62,6 +62,14 @@ impl Release {
     }
 }
 
+/// A release's page on GitHub, with its notes (`gh release create --generate-notes`).
+pub fn release_notes_url(version: &str) -> String {
+    format!(
+        "https://github.com/ahrorbeksoft/agentZ/releases/tag/{}",
+        tag(version)
+    )
+}
+
 /// The tag a version is published under: `0.5.1` and `v0.5.1` are both `v0.5.1`.
 pub fn tag(version: &str) -> String {
     format!("v{}", version.trim_start_matches('v'))
@@ -161,6 +169,26 @@ fn failed(step: FailedStep) -> impl FnOnce(anyhow::Error) -> DownloadError {
     move |error| DownloadError { step, error }
 }
 
+/// The app's download for a platform, as `release.yml` names it: the DMG for a Mac's chip, or
+/// Linux's tar.xz. `os` and `arch` are as Rust names them (`macos`, `aarch64`).
+pub fn app_asset_name(os: &str, arch: &str) -> Option<String> {
+    match os {
+        "macos" => Some(format!("agentZ-macos-{arch}.dmg")),
+        "linux" => Some(format!("agentZ-linux-{arch}.tar.xz")),
+        _ => None,
+    }
+}
+
+/// Whether `candidate` is a newer version than `current`, compared as semver. One that isn't a
+/// version is never newer.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    let parse = |version: &str| semver::Version::parse(version.trim_start_matches('v')).ok();
+    match (parse(candidate), parse(current)) {
+        (Some(candidate), Some(current)) => candidate > current,
+        _ => false,
+    }
+}
+
 /// Downloads `agentz-server-<rust target>.gz` from the release beside `destination`, checks it
 /// against the release's `SHA256SUMS`, unpacks it and renames it over `destination`, ready
 /// to run. A download that doesn't match is deleted, and `destination` is left as it was.
@@ -173,69 +201,8 @@ pub async fn download_server(
     on_step: &(dyn Fn(DownloadStep) + Send + Sync),
 ) -> Result<String, DownloadError> {
     let name = server_asset_name(rust_target);
-    let checksums = release
-        .asset(CHECKSUMS_ASSET)
-        .map_err(failed(FailedStep::Download))?;
-    let checksums = download_text(http_client, &checksums.url)
-        .await
-        .map_err(failed(FailedStep::Download))?;
-    let expected = checksum(&checksums, &name)
-        .ok_or_else(|| {
-            anyhow!(
-                "{CHECKSUMS_ASSET} of agentZ {} doesn't name {name}",
-                release.tag
-            )
-        })
-        .map_err(failed(FailedStep::Checksum))?
-        .to_string();
-    let asset = release.asset(&name).map_err(failed(FailedStep::Download))?;
-
-    // Beside the destination, so the final rename never crosses file systems.
-    let directory = destination
-        .parent()
-        .with_context(|| format!("{} has no folder", destination.display()))
-        .map_err(failed(FailedStep::Install))?;
-    async_fs::create_dir_all(directory)
-        .await
-        .with_context(|| format!("creating {}", directory.display()))
-        .map_err(failed(FailedStep::Install))?;
-    let compressed = temporary_file(directory, ".agentz-server-download-")?;
-
-    log::info!("downloading {}", asset.url);
-    let mut response = http_client
-        .get(&asset.url, AsyncBody::empty(), true)
-        .await
-        .with_context(|| format!("downloading {}", asset.url))
-        .map_err(failed(FailedStep::Download))?;
-    if !response.status().is_success() {
-        return Err(DownloadError {
-            step: FailedStep::Download,
-            error: anyhow!("downloading {}: {}", asset.url, response.status()),
-        });
-    }
-    let total = response
-        .headers()
-        .get(http_client::http::header::CONTENT_LENGTH)
-        .and_then(|length| length.to_str().ok()?.parse().ok());
-    let mut file = async_file(&compressed)?;
-    let report = |received| on_step(DownloadStep::Downloading { received, total });
-    let digest = copy_hashing(response.body_mut(), &mut file, report, total)
-        .await
-        .with_context(|| format!("downloading {}", asset.url))
-        .map_err(failed(FailedStep::Download))?;
-
-    on_step(DownloadStep::Verifying);
-    if !digest.eq_ignore_ascii_case(&expected) {
-        // Dropping the temporary file deletes it.
-        return Err(DownloadError {
-            step: FailedStep::Checksum,
-            error: anyhow!(
-                "{name} doesn't match agentZ {}'s {CHECKSUMS_ASSET} (expected {expected}, got \
-                 {digest})",
-                release.tag
-            ),
-        });
-    }
+    let directory = parent_directory(destination).await?;
+    let compressed = download_checked(http_client, release, &name, directory, on_step).await?;
 
     on_step(DownloadStep::Installing);
     let unpacked = temporary_file(directory, ".agentz-server-unpack-")?;
@@ -254,12 +221,110 @@ pub async fn download_server(
         anyhow::Ok(digest)
     };
     let digest = install.await.map_err(failed(FailedStep::Install))?;
-    unpacked
-        .persist(destination)
+    persist(unpacked, destination)?;
+    Ok(digest)
+}
+
+/// Downloads the release's asset `name` to `destination` as it is, checked against the
+/// release's `SHA256SUMS` first, as the app downloads its own update. A download that doesn't
+/// match is deleted, and `destination` is left as it was.
+pub async fn download_asset(
+    http_client: &dyn HttpClient,
+    release: &Release,
+    name: &str,
+    destination: &Path,
+    on_step: &(dyn Fn(DownloadStep) + Send + Sync),
+) -> Result<(), DownloadError> {
+    let directory = parent_directory(destination).await?;
+    let download = download_checked(http_client, release, name, directory, on_step).await?;
+    persist(download, destination)
+}
+
+/// The folder `destination` goes in, made if it's missing. Downloads go there, so the final
+/// rename never crosses file systems.
+async fn parent_directory(destination: &Path) -> Result<&Path, DownloadError> {
+    let directory = destination
+        .parent()
+        .with_context(|| format!("{} has no folder", destination.display()))
+        .map_err(failed(FailedStep::Install))?;
+    async_fs::create_dir_all(directory)
+        .await
+        .with_context(|| format!("creating {}", directory.display()))
+        .map_err(failed(FailedStep::Install))?;
+    Ok(directory)
+}
+
+/// The release's asset `name`, downloaded into a temporary file in `directory` and checked
+/// against the release's `SHA256SUMS`. Dropping it deletes it.
+async fn download_checked(
+    http_client: &dyn HttpClient,
+    release: &Release,
+    name: &str,
+    directory: &Path,
+    on_step: &(dyn Fn(DownloadStep) + Send + Sync),
+) -> Result<tempfile::NamedTempFile, DownloadError> {
+    let checksums = release
+        .asset(CHECKSUMS_ASSET)
+        .map_err(failed(FailedStep::Download))?;
+    let checksums = download_text(http_client, &checksums.url)
+        .await
+        .map_err(failed(FailedStep::Download))?;
+    let expected = checksum(&checksums, name)
+        .ok_or_else(|| {
+            anyhow!(
+                "{CHECKSUMS_ASSET} of agentZ {} doesn't name {name}",
+                release.tag
+            )
+        })
+        .map_err(failed(FailedStep::Checksum))?
+        .to_string();
+    let asset = release.asset(name).map_err(failed(FailedStep::Download))?;
+    let download = temporary_file(directory, ".agentz-download-")?;
+
+    log::info!("downloading {}", asset.url);
+    let mut response = http_client
+        .get(&asset.url, AsyncBody::empty(), true)
+        .await
+        .with_context(|| format!("downloading {}", asset.url))
+        .map_err(failed(FailedStep::Download))?;
+    if !response.status().is_success() {
+        return Err(DownloadError {
+            step: FailedStep::Download,
+            error: anyhow!("downloading {}: {}", asset.url, response.status()),
+        });
+    }
+    let total = response
+        .headers()
+        .get(http_client::http::header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse().ok());
+    let mut file = async_file(&download)?;
+    let report = |received| on_step(DownloadStep::Downloading { received, total });
+    let digest = copy_hashing(response.body_mut(), &mut file, report, total)
+        .await
+        .with_context(|| format!("downloading {}", asset.url))
+        .map_err(failed(FailedStep::Download))?;
+
+    on_step(DownloadStep::Verifying);
+    if !digest.eq_ignore_ascii_case(&expected) {
+        // Dropping the temporary file deletes it.
+        return Err(DownloadError {
+            step: FailedStep::Checksum,
+            error: anyhow!(
+                "{name} doesn't match agentZ {}'s {CHECKSUMS_ASSET} (expected {expected}, got \
+                 {digest})",
+                release.tag
+            ),
+        });
+    }
+    Ok(download)
+}
+
+fn persist(file: tempfile::NamedTempFile, destination: &Path) -> Result<(), DownloadError> {
+    file.persist(destination)
+        .map(drop)
         .map_err(|error| anyhow::Error::from(error.error))
         .with_context(|| format!("installing {}", destination.display()))
-        .map_err(failed(FailedStep::Install))?;
-    Ok(digest)
+        .map_err(failed(FailedStep::Install))
 }
 
 fn temporary_file(

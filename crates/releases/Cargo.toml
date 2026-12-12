@@ -24,6 +24,7 @@ http_client.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+semver.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 util.workspace = true

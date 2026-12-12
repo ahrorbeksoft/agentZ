@@ -166,3 +166,51 @@ fn finds_checksums_as_sha256sum_lists_them() {
     assert_eq!(tag("0.5.1"), "v0.5.1");
     assert_eq!(tag("v0.5.1"), "v0.5.1");
 }
+
+/// The app's download is checked and kept as it is, for the app to unpack; one that doesn't
+/// match is deleted and the destination isn't made.
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_a_checked_asset_as_it_is() -> Result<()> {
+    const DMG: &[u8] = b"a disk image";
+    let name = app_asset_name("macos", "aarch64").expect("macOS has an app");
+    let fake = FakeRelease::serve("9.9.9", vec![(name.clone(), DMG.to_vec())], None);
+    let http = ReqwestClient::new();
+    let release = read_release(&http, fake.url(), None).await?;
+    let directory = tempfile::tempdir()?;
+    let destination = directory.path().join("9.9.9").join(&name);
+    download_asset(&http, &release, &name, &destination, &|_| {}).await?;
+    assert_eq!(std::fs::read(&destination)?, DMG);
+
+    let fake = FakeRelease::serve(
+        "9.9.9",
+        vec![(name.clone(), DMG.to_vec())],
+        Some(format!("{}  {name}\n", "0".repeat(64))),
+    );
+    let release = read_release(&http, fake.url(), None).await?;
+    let mismatched = directory.path().join("other").join(&name);
+    let error = download_asset(&http, &release, &name, &mismatched, &|_| {})
+        .await
+        .expect_err("doesn't match");
+    assert_eq!(error.step, FailedStep::Checksum);
+    assert!(!mismatched.exists());
+    assert_eq!(std::fs::read_dir(directory.path().join("other"))?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn names_the_app_and_compares_versions() {
+    assert_eq!(
+        app_asset_name("linux", "x86_64").as_deref(),
+        Some("agentZ-linux-x86_64.tar.xz")
+    );
+    assert_eq!(
+        app_asset_name("macos", "x86_64").as_deref(),
+        Some("agentZ-macos-x86_64.dmg")
+    );
+    assert_eq!(app_asset_name("windows", "x86_64"), None);
+    assert!(is_newer("0.5.1", "0.5.0"));
+    assert!(is_newer("v0.10.0", "0.9.9"));
+    assert!(!is_newer("0.5.0", "0.5.0"));
+    assert!(!is_newer("0.4.9", "0.5.0"));
+    assert!(!is_newer("latest", "0.5.0"));
+}
