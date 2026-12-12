@@ -134,12 +134,6 @@ impl AgentView {
         (entries, data)
     }
 
-    /// How many global favorites resolve in this composer, for the chip's keys tooltip.
-    pub(super) fn favorite_models_count(&self, cx: &App) -> usize {
-        let targets = self.model_picker_targets(PickerFor::SentThread, cx);
-        self.favorite_entries(&targets, cx).0.len()
-    }
-
     /// Sends an explicit model/effort pick to the session that is already on its target,
     /// leaving out what it has already: setting it again would only ask the agent again.
     fn set_session_choices(&mut self, choices: ModelChoices, cx: &mut Context<Self>) {

@@ -6,19 +6,18 @@
 use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, Context, Focusable, Window};
-use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
+use gpui::{AnyElement, App, Context, Window};
+use ui::{ButtonLike, PopoverMenu, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::controls::AgentIcon;
 use crate::model_picker::{ModelPicker, ModelPickerInput, model_and_effort};
-use crate::settings_page::{account_entries, account_entry};
 
 use super::agent_picker::PickerFor;
 use super::composer::{ComposerStyle, control_label};
 use super::model_settings::{ModelChipLabel, model_chip_label};
-use super::{AgentView, AgentViewEvent, CycleFavoriteModels, ToggleModelSelector};
+use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
     /// Whether the composer offers another agent or account for a sent thread: any time
@@ -96,9 +95,7 @@ impl AgentView {
                 rest: None,
             },
         };
-        let has_model = model.is_some();
         let disabled = picker == PickerFor::NewThread && self.replacing.is_some();
-        let tooltip = self.who_answers_tooltip(next_agent.as_ref(), has_model, cx);
         let chip = self.render_who_answers_chip(label, disabled, cx);
         let thread = self.thread.clone();
         let client = self.client.clone();
@@ -152,7 +149,7 @@ impl AgentView {
                             )
                         }))
                     })
-                    .trigger_with_tooltip(chip, tooltip)
+                    .trigger(chip)
                     .anchor(picker.menu_anchor())
                     .offset(picker.menu_offset()),
             )
@@ -177,8 +174,12 @@ impl AgentView {
             Some(rest) => format!("{model_name} {rest}").into(),
             None => model_name,
         };
+        // The button draws no background of its own: its hover, a smaller rounding than the
+        // chip's, showed around the chip's corners. The chip itself takes the hover, and keeps
+        // it while its menu is open.
+        let open = self.model_menu.is_deployed();
         ButtonLike::new("who-answers-trigger")
-            .style(ButtonStyle::Subtle)
+            .style(ButtonStyle::Transparent)
             .size(ButtonSize::None)
             .height(px(28.).into())
             .flex_shrink()
@@ -190,7 +191,14 @@ impl AgentView {
                     .px_2()
                     .gap_1p5()
                     .rounded(px(8.))
-                    .bg(colors.element_background.opacity(0.55))
+                    .bg(if open {
+                        colors.element_hover
+                    } else {
+                        colors.element_background.opacity(0.55)
+                    })
+                    .when(!disabled, |chip| {
+                        chip.hover(|style| style.bg(colors.element_hover))
+                    })
                     .border_1()
                     .border_color(colors.border)
                     .child(
@@ -222,88 +230,5 @@ impl AgentView {
                         ),
                     ),
             )
-    }
-
-    /// Who answers, by name ("Claude Agent · Personal" while it has two accounts or more, and
-    /// "from your next message" for one picked while a turn runs), then the keys, as Zed's
-    /// model selector names them (`design/model-visibility`, topic 12 A).
-    fn who_answers_tooltip(
-        &self,
-        next_agent: Option<&(AgentId, SharedString)>,
-        has_model: bool,
-        cx: &Context<Self>,
-    ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-        let (agent_name, agent_id, account) = match next_agent {
-            Some((agent_id, name)) => (
-                name.clone(),
-                Some(agent_id.clone()),
-                self.shown_agent(cx).and_then(|(_, account)| account),
-            ),
-            None => (
-                self.agent_name(cx),
-                self.agent_id.clone(),
-                self.store
-                    .read(cx)
-                    .thread(self.thread_id)
-                    .and_then(|thread| thread.account),
-            ),
-        };
-        let account_name = agent_id.and_then(|agent_id| {
-            let accounts = self.client.read(cx).agent_accounts(&agent_id)?;
-            (account_entries(accounts).len() >= 2).then(|| account_entry(accounts, account).name)
-        });
-        let mut title: SharedString = match account_name {
-            Some(account) => format!("{agent_name} · {account}").into(),
-            None => agent_name,
-        };
-        if next_agent.is_some() {
-            title = format!("{title}, from your next message").into();
-        }
-        let focus = self.composer.focus_handle(cx);
-        let view = cx.weak_entity();
-        // The favorites are counted as the tooltip shows, not on every frame of the composer.
-        move |window: &mut Window, cx: &mut App| {
-            let show_cycle_row = has_model
-                && view
-                    .upgrade()
-                    .is_some_and(|view| view.read(cx).favorite_models_count(cx) > 1);
-            let title = title.clone();
-            let focus = focus.clone();
-            Tooltip::element(move |_, cx| {
-                v_flex()
-                    .gap_1()
-                    .child(Label::new(title.clone()))
-                    .when(has_model, |this| {
-                        this.child(
-                            h_flex()
-                                .pt_1()
-                                .gap_2()
-                                .border_t_1()
-                                .border_color(cx.theme().colors().border)
-                                .justify_between()
-                                .child(Label::new("Change Model"))
-                                .child(ui::KeyBinding::for_action_in(
-                                    &ToggleModelSelector,
-                                    &focus,
-                                    cx,
-                                )),
-                        )
-                    })
-                    .when(show_cycle_row, |this| {
-                        this.child(
-                            h_flex()
-                                .gap_2()
-                                .justify_between()
-                                .child(Label::new("Cycle Favorite Models"))
-                                .child(ui::KeyBinding::for_action_in(
-                                    &CycleFavoriteModels,
-                                    &focus,
-                                    cx,
-                                )),
-                        )
-                    })
-                    .into_any_element()
-            })(window, cx)
-        }
     }
 }

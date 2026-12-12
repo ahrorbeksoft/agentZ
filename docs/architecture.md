@@ -1509,7 +1509,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   from the thread's sides (`render_thread_composer`, composer-2 topic 1 B, from t3code's
   context strip). The footer aligns on a 30 px baseline (`design/model-picker-5`, topic 4 A):
   the left holds a 28 px circular paperclip attach button, then the 28 px who-answers chip
-  ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), a quiet violet-tinted
+  ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model; no tooltip, and the
+  chip's own rounded box takes the hover, as the button's smaller rounding showed behind its
+  corners), a quiet violet-tinted
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. While the session starts, "Loading options…" stands where its choices go. The
@@ -1571,16 +1573,14 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the machine's agent settings or accounts (`ServerClient::settings_revision`) or the app
   settings (favorites, model preferences). Search matches are found again only when the query
   changes, and drawing, hovering and moving the selection only read the cache. The composer
-  gathers the targets as the menu opens and counts favorites as the chip's tooltip shows, not on
-  every frame, so ⌥⌘/ opens the menu after the view's update (`window.defer`). Picking what the
+  gathers the targets as the menu opens, not on every frame, so ⌥⌘/ opens the menu after the view's update (`window.defer`). Picking what the
   session has already (a model, mode or setting) sends nothing. On the server, a thread's
   message updates its account's known options and MCP capabilities only when they differ from
   what's kept (`server/thread_changes.rs`), so streaming doesn't copy and compare every
   account's settings per chunk.
   ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the picker, ⌘1–⌘9 picks the favorite with that number,
   and ⌥⇥ cycles through every favorite across agents (Zed's `ToggleModelSelector` and
-  `CycleFavoriteModels`, topic 12 A); the chip's tooltip names both, the second only with
-  two favorites or more. Picking another target's model or favorite uses the usual switch:
+  `CycleFavoriteModels`, topic 12 A; the Shortcuts sheet names them). Picking another target's model or favorite uses the usual switch:
   a sent thread goes on with that agent and account from the next message, waiting out a
   running turn and handing the conversation off (`agent_view/model_picker_targets.rs`,
   `Request::SwitchAgent`), while a draft is made again with the pick
@@ -2171,7 +2171,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   left of its account at the right, red under 10% or its reset date once used up.
   The picker works while the agent does. Picked mid-turn, the agent or account waits in
   `Thread::next_agent`: the running turn goes on with the agent it started on, the composer
-  chip already shows the new one ("…, from your next message" in its tooltip), a steer still
+  chip already shows the new one, a steer still
   goes to the running agent, and queued messages wait. Once the turn ends
   (`switch_agents_after_turns`), the switch is made and the next message, a queued one too,
   goes to the new agent; picking the running agent again first cancels the wait. A queued
