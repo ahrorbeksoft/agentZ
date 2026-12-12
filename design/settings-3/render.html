@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/mock.css">
+<style>
+body { margin: 0; padding: 8px; background: #0e0f11; }
+.m { --title: #131417; --panel: #131417; --ed: #191b1f; --b: #26272a; --bv: #1f2023; --bf: #4f86f7;
+  --t: #f1f3f7; --mu: #b6bcc8; --ph: #868d9c; --ac: #4fb881; --hov: #202124; --sel: #28292c;
+  /* GPUI's text lines are 1.6 times their size (phi), as the renders of today show. */
+  line-height: 1.6; }
+</style>
+</head>
+<body>
+<!-- Draws a topic's options stacked at full size to check them: render.html?<topic id>, or one
+     option, render.html?<topic id>/<key>. -->
+<script src="../board/mock.js"></script>
+<script>const TOPICS = [];</script>
+<script src="mock-settings-3.js"></script>
+<script src="topics-text.js"></script>
+<script src="topics-nav.js"></script>
+<script src="topics-header.js"></script>
+<script>
+const [id, key] = location.search.slice(1).split('/');
+const topic = TOPICS.find((t) => t.id === id);
+document.body.innerHTML = topic.options.filter((o) => !key || o.key === key).map((o) => `<div style="color:#dce0e5;font:13px sans-serif;padding:10px 4px 4px">${o.key}. ${o.name}</div>${o.mock()}`).join('');
+</script>
+</body>
+</html>
