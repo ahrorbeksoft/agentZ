@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Picker (t3code 3-Column &amp; Mode Inside) Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="model-picker-5" data-title="Model Picker (t3code 3-Column & Mode Inside)">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Model Picker (t3code 3-Column &amp; Mode Inside) <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>A focused design round bringing <b>t3code’s latest 3-column model picker</b> into agentZ’s <b>Neutral Dark</b> UI — while fixing t3code’s duplicate access/mode bug and moving ACP <b>Mode</b> cleanly inside the picker.</p>
+<p><b>What stays fixed across every option:</b> <b>Zero usage clutter</b> anywhere inside the picker (no percentages, no <code>Dec 13</code> dates, no pool usage headings), a <b>strict single fixed size</b> across every tab, agent, model, and search query, and agentZ’s <b>Neutral Dark</b> surfaces (<code>#131417</code> / <code>#191b1f</code> / <code>#21242a</code> / <code>#272b33</code>, <code>rgba(255,255,255,.08)</code> hairlines, 14 px corners, comfortable 13.5–14 px typography).</p>
+<p><b>Fixing t3code’s duplicate access bug:</b> In t3code’s <code>ComposerModelEffort.tsx</code>, ACP <code>Session Mode</code> renders in the right column <i>at the same time</i> as a separate <code>PermissionsMenu</code> (<code>Full access ⌃</code> / <code>Supervised ⌃</code>) in <code>ComposerPickerFooter</code> — leaving two competing access selectors. Here, each agent exposes <b>one canonical ACP Mode control</b> inside the picker, uncluttering the composer footer too. Click any mock to inspect it 1:1.</p>`;
+</script>
+<script src="mock-model-picker-5.js"></script>
+<script src="topics.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
