@@ -467,10 +467,10 @@ fn hovering_a_bar_lists_its_agents(cx: &mut TestAppContext) {
     assert!(drawn(cx, "stats-chart-hover"));
 }
 
-/// A machine still scanning and one out of reach show in the partial line, which goes once
-/// they're left out; an empty range says so in the table, not while a machine scans.
+/// Scanning doesn't push the page down with a partial strip; an empty range says so in the
+/// table once scanning finishes.
 #[gpui::test]
-fn the_partial_line_and_the_empty_state(cx: &mut TestAppContext) {
+fn scanning_keeps_layout_steady_and_waits_for_empty_state(cx: &mut TestAppContext) {
     let empty = UsageStats {
         buckets: Vec::new(),
         sessions: Vec::new(),
@@ -478,7 +478,7 @@ fn the_partial_line_and_the_empty_state(cx: &mut TestAppContext) {
     };
     let sheet = stats_sheet(cx, empty, true);
     let cx = sheet.cx;
-    assert!(drawn(cx, "stats-partial"));
+    assert!(!drawn(cx, "stats-partial"));
     assert!(!drawn(cx, "stats-empty"));
 
     cx.update(|_, cx| {

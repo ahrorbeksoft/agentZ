@@ -1,9 +1,9 @@
-//! The Stats sheet's body, under its header (`design/usage-stats` topics 6 A, 16 C, 17 A;
-//! `design/composer-subthreads` topic 14 A): the partial line, then a row of tiles
-//! (`figures.rs`), the chart across the whole width with the agents as its legend
-//! (`chart.rs`), the cost or tokens by type, the Breakdown (`breakdown.rs`), and the note at
-//! the foot. It asks [`UsageStatsStore`] as the sheet opens, as the range or "Include work
-//! outside agentZ" change, and on ↻, and adds up its answers as the header's menus pick.
+//! The Stats sheet's body, under its header (`design/usage-stats` topics 6 A, 16 C;
+//! `design/composer-subthreads` topic 14 A): a row of tiles (`figures.rs`), the chart across
+//! the whole width with the agents as its legend (`chart.rs`), the cost or tokens by type, the
+//! Breakdown (`breakdown.rs`), and the note at the foot. It asks [`UsageStatsStore`] as the
+//! sheet opens, as the range or "Include work outside agentZ" change, and on ↻, and adds up
+//! its answers as the header's menus pick.
 
 use std::collections::BTreeSet;
 use std::time::SystemTime;
@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use agentz_protocol::agents::AgentId;
 use chrono::{DateTime, Local};
 use gpui::{AnyElement, App, Context, Entity, ScrollHandle, Window};
-use ui::{CommonAnimationExt as _, WithScrollbar as _, prelude::*};
+use ui::{WithScrollbar as _, prelude::*};
 
 use super::StatsView;
 use super::breakdown::{lines, render_breakdown};
@@ -21,7 +21,7 @@ use super::external::external_agents;
 use super::figures::{render_share, render_tiles, type_segments};
 use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
-use crate::machines::{MachineId, Machines};
+use crate::machines::MachineId;
 use crate::sheet_header::join_names;
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
@@ -30,7 +30,6 @@ pub(crate) struct StatsBody {
     /// The range and the agents whose own homes were last asked for, to ask again when they
     /// change.
     asked: Option<(StatsRange, BTreeSet<AgentId>)>,
-    refreshing: bool,
     pub(super) hovered_bar: Option<usize>,
     pub(super) details: Option<Details>,
     scroll: ScrollHandle,
@@ -41,7 +40,6 @@ impl StatsBody {
         Self {
             store: UsageStatsStore::new(cx),
             asked: None,
-            refreshing: false,
             hovered_bar: None,
             details: None,
             scroll: ScrollHandle::new(),
@@ -65,20 +63,13 @@ impl StatsBody {
     pub(crate) fn refresh(&mut self, filters: &StatsFilters, cx: &mut App) {
         let (range, external) = (filters.range, external_agents(filters.include_external, cx));
         self.asked = Some((range, external.clone()));
-        self.refreshing = true;
         self.store
             .update(cx, |store, cx| store.ask(range, external, true, cx));
     }
 
-    /// Whether what ↻ asked for is still coming, which spins it.
-    pub(crate) fn is_refreshing(&self, cx: &App) -> bool {
-        self.refreshing
-            && self
-                .store
-                .read(cx)
-                .machines()
-                .iter()
-                .any(|stats| still_coming(&stats.state))
+    /// Whether any shown machine is still scanning, which spins the header's Refresh icon.
+    pub(crate) fn is_refreshing(&self, filters: &StatsFilters, cx: &App) -> bool {
+        self.pending(filters, cx)
     }
 
     /// The menus' picks as the merge takes them: the machines and agents left in.
@@ -123,90 +114,6 @@ impl StatsBody {
             .read(cx)
             .partial()
             .any(|stats| filters.machines.shows(&stats.machine) && still_coming(&stats.state))
-    }
-
-    /// The partial line (topic 17 A): the machines still scanning, then those whose usage
-    /// isn't counted, and why.
-    fn render_partial_line(&self, filters: &StatsFilters, cx: &App) -> Option<AnyElement> {
-        let store = self.store.read(cx);
-        let machines = Machines::global(cx).read(cx);
-        let mut scanning = Vec::new();
-        let mut unreachable = Vec::new();
-        let mut outdated = Vec::new();
-        let mut failed = Vec::new();
-        for stats in store
-            .partial()
-            .filter(|stats| filters.machines.shows(&stats.machine))
-        {
-            let name = machines.label(stats.machine, cx);
-            match &stats.state {
-                MachineState::Asking | MachineState::Scanning(_) => scanning.push(name),
-                MachineState::CantBeReached => unreachable.push(name),
-                MachineState::UpdateRequired => outdated.push(name),
-                MachineState::Failed(why) => {
-                    failed.push(format!("{name} couldn't count its usage: {why}"))
-                }
-                MachineState::Answered => {}
-            }
-        }
-        let their = |names: &[SharedString]| if names.len() == 1 { "its" } else { "their" };
-        let mut warnings = Vec::new();
-        if !unreachable.is_empty() {
-            warnings.push(format!(
-                "{} can't be reached; {} usage isn't counted.",
-                join_names(&unreachable),
-                their(&unreachable)
-            ));
-        }
-        if !outdated.is_empty() {
-            warnings.push(format!(
-                "{} {} a server update for Stats; {} usage isn't counted.",
-                join_names(&outdated),
-                if outdated.len() == 1 { "needs" } else { "need" },
-                their(&outdated)
-            ));
-        }
-        warnings.extend(failed);
-        if scanning.is_empty() && warnings.is_empty() {
-            return None;
-        }
-        let scanning = (!scanning.is_empty()).then(|| {
-            h_flex()
-                .gap_1p5()
-                .child(
-                    Icon::new(IconName::RotateCw)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted)
-                        .with_rotate_animation(2),
-                )
-                .child(
-                    Label::new(format!(
-                        "Totals are partial while {} {}.",
-                        join_names(&scanning),
-                        if scanning.len() == 1 { "scans" } else { "scan" }
-                    ))
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-                )
-        });
-        Some(
-            h_flex()
-                .debug_selector(|| "stats-partial".into())
-                .flex_none()
-                .flex_wrap()
-                .gap_2()
-                .px(px(18.))
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().colors().border)
-                .children(scanning)
-                .children(warnings.into_iter().map(|warning| {
-                    Label::new(warning)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Warning)
-                }))
-                .into_any_element(),
-        )
     }
 
     /// The note at the foot (topic 16 C), with the prices' date and the agents whose
@@ -312,7 +219,6 @@ impl StatsBody {
             );
         v_flex()
             .size_full()
-            .children(self.render_partial_line(filters, cx))
             .child(
                 div()
                     .id("stats-body-scroll")

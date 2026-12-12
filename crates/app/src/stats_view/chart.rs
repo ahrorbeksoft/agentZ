@@ -79,6 +79,9 @@ fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
     if range == StatsRange::Day && count == 24 {
         return vec![0, 4, 8, 12, 16, 20, 23];
     }
+    if count <= 7 {
+        return (0..count).collect();
+    }
     let steps = 5.min(count - 1);
     let mut indexes: Vec<usize> = (0..=steps)
         .map(|i| (i * (count - 1) + steps / 2) / steps)

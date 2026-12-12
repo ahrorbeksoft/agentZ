@@ -161,10 +161,11 @@ impl StatsView {
             cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::OpenUsage)),
             |_, _, _| {},
         );
+        let filters = Self::filters(cx);
         let refresh = render_refresh_button(
             "stats-refresh",
             "Refresh Stats",
-            self.body.is_refreshing(cx),
+            self.body.is_refreshing(&filters, cx),
             cx.listener(|this, _, _, cx| {
                 let filters = Self::filters(cx);
                 this.body.refresh(&filters, cx);

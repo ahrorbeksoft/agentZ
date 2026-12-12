@@ -125,9 +125,10 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     let controls = cx
         .debug_bounds("composer-controls")
         .expect("the footer's right");
+    let send = cx.debug_bounds("send-box").expect("the action button");
     assert!(
-        ring.right() <= controls.left(),
-        "the ring is at the footer's left"
+        controls.contains(&ring.center()) && ring.right() <= send.left(),
+        "the ring sits right before the action button"
     );
     click_on("context-usage", cx);
     let compacts = |client: &Entity<ServerClient>, cx: &mut VisualTestContext| {

@@ -166,11 +166,27 @@ impl Names {
             .collect();
         for row in &merged.agents {
             if !looks.iter().any(|(agent, _, _)| *agent == row.key) {
-                looks.push((
-                    row.key.clone(),
-                    row.key.to_string().into(),
-                    Icon::new(IconName::Sparkle),
-                ));
+                let registry_name =
+                    Machines::global(cx)
+                        .read(cx)
+                        .clients()
+                        .iter()
+                        .find_map(|client| {
+                            client
+                                .read(cx)
+                                .registry()
+                                .read(cx)
+                                .agent(&row.key)
+                                .map(|agent| agent.name().clone())
+                        });
+                let name = registry_name.unwrap_or_else(|| row.key.to_string().into());
+                let icon = crate::agent_icons::agent_logo_or(
+                    &row.key,
+                    IconName::Sparkle,
+                    Color::Muted,
+                    cx,
+                );
+                looks.push((row.key.clone(), name, icon));
             }
         }
         for (index, (agent, name, icon)) in looks.into_iter().enumerate() {

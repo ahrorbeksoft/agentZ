@@ -13,7 +13,7 @@ use crate::usage_stats::Figures;
 
 /// Secondary tile's narrowest, before the row wraps.
 const TILE_MIN_WIDTH: Pixels = px(140.);
-const HERO_MIN_WIDTH: Pixels = px(215.);
+const HERO_MIN_WIDTH: Pixels = px(200.);
 
 /// Accented Hero primary card + 4 elevated stat cards (`design/usage-stats-2` topic 5 A).
 pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> AnyElement {
@@ -114,6 +114,7 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
                 .text_size(px(32.))
                 .line_height(px(36.))
                 .font_weight(FontWeight::BOLD)
+                .whitespace_nowrap()
                 .text_color(colors.text)
                 .child(hero_value),
         )
@@ -159,7 +160,7 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
         .debug_selector(|| "stats-tiles".into())
         .flex_wrap()
         .items_stretch()
-        .gap_3()
+        .gap_2p5()
         .child(hero)
         .children(
             secondary_tiles
@@ -169,7 +170,7 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
                         .debug_selector(move || selector.to_string())
                         .flex_1()
                         .min_w(TILE_MIN_WIDTH)
-                        .px(px(16.))
+                        .px(px(14.))
                         .py(px(16.))
                         .gap_1()
                         .rounded(px(14.))
@@ -182,13 +183,15 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(colors.text_placeholder)
+                                .whitespace_nowrap()
                                 .child(label),
                         )
                         .child(
                             div()
-                                .text_size(px(24.))
-                                .line_height(px(30.))
+                                .text_size(px(21.))
+                                .line_height(px(28.))
                                 .font_weight(FontWeight::BOLD)
+                                .whitespace_nowrap()
                                 .text_color(value_color)
                                 .child(value),
                         )

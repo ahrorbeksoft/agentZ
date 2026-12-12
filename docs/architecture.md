@@ -776,10 +776,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   column and 52 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`).
   unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
   cache read and cache write tokens, or priced as another model, sent to each machine its
-  row's figures come from, which are then asked again. Figures still coming are dimmed under
-  a partial line (topic 17 A: "Totals are partial while proton scans.", and in yellow the
-  machines that can't be reached, need an update or failed), an empty range says "No usage
-  in the past 30 days." in the table, and the foot says the costs are API-equivalent
+  row's figures come from, which are then asked again. Figures still coming are dimmed while
+  the header's Refresh icon spins (no partial banner shifts the layout), an empty range says
+  "No usage in the past 30 days." in the table, and the foot says the costs are API-equivalent
   estimates with the prices' date (topic 16 C) and which agents' usage isn't counted yet.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
@@ -1512,11 +1511,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   7 A, 8 A & 9 A): the left holds a 28 px circular paperclip attach button, then the 28 px
   who-answers chip ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), then
   the 28 px mode chip with a status icon (tinted accent in Plan mode) and any other session
-  settings, then Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
-  back in the footer on the user's word of December 12, 2026, in the panel's colors: accent,
-  amber from 80%, red from 90%; hover for tokens and cost). While the session starts,
-  "Loading options…" stands where its choices go. The footer's right has
-  the 30 px Send / Stop controls. A thread's
+  settings. While the session starts, "Loading options…" stands where its choices go. The
+  footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
+  in the panel's colors: accent, amber from 80%, red from 90%; hover for tokens and cost) right
+  before the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
   its composer is the card alone; in a
