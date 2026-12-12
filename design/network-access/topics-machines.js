@@ -106,9 +106,9 @@ TOPICS.push({
     },
     {
       key: 'D', name: 'A link or QR code', from: 't3code’s pairing link (t3 pair)',
-      desc: 'Sharing (topic 4) has Pair a Device: a link with a secret good for 10 minutes and once, as a QR code for a phone. Opening it in a browser or another agentZ lets that device in. <code>agentz-server pair</code> prints the same in a terminal.',
+      desc: 'Sharing (topic 4) has Pair a Device: a link with a secret good for 10 minutes and once, as a QR code for a phone. Opening it in a browser (it opens agent.1lc.uz) or another agentZ lets that device in. <code>agentz-server pair</code> prints the same in a terminal, with a code to type instead (topic 9).',
       good: 'The way to get a phone or a borrowed laptop in.', cost: 'A link is a password while it lasts.',
-      mock: () => naOverWindow(naDialog('Pair a Device', `<div class="row" style="gap:16px;align-items:center">${naQr(120)}<div class="col" style="gap:8px;min-width:0"><span class="sm mu">Scan it, or open the link on the device. It works once, for 10 minutes.</span><span class="mono-font" style="font-size:11.5px;color:var(--t);overflow-wrap:anywhere">https://devbox1.tail4c2e.ts.net/pair#k=7Qd2…Xw</span><span class="row g2">${naBtn('Copy Link', { icon: 'copy' })}</span></div></div>`, { buttons: naBtn('Done', { primary: true }), w: 480 }), { h: 400 }),
+      mock: () => naOverWindow(naDialog('Pair a Device', `<div class="row" style="gap:16px;align-items:center">${naQr(120)}<div class="col" style="gap:8px;min-width:0"><span class="sm mu">Scan it, or open the link on the device. It works once, for 10 minutes.</span><span class="mono-font" style="font-size:11.5px;color:var(--t);overflow-wrap:anywhere">https://agent.1lc.uz/pair#devbox1.tail4c2e.ts.net/7Qd2…Xw</span><span class="row g2">${naBtn('Copy Link', { icon: 'copy' })}</span></div></div>`, { buttons: naBtn('Done', { primary: true }), w: 480 }), { h: 400 }),
     },
     {
       key: 'E', name: 'Anyone on this network', from: 'new',
@@ -128,7 +128,7 @@ const naDevices = () => naSection('Devices with access', [
 const naSharingRows = () => [
   naRow('This network', 'Listen on 192.168.1.40 and announce over Bonjour, so apps here find it.', naSwitch(true)),
   naRow('Tailscale', 'Listen on devbox1.tail4c2e.ts.net. Tailscale runs here as dana@northwind.dev.', naSwitch(true)),
-  naRow('Browsers', 'Serve agentZ to browsers on the routes above (topic 7).', naSwitch(true)),
+  naRow('Browsers', 'Let browsers at agent.1lc.uz connect on the routes above (topic 8).', naSwitch(true)),
 ];
 TOPICS.push({
   id: 'sharing', section: 'Machines', title: 'Where a machine’s network access is set',
@@ -201,7 +201,7 @@ TOPICS.push({
   options: [
     {
       key: 'A', name: 'Use the Tailscale already running', from: 't3code’s Tailscale routes and Tailscale HTTPS',
-      desc: 'Where Tailscale runs, the server listens on its tailnet address and agentZ finds tailnet peers with <code>tailscale status --json</code>. For browsers it turns on <code>tailscale serve</code> (HTTPS with a real certificate at devbox1.tail4c2e.ts.net) when you switch Browsers on, and off when you switch them off. Where Tailscale isn’t installed or signed in, Sharing says so with a link to install it.',
+      desc: 'Where Tailscale runs, the server listens on its tailnet address and agentZ finds tailnet peers with <code>tailscale status --json</code>. For browsers it turns on <code>tailscale serve</code> (HTTPS with a real certificate at devbox1.tail4c2e.ts.net, which agent.1lc.uz can connect to) when you switch Browsers on, and off when you switch them off. Where Tailscale isn’t installed or signed in, Sharing says so with a link to install it.',
       good: 'Nothing to configure; browsers get real HTTPS.', cost: 'Needs MagicDNS and HTTPS certificates on in the tailnet’s admin (agentZ says so if they’re off).',
       mock: () => naPiece(naPage('Sharing', [naSection('Network access', [naRow('This network', 'Listen on 192.168.1.40 and announce over Bonjour.', naSwitch(true)), naRow('Tailscale', `<span class="row g15">${naDot('ok')}Signed in as dana@northwind.dev · devbox1.tail4c2e.ts.net</span>`, naSwitch(true)), naRow('Browsers', `<span class="row g15">${ic('lock', 'xs')}https://devbox1.tail4c2e.ts.net, served by <code>tailscale serve</code></span>`, naSwitch(true))])], { right: naDd('devbox1', { icon: ic('server', 'sm mu') }) }), { h: 330 }),
     },

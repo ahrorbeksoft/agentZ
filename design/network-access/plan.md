@@ -56,6 +56,28 @@ its relay (T3 Connect) is left out: machines elsewhere are reached over Tailscal
    sets each machine's switches and devices through requests to that machine's server, so a
    headless devbox1 is set from this Mac.
 
+## agent.1lc.uz (the update of December 12)
+
+The user wants agentZ in a browser at agent.1lc.uz, with no app installed, reaching servers
+directly; Tailscale optional; pairing by a code from `agentz-server pair`. 1lc.uz's DNS is on
+Cloudflare. Round topics 8, 9, 11 and 12 decide the parts below; this is what they stand on.
+
+- **Browsers' rule:** an https page opens only `wss://` connections to a name with a trusted
+  certificate (mixed content). Tailscale HTTPS (`tailscale serve`) gives one; a LAN address
+  (`ws://192.168.1.40:7400`) is blocked. So this network needs a public name pointing at the
+  private address, with a real certificate (topic 11 A, Plex's plex.direct): `devbox1.lan.1lc.uz`,
+  a Let's Encrypt certificate made by the server through a DNS-01 challenge.
+- **The site:** static files on Cloudflare Pages, deployed by the release script with each
+  version (topic 8 A). It keeps no data; the browser stores its machines and device tokens and
+  caches the app for offline use at home.
+- **A Worker** (only if topics 9 B or 11 A are picked): pairing rendezvous (code hash → the
+  server's routes and fingerprint, 10 minutes, once, rate-limited) and DNS records for joined
+  servers' `lan.1lc.uz` names and their ACME TXT challenges. It holds the Cloudflare key; it
+  never carries traffic.
+- **Servers** check a WebSocket's `Origin` and let in `https://agent.1lc.uz` only (and the
+  app's own connections). `agentz-server pair` prints the code, link and QR code and waits for
+  the browser; `agentz-server devices` lists and revokes.
+
 ## The browser
 
 The app built for `wasm32-unknown-unknown` with `gpui_platform`'s web backend, if topic 7
