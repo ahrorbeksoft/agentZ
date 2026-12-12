@@ -447,6 +447,10 @@ impl AgentView {
                     .pt_1()
                     .opacity(REPLACED_OPACITY)
                     .children(messages.iter().map(|(is_user, markdown)| {
+                        let clicked = cx.weak_entity();
+                        let on_click = move |url: SharedString, _: &mut Window, cx: &mut App| {
+                            clicked.update(cx, |this, cx| this.open_link(&url, cx)).ok();
+                        };
                         if *is_user {
                             v_flex()
                                 .w_full()
@@ -462,10 +466,13 @@ impl AgentView {
                                         .rounded_xl()
                                         .bg(user_message_background(cx))
                                         .text_ui(cx)
-                                        .child(MarkdownElement::new(
-                                            markdown.clone(),
-                                            chat_style(window, cx),
-                                        )),
+                                        .child(
+                                            MarkdownElement::new(
+                                                markdown.clone(),
+                                                chat_style(window, cx),
+                                            )
+                                            .on_url_click(on_click),
+                                        ),
                                 )
                                 .into_any_element()
                         } else {
@@ -474,10 +481,10 @@ impl AgentView {
                                 .px_5()
                                 .py_1p5()
                                 .text_ui(cx)
-                                .child(MarkdownElement::new(
-                                    markdown.clone(),
-                                    reply_style(window, cx),
-                                ))
+                                .child(
+                                    MarkdownElement::new(markdown.clone(), reply_style(window, cx))
+                                        .on_url_click(on_click),
+                                )
                                 .into_any_element()
                         }
                     }))

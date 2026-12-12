@@ -261,31 +261,100 @@ fn a_chat_has_no_folder_to_open(cx: &mut TestAppContext) {
     assert!(requests.borrow().is_empty());
 }
 
-/// A file link in a message opens in the last used editor, at its line and from the
-/// thread's folder where it's relative; a web link goes to the OS.
+/// A file link or mention in a local thread opens in the OS default app instead of forcing
+/// the configured editor; a web link goes to the OS via `open_url`.
 #[gpui::test]
-fn a_file_link_opens_in_the_editor_at_its_line(cx: &mut TestAppContext) {
+fn a_file_link_opens_in_the_default_app(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
-    let requests = answer_editors(&client, &["vscode"], cx);
+    let requests = answer_editors(&client, &["zed", "vscode"], cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.last_editor = Some("zed".into()), cx);
+        });
+    });
+
+    // Clicking a sent file mention in a user message opens it in the OS default app.
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage(
+                "[@Screen Recording 1.mov](file:///Users/me/Desktop/Screen%20Recording%201.mov)"
+                    .into(),
+            )],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let text = cx.debug_bounds("inner").expect("the message's text");
+    cx.simulate_click(
+        gpui::point(text.left() + px(12.), text.top() + px(10.)),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_path(),
+        Some(PathBuf::from("/Users/me/Desktop/Screen Recording 1.mov"))
+    );
+    assert!(requests.borrow().is_empty());
+
+    // Absolute and folder-relative file links (even with line numbers) also open in the
+    // OS default app rather than the editor.
     view.update_in(cx, |view, _, cx| {
         view.open_link("/Users/me/agentZ/AUDIT.md", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_path(),
+        Some(PathBuf::from("/Users/me/agentZ/AUDIT.md"))
+    );
+    view.update_in(cx, |view, _, cx| {
         view.open_link("src/main.rs:12", cx);
         view.open_link("https://example.com/a.rs", cx);
     });
     cx.run_until_parked();
     assert_eq!(
-        *requests.borrow(),
-        [
-            opened("vscode", "/Users/me/agentZ/AUDIT.md"),
-            Request::OpenInEditor {
-                editor: "vscode".into(),
-                path: "/tmp/demo/src/main.rs".into(),
-                line: Some(12),
-            },
-        ]
+        cx.opened_path(),
+        Some(PathBuf::from("/tmp/demo/src/main.rs"))
     );
+    assert!(requests.borrow().is_empty());
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
+}
+
+/// A file link in a remote SSH thread opens over SSH in a remote-capable editor (since the
+/// local OS cannot open remote paths directly), or reports an error when none is installed.
+#[gpui::test]
+fn a_remote_file_link_opens_over_ssh_in_an_editor(cx: &mut TestAppContext) {
+    let (mac, devbox) = two_machines(cx);
+    devbox.update(cx, |client, _| {
+        client.set_transport_for_test(crate::server_client::Transport::Ssh("devbox1".into()))
+    });
+    let (view, cx) = open_on(&devbox, 2, cx);
+    let _requests = answer_editors(&mac, &["vscode"], cx);
+
+    view.update_in(cx, |view, _, cx| {
+        view.open_link("src/main.rs:12", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("vscode://vscode-remote/ssh-remote+devbox1/tmp/demo/src/main.rs:12")
+    );
+    assert_eq!(cx.opened_path(), None);
+
+    let _requests = answer_editors(&mac, &["webstorm"], cx);
+    view.update_in(cx, |view, _, cx| {
+        view.open_link("src/main.rs:12", cx);
+    });
+    cx.run_until_parked();
+    let error = view.read_with(cx, |view, _| view.continue_error.clone());
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|text| text.contains("no editor here opens files on another machine")),
+        "{error:?}"
+    );
+    assert_eq!(cx.opened_path(), None);
 }
 
 /// Narrow, the floating panel opens the folder in an editor too.
