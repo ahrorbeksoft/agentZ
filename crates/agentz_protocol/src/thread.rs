@@ -161,6 +161,11 @@ pub struct ThreadState {
     /// The agent's notices that haven't been dismissed, oldest first.
     #[serde(default)]
     pub notices: Vec<SessionNotice>,
+    /// The message the agent predicts the user sends next, offered in the empty composer
+    /// (ACP's `prompt_suggestions_update`, t3code's prompt suggestion). Not saved, as an
+    /// agent doesn't replay it: the next turn withdraws it.
+    #[serde(default)]
+    pub prompt_suggestion: Option<SharedString>,
     /// The command the agent was started with, for its terminal login methods.
     pub command: Option<AgentCommand>,
     pub cwd: PathBuf,
@@ -600,6 +605,10 @@ impl ThreadView {
 
     pub fn notices(&self) -> &[SessionNotice] {
         &self.state.notices
+    }
+
+    pub fn prompt_suggestion(&self) -> Option<&SharedString> {
+        self.state.prompt_suggestion.as_ref()
     }
 
     /// Whether the agent is compacting its context, which is its work while it does.

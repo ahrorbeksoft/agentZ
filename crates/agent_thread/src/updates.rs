@@ -198,8 +198,33 @@ impl AgentThread {
             acp::SessionUpdate::CompactionSummaryChunk(chunk) => {
                 self.append_compaction_summary(chunk)
             }
+            acp::SessionUpdate::PromptSuggestionsUpdate(update) => {
+                self.apply_prompt_suggestions(update)
+            }
             _ => {}
         }
+    }
+
+    /// Offers the agent's likeliest next prompt, as t3code does one: its text alone, since
+    /// accepting it only fills the composer. One that reads as agentZ's notice of ended tasks
+    /// only imitates the messages agentZ sends in the user's place (t3code's "Delegated task"
+    /// check). It comes right after the turn's result, which may be read after it, so it isn't
+    /// turned down while the turn looks unfinished: the next turn's start withdraws it, and
+    /// the composer offers it only while the agent is idle.
+    fn apply_prompt_suggestions(&mut self, update: acp::PromptSuggestionsUpdate) {
+        let text = update.suggestions.into_iter().find_map(|suggestion| {
+            let text: String = suggestion
+                .prompt
+                .iter()
+                .filter_map(|block| match block {
+                    acp::ContentBlock::Text(text) => Some(text.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let text = text.trim();
+            (!text.is_empty() && !text.starts_with("Delegated task")).then(|| text.to_string())
+        });
+        self.view.state.prompt_suggestion = text.map(Into::into);
     }
 
     /// Zed's upsert: the first update places the compaction, later ones patch it. A summary

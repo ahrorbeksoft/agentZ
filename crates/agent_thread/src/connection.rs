@@ -27,7 +27,9 @@ use crate::{
 /// Spawns the agent and wires up and initializes the ACP connection. The agent's process and
 /// transport run in `agent_tasks`, and report through `sender`. With `acp_v2`, the agent is
 /// asked for ACP v2, and one that refuses it is started again on v1, as Zed's `AcpConnection`
-/// does; otherwise it's asked for v1 only.
+/// does; otherwise it's asked for v1 only. With `prompt_suggestions`, agentZ says it takes the
+/// agent's predicted next prompts.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect(
     command: AgentCommand,
     cwd: PathBuf,
@@ -36,6 +38,7 @@ pub(crate) async fn connect(
     mcp_host: Option<McpHost>,
     agent_tasks: &mut JoinSet<()>,
     acp_v2: bool,
+    prompt_suggestions: bool,
 ) -> Result<Connected> {
     if !acp_v2 {
         return connect_with(
@@ -47,6 +50,7 @@ pub(crate) async fn connect(
             agent_tasks,
             Translator::v1(),
             Arc::new(AtomicBool::new(true)),
+            prompt_suggestions,
         )
         .await?
         .context("the agent refused ACP v1");
@@ -61,6 +65,7 @@ pub(crate) async fn connect(
         agent_tasks,
         Translator::asking(),
         reports_exit.clone(),
+        prompt_suggestions,
     )
     .await?;
     if let Some(connected) = asked {
@@ -83,6 +88,7 @@ pub(crate) async fn connect(
         agent_tasks,
         Translator::v1(),
         Arc::new(AtomicBool::new(true)),
+        prompt_suggestions,
     )
     .await?
     .context("the agent refused ACP v1")
@@ -100,6 +106,7 @@ async fn connect_with(
     agent_tasks: &mut JoinSet<()>,
     translator: Translator,
     reports_exit: Arc<AtomicBool>,
+    prompt_suggestions: bool,
 ) -> Result<Option<Connected>> {
     // Stopped by `ProcessGuard` rather than on drop, so a handed-off agent can outlive this
     // process. In a group of its own, so what it starts stops with it.
@@ -170,7 +177,7 @@ async fn connect_with(
     let initialize = connection
         .send_request(
             acp::InitializeRequest::new(ProtocolVersion::V1)
-                .client_capabilities(client_capabilities(supports_terminals))
+                .client_capabilities(client_capabilities(supports_terminals, prompt_suggestions))
                 .client_info(acp::Implementation::new("agentZ", version)),
         )
         .block_task();
@@ -230,8 +237,23 @@ fn is_invalid_v2_initialize(error: &agent_client_protocol::Error) -> bool {
         .is_some()
 }
 
-/// What agentZ supports, as Zed's `client_capabilities_for_agent` says it.
-pub(crate) fn client_capabilities(supports_terminals: bool) -> acp::ClientCapabilities {
+/// What agentZ supports, as Zed's `client_capabilities_for_agent` says it. Prompt suggestions
+/// are the user's choice (Settings › General › Experimental), as t3code's Labs switch: an agent
+/// that predicts the next prompt spends a request of the user's plan on each.
+pub(crate) fn client_capabilities(
+    supports_terminals: bool,
+    prompt_suggestions: bool,
+) -> acp::ClientCapabilities {
+    let mut session = acp::ClientSessionCapabilities::new()
+        .config_options(
+            acp::SessionConfigOptionsCapabilities::new()
+                .boolean(acp::BooleanConfigOptionCapabilities::new()),
+        )
+        .notices(acp::NoticeCapabilities::new())
+        .compaction(acp::CompactionCapabilities::new());
+    if prompt_suggestions {
+        session = session.prompt_suggestions(acp::PromptSuggestionsCapabilities::new());
+    }
     acp::ClientCapabilities::new()
         .terminal(supports_terminals)
         // The server runs terminal logins itself (`TerminalKey::Login`). Agents offer them
@@ -245,15 +267,7 @@ pub(crate) fn client_capabilities(supports_terminals: bool) -> acp::ClientCapabi
                 .meta(acp::Meta::from_iter([("gateway".to_string(), true.into())])),
         )
         // Notices and compaction updates, which Zed shows behind its ACP beta setting.
-        .session(
-            acp::ClientSessionCapabilities::new()
-                .config_options(
-                    acp::SessionConfigOptionsCapabilities::new()
-                        .boolean(acp::BooleanConfigOptionCapabilities::new()),
-                )
-                .notices(acp::NoticeCapabilities::new())
-                .compaction(acp::CompactionCapabilities::new()),
-        )
+        .session(session)
         .elicitation(
             acp::ElicitationCapabilities::new()
                 .form(acp::ElicitationFormCapabilities::new())

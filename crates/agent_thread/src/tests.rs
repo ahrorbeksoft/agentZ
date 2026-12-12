@@ -8,6 +8,7 @@ mod hand_off;
 mod instructions;
 mod logins;
 mod modes;
+mod prompt_suggestions;
 mod sessions;
 mod steering;
 mod subagents;
@@ -119,6 +120,7 @@ fn start_asking(
         None,
         None,
         acp_v2,
+        false,
     ))
 }
 

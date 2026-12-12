@@ -763,6 +763,11 @@ pub enum Request {
     /// app's setting, given to each server as it connects and as it changes. Agents started
     /// after it changes use it.
     SetAcpV2(bool),
+    /// Whether agents are told agentZ takes their predictions of the user's next prompt
+    /// (Settings › General › Experimental), shown in the empty composer. The app's setting,
+    /// given to each server as it connects and as it changes. Agents started after it changes
+    /// use it.
+    SetPromptSuggestions(bool),
     /// Whether agents use their own subagents for same-agent work they split off by
     /// themselves; off, every subagent is a subthread. A subthread the user asks for is
     /// always one. The app's setting, given to each server as it connects and as it changes.

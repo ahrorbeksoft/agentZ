@@ -922,6 +922,10 @@ impl Server {
                 self.set_acp_v2(acp_v2)?;
                 Ok(Response::Ok)
             }
+            Request::SetPromptSuggestions(prompt_suggestions) => {
+                self.set_prompt_suggestions(prompt_suggestions)?;
+                Ok(Response::Ok)
+            }
             Request::SetNativeSubagents(native_subagents) => {
                 self.set_native_subagents(native_subagents)?;
                 Ok(Response::Ok)

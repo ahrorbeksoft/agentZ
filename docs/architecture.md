@@ -1358,6 +1358,19 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   composer's context ring opens a menu with Compact Context, which sends `/compact` (a click
   alone compacted too easily by accident); otherwise the ring only has its tooltip. `agentz_thread_read` reports compactions with the
   activity.
+- **Prompt suggestions** (`AgentThread::apply_prompt_suggestions`, `ThreadState::prompt_suggestion`,
+  `Request::SetPromptSuggestions`, `server/prompt_suggestions.rs`; t3code's prompt suggestion,
+  `usePromptSuggestion.ts`; design round `design/prompt-suggestions/`): with the experimental
+  switch on (kept in `prompt-suggestions.json`, off by default as t3code's Labs switch, since
+  each prediction is a request on the user's plan), agentZ tells agents it takes ACP's
+  unstable `prompt_suggestions_update` (`ClientSessionCapabilities::prompt_suggestions`, in
+  `initialize`, so agents started before a change keep theirs). Claude Agent then sends the
+  message it predicts the user sends next once a turn ends. The thread keeps the first
+  suggestion's text, unsaved, and drops it when the agent withdraws it (an empty list) or the
+  next turn starts; a blank one, or one that reads as agentZ's notice of ended tasks
+  ("Delegated task …", t3code's check), offers nothing. It isn't turned down while the turn
+  looks unfinished, since it can be read before the turn's result. The composer's side waits
+  on the design round.
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
   `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
   `thread_inspector/servers.rs` and `thread_inspector/rows.rs`, `subthread_rows.rs`,

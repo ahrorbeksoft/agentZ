@@ -33,6 +33,7 @@ mod message_searches;
 mod model_preferences;
 mod native_subagents;
 mod prompt_requests;
+mod prompt_suggestions;
 mod queue_requests;
 mod repository_reads;
 pub(crate) mod restarts;
@@ -331,6 +332,8 @@ pub(crate) struct Server {
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.
     acp_v2: bool,
+    /// Agents are told agentZ takes their predictions of the next prompt.
+    prompt_suggestions: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves.
     native_subagents: bool,
     /// Ended tasks whose changes are being read, announced once they're known.

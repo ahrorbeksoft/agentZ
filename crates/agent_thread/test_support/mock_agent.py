@@ -31,7 +31,9 @@ A prompt of "refuse" ends its turn as refused (stop reason `refusal`), with noth
 "max-tokens" starts a reply, then ends the turn at its output limit (`max_tokens`).
 A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
-word at a time, 500 ms apart, then replies. To a client that takes ACP's notices, "notice" sends
+word at a time, 500 ms apart, then replies. To a client that takes prompt suggestions,
+"suggest [text]" replies, then suggests the text (or "Run the tests") as the next prompt, and
+the next prompt withdraws it. To a client that takes ACP's notices, "notice" sends
 a warning and a notice of a severity of its own, then replies; to one that takes compaction
 updates, "/compact" (its compact command) compacts the context, streaming a summary, and
 "compact-fail" fails to. "idle-compact" ends its turn, then on ACP v2 compacts by itself half
@@ -397,6 +399,10 @@ standard_subagents = False
 # Whether the client takes ACP's notices and compaction updates (`clientCapabilities.session`).
 takes_notices = False
 takes_compaction = False
+# Whether the client takes predicted next prompts (`clientCapabilities.session.promptSuggestions`),
+# and whether one is offered now: the next prompt withdraws it, as Claude Agent's does.
+takes_suggestions = False
+suggesting = False
 compaction_count = 0
 # The subagent of the "subagent-stop" prompt, which works until it's stopped: its session, the
 # session it runs under, and the prompt's request id.
@@ -1288,6 +1294,7 @@ for message in incoming():
         session_capabilities = capabilities.get("session") or {}
         takes_notices = session_capabilities.get("notices") is not None
         takes_compaction = session_capabilities.get("compaction") is not None
+        takes_suggestions = session_capabilities.get("promptSuggestions") is not None
         if capabilities.get("auth", {}).get("terminal"):
             auth_methods.append({"id": "mock-terminal-login", "name": "Log in in a terminal",
                                  "type": "terminal", "args": ["--login"]})
@@ -1497,6 +1504,10 @@ for message in incoming():
         else:
             instruction_marks.append("none")
         prompt_text = SCRIPTS.get(prompt_text, prompt_text)
+        if suggesting:
+            suggesting = False
+            update(params["sessionId"],
+                   {"sessionUpdate": "prompt_suggestions_update", "suggestions": []})
         if running_turn is not None and ANTIGRAVITY and antigravity_steers():
             # `agy acp` carries the running turn on under the new prompt.
             update(params["sessionId"], {"sessionUpdate": "tool_call_update",
@@ -1727,6 +1738,14 @@ for message in incoming():
                           resumes="resume" in words)
         elif prompt_text == "subagent-stop":
             start_stoppable_subagent(message["id"], params["sessionId"])
+        elif (prompt_text == "suggest" or prompt_text.startswith("suggest ")) and takes_suggestions:
+            session_id = params["sessionId"]
+            finish_prompt(message["id"], session_id, prompt_text)
+            # After the turn's result, as Claude Agent predicts the next prompt once it ends.
+            suggestion = prompt_text[len("suggest "):] or "Run the tests"
+            suggesting = True
+            update(session_id, {"sessionUpdate": "prompt_suggestions_update", "suggestions": [
+                {"prompt": [{"type": "text", "text": suggestion}]}]})
         elif prompt_text == "notice" and takes_notices:
             session_id = params["sessionId"]
             update(session_id, {"sessionUpdate": "notice", "severity": "warning",

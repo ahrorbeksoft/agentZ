@@ -573,3 +573,45 @@ async fn images_are_kept_for_the_thread() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// With prompt suggestions on, a thread's agent is told agentZ takes them, and the next prompt
+/// it predicts reaches the client until the thread's next turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_suggestions_reach_the_client_while_they_are_on() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SetPromptSuggestions(true)).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("suggest Ship it"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working()
+                && thread
+                    .prompt_suggestion()
+                    .is_some_and(|text| text.as_ref() == "Ship it")
+        })
+        .await;
+
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && thread.prompt_suggestion().is_none()
+        })
+        .await;
+}

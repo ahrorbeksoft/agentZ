@@ -24,7 +24,7 @@ impl AgentThread {
     /// Starts the agent and an ACP session in `cwd`. With `previous_session`, the earlier
     /// conversation is loaded (or at least resumed) when the agent supports it. Prompts sent
     /// before the session is ready are queued. With `acp_v2`, the agent is asked for ACP v2
-    /// first.
+    /// first; with `prompt_suggestions`, for its predicted next prompts.
     ///
     /// Pass what arrives on the returned inbox to [`Self::handle`], and drain
     /// [`Self::take_events`] after each call.
@@ -38,6 +38,7 @@ impl AgentThread {
         terminal_host: Option<TerminalHost>,
         mcp_host: Option<McpHost>,
         acp_v2: bool,
+        prompt_suggestions: bool,
     ) -> (Self, ThreadInbox) {
         let (mut this, inbox) =
             Self::new(Some(runtime), agent_name, ConnectionStatus::Connecting, cwd);
@@ -45,6 +46,7 @@ impl AgentThread {
         this.terminal_host = terminal_host;
         this.mcp_host = mcp_host;
         this.acp_v2 = acp_v2;
+        this.prompt_suggestions = prompt_suggestions;
         this.connect_agent(command);
         (this, inbox)
     }
@@ -105,6 +107,7 @@ impl AgentThread {
         let terminal_host = self.terminal_host.clone();
         let mcp_host = self.mcp_host.clone();
         let acp_v2 = self.acp_v2;
+        let prompt_suggestions = self.prompt_suggestions;
         self.spawn_task(async move {
             // The agent's own tasks, which stop the agent when dropped.
             let mut agent_tasks = JoinSet::new();
@@ -118,6 +121,7 @@ impl AgentThread {
                     mcp_host,
                     &mut agent_tasks,
                     acp_v2,
+                    prompt_suggestions,
                 )
                 .await?;
                 anyhow::Ok((command, connected))

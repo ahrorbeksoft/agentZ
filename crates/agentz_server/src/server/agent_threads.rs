@@ -247,6 +247,7 @@ impl Server {
             Some(self.agent_terminal_host(thread_id)),
             Some(self.agent_mcp_host()),
             self.acp_v2,
+            self.prompt_suggestions,
         );
         agent_thread.set_session_login(session_login);
         agent_thread.set_agent_version(self.agent_version(&agent_id));

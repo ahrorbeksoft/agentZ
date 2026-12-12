@@ -383,6 +383,9 @@ impl AgentThread {
         if working {
             // The agent went on, with the result it was due to bring or with a new prompt.
             self.background_result_due = false;
+            // A prediction of the next prompt is about the turn that ended, as Claude Agent
+            // withdraws its own once work starts.
+            self.view.state.prompt_suggestion = None;
         }
         if !working {
             self.working_on_its_own = false;

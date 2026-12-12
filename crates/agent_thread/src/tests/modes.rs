@@ -76,7 +76,7 @@ fn reads_antigravity_versions() {
 /// doesn't write them (t3code keeps `writeTextFile` off for it too).
 #[test]
 fn leaves_writing_files_to_the_agent() {
-    assert!(!client_capabilities(true).fs.write_text_file);
+    assert!(!client_capabilities(true, false).fs.write_text_file);
 }
 
 /// `agy acp` has no YOLO mode, so agentZ offers one: the agent stays in `default`, which

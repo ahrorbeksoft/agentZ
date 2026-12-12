@@ -1,0 +1,27 @@
+{
+  "topics": {
+    "shows": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "keys": {
+      "pick": null,
+      "picks": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    }
+  },
+  "updated": "2026-12-12T16:23:13.583Z"
+}

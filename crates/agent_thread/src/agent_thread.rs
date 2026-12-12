@@ -438,6 +438,9 @@ pub struct AgentThread {
     /// The agent is asked for ACP v2 before v1 (Settings › General › Experimental), for each
     /// start of it.
     acp_v2: bool,
+    /// The agent is told agentZ takes its predicted next prompts (Settings › General ›
+    /// Experimental), for each start of it.
+    prompt_suggestions: bool,
     /// The login method that reads a key from the agent's environment, which clients are asked
     /// for ([`Self::set_key_method`]).
     key_method: Option<acp::AuthMethodId>,
@@ -755,6 +758,7 @@ impl AgentThread {
             checked_logged_in: None,
             auth_status_updated: false,
             acp_v2: false,
+            prompt_suggestions: false,
             key_method: None,
             terminal_login: None,
             authenticate_once_connected: None,

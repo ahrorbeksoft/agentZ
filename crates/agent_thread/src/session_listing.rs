@@ -68,6 +68,7 @@ pub async fn agent_info(
         None,
         &mut agent_tasks,
         acp_v2,
+        false,
     );
     let deadline = tokio::time::sleep(AGENT_INFO_TIMEOUT);
     tokio::pin!(connecting, deadline);
@@ -130,6 +131,7 @@ pub async fn list_sessions(command: CommandFuture, acp_v2: bool) -> Result<Sessi
             None,
             &mut agent_tasks,
             acp_v2,
+            false,
         )
         .await?;
         if connected.capabilities.session_capabilities.list.is_none() {
@@ -187,6 +189,7 @@ pub async fn delete_sessions(
             None,
             &mut agent_tasks,
             acp_v2,
+            false,
         )
         .await?;
         if connected.capabilities.session_capabilities.delete.is_none() {
