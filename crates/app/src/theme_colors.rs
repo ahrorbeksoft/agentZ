@@ -156,15 +156,8 @@ pub fn parse_hex(hex: &str) -> Hsla {
         .unwrap_or_else(gpui::white)
 }
 
-/// Elevated soft card surface and shadow (`design/usage-stats-2` topic 1 B).
-pub fn soft_card_bg(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match theme.appearance {
-        Appearance::Dark => theme.colors().elevated_surface_background,
-        Appearance::Light => theme.colors().elevated_surface_background,
-    }
-}
-
+/// The Usage and Stats sheets' cards' shadow (`design/usage-stats-2` topic 1 B); they're
+/// filled as Settings' groups of rows.
 pub fn soft_card_shadow(cx: &App) -> Vec<BoxShadow> {
     match cx.theme().appearance {
         Appearance::Dark => vec![

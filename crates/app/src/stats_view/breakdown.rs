@@ -14,7 +14,8 @@ use super::StatsView;
 use super::filters::{StatsBreakdown, StatsMetric};
 use super::format::{self, Names};
 use crate::machines::MachineId;
-use crate::theme_colors::{soft_card_bg, soft_card_shadow};
+use crate::settings_page::{render_row_description, render_row_title, render_section_title};
+use crate::theme_colors::soft_card_shadow;
 use crate::usage_stats::{AccountKey, Figures, MergedStats, ModelKey, ProjectKey, Row};
 
 /// A row of the breakdown, and what its dialog shows.
@@ -154,7 +155,6 @@ pub(super) fn render_breakdown(
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
-    let status = cx.theme().status().clone();
     let switch = ToggleButtonGroup::single_row(
         "stats-breakdown-switch",
         StatsBreakdown::ALL.map(|breakdown| {
@@ -172,59 +172,37 @@ pub(super) fn render_breakdown(
             .position(|each| *each == breakdown)
             .unwrap_or_default(),
     );
-    let cell = |width: f32, text: SharedString, color: Hsla, bold: bool| {
+    let cell = |width: f32, text: SharedString, color: Color, bold: bool| {
         div().w(px(width)).flex_none().flex().justify_end().child(
-            div()
-                .text_size(px(14.))
-                .font_weight(if bold {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(color)
-                .child(text),
+            Label::new(text)
+                .when(bold, |label| label.weight(FontWeight::SEMIBOLD))
+                .color(color)
+                .single_line(),
         )
+    };
+    // The columns' names, as Settings' descriptions, in its headings' weight.
+    let column = |label: &'static str| {
+        Label::new(label)
+            .size(LabelSize::Small)
+            .weight(FontWeight::SEMIBOLD)
+            .color(Color::Muted)
     };
     let head = h_flex()
         .h(px(38.))
         .px(px(20.))
         .border_b_1()
         .border_color(colors.border)
-        .child(
-            div()
-                .w(px(32.))
-                .flex_none()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors.text_placeholder)
-                .child("#"),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors.text_placeholder)
-                .child(breakdown.label()),
-        )
-        .child(
-            div()
-                .w(px(176.))
-                .flex_none()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors.text_placeholder)
-                .child("Share"),
-        )
+        .child(div().w(px(32.)).flex_none().child(column("#")))
+        .child(div().flex_1().child(column(breakdown.label())))
+        .child(div().w(px(176.)).flex_none().child(column("Share")))
         .children(
             [(98., "Cost"), (88., "Tokens"), (82., "Cache hit")].map(|(width, label)| {
-                div().w(px(width)).flex_none().flex().justify_end().child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(colors.text_placeholder)
-                        .child(label),
-                )
+                div()
+                    .w(px(width))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(column(label))
             }),
         );
     let rows = lines.iter().enumerate().map(|(index, line)| {
@@ -250,12 +228,11 @@ pub(super) fn render_breakdown(
                 }),
             )
             .child(
-                div()
-                    .w(px(32.))
-                    .flex_none()
-                    .text_size(px(13.))
-                    .text_color(colors.text_placeholder)
-                    .child((index + 1).to_string()),
+                div().w(px(32.)).flex_none().child(
+                    Label::new((index + 1).to_string())
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
             )
             .child(
                 h_flex()
@@ -271,13 +248,7 @@ pub(super) fn render_breakdown(
                     .child(
                         div()
                             .min_w_0()
-                            .text_size(px(14.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(colors.text)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(line.name.clone()),
+                            .child(render_row_title(line.name.clone()).truncate()),
                     )
                     .when(
                         matches!(
@@ -286,11 +257,10 @@ pub(super) fn render_breakdown(
                         ),
                         |name| {
                             name.child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(12.5))
-                                    .text_color(colors.text_placeholder)
-                                    .child(format::sessions(line.figures.sessions)),
+                                div().flex_none().child(
+                                    render_row_description(format::sessions(line.figures.sessions))
+                                        .single_line(),
+                                ),
                             )
                         },
                     ),
@@ -306,7 +276,8 @@ pub(super) fn render_breakdown(
                             .flex_1()
                             .h(px(9.))
                             .rounded_full()
-                            .bg(colors.text.opacity(0.09))
+                            // The meters' track, as the thread panel's.
+                            .bg(colors.element_background)
                             .overflow_hidden()
                             .when(value > 0., |track| {
                                 track.child(
@@ -319,43 +290,40 @@ pub(super) fn render_breakdown(
                             }),
                     )
                     .child(
-                        div()
-                            .w(px(38.))
-                            .flex_none()
-                            .flex()
-                            .justify_end()
-                            .text_size(px(13.))
-                            .text_color(colors.text_muted)
-                            .child(if value > 0. {
+                        div().w(px(38.)).flex_none().flex().justify_end().child(
+                            Label::new(if value > 0. {
                                 format::percent(share)
                             } else {
                                 "—".to_string()
-                            }),
+                            })
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                        ),
                     ),
             )
             .child(if unpriced {
-                cell(98., "Unpriced".into(), status.warning, true)
+                cell(98., "Unpriced".into(), Color::Warning, true)
             } else {
                 cell(
                     98.,
                     format::money(line.figures.cost_usd).into(),
-                    colors.text,
+                    Color::Default,
                     true,
                 )
             })
             .child(cell(
                 88.,
                 format::tokens(line.figures.tokens.total()).into(),
-                colors.text_muted,
+                Color::Muted,
                 false,
             ))
             .child(cell(
                 82.,
                 hit_rate.map_or("—".to_string(), format::percent).into(),
                 if hit_rate.is_some() {
-                    status.success
+                    Color::Success
                 } else {
-                    colors.text_placeholder
+                    Color::Muted
                 },
                 hit_rate.is_some(),
             ))
@@ -363,7 +331,8 @@ pub(super) fn render_breakdown(
     v_flex()
         .debug_selector(|| "stats-breakdown".into())
         .rounded(px(14.))
-        .bg(soft_card_bg(cx))
+        // As Settings' groups of rows.
+        .bg(colors.panel_background)
         .border_1()
         .border_color(colors.border)
         .shadow(soft_card_shadow(cx))
@@ -374,13 +343,7 @@ pub(super) fn render_breakdown(
                 .py(px(16.))
                 .border_b_1()
                 .border_color(colors.border)
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(colors.text)
-                        .child("Breakdown"),
-                )
+                .child(render_section_title("Breakdown"))
                 .child(div().flex_1())
                 .child(
                     div()

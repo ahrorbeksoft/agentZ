@@ -1,14 +1,17 @@
 //! The figures at the top of the Stats sheet (`design/usage-stats-2` topics 5 A, 7 A): an
 //! accented Hero primary card for the active metric (`Cost` or `Tokens`) beside four elevated
 //! stat cards, and the 4-color `Tokens by type` / `Cost by type` breakdown card with a 14 px
-//! segmented bar and 4 stat blocks with percentages.
+//! segmented bar and 4 stat blocks with percentages. Labels are set as Settings' and figures on
+//! the app's headline scale; the types take the theme's named hues.
 
 use gpui::{AnyElement, App, FontWeight, Hsla, relative};
 use ui::{Tooltip, prelude::*};
 
 use super::filters::StatsMetric;
 use super::format;
-use crate::theme_colors::{parse_hex, soft_card_bg, soft_card_shadow};
+use crate::controls::render_figure_text;
+use crate::settings_page::{render_row_description, render_section_title};
+use crate::theme_colors::soft_card_shadow;
 use crate::usage_stats::Figures;
 
 /// Secondary tile's narrowest, before the row wraps.
@@ -18,7 +21,6 @@ const HERO_MIN_WIDTH: Pixels = px(200.);
 /// Accented Hero primary card + 4 elevated stat cards (`design/usage-stats-2` topic 5 A).
 pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
-    let status = cx.theme().status();
     let accent = colors.text_accent;
     let unpriced = format::share(
         figures.unpriced_tokens as f64,
@@ -93,7 +95,8 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
         .py(px(16.))
         .gap_1()
         .rounded(px(14.))
-        .bg(soft_card_bg(cx))
+        // As Settings' groups of rows.
+        .bg(colors.panel_background)
         .border_1()
         .border_color(accent.opacity(0.45))
         .shadow(soft_card_shadow(cx))
@@ -101,29 +104,19 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
             h_flex()
                 .gap_1p5()
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(accent)
-                        .child(hero_label),
+                    Label::new(hero_label)
+                        .weight(FontWeight::SEMIBOLD)
+                        .color(Color::Accent),
                 )
                 .child(estimate_info),
         )
-        .child(
-            div()
-                .text_size(px(32.))
-                .line_height(px(36.))
-                .font_weight(FontWeight::BOLD)
-                .whitespace_nowrap()
-                .text_color(colors.text)
-                .child(hero_value),
-        )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(colors.text_muted)
-                .child(hero_sub),
-        );
+        .child(render_figure_text(
+            hero_value,
+            HeadlineSize::XLarge,
+            Color::Default,
+            cx,
+        ))
+        .child(render_row_description(hero_sub));
 
     let secondary_tiles = [
         (
@@ -131,28 +124,28 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
             second_label,
             second_value,
             second_sub,
-            colors.text,
+            Color::Default,
         ),
         (
             "stats-sessions",
             "Sessions",
             sessions_text,
             "Active runs".to_string(),
-            colors.text,
+            Color::Default,
         ),
         (
             "stats-cache-hit",
             "Cache hit",
             hit_text,
             format!("{} cached", format::tokens(figures.tokens.cache_read)),
-            status.success,
+            Color::Success,
         ),
         (
             "stats-cache-savings",
             "Cache savings",
             savings_text,
             "vs uncached input".to_string(),
-            status.success,
+            Color::Success,
         ),
     ];
 
@@ -174,58 +167,39 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
                         .py(px(16.))
                         .gap_1()
                         .rounded(px(14.))
-                        .bg(soft_card_bg(cx))
+                        .bg(colors.panel_background)
                         .border_1()
                         .border_color(colors.border)
                         .shadow(soft_card_shadow(cx))
                         .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(colors.text_placeholder)
-                                .whitespace_nowrap()
-                                .child(label),
+                            Label::new(label)
+                                .weight(FontWeight::MEDIUM)
+                                .color(Color::Muted)
+                                .single_line(),
                         )
-                        .child(
-                            div()
-                                .text_size(px(21.))
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::BOLD)
-                                .whitespace_nowrap()
-                                .text_color(value_color)
-                                .child(value),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(colors.text_placeholder)
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .child(sub),
-                        )
+                        .child(render_figure_text(
+                            value,
+                            HeadlineSize::Large,
+                            value_color,
+                            cx,
+                        ))
+                        .child(render_row_description(sub).truncate())
                 }),
         )
         .into_any_element()
 }
 
 /// A figure: its label over its value (used by the Breakdown details dialog too).
-pub(super) fn render_figure(label: &str, value: String, size: Pixels, cx: &App) -> AnyElement {
+pub(super) fn render_figure(
+    label: &str,
+    value: String,
+    size: HeadlineSize,
+    cx: &App,
+) -> AnyElement {
     v_flex()
         .gap_0p5()
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(cx.theme().colors().text_muted)
-                .child(label.to_string()),
-        )
-        .child(
-            div()
-                .text_size(size)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().colors().text)
-                .child(value),
-        )
+        .child(render_row_description(label.to_string()))
+        .child(render_figure_text(value, size, Color::Default, cx))
         .into_any_element()
 }
 
@@ -237,35 +211,49 @@ pub(super) struct Segment {
     pub color: Hsla,
 }
 
-/// Distinct muted colors for token/cost types (`design/usage-stats-2` topic 7 A):
-/// Soft Blue = Cache read, Teal = Input, Amber = Cache write, Purple = Output, Slate = Other.
-pub(super) fn type_segments(metric: StatsMetric, figures: &Figures) -> Vec<Segment> {
-    let segment = |name, value: f64, hex: &str| Segment {
+/// Distinct colors for token/cost types (`design/usage-stats-2` topic 7 A), the theme's named
+/// hues rather than fixed ones, so they suit every theme: Blue = Cache read, Cyan = Input,
+/// Yellow = Cache write, Magenta = Output, the muted text = Other.
+pub(super) fn type_segments(metric: StatsMetric, figures: &Figures, cx: &App) -> Vec<Segment> {
+    let colors = cx.theme().colors();
+    let segment = |name, value: f64, color: Hsla| Segment {
         name,
         value,
         text: format::value_text(metric, value),
-        color: parse_hex(hex),
+        color,
     };
     match metric {
         StatsMetric::Cost => {
             let cost = &figures.cost_by_type;
             let other = figures.cost_usd - cost.total();
             vec![
-                segment("Cache read", cost.cache_read, "#6eb4f7"),
-                segment("Input", cost.input, "#5ec2cc"),
-                segment("Cache write", cost.cache_write, "#e5bc69"),
-                segment("Output", cost.output, "#b988e8"),
+                segment("Cache read", cost.cache_read, colors.terminal_ansi_blue),
+                segment("Input", cost.input, colors.terminal_ansi_cyan),
+                segment("Cache write", cost.cache_write, colors.terminal_ansi_yellow),
+                segment("Output", cost.output, colors.terminal_ansi_magenta),
                 // The part of a cost an agent reported only as a total.
-                segment("Other", if other >= 0.005 { other } else { 0. }, "#94a3b8"),
+                segment(
+                    "Other",
+                    if other >= 0.005 { other } else { 0. },
+                    colors.text_muted,
+                ),
             ]
         }
         StatsMetric::Tokens => {
             let tokens = &figures.tokens;
             vec![
-                segment("Cache read", tokens.cache_read as f64, "#6eb4f7"),
-                segment("Input", tokens.input as f64, "#5ec2cc"),
-                segment("Cache write", tokens.cache_write as f64, "#e5bc69"),
-                segment("Output", tokens.output as f64, "#b988e8"),
+                segment(
+                    "Cache read",
+                    tokens.cache_read as f64,
+                    colors.terminal_ansi_blue,
+                ),
+                segment("Input", tokens.input as f64, colors.terminal_ansi_cyan),
+                segment(
+                    "Cache write",
+                    tokens.cache_write as f64,
+                    colors.terminal_ansi_yellow,
+                ),
+                segment("Output", tokens.output as f64, colors.terminal_ansi_magenta),
             ]
         }
     }
@@ -284,17 +272,11 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
         .p(px(20.))
         .gap(px(14.))
         .rounded(px(14.))
-        .bg(soft_card_bg(cx))
+        .bg(colors.panel_background)
         .border_1()
         .border_color(colors.border)
         .shadow(soft_card_shadow(cx))
-        .child(
-            div()
-                .text_size(px(16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(colors.text)
-                .child(label.to_string()),
-        )
+        .child(render_section_title(label.to_string()))
         .child(
             h_flex()
                 .h(px(14.))
@@ -302,7 +284,8 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                 .gap(px(3.))
                 .rounded_full()
                 .overflow_hidden()
-                .bg(colors.text.opacity(0.08))
+                // The meters' track, as the thread panel's.
+                .bg(colors.element_background)
                 .children(segments.iter().map(|segment| {
                     let fraction = if total > 0. {
                         (segment.value / total) as f32
@@ -352,26 +335,15 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                                         .flex_none()
                                         .bg(segment.color),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(colors.text_muted)
-                                        .child(segment.name),
-                                ),
+                                .child(Label::new(segment.name).color(Color::Muted)),
                         )
-                        .child(
-                            div()
-                                .text_size(px(19.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(colors.text)
-                                .child(segment.text.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(colors.text_placeholder)
-                                .child(pct_text),
-                        )
+                        .child(render_figure_text(
+                            segment.text.clone(),
+                            HeadlineSize::Medium,
+                            Color::Default,
+                            cx,
+                        ))
+                        .child(render_row_description(pct_text))
                 })),
         )
         .into_any_element()

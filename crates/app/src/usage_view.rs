@@ -5,10 +5,11 @@
 //! machines is one row naming them. Its header's "All machines ⌄" picks the machines, which
 //! the app's settings remember, and ↻ reads every account again; a line under it says while
 //! reads are partial or a machine can't be reached. The limit timeline follows the groups.
-//! The External login, which agentZ never uses, isn't here.
+//! The External login, which agentZ never uses, isn't here. Its text sizes and colors are the
+//! Settings page's for the same roles, and its bars the thread panel meters'.
 //!
-//! `accounts.rs` merges the machines' accounts, `pool.rs` adds an agent's up, `strip.rs`
-//! draws the tiles, `rows.rs` the groups and rows, and `hover_card.rs` a row's hover card.
+//! `accounts.rs` merges the machines' accounts, `pool.rs` adds an agent's up, `rows.rs` draws
+//! the groups and rows, and `hover_card.rs` a row's hover card.
 
 mod accounts;
 mod hover_card;
@@ -100,8 +101,6 @@ pub struct UsageView {
     /// Accounts whose Use Reset is on its way.
     using_resets: HashSet<CopyKey>,
     scroll: ScrollHandle,
-    /// The agent whose limits the sheet scrolls to as it's next drawn.
-    scroll_to_agent: Option<AgentId>,
     _subscriptions: Vec<Subscription>,
     _tick: Task<()>,
 }
@@ -141,16 +140,9 @@ impl UsageView {
             refresh: None,
             using_resets: HashSet::new(),
             scroll: ScrollHandle::new(),
-            scroll_to_agent: None,
             _subscriptions: subscriptions,
             _tick: tick,
         }
-    }
-
-    /// Scrolls to the agent's limits (`design/usage-panel`, topic 4 A).
-    pub fn show_agent(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
-        self.scroll_to_agent = Some(agent_id);
-        cx.notify();
     }
 
     fn filters(cx: &App) -> UsageFilters {
@@ -523,13 +515,13 @@ impl UsageView {
                 .children(partial.map(|partial| {
                     h_flex().gap_1p5().child(spinner(Color::Muted)).child(
                         Label::new(partial)
-                            .size(LabelSize::XSmall)
+                            .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
                 }))
                 .children(unreachable.map(|unreachable| {
                     Label::new(unreachable)
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Small)
                         .color(Color::Warning)
                 }))
                 .into_any_element(),
@@ -628,11 +620,6 @@ impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
         let agents = self.usage_agents(cx);
-        if let Some(agent_id) = self.scroll_to_agent.take()
-            && let Some(index) = agents.iter().position(|agent| agent.id == agent_id)
-        {
-            self.scroll.scroll_to_top_of_item(index);
-        }
         let header = self.render_header(window, cx);
         let status = self.render_status_line(cx);
         let body = self.render_body(&agents, cx);
@@ -663,8 +650,7 @@ impl Render for UsageView {
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             // Each its own height, not shrunk to fit the sheet: the body
-                            // scrolls. Each a child of the scrolling body, so it can scroll to
-                            // an agent's.
+                            // scrolls.
                             .children(body.into_iter().map(|section| {
                                 v_flex()
                                     .flex_none()

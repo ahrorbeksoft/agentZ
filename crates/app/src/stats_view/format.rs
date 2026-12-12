@@ -150,6 +150,8 @@ pub(super) struct AgentLook {
 /// The names, icons and colors of the agents and machines the figures are about.
 pub(super) struct Names {
     agents: HashMap<AgentId, AgentLook>,
+    /// An agent the menu doesn't know: the theme's muted text, not an accent of its own.
+    unknown_color: Hsla,
     machines: HashMap<MachineId, (SharedString, IconName)>,
 }
 
@@ -208,7 +210,11 @@ impl Names {
                 )
             })
             .collect();
-        Self { agents, machines }
+        Self {
+            agents,
+            unknown_color: cx.theme().colors().text_muted,
+            machines,
+        }
     }
 
     pub(super) fn agent(&self, agent: &AgentId) -> AgentLook {
@@ -218,7 +224,7 @@ impl Names {
             .unwrap_or_else(|| AgentLook {
                 name: agent.to_string().into(),
                 icon: Icon::new(IconName::Sparkle),
-                color: gpui::hsla(0., 0., 0.5, 1.),
+                color: self.unknown_color,
             })
     }
 

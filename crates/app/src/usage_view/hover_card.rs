@@ -136,7 +136,7 @@ impl Render for AccountHoverCard {
                                     .when(!detail.is_empty(), |name| {
                                         name.child(
                                             Label::new(detail)
-                                                .size(LabelSize::XSmall)
+                                                .size(LabelSize::Small)
                                                 .color(Color::Muted)
                                                 .truncate(),
                                         )
@@ -152,7 +152,7 @@ impl Render for AccountHoverCard {
                     .child(
                         div()
                             .debug_selector(move || read_selector)
-                            .child(Label::new(read).size(LabelSize::XSmall).color(Color::Muted)),
+                            .child(Label::new(read).size(LabelSize::Small).color(Color::Muted)),
                     )
                     .when(has_more, |card| {
                         card.child(

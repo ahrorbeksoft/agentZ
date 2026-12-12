@@ -22,6 +22,7 @@ use super::figures::{render_share, render_tiles, type_segments};
 use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
 use crate::machines::MachineId;
+use crate::settings_page::render_row_description;
 use crate::sheet_header::join_names;
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
@@ -143,11 +144,8 @@ impl StatsBody {
         div()
             .debug_selector(|| "stats-foot".into())
             .pt_2()
-            .child(
-                Label::new(note)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder),
-            )
+            // As a Settings section's note.
+            .child(render_row_description(note))
             .into_any_element()
     }
 
@@ -204,7 +202,7 @@ impl StatsBody {
                     )))
                     .child(dim(div(), 0.55).child(render_share(
                         by_type,
-                        type_segments(metric, &merged.total.agentz),
+                        type_segments(metric, &merged.total.agentz, cx),
                         cx,
                     )))
                     .child(dim(div(), 0.7).child(render_breakdown(

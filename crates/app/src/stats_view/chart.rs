@@ -9,7 +9,8 @@ use ui::prelude::*;
 use super::StatsView;
 use super::filters::{StatsMetric, StatsRange};
 use super::format::{self, Names};
-use crate::theme_colors::{soft_card_bg, soft_card_shadow};
+use crate::settings_page::render_section_title;
+use crate::theme_colors::soft_card_shadow;
 use crate::usage_stats::{ChartBar, MergedStats};
 
 const CHART_HEIGHT: Pixels = px(250.);
@@ -141,14 +142,13 @@ pub(super) fn render_chart(
                         .flex()
                         .justify_end()
                         .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(colors.text_placeholder)
-                                .child(if ceiling > 0. {
-                                    axis_label(metric, ceiling * fraction as f64)
-                                } else {
-                                    String::new()
-                                }),
+                            Label::new(if ceiling > 0. {
+                                axis_label(metric, ceiling * fraction as f64)
+                            } else {
+                                String::new()
+                            })
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
                         ),
                 )
                 .child(div().flex_1().h_px().bg(line_color)),
@@ -157,10 +157,8 @@ pub(super) fn render_chart(
 
     let count = bars.len();
     let columns = bars.iter().enumerate().map(|(index, parts)| {
-        let top_idx = parts.len().saturating_sub(1);
         let segments = parts.iter().rev().enumerate().map(|(pos, (agent, value))| {
-            let is_top = pos == 0 && !parts.is_empty();
-            let _ = top_idx;
+            let is_top = pos == 0;
             let height = if ceiling > 0. {
                 (*value / ceiling) as f32
             } else {
@@ -200,10 +198,9 @@ pub(super) fn render_chart(
         .into_iter()
         .filter_map(|index| Some((index, merged.chart.get(index)?)))
         .map(|(index, bar)| {
-            let label = div()
-                .text_size(px(12.))
-                .text_color(colors.text_placeholder)
-                .child(format::period_label(&bar.period));
+            let label = Label::new(format::period_label(&bar.period))
+                .size(LabelSize::Small)
+                .color(Color::Muted);
             let place = div().absolute().bottom_0().whitespace_nowrap();
             if index + 1 == count && count > 1 {
                 place.right_0().child(label)
@@ -268,17 +265,14 @@ pub(super) fn render_chart(
                 .gap_1p5()
                 .child(format::dot(look.color))
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(colors.text_muted)
-                        .child(look.name.clone()),
+                    Label::new(look.name.clone())
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
                 )
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(colors.text)
-                        .child(total),
+                    Label::new(total)
+                        .size(LabelSize::Small)
+                        .weight(FontWeight::SEMIBOLD),
                 )
         }));
 
@@ -287,7 +281,8 @@ pub(super) fn render_chart(
         .p(px(20.))
         .gap(px(14.))
         .rounded(px(14.))
-        .bg(soft_card_bg(cx))
+        // As Settings' groups of rows.
+        .bg(colors.panel_background)
         .border_1()
         .border_color(colors.border)
         .shadow(soft_card_shadow(cx))
@@ -295,13 +290,7 @@ pub(super) fn render_chart(
             h_flex()
                 .gap_3()
                 .flex_wrap()
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(colors.text)
-                        .child(title),
-                )
+                .child(render_section_title(title))
                 .child(div().flex_1())
                 .child(legend),
         )

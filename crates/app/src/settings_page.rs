@@ -76,6 +76,7 @@ use rows::{
     ContentRow, content_list_items, on_page, render_row, render_row_with_note, render_rows,
     render_section, render_section_with_actions, render_section_with_note,
 };
+pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
 
 const KEY_CONTEXT: &str = "SettingsPage";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";

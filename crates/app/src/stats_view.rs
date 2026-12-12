@@ -30,7 +30,7 @@ use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip,
 use crate::agent_icons::agent_logo_or;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
-use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
+use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed, render_row_description};
 use crate::sheet_header::{
     self, CloseSheet, Filter, MenuItem, machine_items, machine_state, render_filter_menu,
     render_refresh_button, render_sheet_header, render_usage_stats_tabs,
@@ -183,11 +183,8 @@ impl StatsView {
     }
 
     pub(super) fn render_toolbar(&self, filters: &StatsFilters, cx: &App) -> AnyElement {
-        let span = div()
-            .text_size(px(12.5))
-            .text_color(cx.theme().colors().text_placeholder)
-            .child(filters.range.span_label(Local::now()))
-            .into_any_element();
+        let span =
+            render_row_description(filters.range.span_label(Local::now())).into_any_element();
         let ranges = StatsRange::ALL.map(|range| {
             ToggleButtonSimple::new(range.short_label(), move |_, _, cx| {
                 Self::update_filters(|filters| filters.range = range, cx)

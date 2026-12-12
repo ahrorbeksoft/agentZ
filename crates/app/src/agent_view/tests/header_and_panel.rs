@@ -567,8 +567,9 @@ fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The foot's usage and machine load bars line up. The context isn't among them: it's the
-/// composer's ring.
+/// The foot's usage and machine load bars start at one place. The usage's values are only a
+/// percentage, so their bars run on where the load's wider values begin. The context isn't
+/// among them: it's the composer's ring.
 #[gpui::test]
 fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
@@ -592,6 +593,16 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
     assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
     assert!(cpu.top() < disk.top());
+    // No wide gap before a percentage: the usage's bar runs past the load's, ending a
+    // column's gap and a "100%"'s room from its value (a 100 px column left ~90 px).
+    assert!(usage.right() > cpu.right(), "{usage:?} and {cpu:?}");
+    let value = cx
+        .debug_bounds("panel-usage-0-value")
+        .expect("the usage's value");
+    assert!(
+        value.left() - usage.right() < px(40.),
+        "{usage:?} {value:?}"
+    );
 }
 
 /// Up to text size 18 the panel grows with the text to 360 px, its foot's labels and values
