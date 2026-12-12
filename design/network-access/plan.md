@@ -62,21 +62,25 @@ The user wants agentZ in a browser at agent.1lc.uz, with no app installed, reach
 directly; Tailscale optional; pairing by a code from `agentz-server pair`. 1lc.uz's DNS is on
 Cloudflare. Round topics 8, 9, 11 and 12 decide the parts below; this is what they stand on.
 
+Picked (December 13): the site only (8 A), on Cloudflare Workers; address and code (9 A);
+Tailscale for browsers at home and away (11 D, 12 A); the web app with everything the desktop
+app has, as t3code's (7 A, the user's note).
+
 - **Browsers' rule:** an https page opens only `wss://` connections to a name with a trusted
-  certificate (mixed content). Tailscale HTTPS (`tailscale serve`) gives one; a LAN address
-  (`ws://192.168.1.40:7400`) is blocked. So this network needs a public name pointing at the
-  private address, with a real certificate (topic 11 A, Plex's plex.direct): `devbox1.lan.1lc.uz`,
-  a Let's Encrypt certificate made by the server through a DNS-01 challenge.
-- **The site:** static files on Cloudflare Pages, deployed by the release script with each
-  version (topic 8 A). It keeps no data; the browser stores its machines and device tokens and
-  caches the app for offline use at home.
-- **A Worker** (only if topics 9 B or 11 A are picked): pairing rendezvous (code hash → the
-  server's routes and fingerprint, 10 minutes, once, rate-limited) and DNS records for joined
-  servers' `lan.1lc.uz` names and their ACME TXT challenges. It holds the Cloudflare key; it
-  never carries traffic.
+  certificate (mixed content). Tailscale HTTPS (`tailscale serve`) gives one, so browsers reach
+  machines only at their tailnet names (`wss://devbox1.tail4c2e.ts.net`); a LAN address is
+  blocked, and no `lan.1lc.uz` names or certificates are made.
+- **The site:** a Cloudflare Worker serving static assets (the wasm, fonts, `index.html`;
+  the user: Pages is superseded by Workers), deployed by the release script with each version.
+  No Worker code beyond serving files: nothing for pairing or DNS. It keeps no data; the browser
+  stores its machines and device tokens and caches the app for offline use.
+- **Pairing:** Add a Machine asks for the address and the code that `agentz-server pair` or
+  Sharing shows. Pasting the pairing link, or the line `agentz-server pair` prints, into either
+  field fills both (the user's comment on 9 A). The browser connects to the address and the
+  server checks the code.
 - **Servers** check a WebSocket's `Origin` and let in `https://agent.1lc.uz` only (and the
-  app's own connections). `agentz-server pair` prints the code, link and QR code and waits for
-  the browser; `agentz-server devices` lists and revokes.
+  app's own connections). `agentz-server pair` prints the address, code, link and QR code and
+  waits for the browser; `agentz-server devices` lists and revokes.
 
 ## The browser
 
