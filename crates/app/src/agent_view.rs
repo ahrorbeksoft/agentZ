@@ -53,6 +53,7 @@ mod notices;
 mod panes;
 mod permissions;
 mod prompt_history;
+mod prompt_suggestion;
 mod rendered_markdown;
 mod reply_footer;
 mod send_button;
@@ -747,6 +748,9 @@ impl AgentView {
                     if let Some(Mention::Image(id)) = this.mentions.get(chip).cloned() {
                         this.view_composer_image(*chip, id, cx);
                     }
+                }
+                TextInputEvent::PlaceholderClicked => {
+                    this.accept_prompt_suggestion(cx);
                 }
             },
         ));

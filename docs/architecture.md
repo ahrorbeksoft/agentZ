@@ -1369,8 +1369,17 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   suggestion's text, unsaved, and drops it when the agent withdraws it (an empty list) or the
   next turn starts; a blank one, or one that reads as agentZ's notice of ended tasks
   ("Delegated task …", t3code's check), offers nothing. It isn't turned down while the turn
-  looks unfinished, since it can be read before the turn's result. The composer's side waits
-  on the design round.
+  looks unfinished, since it can be read before the turn's result. The composer offers it
+  (`agent_view/prompt_suggestion.rs`, topics 1 A and 2 A–E) while the switch is on, the agent
+  is idle and asks nothing, no handoff waits, no message is being edited and the composer is
+  empty: it takes the placeholder's place with an outlined `⇥ Tab` key after its last word
+  (`TextInput::set_placeholder_hint`, drawn as part of the placeholder's text so it wraps with
+  it and the editor's height counts it; its text brightens under the pointer, which is a hand
+  over the offer). Tab, →, or a click on its words or key put it in the composer with the
+  cursor at its end (`TextInputEvent::PlaceholderClicked`); Esc, after the menus and the find
+  bar, hides it in every view of the thread until a turn brings another
+  (`DismissedSuggestions`). The switch is "Suggest next prompt" in Settings › General ›
+  Experimental (topic 3 A).
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
   `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
   `thread_inspector/servers.rs` and `thread_inspector/rows.rs`, `subthread_rows.rs`,

@@ -88,6 +88,7 @@ impl Machines {
         self.sync_subthread_limit(cx);
         self.sync_model_preferences(cx);
         self.sync_acp_v2(cx);
+        self.sync_prompt_suggestions(cx);
         self.sync_continue_after_restarts(cx);
         self.sync_native_subagents(cx);
         self.sync_shared_settings(cx);
@@ -269,6 +270,17 @@ impl Machines {
         let acp_v2 = AppSettingsStore::global(cx).read(cx).settings().acp_v2;
         for client in self.clients.clone() {
             client.update(cx, |client, cx| client.set_acp_v2(acp_v2, cx));
+        }
+    }
+
+    /// Gives each server the prompt suggestions setting, which it keeps.
+    fn sync_prompt_suggestions(&mut self, cx: &mut Context<Self>) {
+        let enabled = AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .prompt_suggestions;
+        for client in self.clients.clone() {
+            client.update(cx, |client, cx| client.set_prompt_suggestions(enabled, cx));
         }
     }
 

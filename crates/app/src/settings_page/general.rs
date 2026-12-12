@@ -49,7 +49,14 @@ impl SettingsPage {
                 ],
                 cx,
             ),
-            render_section("Experimental", vec![self.render_acp_v2_row(cx)], cx),
+            render_section(
+                "Experimental",
+                vec![
+                    self.render_acp_v2_row(cx),
+                    self.render_prompt_suggestions_row(cx),
+                ],
+                cx,
+            ),
         ]
     }
 
@@ -209,6 +216,31 @@ impl SettingsPage {
                 )
                 .into_any_element(),
             reset_app_setting!(self, cx, acp_v2),
+            cx,
+        )
+    }
+
+    /// t3code's "Suggest next prompt" (`design/prompt-suggestions`, topic 3 A).
+    fn render_prompt_suggestions_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().prompt_suggestions;
+        let app_settings = self.app_settings.clone();
+        render_row_with_reset(
+            "Suggest next prompt",
+            "Show a predicted next message in the empty composer after a turn. Tab uses it. \
+             Each is an extra request on your plan. Only Claude Agent sends them; agents \
+             started before the change keep their setting until they restart.",
+            div()
+                .debug_selector(|| "prompt-suggestions".to_string())
+                .child(Switch::new("prompt-suggestions", enabled.into()).on_click(
+                    move |state, _, cx| {
+                        let enabled = *state == ToggleState::Selected;
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.prompt_suggestions = enabled, cx)
+                        })
+                    },
+                ))
+                .into_any_element(),
+            reset_app_setting!(self, cx, prompt_suggestions),
             cx,
         )
     }

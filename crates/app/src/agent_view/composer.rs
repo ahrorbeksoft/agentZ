@@ -137,6 +137,13 @@ impl AgentView {
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::select_next_command))
             .on_action(cx.listener(Self::accept_slash_command))
+            // → takes the suggestion before the editor's own Right, which has nothing to move
+            // past in an empty composer (t3code's ArrowRight).
+            .capture_action(cx.listener(|this, _: &text_input::Right, _, cx| {
+                if this.accept_prompt_suggestion(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(Self::select_previous_command))
             .on_action(cx.listener(|this, _: &IncreaseEffort, _, cx| this.step_effort(true, cx)))
             .on_action(cx.listener(|this, _: &DecreaseEffort, _, cx| this.step_effort(false, cx)))

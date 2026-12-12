@@ -19,6 +19,8 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: placeholder.into(),
+            placeholder_hint: None,
+            hint_hovered: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -152,6 +154,21 @@ impl TextInput {
 
     pub fn placeholder(&self) -> &SharedString {
         &self.placeholder
+    }
+
+    /// Draws `hint` as a key after the placeholder's last word, wrapping with it, and makes a
+    /// click on the placeholder's words or the hint emit [`TextInputEvent::PlaceholderClicked`].
+    pub fn set_placeholder_hint(&mut self, hint: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.placeholder_hint == hint {
+            return;
+        }
+        self.placeholder_hint = hint;
+        self.hint_hovered = false;
+        cx.notify();
+    }
+
+    pub fn placeholder_hint(&self) -> Option<&SharedString> {
+        self.placeholder_hint.as_ref()
     }
 
     /// The text, chips included as their text.

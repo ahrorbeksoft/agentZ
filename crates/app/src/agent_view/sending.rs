@@ -120,6 +120,7 @@ impl AgentView {
                 let name = command.name.clone();
                 self.accept_command(&name, cx);
             }
+            None if self.accept_prompt_suggestion(cx) => {}
             None => cx.propagate(),
         }
     }
@@ -290,6 +291,9 @@ impl AgentView {
         }
         // Zed's: Escape in the message editor closes the search before it stops the turn.
         if self.close_find(window, cx) {
+            return;
+        }
+        if self.dismiss_prompt_suggestion(cx) {
             return;
         }
         if self.cancel_edit(cx) {

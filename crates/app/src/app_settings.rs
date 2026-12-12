@@ -319,6 +319,10 @@ pub struct AppSettings {
     /// Agents are asked for ACP v2 before v1, on every machine. Experimental and off by
     /// default: most agents' v2 isn't stable yet.
     pub acp_v2: bool,
+    /// Agents are told agentZ takes their predictions of the next prompt, shown in the empty
+    /// composer (`design/prompt-suggestions`, topic 3 A, t3code's Labs switch), on every
+    /// machine. Off by default: each prediction is a request on the user's plan.
+    pub prompt_suggestions: bool,
     /// Threads a restart of the server cut short go on by themselves once it's back, on every
     /// machine (t3code's "Continue threads after restarts", on by default).
     pub continue_after_restarts: bool,
@@ -406,6 +410,7 @@ impl Default for AppSettings {
             model_preferences: Default::default(),
             favorite_models: Vec::new(),
             acp_v2: false,
+            prompt_suggestions: false,
             continue_after_restarts: true,
             native_subagents: true,
             artifact_auto_open: ArtifactAutoOpen::default(),

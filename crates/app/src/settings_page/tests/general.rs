@@ -1,5 +1,6 @@
 //! Tests of the settings every machine gets: sounds and their volume, thread titles, auto
-//! archive, the subthread limit, agents' own subagents, ACP v2 and the text size.
+//! archive, the subthread limit, agents' own subagents, ACP v2, prompt suggestions and the text
+//! size.
 
 use super::*;
 use crate::text_size;
@@ -423,6 +424,46 @@ fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     assert_eq!(last_sent(&local, cx), Some(false));
 
     let bounds = cx.debug_bounds("acp-v2").expect("the switch is shown");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    for client in [&local, &devbox] {
+        assert_eq!(last_sent(client, cx), Some(true));
+    }
+}
+
+/// Suggest next prompt is off until it's switched on in General's Experimental section, and
+/// goes to every machine's server then, which tells the agents it starts.
+#[gpui::test]
+fn the_prompt_suggestions_switch_goes_to_every_machine(cx: &mut TestAppContext) {
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+        }
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::General, window, cx)
+    });
+    cx.run_until_parked();
+    let last_sent = |client: &Entity<ServerClient>, cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .rev()
+                .find_map(|request| match request {
+                    Request::SetPromptSuggestions(enabled) => Some(enabled),
+                    _ => None,
+                })
+        })
+    };
+    assert_eq!(last_sent(&local, cx), Some(false));
+
+    let bounds = cx
+        .debug_bounds("prompt-suggestions")
+        .expect("the switch is shown");
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     for client in [&local, &devbox] {

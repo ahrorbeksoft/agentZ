@@ -155,6 +155,9 @@ pub enum TextInputEvent {
     ContextMenu(Point<Pixels>),
     /// A click on a chip that selected nothing.
     ChipClicked(ChipId),
+    /// A click on the placeholder's words or its hint, while it has a hint
+    /// ([`TextInput::set_placeholder_hint`]): the placeholder is an offer the click takes.
+    PlaceholderClicked,
 }
 
 pub type ChipId = u64;
@@ -220,6 +223,11 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    /// A key drawn in an outlined box after the placeholder's last word, as t3code's prompt
+    /// suggestion's `⇥ Tab`: it makes the placeholder an offer a click takes.
+    placeholder_hint: Option<SharedString>,
+    /// Whether the pointer is over the placeholder's hint, which brightens it.
+    hint_hovered: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,

@@ -203,6 +203,8 @@ pub struct ServerClient {
     model_preferences_sent: Option<BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>>,
     /// Whether the server was last told to ask agents for ACP v2, this connection.
     acp_v2_sent: Option<bool>,
+    /// Whether the server was last told agents' prompt suggestions are wanted, this connection.
+    prompt_suggestions_sent: Option<bool>,
     continue_after_restarts_sent: Option<bool>,
     /// Whether the server was last told agents use their own subagents, this connection.
     native_subagents_sent: Option<bool>,
@@ -284,6 +286,7 @@ impl ServerClient {
                 subthread_limit_sent: None,
                 model_preferences_sent: None,
                 acp_v2_sent: None,
+                prompt_suggestions_sent: None,
                 continue_after_restarts_sent: None,
                 native_subagents_sent: None,
                 shared_titles_sent: None,
@@ -668,6 +671,15 @@ impl ServerClient {
         }
         self.send(Request::SetAcpV2(acp_v2), cx);
         self.acp_v2_sent = Some(acp_v2);
+    }
+
+    /// Tells the server whether agents' prompt suggestions are wanted, when that's changed.
+    pub(crate) fn set_prompt_suggestions(&mut self, enabled: bool, cx: &App) {
+        if !self.is_online() || self.prompt_suggestions_sent == Some(enabled) {
+            return;
+        }
+        self.send(Request::SetPromptSuggestions(enabled), cx);
+        self.prompt_suggestions_sent = Some(enabled);
     }
 
     /// Tells the server whether to continue threads after it restarts, when that's changed.

@@ -316,10 +316,7 @@ impl Render for AgentView {
         } else {
             super::COMPOSER_PLACEHOLDER
         };
-        if self.composer.read(cx).placeholder() != placeholder {
-            self.composer
-                .update(cx, |composer, cx| composer.set_placeholder(placeholder, cx));
-        }
+        self.sync_prompt_suggestion(placeholder, cx);
         if let Some(position) = self.pending_composer_menu.take() {
             self.deploy_composer_menu(position, window, cx);
         }

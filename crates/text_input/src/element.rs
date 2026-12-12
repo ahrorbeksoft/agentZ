@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
-    LayoutId, PaintQuad, Pixels, Point, SharedString, Style, TextAlign, TextRun,
-    TransformationMatrix, UnderlineStyle, Window, WrappedLine, fill, point, prelude::*, px, quad,
-    relative, size,
+    App, Bounds, ContentMask, CursorStyle, ElementId, ElementInputHandler, Entity, GlobalElementId,
+    Hitbox, HitboxBehavior, Hsla, LayoutId, PaintQuad, Pixels, Point, SharedString, Style,
+    TextAlign, TextRun, TransformationMatrix, UnderlineStyle, Window, WrappedLine, fill, point,
+    prelude::*, px, quad, relative, size,
 };
 use theme::ActiveTheme as _;
 
@@ -24,6 +24,10 @@ pub(super) struct TextLayout {
     lines: Vec<LaidOutLine>,
     pub(super) rows: Vec<Row>,
     pub(super) chip_bounds: Vec<(ChipId, Bounds<Pixels>)>,
+    /// The placeholder's rows, words and hint, while it has a hint: what a click takes.
+    pub(super) offer_bounds: Vec<Bounds<Pixels>>,
+    /// The placeholder's hint's box.
+    pub(super) hint_bounds: Option<Bounds<Pixels>>,
     /// The lines last painted.
     pub(super) painted: Range<usize>,
 }
@@ -128,7 +132,14 @@ struct Shaping {
     font_size: Pixels,
     line_height: Pixels,
     is_placeholder: bool,
+    /// Where the placeholder's hint is in the text, drawn in a box.
+    hint_range: Option<Range<usize>>,
 }
+
+/// Between the placeholder's last word and its hint: an en space, which a row may end after.
+const HINT_GAP: &str = "\u{2002}";
+/// Inside the hint's box, either side of its text: narrow spaces no row ends at.
+const HINT_PADDING: &str = "\u{202F}";
 
 /// The text as measured for the layout, kept for prepaint to use rather than shape it again.
 pub(super) struct Measured {
@@ -173,6 +184,8 @@ pub(super) struct PrepaintState {
     chips: Vec<(PaintQuad, Option<(Bounds<Pixels>, SharedString)>)>,
     scrollbar: Option<PaintQuad>,
     is_placeholder: bool,
+    /// The placeholder's rows while it's an offer, where the pointer is a hand.
+    offer_hitboxes: Vec<Hitbox>,
 }
 
 impl TextElement {
@@ -190,6 +203,16 @@ impl TextElement {
         } else {
             (content, style.color)
         };
+        let hint = input.placeholder_hint.as_ref().filter(|_| is_placeholder);
+        let (text, hint_range) = match hint {
+            Some(hint) => {
+                let start = text.len() + HINT_GAP.len();
+                let hinted = format!("{text}{HINT_GAP}{HINT_PADDING}{hint}{HINT_PADDING}");
+                let end = hinted.len();
+                (SharedString::from(hinted), Some(start..end))
+            }
+            None => (text, None),
+        };
         let base = TextRun {
             len: text.len(),
             font: style.font(),
@@ -198,7 +221,25 @@ impl TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if is_placeholder {
+        let runs = if let Some(hint_range) = &hint_range {
+            // Its text brightens under the pointer, as a button's.
+            let hint_color = if input.hint_hovered {
+                colors.text
+            } else {
+                colors.text_muted
+            };
+            vec![
+                TextRun {
+                    len: hint_range.start,
+                    ..base.clone()
+                },
+                TextRun {
+                    len: hint_range.end - hint_range.start,
+                    color: hint_color,
+                    ..base
+                },
+            ]
+        } else if is_placeholder {
             vec![base]
         } else {
             let chip_font = gpui::Font {
@@ -217,6 +258,7 @@ impl TextElement {
             font_size: style.font_size.to_pixels(window.rem_size()),
             line_height: window.line_height(),
             is_placeholder,
+            hint_range,
         }
     }
 }
@@ -338,6 +380,8 @@ fn lay_out(
         lines,
         rows,
         chip_bounds: Vec::new(),
+        offer_bounds: Vec::new(),
+        hint_bounds: None,
         painted: 0..0,
     }
 }
@@ -532,6 +576,35 @@ impl Element for TextElement {
             }
         }
 
+        if let Some(hint_range) = &shaping.hint_range {
+            for row in &layout.rows {
+                let end_x = layout.row_x(row, row.end);
+                layout.offer_bounds.push(row_rect(row, px(0.), end_x));
+            }
+            let row_index = layout.row_for_index(hint_range.start);
+            if let Some(row) = layout.rows.get(row_index).copied() {
+                let start_x = layout.row_x(&row, hint_range.start);
+                let end_x = layout.row_x(&row, hint_range.end.min(row.end));
+                let rect = row_rect(&row, start_x, end_x);
+                let rect = Bounds::from_corners(
+                    rect.origin + point(px(0.), px(1.)),
+                    rect.bottom_right() - point(px(0.), px(1.)),
+                );
+                layout.hint_bounds = Some(rect);
+                chips.push((
+                    quad(
+                        rect,
+                        px(4.),
+                        gpui::transparent_black(),
+                        px(1.),
+                        colors.border,
+                        Default::default(),
+                    ),
+                    None,
+                ));
+            }
+        }
+
         let scrollbar = (overflow > px(0.)).then(|| {
             let visible = bounds.size.height / layout.content_height();
             let height = (bounds.size.height * visible).max(px(12.));
@@ -549,6 +622,12 @@ impl Element for TextElement {
             )
         });
 
+        let offer_hitboxes = layout
+            .offer_bounds
+            .iter()
+            .map(|bounds| window.insert_hitbox(*bounds, HitboxBehavior::Normal))
+            .collect();
+
         PrepaintState {
             layout,
             cursor,
@@ -556,6 +635,7 @@ impl Element for TextElement {
             chips,
             scrollbar,
             is_placeholder: shaping.is_placeholder,
+            offer_hitboxes,
         }
     }
 
@@ -637,6 +717,9 @@ impl Element for TextElement {
         if let Some(scrollbar) = prepaint.scrollbar.take() {
             window.paint_quad(scrollbar);
         }
+        for hitbox in &prepaint.offer_hitboxes {
+            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        }
 
         let is_placeholder = prepaint.is_placeholder;
         let empty = TextLayout {
@@ -647,6 +730,8 @@ impl Element for TextElement {
             lines: Vec::new(),
             rows: Vec::new(),
             chip_bounds: Vec::new(),
+            offer_bounds: Vec::new(),
+            hint_bounds: None,
             painted: 0..0,
         };
         let layout = std::mem::replace(&mut prepaint.layout, empty);

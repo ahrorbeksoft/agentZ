@@ -164,6 +164,11 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.button == MouseButton::Left && self.offers_placeholder_at(event.position) {
+            window.focus(&self.focus_handle, cx);
+            cx.emit(TextInputEvent::PlaceholderClicked);
+            return;
+        }
         let offset = self.index_for_mouse_position(event.position);
         if event.button == MouseButton::Right {
             // Zed's editor: a right-click outside the selection moves the cursor there first.
@@ -245,6 +250,27 @@ impl TextInput {
             self.hovered_chip = hovered;
             cx.notify();
         }
+        let hint_hovered = self
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.hint_bounds)
+            .is_some_and(|bounds| bounds.contains(&event.position));
+        if hint_hovered != self.hint_hovered {
+            self.hint_hovered = hint_hovered;
+            cx.notify();
+        }
+    }
+
+    /// Whether a point is on the placeholder's words or its hint, while it has a hint.
+    fn offers_placeholder_at(&self, position: Point<Pixels>) -> bool {
+        self.content.is_empty()
+            && self.placeholder_hint.is_some()
+            && self.layout.as_ref().is_some_and(|layout| {
+                layout
+                    .offer_bounds
+                    .iter()
+                    .any(|bounds| bounds.contains(&position))
+            })
     }
 
     pub(super) fn on_scroll_wheel(
