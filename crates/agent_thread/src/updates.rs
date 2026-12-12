@@ -68,7 +68,7 @@ impl AgentThread {
         self.show_plan(items);
     }
 
-    fn show_plan(&mut self, items: Vec<PlanItem>) {
+    pub(crate) fn show_plan(&mut self, items: Vec<PlanItem>) {
         self.view.state.plan = items;
         self.conversation_revision += 1;
         if !self.view.entries.contains(&Entry::Plan) {

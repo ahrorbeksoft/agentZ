@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
-use agentz_protocol::thread::{ConnectionStatus, Entry, FileDiff, ImageSize, ToolCall};
+use agentz_protocol::thread::{ConnectionStatus, Entry, FileDiff, ImageSize, PlanItem, ToolCall};
 
 use crate::message_parts::{mention_link, path_name};
 use crate::{AgentThread, error_message};
@@ -38,6 +38,14 @@ impl AgentThread {
     }
 
     pub(crate) fn upsert_tool_call(&mut self, tool_call: acp::ToolCall) {
+        if self.handle_update_steps(
+            &tool_call.tool_call_id,
+            Some(&tool_call.title),
+            Some(tool_call.kind),
+            tool_call.raw_input.as_ref(),
+        ) {
+            return;
+        }
         let mut entry = ToolCall {
             raw_input: tool_call.raw_input.as_ref().and_then(raw_input_text),
             ..ToolCall::new(
@@ -69,6 +77,14 @@ impl AgentThread {
     }
 
     pub(crate) fn apply_tool_call_update(&mut self, update: acp::ToolCallUpdate) {
+        if self.handle_update_steps(
+            &update.tool_call_id,
+            update.fields.title.as_deref(),
+            update.fields.kind,
+            update.fields.raw_input.as_ref(),
+        ) {
+            return;
+        }
         let can_cancel = cancelable(update.meta.as_ref());
         let fields = update.fields;
         // Read before the tool call is borrowed to change, as it keeps the images.
@@ -231,6 +247,94 @@ impl AgentThread {
             Entry::ToolCall(tool_call) => Some(tool_call),
             _ => None,
         }
+    }
+
+    /// Handles Antigravity's `update_steps` checklist, which `agy acp` sends as tool calls
+    /// rather than ACP `plan` updates (t3code's `makeAntigravityUpdateStepsPlans`). Recognized
+    /// calls update the thread's plan and are dropped instead of appearing as tool call entries.
+    fn handle_update_steps(
+        &mut self,
+        id: &acp::ToolCallId,
+        title: Option<&str>,
+        kind: Option<acp::ToolKind>,
+        raw_input: Option<&serde_json::Value>,
+    ) -> bool {
+        let recognized = title.is_some_and(is_update_steps_title)
+            && kind.is_none_or(|kind| matches!(kind, acp::ToolKind::Other | acp::ToolKind::Think));
+        if recognized {
+            self.step_plan_tool_calls.insert(id.clone());
+        } else if !self.step_plan_tool_calls.contains(id) {
+            return false;
+        }
+        if let Some(items) = raw_input.and_then(update_steps_items)
+            && (!items.is_empty() || !self.view.state.plan.is_empty())
+        {
+            self.show_plan(items);
+        }
+        true
+    }
+}
+
+/// Whether `title` names Antigravity's `update_steps` tool ("Run update_steps",
+/// "Running update_steps", "Run update_steps?", or bare "update_steps").
+fn is_update_steps_title(title: &str) -> bool {
+    let title = title.trim();
+    let name = ["Running ", "Run "]
+        .iter()
+        .find_map(|prefix| title.strip_prefix(prefix))
+        .unwrap_or(title);
+    let name = name.strip_suffix('?').unwrap_or(name).trim();
+    name == "update_steps"
+}
+
+/// Reads Antigravity's `update_steps` input (`{"steps": [{"title", "status"}, ...]}`) as
+/// agentZ's plan items. Returns `None` when the input carries no valid step list (for
+/// example before arguments arrive, or on a malformed payload) so an existing plan isn't
+/// cleared by mistake.
+fn update_steps_items(raw_input: &serde_json::Value) -> Option<Vec<PlanItem>> {
+    let parsed;
+    let object = match raw_input {
+        serde_json::Value::Object(object) => object,
+        serde_json::Value::String(text) => {
+            parsed = serde_json::from_str::<serde_json::Value>(text).ok()?;
+            parsed.as_object()?
+        }
+        _ => return None,
+    };
+    let steps = object.get("steps")?.as_array()?;
+    let items: Vec<PlanItem> = steps
+        .iter()
+        .filter_map(|step| {
+            let step = step.as_object()?;
+            let title = step.get("title")?.as_str()?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let status = update_step_status(step.get("status").and_then(serde_json::Value::as_str));
+            Some(PlanItem {
+                content: title.to_string(),
+                status,
+            })
+        })
+        .collect();
+    if !steps.is_empty() && items.is_empty() {
+        return None;
+    }
+    Some(items)
+}
+
+fn update_step_status(status: Option<&str>) -> acp::PlanEntryStatus {
+    match status
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "in_progress" | "in-progress" => acp::PlanEntryStatus::InProgress,
+        "done" | "completed" | "skipped" => acp::PlanEntryStatus::Completed,
+        // `acp::PlanEntryStatus` has only pending, in_progress and completed: a failed
+        // step isn't running or done, so it stays unchecked.
+        _ => acp::PlanEntryStatus::Pending,
     }
 }
 

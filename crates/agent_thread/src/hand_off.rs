@@ -144,6 +144,7 @@ impl AgentThread {
                 translator: wire.translator,
                 agent_state: self.agent_state,
                 awaited_tool_calls: self.awaited_tool_calls.clone(),
+                step_plan_tool_calls: self.step_plan_tool_calls.clone(),
                 steers_with_prompts: self.steers_with_prompts,
                 synthesizes_yolo: self.synthesizes_yolo,
                 synthetic_yolo: self.synthetic_yolo,
@@ -224,6 +225,7 @@ impl AgentThread {
         this.stoppable_subagents = snapshot.stoppable_subagents;
         this.agent_state = snapshot.agent_state;
         this.awaited_tool_calls = snapshot.awaited_tool_calls;
+        this.step_plan_tool_calls = snapshot.step_plan_tool_calls;
         this.synthesizes_yolo = snapshot.synthesizes_yolo
             || (is_antigravity(this.view.state.agent_info.as_ref())
                 && has_synthetic_yolo_entry(
