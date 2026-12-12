@@ -23,6 +23,7 @@ mod motion;
 mod new_thread;
 mod notices;
 mod panel_blocks;
+mod panel_usage;
 mod permissions;
 mod steering;
 mod subagents;

@@ -123,6 +123,14 @@ actions!(
     ]
 );
 
+/// Opens the Usage sheet at an agent's limits: the thread panel's line for an agent's other
+/// accounts (`design/usage-panel`, topic 4 A).
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = agentz, no_json)]
+pub struct OpenUsageAt {
+    pub agent_id: agentz_protocol::agents::AgentId,
+}
+
 /// The app's id on Linux: its desktop entry's name, as the bundle id is on macOS.
 const APP_ID: &str = "dev.agentz.agentZ";
 

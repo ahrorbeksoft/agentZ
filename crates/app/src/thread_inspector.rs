@@ -286,61 +286,6 @@ impl ThreadInspector {
             }))
             .into_any_element()
     }
-
-    /// A bar of the panel's foot (t3code's context bar): a label, how full, and a value.
-    pub(crate) fn render_meter(
-        id: &'static str,
-        label: SharedString,
-        ratio: f32,
-        fill: gpui::Hsla,
-        value: SharedString,
-        rem_size: Pixels,
-        cx: &App,
-    ) -> Div {
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_3()
-            // A button centers its text, which moved a short label in from the left edge.
-            .text_left()
-            .child(
-                div()
-                    .debug_selector(move || format!("{id}-label"))
-                    .min_w(foot_column_width(METER_LABEL_WIDTH, rem_size))
-                    .flex_none()
-                    .child(
-                        Label::new(label)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .single_line(),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(move || format!("{id}-track"))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(cx.theme().colors().element_background)
-                    .child(
-                        div()
-                            .debug_selector(move || format!("{id}-fill"))
-                            .h_full()
-                            .rounded_full()
-                            .bg(fill)
-                            .w(gpui::relative(ratio.clamp(0., 1.))),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .debug_selector(move || format!("{id}-value"))
-                    .min_w(foot_column_width(METER_VALUE_WIDTH, rem_size))
-                    .flex_none()
-                    .justify_end()
-                    .child(Label::new(value).size(LabelSize::Small).single_line()),
-            )
-    }
 }
 
 #[cfg(test)]

@@ -734,13 +734,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
-- **The sidebar's foot** (`sidebar/parts.rs` `render_sidebar_foot`; `design/usage-stats` topic
-  1 A, t3code's `SidebarUtilityItem`): the Agents and Workspaces sidebars end in a row of
-  three 28 px icon buttons at its left, Settings (`OpenSettings`), Usage (the gauge,
-  `OpenUsage`) and Stats (a bar chart, `OpenStats`), each named by its tooltip with its key.
+- **The sidebar's foot** (`sidebar/parts.rs` `render_sidebar_foot`; `design/usage-panel` topic
+  8 A, t3code's `SidebarUtilityItem` with labels): the Agents and Workspaces sidebars end in a
+  44 px row with two 32 px buttons, each with its icon and name, Settings (`OpenSettings`) and
+  Usage (the gauge, `OpenUsage`), with their keys in the tooltip. Stats has no button: it's the
+  Usage sheet's "Activity & Cost" (topic 9, "one sheet already").
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
-  open_stats, close_usage_sheet}`; `design/app-redesign` topic 6 B): both open in a focused
+  open_usage_at, open_stats, close_usage_sheet}`; `OpenUsageAt` opens Usage scrolled to an
+  agent's card, `UsageView::show_agent`; `design/app-redesign` topic 6 B): both open in a focused
   centered modal sheet capped at `1020 × 820` (`SHEET_MIN = 860 × 580`, `SHEET_MAX = 1020 × 820`;
   the same `render_sheet`: dimmed window, a press outside, × or Escape closes it, focus given
   back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
@@ -1441,10 +1443,22 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
   other); clicking the parent opens it full screen. The foot
-  has the account's usage (`render_panel_usage`): the window the usage setting picks,
-  as a bar of what's used and "62% left", green, yellow at 15% or less, red when used up,
-  opening the account's windows as the composer's gauge did, from
-  `ThreadInspector::render_meter`. The context isn't in the panel: it's the composer's ring
+  has the account's usage (`agent_view/thread_panel/usage.rs`, `render_panel_usage`;
+  `design/usage-panel` topics 1 to 5 A): a heading with the thread's account (its color avatar
+  when the agent has several, else the agent's logo), "read 40m ago" once its read is over 15
+  minutes old, and a chip naming its pool ("Claude & GPT") when it has several, whose tooltip
+  has the other pools' numbers; then a 28 px meter per window that limits the composer's model
+  (the session's, or the one the account would start on), laid out in columns as Machine load's
+  so the bars line up: the window's name, a bar of what's left with a tick where even spending
+  would be, and "63%" or "Used up" in red, in three tiers (`model_limits::usage_tone`: red at
+  10% or less, amber at 15% or less or ahead of pace, green). Hovering a row shows its reset and
+  pace; a click opens the account's windows (`UsagePopover`). A used-up window has its reset
+  under it and the limit notice's ways on: Use Reset (when the account has one) and Switch
+  Account (with other accounts, opening the model picker). With other accounts, one quiet line
+  says "2 other accounts" and names the one with most room for the same model ("ci-bot 61%"),
+  opening the Usage sheet at the agent (`OpenUsageAt`). With no windows it says why ("Logged
+  out", "API key · no limits", "Not reported") with Refresh on hover, and "Reading…" (dimmed
+  rows) while a read is on its way. The context isn't in the panel: it's the composer's ring
   (the panel's context bar was removed on the user's word of December 12, 2026). Under them, the Machine load block, shown by default (the
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
@@ -1527,8 +1541,16 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   before the model, and the side panel's footer stays one line while the buttons
   keep their size. The chip's menu is the unified 2-column model picker of
   `design/model-picker-3/`: a narrow vertical left rail holds the ★ Favorites tab and every
-  installed agent/account tab with its icon and exact remaining usage (`100%`, `15%`, `4%` red
-  under 10%, or reset date when used up; full agent & account email in its hover tooltip).
+  installed agent/account tab with its icon and what's left of the tightest window of the pool
+  its current model spends (`design/usage-panel` topic 7 A: the thread's tab its selected
+  model, the others the model that account would start on), in the panel's tiers, or the reset
+  date when used up; full agent & account email in its hover tooltip. An agent with several
+  pools lists its models under a heading per pool with its windows' % ("Gemini Models  5h 78% ·
+  Wk 34%", topic 6 A), and a model's own window (Claude's "Weekly · Fable") shows as a % at the
+  end of its row. Which limits a model spends is `usage_limits/model_limits.rs`, shared by the
+  panel, the headings and the tabs: a pool is matched by its name (a Gemini model spends
+  "Gemini Models", a model no pool names the account's other pool), and a window named for a
+  model ("Weekly · Fable") limits only that model.
   Opening the picker lands directly on the current thread's agent/account tab with the search
   field focused; clicking any rail tab switches to it cleanly without hover drift. The right
   pane holds `Search models…` at top (typing searches fuzzily and accent-insensitively across
@@ -1549,7 +1571,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Models tab keeps its stars writing the same list but has no favorites list of its own (topic
   8 C).
   The picker reads each target's options once (`model_picker::TargetData`: its models,
-  current model, Effort and footer settings), resolves the favorites against that, and keeps
+  current model, Effort and footer settings, its tab's usage and its pools' headings), resolves the favorites against that, and keeps
   it until something it was read from changes: the thread's options
   (`AgentThread::config_revision`, raised only when they change, not per streamed chunk), the
   machine's agent settings or accounts (`ServerClient::settings_revision`) or the app settings

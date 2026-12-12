@@ -504,7 +504,7 @@ fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
 fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
     assert!(cx.debug_bounds("inspector-context").is_none());
-    assert!(cx.debug_bounds("panel-usage-track").is_some());
+    assert!(cx.debug_bounds("panel-usage-0-track").is_some());
 
     // The machine's load, under the usage once its server sent a sample, its bars starting
     // with theirs.
@@ -518,7 +518,7 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
         .expect("the disk's track");
     // The foot sits at the panel's bottom, so the rows under the usage moved it up.
     let usage = cx
-        .debug_bounds("panel-usage-track")
+        .debug_bounds("panel-usage-0-track")
         .expect("the usage's track");
     assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
     assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
@@ -533,7 +533,7 @@ fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
     sample_machine_load(&view, cx);
     let rows = [
-        "panel-usage",
+        "panel-usage-0",
         "panel-machine-load-cpu",
         "panel-machine-load-memory",
         "panel-machine-load-disk",

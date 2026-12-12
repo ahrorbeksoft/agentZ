@@ -623,6 +623,8 @@ pub struct AgentView {
     switching_agent: Option<Task<()>>,
     /// Use Reset, from the limit notice or the usage gauge, while it's on its way.
     using_limit_reset: Option<Task<()>>,
+    /// The panel's Refresh of the account's usage, till the read is in.
+    usage_refresh: Option<thread_panel::usage::UsageRefresh>,
     /// The limit notice was closed, until the next turn.
     limit_notice_dismissed: bool,
     /// Error callouts the user closed, by their text, until the view itself is gone.
@@ -881,6 +883,7 @@ impl AgentView {
             merging: None,
             switching_agent: None,
             using_limit_reset: None,
+            usage_refresh: None,
             limit_notice_dismissed: false,
             dismissed_errors: HashSet::default(),
             expanded_error: None,

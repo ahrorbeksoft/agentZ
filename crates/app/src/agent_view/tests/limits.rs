@@ -346,8 +346,8 @@ fn limit_resets_are_used_from_the_notice_and_the_gauge(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(cx.debug_bounds("limit-notice").is_none());
     let gauge = cx
-        .debug_bounds("panel-usage")
-        .expect("the composer has the gauge");
+        .debug_bounds("panel-usage-0")
+        .expect("the panel has the account's windows");
     cx.simulate_click(gauge.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(cx.debug_bounds("limit-resets-gauge").is_some());
@@ -375,8 +375,9 @@ fn limit_resets_are_used_from_the_notice_and_the_gauge(cx: &mut TestAppContext) 
     assert_eq!(sent()[2], reset);
 }
 
-/// The panel's foot gauges the thread's account by the window the usage setting picks, and
-/// opens that account's windows. A logged-out account's last read isn't gauged.
+/// The composer's gauge shows the thread's account's window the usage setting picks; the
+/// panel's foot shows each of its windows, and opens them all. A logged-out account's last
+/// read isn't gauged.
 #[gpui::test]
 fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
@@ -432,8 +433,8 @@ fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
     // The current session shows, though the weekly window has less left.
     assert_eq!(gauged(cx), Some(("5-hour".into(), 62)));
     let session_fill = cx
-        .debug_bounds("panel-usage-fill")
-        .expect("the gauge fills proportionally to what's left")
+        .debug_bounds("panel-usage-0-fill")
+        .expect("the 5-hour row fills proportionally to what's left")
         .size
         .width;
     let app_settings = cx.update(|_, cx| crate::app_settings::AppSettingsStore::global(cx));
@@ -446,8 +447,8 @@ fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(gauged(cx), Some(("Weekly".into(), 9)));
     let tight_fill = cx
-        .debug_bounds("panel-usage-fill")
-        .expect("the tightest window fills proportionally to what's left")
+        .debug_bounds("panel-usage-1-fill")
+        .expect("the weekly row fills proportionally to what's left")
         .size
         .width;
     assert!(tight_fill < session_fill);
@@ -480,8 +481,8 @@ fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let gauge = cx
-        .debug_bounds("panel-usage")
-        .expect("the composer has the gauge");
+        .debug_bounds("panel-usage-1")
+        .expect("the panel has the weekly row");
     cx.simulate_click(gauge.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(cx.debug_bounds("usage-gauge-popover").is_some());
@@ -506,7 +507,8 @@ fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(gauged(cx), None);
-    assert!(cx.debug_bounds("panel-usage").is_none());
+    assert!(cx.debug_bounds("panel-usage-0").is_none());
+    assert!(cx.debug_bounds("panel-usage-unknown").is_some());
 }
 
 /// A sent thread's agent picker has, with several, the agent's accounts in a submenu:

@@ -1,10 +1,17 @@
 //! The model picker's data: who can answer, which of their models the global favorites
 //! resolve to, cross-agent fuzzy search matches, and the effort / footer settings.
 
+use std::time::SystemTime;
+
 use agentz_protocol::accounts::LimitWindow;
 use agentz_protocol::models::FavoriteModel;
 
+use agentz_protocol::accounts::AccountStatus;
 use search_folding::fuzzy_match;
+
+use crate::usage_limits::model_limits::{
+    ModelRef, limits_model, pool_index, pools, tightest_for_model, window_model,
+};
 
 use super::*;
 
@@ -18,8 +25,6 @@ pub(crate) struct PickerTarget {
     pub account_name: Option<SharedString>,
     /// The account's color, for the white-logo square a multi-account tab shows.
     pub color: Option<String>,
-    /// The window the usage setting picks for the tab's account.
-    pub usage: Option<LimitWindow>,
     /// How many threads this agent (or this account of one with several) is working in.
     pub working: usize,
     /// The target answering now, or next.
@@ -175,6 +180,14 @@ pub(crate) fn resolve_favorite_entries<'a>(
     entries
 }
 
+/// A pool's heading in a models list (`design/usage-panel`, topic 6 A): its name and its
+/// windows' %.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PoolHeading {
+    pub label: SharedString,
+    pub windows: Vec<LimitWindow>,
+}
+
 /// Everything the picker shows for one target, read once from its options and the model
 /// preferences it follows, so drawing the picker and moving its selection read nothing again.
 #[derive(Default)]
@@ -191,6 +204,11 @@ pub(crate) struct TargetData {
     pub effort: Option<Setting>,
     /// The bottom toolbar's settings, Fast mode first.
     pub footer_settings: Vec<Setting>,
+    /// The rail tab's %: the tightest window of the pool its current model spends
+    /// (`design/usage-panel`, topic 7 A). `None` without a read, or logged out.
+    pub usage: Option<LimitWindow>,
+    /// With several pools, each one's heading; the models' groups are then their pools.
+    pub pool_headings: Vec<PoolHeading>,
 }
 
 impl TargetData {
@@ -218,7 +236,7 @@ impl TargetData {
             acp::SessionConfigKind::Select(select) => Some(select),
             _ => None,
         });
-        let models = select
+        let mut models = select
             .map(|select| {
                 picker_models(
                     &select.options,
@@ -228,6 +246,24 @@ impl TargetData {
             })
             .unwrap_or_default();
         let current_model = select.map(|select| select.current_value.clone());
+        let current_model_name = model.and_then(current_choice_name);
+        let client_state = client.read(cx);
+        let status = client_state
+            .agent_accounts(&target.agent_id)
+            .filter(|accounts| accounts.logged_in(target.account) != Some(false))
+            .and_then(|accounts| accounts.status(target.account))
+            .map(|read| &read.status);
+        let now = SystemTime::now();
+        let usage = status.and_then(|status| {
+            let current = current_model.as_ref().map(|id| ModelRef {
+                id: id.0.as_ref(),
+                name: current_model_name.as_deref().unwrap_or_default(),
+            });
+            tightest_for_model(status, current, now)
+        });
+        let pool_headings = status
+            .map(|status| sort_into_pools(&mut models, status))
+            .unwrap_or_default();
         let current_model_index = current_model
             .as_ref()
             .and_then(|current| models.iter().position(|model| model.value == *current));
@@ -245,14 +281,63 @@ impl TargetData {
         footer_settings.sort_by_key(|setting| !setting.is_fast);
         Self {
             model_option: model.map(|model| model.id.clone()),
-            current_model_name: model.and_then(current_choice_name),
+            current_model_name,
             current_model,
             models,
             current_model_index,
             effort,
             footer_settings,
+            usage,
+            pool_headings,
         }
     }
+}
+
+/// Gives each model the window named for it (Fable's "Weekly · Fable"), and with several
+/// pools groups the models under their pools, in the account's order, keeping the user's
+/// order inside each. Returns the pools' headings.
+fn sort_into_pools(models: &mut [PickerModel], status: &AccountStatus) -> Vec<PoolHeading> {
+    let pools = pools(status);
+    for model in models.iter_mut() {
+        let model_ref = ModelRef {
+            id: model.value.0.as_ref(),
+            name: &model.name,
+        };
+        model.own_window = pools
+            .iter()
+            .flat_map(|pool| pool.windows)
+            .find(|window| window_model(window).is_some() && limits_model(window, Some(model_ref)))
+            .cloned();
+    }
+    if pools.len() < 2 {
+        return Vec::new();
+    }
+    let headings: Vec<PoolHeading> = pools
+        .iter()
+        .map(|pool| PoolHeading {
+            label: pool.label.unwrap_or_default().to_string().into(),
+            windows: pool.windows.to_vec(),
+        })
+        .collect();
+    let mut ranks = Vec::with_capacity(models.len());
+    for model in models.iter_mut() {
+        let index = pool_index(
+            &pools,
+            Some(ModelRef {
+                id: model.value.0.as_ref(),
+                name: &model.name,
+            }),
+        );
+        model.group = headings.get(index).map(|heading| heading.label.clone());
+        ranks.push(index);
+    }
+    let mut ranked: Vec<(usize, PickerModel)> =
+        ranks.into_iter().zip(models.iter().cloned()).collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    for (slot, (_, model)) in models.iter_mut().zip(ranked) {
+        *slot = model;
+    }
+    headings
 }
 
 /// How many direct rows a models list has before `index`'s model row, counting group headings.
