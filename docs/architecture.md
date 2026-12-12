@@ -1383,43 +1383,61 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
   `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
   `thread_inspector/servers.rs` and `thread_inspector/rows.rs`, `subthread_rows.rs`,
-  `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`
-  and `thread_panel/arrange.rs`; t3code's
+  `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`,
+  `thread_panel/arrange.rs` and `thread_panel/arrange/menu.rs`; t3code's
   `ThreadDetailsCard`, `ThreadDetailsPanel` and `ThreadRelationshipsControl`; design rounds
-  `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A, and
-  `design/thread-panel-2/`, all A): a column docked at the thread's right, 280 px wide
+  `design/thread-panel/`, 1 A, 2 A with B's Terminal, 3 A, 4 A, 5 A,
+  `design/thread-panel-2/`, all A, and `design/thread-panel-3/`, 1 A, 2 C, 3 A, 4 B, 5 A, 6 A
+  and B): a column docked at the thread's right, 280 px wide
   (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more, up to 360 px (text size
   18, `MAX_INSPECTOR_WIDTH`), where it stays (`thread_inspector::inspector_width`;
   `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 the foot's values
-  shorten, without their spaces and repeated unit ("6.9/8 GB", "839 GB/1.5 TB", "91k/200k";
-  `shortens_values`, `storage::format_bytes_of`, `context_value`), its label and value
+  shorten, without their spaces and repeated unit ("6.9/8 GB", "839 GB/1.5 TB";
+  `shortens_values`, `storage::format_bytes_of`), its label and value
   columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
   already cut them, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
-  and folder, Open in editor, Branch, Commit, Changes, Servers, Lineage, Chats, Context window,
-  Usage limits and Machine load, each with its id (kept in the settings, never renamed), its name, its
-  group, whether it takes the room left, whether it sits at the foot, whether its first row
-  leads with an icon, whether it shows by default, and the `AgentView` method that draws it (a new block is one line there). Shown
-  blocks follow the user's order (`AppSettings::thread_panel_order`, t3code's
-  `threadDetailsOrder`; empty is the default, and a block the saved order doesn't name keeps
-  its default neighbor); neighbors of one group (Workspace, Version control, Meters: Context and
-  Usage limits) share a section, and Machine load is a section of its own, at the foot too, with a faint line (the border at 65%) between sections; Lineage and Chats take the
-  room left and scroll with a scrollbar (`thread-panel-lineage`); Servers scroll past 190 px;
-  and the meters that end the order sit in a foot at the panel's bottom (`thread-panel-foot`),
-  so the default order is the user's layout of December 9, 2026. Each section has a 10 px
-  gutter at its left (t3code's `px-2`), where each block has a grip clear of its rows, clear
-  until the block is hovered (t3code's `opacity-0`), that drags it, as does the icon its first
-  row leads with (the user's ask of December 9, 2026: it takes the press, so letting go where
-  it started doesn't click the row)
-  (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
-  (`theme_colors::action_colors`) marks where it lands, below a block when it moves down and
-  above when it moves up (dnd-kit's `arrayMove`), and the drop saves the order. A right-click in
-  the panel opens "Choose what to show" (t3code's `ThreadDetailsItemsMenuItems`): "Show in
-  thread details" with a check for each block, and Reset to default; only choices unlike a
-  block's default are kept (`AppSettings::thread_panel_items`). With every block hidden, the
-  panel's only row is "Choose what to show", which opens the menu. The rows are t3code's
+  and folder, Open in editor, Branch, Commit, Changes, Servers, Lineage, Chats, Usage limits
+  and Machine load (the context window is the composer's ring), each with its id (kept in the
+  settings, never renamed), its name and icon (in the menu), its group, whether it takes the
+  room left, whether it's a meter (28 px rows, starting in Bottom), whether its first row leads
+  with an icon, whether it shows by default, and the `AgentView` method that draws it (a new
+  block is one line there). The panel has three parts, drawn top to bottom
+  (`design/thread-panel-3`, topics 3 A and 4 B): Top; Lineage and Chats, which always take the
+  room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`),
+  and only they go there; and Bottom, pinned to the panel's foot under a line
+  (`thread-panel-foot`). Any other block goes in Top or Bottom (`AppSettings::thread_panel_parts`,
+  `ThreadPanelPart`, keeping only a part unlike the block's default: the meters start in
+  Bottom, the rest in Top, and a meter in Top is an ordinary section). Within its part a block
+  follows the user's order (`AppSettings::thread_panel_order`, t3code's `threadDetailsOrder`;
+  empty is the default, and a block the saved order doesn't name keeps its default neighbor);
+  neighbors of one group (Workspace, Version control, Meters: Usage limits) share a section,
+  and Machine load is a section of its own, with a faint line (the border at 65%) between
+  sections; Servers scroll past 190 px. Each section has a 10 px gutter at its left (t3code's
+  `px-2`), where each block has a grip clear of its rows, clear until the block is hovered
+  (t3code's `opacity-0`), that drags it, as does the icon its first row leads with (the user's
+  ask of December 9, 2026: it takes the press, so letting go where it started doesn't click
+  the row) (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent
+  line (`theme_colors::action_colors`) marks where it lands, and the drop saves it
+  (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it
+  moves down and above when it moves up (dnd-kit's `arrayMove`); dropped on a block of the
+  other part, it joins that part, above or below by the half of the block the pointer is over;
+  Lineage and Chats move only among themselves (topic 5 A). A right-click in the panel opens
+  the menu that arranges the blocks (`arrange/menu.rs`, `BlocksMenu`; topics 1 A, 2 C and 6),
+  at the pointer's height beside the panel's left edge, so the panel stays in view and redraws
+  as each change saves: laid out as the panel is, headers Top, "Fills the rest" and Bottom
+  (Zed's `ListSubHeader`) over their blocks' rows, each with an always-shown grip, the block's
+  icon, its name and an eye at its right, crossed out while it's hidden, when the row stays in
+  place, dimmed; a click on a row hides or shows its block (`AppSettings::thread_panel_items`,
+  only choices unlike a block's default kept), and dragging a row moves the block as a drag in
+  the panel does; an empty part keeps its header and a dashed "Drag a block here" slot that
+  takes a dragged row. Reset to default ends it, dimmed while nothing differs, and brings back
+  the default order, parts and every block. It stays open while arranging and closes on
+  Escape (its own key context, with "menu" so the shell leaves Escape to it) or a click
+  outside, as Zed's menus do. With every block hidden, the panel's only row is "Choose what to
+  show", which opens the menu. The rows are t3code's
   (`threadDetailsPanelStyles.ts`, `thread_inspector/rows.rs`): 32 px, 13 px medium text at 80%
   of the text's color, one muted 16 px icon, the text at 8% on hover on a dark theme (black at
   3.5% on a light one), 8 px corners. Open in is t3code's split row, its divider shown only
