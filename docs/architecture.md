@@ -1614,24 +1614,33 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
   before the model, and the side panel's footer stays one line while the buttons
-  keep their size. The chip's menu is the fixed-size `560 × 356 px` 3-column model picker of
+  keep their size. The chip's menu is the fixed-size 3-column model picker of
   `design/model-picker-5/` (modeled on latest t3code's `ProviderModelPicker` /
-  `ComposerModelEffort`, with zero usage clutter anywhere in the picker):
-  - Left `44 px` icon rail: `★` Favorites tab, hairline, scrollable agent/account icons using
+  `ComposerModelEffort`, with zero usage clutter anywhere in the picker), sized to the app by
+  `design/model-picker-6/`: a `496 × 316 px` card at the default 14 px text with every size in
+  rems (`rems_from_px`), so the whole card scales with the app's text size (567 × 361 at 16 px,
+  425 × 271 at 12 px). Its text is on the app's menu scale, 12 px rows (model names, search,
+  Effort, Mode/Speed rows, flyout names) and 11 px secondary text (the right header's model,
+  ⌘ hints, group headings, a search match's account, the flyout's title and descriptions). The
+  card and flyout have 10 px corners, and every row, Effort row and rail tile 7 px. One 12 px
+  accent check marks every chosen thing (model, Effort level, flyout choice).
+  - Left `40 px` icon rail of `32 px` tiles with `16 px` logos: `★` Favorites tab, hairline,
+    scrollable agent/account icons using
     agentZ's colored rounded-square tiles for multi-account agents (`AgentIcon`, topic 5 C)
     with a right-edge accent active bar and full agent/account tooltips, and a quiet `⚙` Manage
     Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`).
-  - Middle column: `44 px` accent-underlined `Search models…` bar (typing searches fuzzily and
-    accent-insensitively across every agent and account at once) over a scrollable list of
-    models (`model_picker::{followed_preferences, picker_models}`; hidden models stay out
-    except the active one, dimmed and tagged Hidden).
-  - Right `192 px` docked column (`model_picker/render/controls.rs`): `44 px` header aligned on
-    the same top rule (`Thinking` / `Effort` + active model name), vertical Effort radio list
-    (or calm `"No effort levels"` on models without Effort, topic 3 A; on Favorites and Search,
-    bound to the active thread's model), hairline, one single canonical `Mode / <current> ›`
-    row opening a floating side flyout (topic 2 A, fixing t3code's duplicate `Session Mode` +
-    `Permissions` bug), `Speed / <Standard|Fast> ›` flyout row, and inline toggle switch rows
-    (such as `Ultracode`). Zero footer bar.
+  - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing searches fuzzily
+    and accent-insensitively across every agent and account at once) over a scrollable list of
+    `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
+    picker_models}`; hidden models stay out except the active one, dimmed and tagged Hidden).
+  - Right `176 px` docked column (`model_picker/render/controls.rs`): `36 px` header aligned on
+    the same top rule (`Thinking` / `Effort` + active model name), vertical `28 px` Effort radio
+    list (or calm `"No effort levels"` on models without Effort, topic 3 A; on Favorites and
+    Search, bound to the active thread's model), hairline, one single canonical
+    `Mode ……… <current> ›` row opening a floating `188 px` side flyout (topic 2 A, fixing
+    t3code's duplicate `Session Mode` + `Permissions` bug), `Speed ……… <Standard|Fast> ›`
+    flyout row, and inline toggle switch rows (such as `Ultracode`, its switch where the value
+    would be), each on one `28 px` line with the label muted. Zero footer bar.
   A setting or mode of the thread's target changes its session; another target has no session,
   so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
   and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
@@ -1641,7 +1650,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   to the agent or account picked (`AgentView::sync_open_model_picker`), and a draft made again
   with the pick opens it again on the new draft (`NewThreadScreen::is_model_menu_open`). Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
-  tab dragging rows orders them and ⌘1–⌘9 badges mark the first nine. Settings' Models tab keeps
+  tab dragging rows orders them and plain muted ⌘1–⌘9 hints mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.
   The picker reads each target's options and modes once (`model_picker::TargetData`: its models,
   current model, Effort, single canonical Mode and extra settings), resolves the favorites

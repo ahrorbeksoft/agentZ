@@ -1,9 +1,12 @@
-//! The fixed-size 3-column model picker (`design/model-picker-5`):
-//! - Left 44 px icon rail: Favorites star + every agent/account with colored square tiles for
+//! The 3-column model picker (`design/model-picker-5`, sized by `design/model-picker-6`):
+//! - Left 40 px icon rail: Favorites star + every agent/account with colored square tiles for
 //!   multi-account agents, right-edge accent active bar, and quiet ⚙ Manage Models at bottom.
-//! - Middle column: accent-underlined cross-agent search and scrollable models (zero usage).
-//! - Right 192 px docked column (`controls`): Thinking/Effort radio levels, hairline, single
+//! - Middle column: cross-agent search over a hairline and scrollable 28 px models (zero usage).
+//! - Right 176 px docked column (`controls`): Thinking/Effort radio levels, hairline, single
 //!   canonical Mode row with side flyout, Speed row, and inline switches.
+//!
+//! Every size is written as its pixels at the default 14 px text and laid out in rems
+//! (`rems_from_px`), so the whole card scales with the app's text size (topic 6 B).
 
 use gpui::{AnyElement, FontWeight, canvas};
 use ui::{Chip, HighlightedLabel, Tooltip, prelude::*};
@@ -18,50 +21,60 @@ use super::*;
 
 mod controls;
 
-pub(super) const CARD_WIDTH: Pixels = px(560.);
-pub(super) const CARD_HEIGHT: Pixels = px(356.);
-const RAIL_WIDTH: Pixels = px(44.);
-pub(super) const RIGHT_COL_WIDTH: Pixels = px(192.);
-pub(super) const HEADER_HEIGHT: Pixels = px(44.);
-const ROW_HEIGHT: Pixels = px(34.);
-const LABEL_HEIGHT: Pixels = px(22.);
+// The picker's sizes in pixels at the default text size; `sized` turns them into rems.
+pub(super) const CARD_WIDTH: f32 = 496.;
+const CARD_HEIGHT: f32 = 316.;
+/// The card's and the flyout's corners.
+pub(super) const CARD_RADIUS: f32 = 10.;
+/// Every row's, Effort row's and rail tile's corners.
+pub(super) const ROW_RADIUS: f32 = 7.;
+const RAIL_WIDTH: f32 = 40.;
+const TILE_SIZE: f32 = 32.;
+const MANAGE_SIZE: f32 = 28.;
+pub(super) const RIGHT_COL_WIDTH: f32 = 176.;
+pub(super) const HEADER_HEIGHT: f32 = 36.;
+pub(super) const HEADER_PADDING: f32 = 10.;
+/// Model rows, Effort rows and the one-line Mode, Speed and switch rows.
+pub(super) const ROW_HEIGHT: f32 = 28.;
+pub(super) const ROW_PADDING: f32 = 8.;
+pub(super) const LIST_PADDING: f32 = 6.;
+pub(super) const LIST_GAP: f32 = 1.;
+const LABEL_HEIGHT: f32 = 22.;
 
-fn key_cap(label: SharedString, cx: &App) -> impl IntoElement {
-    let colors = cx.theme().colors();
-    h_flex()
-        .flex_none()
-        .h(px(21.))
-        .min_w(px(26.))
-        .px(px(5.))
-        .justify_center()
-        .rounded(px(6.))
-        .bg(colors.element_background)
-        .border_1()
-        .border_color(colors.border_variant)
-        .child(
-            Label::new(label)
-                .size(LabelSize::XSmall)
-                .weight(FontWeight::MEDIUM)
-                .color(Color::Muted),
-        )
+/// A size in pixels at the default text size, in rems.
+pub(super) fn sized(pixels: f32) -> Rems {
+    rems_from_px(pixels)
 }
 
-fn accent_check() -> Icon {
+/// The picker's secondary text: headings, labels, keys and descriptions (topic 1 B).
+pub(super) fn secondary_size() -> LabelSize {
+    LabelSize::Custom(sized(11.))
+}
+
+/// ⌘1–⌘9 as plain muted text (topic 5 B).
+fn key_hint(label: SharedString) -> impl IntoElement {
+    div()
+        .flex_none()
+        .child(Label::new(label).size(secondary_size()).color(Color::Muted))
+}
+
+/// The one check that marks every chosen thing: model, Effort level and flyout choice.
+pub(super) fn accent_check() -> Icon {
     Icon::new(IconName::Check)
-        .size(IconSize::Small)
+        .size(IconSize::XSmall)
         .color(Color::Accent)
 }
 
 fn menu_heading(label: impl Into<SharedString>) -> gpui::Div {
     div()
-        .px(px(9.))
-        .pt(px(4.))
-        .h(LABEL_HEIGHT)
+        .px(sized(ROW_PADDING))
+        .pt(sized(4.))
+        .h(sized(LABEL_HEIGHT))
         .flex()
         .items_center()
         .child(
             Label::new(label.into())
-                .size(LabelSize::XSmall)
+                .size(secondary_size())
                 .color(Color::Muted),
         )
 }
@@ -90,9 +103,10 @@ impl Render for DraggedFavorite {
 impl ModelPicker {
     /// Target icon (`design/model-picker-5`, topic 5 C): white brand glyph inside a colored
     /// rounded square for multi-account agents, or the agent's full-color logo otherwise.
-    fn target_icon(&self, target: &PickerTarget, size_px: f32, cx: &App) -> AnyElement {
+    fn target_icon(&self, target: &PickerTarget, cx: &App) -> AnyElement {
         let icon = agent_logo_or(&target.agent_id, IconName::Sparkle, Color::Muted, cx);
-        let size = IconSize::Custom(rems_from_px(size_px));
+        // The standard 16 px, in the rail's tiles and the rows alike (round 6, topic 2 B).
+        let size = IconSize::Medium;
         if target.multi_account {
             let color = target
                 .color
@@ -143,7 +157,7 @@ impl ModelPicker {
             .into_any_element()
     }
 
-    /// Left 44 px icon rail: Favorites star, hairline, scrollable account/agent icons with
+    /// Left 40 px icon rail: Favorites star, hairline, scrollable account/agent icons with
     /// right-edge accent active bar, and quiet ⚙ Manage Models pinned at bottom.
     fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let target_tabs: Vec<AnyElement> = (0..self.targets.len())
@@ -158,9 +172,9 @@ impl ModelPicker {
                 .id("picker-tab-favorites")
                 .debug_selector(|| "picker-tab-favorites".into())
                 .relative()
-                .size(px(36.))
+                .size(sized(TILE_SIZE))
                 .flex_none()
-                .rounded(px(8.))
+                .rounded(sized(ROW_RADIUS))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -173,10 +187,10 @@ impl ModelPicker {
                     tab.child(
                         div()
                             .absolute()
-                            .right(px(2.))
-                            .top(px(7.))
-                            .bottom(px(7.))
-                            .w(px(2.5))
+                            .right(sized(2.))
+                            .top(sized(6.))
+                            .bottom(sized(6.))
+                            .w(sized(2.5))
                             .rounded_full()
                             .bg(colors.text_accent),
                     )
@@ -206,8 +220,8 @@ impl ModelPicker {
                 .id(("model-picker-manage", target))
                 .debug_selector(move || selector)
                 .flex_none()
-                .size(px(32.))
-                .rounded(px(8.))
+                .size(sized(MANAGE_SIZE))
+                .rounded(sized(ROW_RADIUS))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -226,19 +240,19 @@ impl ModelPicker {
 
         v_flex()
             .debug_selector(|| "model-picker-rail".into())
-            .w(RAIL_WIDTH)
+            .w(sized(RAIL_WIDTH))
             .h_full()
             .flex_none()
             .items_center()
             .bg(colors.surface_background)
             .border_r_1()
             .border_color(colors.border)
-            .pt(px(5.))
-            .pb(px(6.))
-            .px(px(4.))
-            .gap(px(3.))
+            .pt(sized(5.))
+            .pb(sized(6.))
+            .px(sized(4.))
+            .gap(sized(2.))
             .child(favorites_tab)
-            .child(div().w(px(26.)).h_px().my(px(3.)).bg(colors.border))
+            .child(div().w(sized(23.)).h_px().my(sized(3.)).bg(colors.border))
             .child(
                 v_flex()
                     .id("model-picker-rail-targets")
@@ -248,7 +262,7 @@ impl ModelPicker {
                     .items_center()
                     .overflow_y_scroll()
                     .track_scroll(&self.rail_scroll)
-                    .gap(px(3.))
+                    .gap(sized(2.))
                     .children(target_tabs),
             )
             .children(manage_button)
@@ -279,9 +293,9 @@ impl ModelPicker {
             .id(("model-picker-rail-target", index))
             .debug_selector(move || selector)
             .relative()
-            .size(px(36.))
+            .size(sized(TILE_SIZE))
             .flex_none()
-            .rounded(px(8.))
+            .rounded(sized(ROW_RADIUS))
             .cursor_pointer()
             .flex()
             .items_center()
@@ -294,21 +308,21 @@ impl ModelPicker {
                 tab.child(
                     div()
                         .absolute()
-                        .right(px(2.))
-                        .top(px(7.))
-                        .bottom(px(7.))
-                        .w(px(2.5))
+                        .right(sized(2.))
+                        .top(sized(6.))
+                        .bottom(sized(6.))
+                        .w(sized(2.5))
                         .rounded_full()
                         .bg(colors.text_accent),
                 )
             })
-            .child(self.target_icon(&target, 20., cx))
+            .child(self.target_icon(&target, cx))
             .when(working > 0, |tab| {
                 tab.child(
                     div()
                         .absolute()
-                        .top(px(4.))
-                        .left(px(4.))
+                        .top(sized(4.))
+                        .left(sized(4.))
                         .child(render_working_dot(working_selector, cx)),
                 )
             })
@@ -319,15 +333,16 @@ impl ModelPicker {
             .into_any_element()
     }
 
-    /// Top 44 px borderless search bar with accent bottom rule aligned with the right column header.
+    /// Top 36 px borderless search bar over a hairline (topic 5 B), aligned with the right
+    /// column's header.
     fn render_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let has_query = self.search_active(cx);
         h_flex()
             .debug_selector(|| "model-picker-search".into())
-            .h(HEADER_HEIGHT)
+            .h(sized(HEADER_HEIGHT))
             .flex_none()
-            .px(px(12.))
+            .px(sized(HEADER_PADDING))
             .items_center()
             .child(
                 h_flex()
@@ -336,8 +351,9 @@ impl ModelPicker {
                     .h_full()
                     .gap_2()
                     .items_center()
-                    .border_b(px(1.5))
-                    .border_color(colors.text_accent)
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .text_size(sized(12.))
                     .child(
                         Icon::new(IconName::MagnifyingGlass)
                             .size(IconSize::Small)
@@ -383,16 +399,16 @@ impl ModelPicker {
         let row = h_flex()
             .id(("model-picker-favorite", index))
             .group("picker-row")
-            .h(ROW_HEIGHT)
-            .px(px(9.))
-            .gap(px(9.))
-            .rounded(px(8.))
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .gap(sized(8.))
+            .rounded(sized(ROW_RADIUS))
             .cursor_grab()
             .when(is_selected, |row| row.bg(colors.element_hover))
             .when(!is_selected, |row| {
                 row.hover(|style| style.bg(colors.element_hover))
             })
-            .child(self.target_icon(target, 17., cx))
+            .child(self.target_icon(target, cx))
             .child(
                 h_flex()
                     .min_w_0()
@@ -400,6 +416,7 @@ impl ModelPicker {
                     .child(
                         div().min_w_0().child(
                             Label::new(favorite.name.clone())
+                                .size(LabelSize::Small)
                                 .weight(if is_current {
                                     FontWeight::MEDIUM
                                 } else {
@@ -413,7 +430,7 @@ impl ModelPicker {
             .child(div().flex_1())
             .child(self.star_button(target_index, model.clone(), true, false, cx))
             .when(index < 9, |row| {
-                row.child(key_cap(format!("⌘{}", index + 1).into(), cx))
+                row.child(key_hint(format!("⌘{}", index + 1).into()))
             })
             .tooltip(Tooltip::text(format!(
                 "{} · {}",
@@ -470,16 +487,16 @@ impl ModelPicker {
         let row = h_flex()
             .id(("model-picker-model", index))
             .group("picker-row")
-            .h(ROW_HEIGHT)
-            .px(px(9.))
-            .gap(px(9.))
-            .rounded(px(8.))
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .gap(sized(8.))
+            .rounded(sized(ROW_RADIUS))
             .cursor_pointer()
             .when(is_selected, |row| row.bg(hover_bg))
             .when(!is_selected, |row| {
                 row.hover(move |style| style.bg(hover_bg))
             })
-            .child(self.target_icon(target_info, 17., cx))
+            .child(self.target_icon(target_info, cx))
             .child(
                 h_flex()
                     .min_w_0()
@@ -487,6 +504,7 @@ impl ModelPicker {
                     .child(
                         div().min_w_0().child(
                             Label::new(model.name.clone())
+                                .size(LabelSize::Small)
                                 .weight(if is_current {
                                     FontWeight::MEDIUM
                                 } else {
@@ -533,6 +551,7 @@ impl ModelPicker {
             && self.target_data(target_index).current_model.as_ref() == Some(&value);
         let name_label = if positions.is_empty() {
             Label::new(model.name.clone())
+                .size(LabelSize::Small)
                 .weight(if is_current {
                     FontWeight::MEDIUM
                 } else {
@@ -543,6 +562,7 @@ impl ModelPicker {
                 .into_any_element()
         } else {
             HighlightedLabel::new(model.name.clone(), positions)
+                .size(LabelSize::Small)
                 .truncate()
                 .into_any_element()
         };
@@ -551,16 +571,16 @@ impl ModelPicker {
         let row = h_flex()
             .id(("model-picker-search-match", index))
             .group("picker-row")
-            .h(ROW_HEIGHT)
-            .px(px(9.))
-            .gap(px(9.))
-            .rounded(px(8.))
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .gap(sized(8.))
+            .rounded(sized(ROW_RADIUS))
             .cursor_pointer()
             .when(is_selected, |row| row.bg(colors.element_hover))
             .when(!is_selected, |row| {
                 row.hover(|style| style.bg(colors.element_hover))
             })
-            .child(self.target_icon(target, 17., cx))
+            .child(self.target_icon(target, cx))
             .child(
                 h_flex()
                     .min_w_0()
@@ -574,7 +594,7 @@ impl ModelPicker {
             .child(div().flex_1())
             .child(
                 Label::new(target.row_label())
-                    .size(LabelSize::XSmall)
+                    .size(secondary_size())
                     .color(Color::Muted),
             )
             .child(self.star_button(target_index, value.clone(), is_favorite, is_favorite, cx))
@@ -705,8 +725,8 @@ impl ModelPicker {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.models_scroll)
-            .p(px(8.))
-            .gap(px(2.))
+            .p(sized(LIST_PADDING))
+            .gap(sized(LIST_GAP))
             .children(list_rows);
 
         v_flex()
@@ -740,11 +760,11 @@ impl Render for ModelPicker {
         let card = h_flex()
             .id("model-picker")
             .debug_selector(|| "model-picker".into())
-            .w(CARD_WIDTH)
-            .h(CARD_HEIGHT)
+            .w(sized(CARD_WIDTH))
+            .h(sized(CARD_HEIGHT))
             .items_stretch()
             .elevation_3(cx)
-            .rounded(px(14.))
+            .rounded(sized(CARD_RADIUS))
             .overflow_hidden()
             .child(self.render_rail(cx))
             .child(self.render_middle_column(cx))
