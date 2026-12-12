@@ -145,6 +145,15 @@ if [ -f "$p12" ]; then
     security import "$p12" -k "$keychain" -P "$password" -T /usr/bin/codesign > /dev/null
     security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" \
         "$keychain" > /dev/null
+    # macOS 15's codesign (the release runner's) finds no identity in a keychain outside the
+    # search list, even one named with --keychain ("The specified item could not be found in
+    # the keychain"); macOS 27's does. In CI, where nobody's keychains are at stake, add it
+    # for the build and put the list back after.
+    if [ -n "${CI:-}" ]; then
+        previous_keychains=$(security list-keychains -d user | tr '\n' ' ')
+        trap 'eval "security list-keychains -d user -s $previous_keychains"; security delete-keychain "$keychain" 2> /dev/null; rm -rf "$keychain_dir"' EXIT
+        eval "security list-keychains -d user -s \"\$keychain\" $previous_keychains"
+    fi
 elif [ -n "$target" ]; then
     echo "error: no $p12: a release signed ad hoc would lose every user's privacy grants" >&2
     exit 1
