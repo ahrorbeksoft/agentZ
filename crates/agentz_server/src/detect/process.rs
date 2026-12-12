@@ -276,7 +276,34 @@ mod platform {
                     .collect()
             })
             .unwrap_or_default();
+        let argv = without_interpreter(&name, argv);
         Some(ForegroundProcess::new(name, argv))
+    }
+
+    /// A script run by its `#!` line has the interpreter first in its arguments, but the
+    /// kernel names the process after the script (cut to 15 bytes). Dropping the interpreter
+    /// keeps a `#!/bin/sh` agent from reading as a shell.
+    fn without_interpreter(name: &str, argv: Vec<String>) -> Vec<String> {
+        let basename = |word: &String| {
+            std::path::Path::new(word)
+                .file_name()
+                .map(|basename| basename.to_string_lossy().into_owned())
+        };
+        let is_script = match argv.as_slice() {
+            [interpreter, script, ..] => {
+                basename(interpreter).as_deref() != Some(name)
+                    && basename(script).is_some_and(|script| {
+                        script.len() >= name.len() && script.as_bytes().starts_with(name.as_bytes())
+                    })
+                    && !name.is_empty()
+            }
+            _ => false,
+        };
+        if is_script {
+            argv.into_iter().skip(1).collect()
+        } else {
+            argv
+        }
     }
 
     pub(crate) fn process_group(pid: u32) -> Option<u32> {

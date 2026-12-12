@@ -7,7 +7,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::workspace::PastureSupport;
-use anyhow::{Context as _, Result, anyhow};
+#[cfg(target_os = "macos")]
+use anyhow::anyhow;
+use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
 use super::remove_folder;

@@ -404,7 +404,9 @@ async fn terminal_panes_show_their_agents() {
             project_id: None,
             content: PaneContent::Terminal(PaneTerminal {
                 folder: server.project_dir.path().to_path_buf(),
-                command: Some(codex.display().to_string()),
+                // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it, and
+                // the agent must lead the group to be seen.
+                command: Some(format!("exec {}", codex.display())),
             }),
         })
         .await;
