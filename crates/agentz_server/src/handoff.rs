@@ -155,12 +155,15 @@ impl Takeover {
     /// Tells the old server the terminals and agents are taken over, and waits for it to let
     /// them go.
     pub fn ready(self) -> Result<()> {
-        (&self.connection)
-            .write_all(&[self.ready])
-            .context("telling the old server")?;
+        // Before answering: the old server commits and closes its end at once, and macOS
+        // refuses to set an option on a socket whose peer has gone (EINVAL), which lost both
+        // servers.
         self.connection
             .set_read_timeout(Some(COMMIT_TIMEOUT))
             .context("waiting for the old server")?;
+        (&self.connection)
+            .write_all(&[self.ready])
+            .context("telling the old server")?;
         let mut answer = [0u8; 1];
         (&self.connection)
             .read_exact(&mut answer)
