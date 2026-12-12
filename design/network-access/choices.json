@@ -78,7 +78,43 @@
       "comments": {},
       "note": "",
       "also": []
+    },
+    "web-home": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "A": "cloudflare workers (pages is dead now, latest)"
+      },
+      "note": "",
+      "also": []
+    },
+    "hosted-pair": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "A": "when pasted the address iwth code auto filled"
+      },
+      "note": "",
+      "also": []
+    },
+    "hosted-lan": {
+      "pick": "D",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "hosted-away": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
     }
   },
-  "updated": "2026-12-10T01:27:57.372Z"
+  "updated": "2026-12-12T18:42:16.648Z"
 }

@@ -62,17 +62,25 @@ Picked on the design board (`design/network-access/`, see `design/README.md`). E
 
 **A. The whole app** (from GPUI’s web platform (gpui_web, already in crates/), as Zed builds for the web): The same app compiled to WebAssembly, loaded from agent.1lc.uz (topic 8) and drawn by GPUI in the page (WebGPU, or WebGL2 where it’s missing). Every view is there: threads, Workspaces, terminals, Settings. It talks to each server over a WebSocket with the same protocol the app uses.
 
-## 8. Where the web app is loaded from: Not decided yet
+## 8. Where the web app is loaded from: A. agent.1lc.uz only
 
 *Browser*
 
 **Today:** December 10’s plan had each server serve the web app at its own address (devbox1.tail4c2e.ts.net, http://192.168.1.40:7400), so there was no website. agent.1lc.uz already answers through Cloudflare, which runs 1lc.uz’s DNS.
 
-## 9. Pairing a browser at agent.1lc.uz: Not decided yet
+**A. agent.1lc.uz only** (from t3code’s hosted web (app.t3.codes)): agent.1lc.uz is static files (the wasm, fonts, index.html) on Cloudflare Pages, put there by the release script with each version, as every server is updated. It holds no data: the browser keeps its machines and their device tokens, and talks to each server directly (topics 11–13). The browser caches the app, so it opens with no internet at home and still reaches machines on this network. Servers serve no app, only the WebSocket, and let in pages from https://agent.1lc.uz alone.
+
+**Comment on A:** cloudflare workers (pages is dead now, latest)
+
+## 9. Pairing a browser at agent.1lc.uz: A. The machine’s address and its code
 
 *Browser*
 
 **Today:** December 10 picked “Type the code the machine shows” on the server’s own page, where the machine was the page’s own address. On agent.1lc.uz the page doesn’t know which machine the code is for.
+
+**A. The machine’s address and its code** (from new): Two fields: the machine’s address (as `agentz-server pair` prints it, devbox1.tail4c2e.ts.net or devbox1.lan.1lc.uz) and its 6-digit code. The browser connects there and the server checks the code. agent.1lc.uz never sees either.
+
+**Comment on A:** when pasted the address iwth code auto filled
 
 ## 10. Getting a code or link: A. In Sharing, with a QR code + B. <code>agentz-server pair</code>
 
@@ -84,17 +92,21 @@ Picked on the design board (`design/network-access/`, see `design/README.md`). E
 
 **B. <code>agentz-server pair</code>** (from t3code’s t3 pair): On any machine, with or without the app (a server in a closet, a VPS), `agentz-server pair` prints the code, the link and its QR code in the terminal, and waits until a browser pairs (“Paired Safari on iPhone”). `agentz-server devices` lists what’s paired and `agentz-server devices revoke <name>` removes one.
 
-## 11. agent.1lc.uz reaching a machine on this network: Not decided yet
+## 11. agent.1lc.uz reaching a machine on this network: D. Tailscale at home too
 
 *Browser*
 
 **Today:** December 10 picked plain HTTP on this network (http://192.168.1.40:7400, served by the server). That works only for a page the server serves itself, not for agent.1lc.uz.
 
-## 12. Away from home: Not decided yet
+**D. Tailscale at home too** (from December 10’s topic 9 C): agent.1lc.uz reaches machines only at their Tailscale HTTPS names. At home the phone uses Tailscale too, which goes straight across the Wi-Fi.
+
+## 12. Away from home: A. Tailscale only
 
 *Browser*
 
 **Today:** December 10 left remote to Tailscale alone, with no relay.
+
+**A. Tailscale only** (from December 10’s round): Away from home, a machine is reached over Tailscale or not at all. A machine with a public address (proton, a VPS) gets a 1lc.uz name with a certificate as in topic 11 A, pointing at its public address, so it’s reached from anywhere.
 
 ## 13. Machines in the browser: B. Every machine it’s paired with
 
