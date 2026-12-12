@@ -947,7 +947,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   ("66 models · 3 favorites · 50 hidden", leaving out what's none) and Hide deprecated, which
   hides the models named "… [Deprecated]"; from nine models a Filter models field narrows it
   ("No models match."). Each row is a row of the page's list, so a long list lays out only
-  what's in view. Its Account menu has Shared first whenever the agent lists more than one
+  what's in view, and the stars are found once for the whole list (`ModelsTarget::starred`). Its Account menu has Shared first whenever the agent lists more than one
   account, whether or not they share settings, with a note naming the accounts that set their
   own; an agent with one account edits Shared's directly. Shared's choices are the app's
   (`AppSettings::model_preferences`, given to every machine, `Request::SetModelPreferences`,
@@ -2786,7 +2786,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   key). Claude's login variables include `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and
   Foundry switches, which send a subscription's requests elsewhere. Copied defaults wait for
   the account's first session, which drops those it doesn't offer
-  (`AgentSettings::{copy_settings, learn_offers}`).
+  (`AgentSettings::{copy_settings, learn_offers}`). The settings and models an account
+  offers are what its sessions last offered anew (`Server::thread_changed`, `taught_offers`):
+  each session teaches them as it starts and again only once its own choices change, not its
+  current picks, since the account's sessions can each offer others (a Devin session started
+  before its catalog changed lists the older one) and teaching whichever spoke last swapped
+  Settings' Models list with every message its threads streamed.
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a
   thread's "…" menu first asks in a dialog in the shell's modal layer, since it stops every
   thread that shares the login. Uninstall asks in the same dialog.

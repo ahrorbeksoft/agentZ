@@ -646,3 +646,92 @@ async fn a_last_config_choice_opens_the_accounts_next_session() {
         })
         .await;
 }
+
+/// The models the account's model setting offers, as the account keeps them.
+fn known_models(accounts: &AgentAccounts) -> Vec<String> {
+    accounts
+        .account(AccountId(1))
+        .and_then(|account| {
+            account
+                .settings
+                .known_config_options
+                .iter()
+                .find(|option| option.category == Some(acp::SessionConfigOptionCategory::Model))
+                .and_then(|option| match &option.kind {
+                    acp::SessionConfigKind::Select(select) => match &select.options {
+                        acp::SessionConfigSelectOptions::Ungrouped(choices) => Some(
+                            choices
+                                .iter()
+                                .map(|choice| choice.value.0.to_string())
+                                .collect(),
+                        ),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+        })
+        .unwrap_or_default()
+}
+
+/// An account's sessions can each offer other models (a Devin session started before its
+/// catalog changed lists the older one), and the account keeps what a session offers anew:
+/// a thread that streams on with the offers it had doesn't teach them again, or the
+/// account's models (Settings' Models tab) swapped with every message its threads sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_doesnt_teach_its_account_the_same_offers_again() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let prompt = |connection, text: &str| Request::Prompt {
+        connection,
+        prompt: PromptPart::text(text),
+    };
+    let older = client.create_thread(&server).await;
+    let older_connection = ConnectionId::Thread(older);
+    client.wait_until_ready(older).await;
+    client
+        .wait_until(|client| known_models(&client.accounts("mock")) == ["opus", "sonnet", "haiku"])
+        .await;
+
+    // The account's plan now offers one model, which a new session lists.
+    let home = server.data_dir.path().join("accounts/mock/1");
+    std::fs::create_dir_all(home.join(".mock")).expect("create");
+    std::fs::write(home.join(".mock/settings.json"), r#"{"models": ["haiku"]}"#).expect("write");
+    let newer = client.create_thread(&server).await;
+    let newer_connection = ConnectionId::Thread(newer);
+    client.wait_until_ready(newer).await;
+    client
+        .wait_until(|client| known_models(&client.accounts("mock")) == ["haiku"])
+        .await;
+    let learned = client.events.len();
+
+    // The older session still lists the three as it streams a turn.
+    client.ok(prompt(older_connection, "hello")).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(older_connection);
+            !thread.is_working() && agent_text(thread) == "Echo: hello"
+        })
+        .await;
+    // A turn of the newer one after it, so whatever the older one taught has arrived.
+    client.ok(prompt(newer_connection, "again")).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(newer_connection);
+            !thread.is_working() && agent_text(thread) == "Echo: again"
+        })
+        .await;
+    let taught: Vec<Vec<String>> = client.events[learned..]
+        .iter()
+        .filter_map(|event| match event {
+            Event::Accounts(accounts) => accounts.get(&AgentId::new("mock")).map(known_models),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        taught.iter().all(|models| models == &["haiku"]),
+        "the account's models changed: {taught:?}"
+    );
+}

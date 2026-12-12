@@ -358,6 +358,10 @@ pub(crate) struct Server {
     storage_sent: Storage,
     registry_changed: bool,
     changed_connections: HashSet<ConnectionId>,
+    /// What each thread's session last taught its account it offers
+    /// ([`Self::thread_changed`]), so a thread whose offers stay as they were doesn't teach
+    /// them again over what another session of the account taught since.
+    taught_offers: HashMap<ConnectionId, thread_changes::Offers>,
     /// When each draft no client has open is removed, unless something is typed in it (see
     /// [`Self::sweep_drafts`]).
     draft_due: HashMap<ThreadId, Instant>,

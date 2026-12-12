@@ -777,6 +777,15 @@ fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(shown("model-row-sonnet", cx));
+
+    // Another account's offers, which can list other models, leave Work's list as it is.
+    accounts.accounts[1].settings.known_config_options = model_options(&[("gpt", "GPT")]);
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(mock.clone(), accounts.clone())].into(), cx)
+    });
+    cx.run_until_parked();
+    assert!(shown("model-row-sonnet", cx));
+    assert!(!shown("model-row-gpt", cx));
     click("model-shown-sonnet", cx);
     let mut own = shared;
     own.set_shown("sonnet", false);
