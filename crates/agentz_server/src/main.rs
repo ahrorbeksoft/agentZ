@@ -26,6 +26,7 @@ use tokio::net::{UnixListener, UnixStream};
 use util::ResultExt as _;
 
 mod mcp_bridge;
+mod pair_command;
 mod server_requests;
 mod service_commands;
 mod status;
@@ -92,6 +93,22 @@ enum Command {
         #[arg(long, value_name = "VERSION", num_args = 0..=1)]
         latest: Option<Option<String>>,
     },
+    /// Prints a code, a link and its QR code that let a browser or app in on this machine's
+    /// network listener (Settings › Sharing), and waits until a device uses it. Works once,
+    /// for 10 minutes.
+    Pair {
+        /// First turns on This network: listening on this network's addresses.
+        #[arg(long)]
+        this_network: bool,
+        /// First turns on Browsers: pages at https://agent.1lc.uz, through `tailscale serve`.
+        #[arg(long)]
+        browsers: bool,
+    },
+    /// Lists the devices let in on the network listener, or revokes one.
+    Devices {
+        #[command(subcommand)]
+        command: Option<pair_command::DevicesCommand>,
+    },
     /// Serves the agent-control tools to an agent over MCP's stdio transport. agentZ gives it
     /// to every agent session, with its credential in `AGENTZ_MCP_TOKEN`.
     McpBridge,
@@ -154,6 +171,13 @@ fn main() {
             stop_running_turns,
             latest,
         } => block_on(update_command::update(stop_running_turns, latest)),
+        Command::Pair {
+            this_network,
+            browsers,
+        } => start().and_then(|()| block_on(pair_command::pair(this_network, browsers))),
+        Command::Devices { command } => {
+            start().and_then(|()| block_on(pair_command::devices(command)))
+        }
         Command::McpBridge => block_on(mcp_bridge::run()),
         Command::Tools => block_on(tools()),
         Command::Call {
@@ -476,10 +500,17 @@ fn control_socket() -> std::path::PathBuf {
 pub(crate) async fn connect_for_tools(
     client_kind: ClientKind,
 ) -> Result<agentz_client::Connection> {
-    let socket = control_socket();
+    connect_to(&control_socket(), client_kind).await
+}
+
+/// Connects to the server on `socket`, taking its events so its answers come.
+pub(crate) async fn connect_to(
+    socket: &Path,
+    client_kind: ClientKind,
+) -> Result<agentz_client::Connection> {
     let (connection, mut events) = agentz_client::connect_local(
         &tokio::runtime::Handle::current(),
-        &socket,
+        socket,
         client_kind,
         VERSION.to_string(),
     )

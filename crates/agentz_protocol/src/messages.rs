@@ -186,6 +186,8 @@ pub enum Response {
     MessageMatches(Vec<MessageMatch>),
     /// [`Request::ServerStatus`]'s answer.
     ServerStatus(crate::server_status::ServerStatus),
+    /// [`Request::Network`]'s answer.
+    Network(crate::network::NetworkResponse),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -243,6 +245,9 @@ pub enum Event {
     TerminalClosed(TerminalKey),
     /// A sample of the machine's load, for a client subscribed to it.
     MachineLoad(crate::machine_load::MachineLoad),
+    /// The machine's network access, for a client watching it
+    /// ([`crate::network::NetworkRequest::Watch`]).
+    Network(crate::network::NetworkStatus),
     /// A tool call for one of the client's other machines, from [`Request::SetPeers`].
     RelayToolCall(RelayToolCall),
     /// What a page this server serves needs from one of the client's other machines, by its

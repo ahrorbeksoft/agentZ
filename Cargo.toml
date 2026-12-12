@@ -470,6 +470,7 @@ proxyvars = "0.2"
 pulldown-cmark = { version = "0.13.0", default-features = false }
 quick-xml = "0.41"
 quote = "1.0.9"
+qrcodegen = "1.8"
 rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "os_rng"] }
 raw-window-handle = "0.6"
 rayon = "1.8"
@@ -489,6 +490,7 @@ resvg = { version = "0.49", default-features = false, features = [
     "raster-images",
 ] }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
+ring = "0.17.14"
 rsa = { version = "0.10", default-features = false, features = ["encoding", "getrandom", "pkcs1v15", "std"] }
 jupyter-zmq-client = { version = "3.0.0", default-features = false, features = [
     "async-dispatcher-runtime", "aws-lc-rs"

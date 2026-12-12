@@ -132,6 +132,8 @@ pub enum Request {
     /// Whether the client shows Settings › Storage for this machine: what agentZ keeps here is
     /// measured ([`Event::Storage`]) only while a client does, at once as one starts to.
     WatchStorage(bool),
+    /// Settings › Sharing: the machine's network listener, pairing and devices.
+    Network(crate::network::NetworkRequest),
     TerminalInput {
         terminal: TerminalKey,
         input: TerminalInput,

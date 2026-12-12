@@ -25,6 +25,7 @@ agentz_protocol.workspace = true
 child_process.workspace = true
 alacritty_terminal.workspace = true
 anyhow.workspace = true
+async-tungstenite = { workspace = true, features = ["tokio-runtime"] }
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
@@ -38,15 +39,19 @@ image.workspace = true
 jiff.workspace = true
 log.workspace = true
 memchr.workspace = true
+parking_lot.workspace = true
 paths.workspace = true
 polling.workspace = true
 projects.workspace = true
 pulldown-cmark.workspace = true
+qrcodegen.workspace = true
 registry.workspace = true
 releases.workspace = true
 regex.workspace = true
+ring.workspace = true
 reqwest_client.workspace = true
 rusqlite.workspace = true
+rustls.workspace = true
 search_folding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -56,6 +61,7 @@ sysinfo.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 ignore.workspace = true
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 url.workspace = true
 util.workspace = true
@@ -64,7 +70,7 @@ zstd.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-nix = { workspace = true, features = ["fs", "hostname", "signal", "socket", "uio"] }
+nix = { workspace = true, features = ["fs", "hostname", "net", "signal", "socket", "uio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
