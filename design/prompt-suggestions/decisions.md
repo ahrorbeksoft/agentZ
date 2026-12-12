@@ -26,8 +26,10 @@ Picked on the design board (`design/prompt-suggestions/`, see `design/README.md`
 
 **E. Clicking the suggestion text accepts** (from new): A click anywhere on the suggestion’s words accepts it too.
 
-## 3. The setting: Not decided yet
+## 3. The setting: A. A switch in General › Experimental, off by default
 
 *Setting*
 
 **Today:** Settings › General › Experimental has one row, ACP v2 (a switch, off). Nothing asks agents for suggestions. The picture is from December 10; Server has gained “Continue threads after restarts” since.
+
+**A. A switch in General › Experimental, off by default** (from t3code (Labs’ PromptSuggestionsRow)): A row under ACP v2: “Suggest next prompt”, “Show a predicted next message in the empty composer after a turn. Tab uses it. Each is an extra request on your plan. Only Claude Agent sends them; agents started before the change keep their setting until they restart.” Off until you turn it on, for every agent and machine, as ACP v2 is; Reset puts it back to off.
