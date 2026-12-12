@@ -16,10 +16,11 @@ use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
+use super::header::PageHeader;
 use super::rows::render_row_title;
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
-use super::{SettingsPage, account_entry, account_tag, on_page, render_section_with_actions};
+use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
 
@@ -33,25 +34,17 @@ pub(super) enum SkillsPage {
 }
 
 impl SettingsPage {
-    /// The page's title (a breadcrumb in Create a Skill) and the machine whose skills it shows.
-    pub(super) fn render_skills_header(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let is_creating = matches!(self.skills_page, SkillsPage::Create(_));
-        let heading = if is_creating {
-            self.render_sub_page_heading(
-                "skills-back",
-                "Skills",
-                "Create Skill",
-                |this, _, cx| this.close_skill_form(cx),
-                cx,
-            )
-        } else {
-            Headline::new("Skills")
-                .size(HeadlineSize::Small)
-                .into_any_element()
+    /// The page's crumbs (Create Skill's after Skills, a way back), the machine whose skills
+    /// it shows, and Add Skill over the list.
+    pub(super) fn skills_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
+        let header = PageHeader::new("Skills");
+        let header = match &self.skills_page {
+            SkillsPage::Create(_) => {
+                header.sub_page("Create Skill", "settings-crumb-skills", |this, _, cx| {
+                    this.close_skill_form(cx)
+                })
+            }
+            SkillsPage::List => header,
         };
         let machine = match &self.skills_page {
             _ if !self.offers_shared_list(SharedSection::Skills, cx) => None,
@@ -65,13 +58,11 @@ impl SettingsPage {
                 cx,
             )),
         };
-        h_flex()
-            .h(px(28.))
-            .gap_4()
-            .justify_between()
-            .child(heading)
-            .children(machine)
-            .into_any_element()
+        let header = header.actions(machine);
+        match &self.skills_page {
+            SkillsPage::List => header.action(self.render_add_skill_menu(cx)),
+            SkillsPage::Create(_) => header,
+        }
     }
 
     pub(super) fn render_skills(
@@ -112,10 +103,9 @@ impl SettingsPage {
                     .map(|(index, skill)| self.render_skill_row(index, skill, window, cx)),
             );
         }
-        let list = render_section_with_actions(
+        let list = render_section(
             "Every agent and account loads these in agentZ threads.",
             rows,
-            self.render_add_skill_menu(cx),
             cx,
         );
         let error = self
@@ -137,10 +127,9 @@ impl SettingsPage {
                 .map(|(index, skill)| self.render_shared_skill_row(index, skill, cx))
                 .collect()
         };
-        let section = render_section_with_actions(
+        let section = render_section(
             "Every machine that uses shared settings loads these, for every agent and account.",
             rows,
-            self.render_add_skill_menu(cx),
             cx,
         );
         let list = wrap_section(section, |section| {

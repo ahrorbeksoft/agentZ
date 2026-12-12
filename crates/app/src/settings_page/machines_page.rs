@@ -5,7 +5,8 @@ use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use super::rows::render_section_with_actions;
+use super::header::PageHeader;
+use super::rows::render_section;
 use super::{SettingsPage, SettingsPageEvent};
 use crate::app_settings::MachineProfile;
 use crate::confirm_dialog::ConfirmRequest;
@@ -164,7 +165,11 @@ impl SettingsPage {
                 .iter()
                 .map(|profile| self.render_machine_row(Some(profile), cx)),
         );
-        // t3code's header: Update All for the outdated servers, and Add.
+        vec![render_section("Machines", rows, cx)]
+    }
+
+    /// The page's header, with t3code's actions: Update All for the outdated servers, and Add.
+    pub(super) fn machines_header(&self, cx: &mut Context<Self>) -> PageHeader {
         let updatable: Vec<Entity<ServerClient>> = self
             .machines
             .read(cx)
@@ -202,12 +207,7 @@ impl SettingsPage {
                         cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::EditMachine(None))),
                     ),
             );
-        vec![render_section_with_actions(
-            "Machines",
-            rows,
-            actions.into_any_element(),
-            cx,
-        )]
+        PageHeader::new("Machines").action(actions)
     }
 
     /// t3code's `EnvironmentRow`: the machine's icon (which opens the icon picker), its name

@@ -1,8 +1,9 @@
 //! The pieces every page is built of: sections with their headings, notes and actions, rows,
 //! status rows, selects, steppers, and the list items the content list lays out a row at a time.
 //!
-//! Their text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865): a section's title
-//! at 16 px semibold, a row's at 14 px medium, and descriptions at 12 px in the muted color.
+//! Their text is on the app's own scale, a step per level (`design/settings-3` topic 1 A): a
+//! section's title at 14 px semibold, a row's at 14 px regular as the sidebar's card titles at
+//! rest, and descriptions at 12 px in the muted color.
 
 use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, WeakEntity, Window};
 use ui::{DropdownMenu, DropdownStyle, Tooltip, prelude::*};
@@ -53,16 +54,14 @@ pub(super) fn render_status_row(
         .into_any_element()
 }
 
-/// A section's title, as t3code's `SettingsSection` heading (`text-base font-semibold`).
+/// A section's title, 14 px semibold: a step under the page's, in the header.
 pub(crate) fn render_section_title(title: impl Into<SharedString>) -> Label {
-    Label::new(title)
-        .size(LabelSize::Large)
-        .weight(FontWeight::SEMIBOLD)
+    Label::new(title).weight(FontWeight::SEMIBOLD)
 }
 
-/// A row's title, as t3code's `SettingsRow` heading (`text-sm font-medium`).
+/// A row's title, 14 px regular, as the sidebar's card titles at rest.
 pub(crate) fn render_row_title(title: impl Into<SharedString>) -> Label {
-    Label::new(title).weight(FontWeight::MEDIUM)
+    Label::new(title)
 }
 
 /// A row's description, as t3code's (`text-xs text-muted-foreground`). t3code wraps it
@@ -109,7 +108,7 @@ pub(super) fn render_section_with_actions(
             .gap_2p5()
             .child(
                 h_flex()
-                    .min_h(rems(1.75))
+                    .min_h(rems(1.25))
                     .justify_between()
                     .child(render_section_title(title))
                     .child(actions),
@@ -347,15 +346,11 @@ impl ContentRow {
     }
 }
 
-/// The page's header and rows as its list draws them: each in the page's centered column, with
-/// the page's margin under the last one.
-pub(super) fn content_list_items(
-    header: AnyElement,
-    rows: Vec<ContentRow>,
-) -> Vec<Option<AnyElement>> {
-    let count = rows.len() + 1;
-    std::iter::once(ContentRow::section(header))
-        .chain(rows)
+/// The page's rows as its list draws them: each in the page's centered column, with the page's
+/// margin under the last one.
+pub(super) fn content_list_items(rows: Vec<ContentRow>) -> Vec<Option<AnyElement>> {
+    let count = rows.len();
+    rows.into_iter()
         .enumerate()
         .map(|(index, row)| {
             // Blocks rather than flex columns: taffy measures a flex column's children twice,

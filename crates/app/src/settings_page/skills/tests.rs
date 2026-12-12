@@ -140,7 +140,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
         })
     };
     assert!(is_name_focused(cx));
-    assert!(cx.debug_bounds("skills-back").is_some());
+    assert!(cx.debug_bounds("settings-crumb-skills").is_some());
     // Tab goes round the form's fields, from the body too, as Zed's skill creator's does, and
     // Shift-Tab back.
     let focused_field = |cx: &mut gpui::VisualTestContext| {

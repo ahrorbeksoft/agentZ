@@ -6,13 +6,14 @@ use std::ops::Range;
 use agentz_protocol::agents::{AgentId, AgentListing, InstallState};
 use gpui::{AnyElement, App, ClickEvent, Context, Window, uniform_list};
 use ui::{
-    ContextMenu, ContextMenuEntry, DropdownMenu, IconButtonShape, IconPosition, PopoverMenu,
-    ScrollableHandle as _, TintColor, ToggleButtonGroup, ToggleButtonGroupSize,
-    ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, WithScrollbar as _, prelude::*,
+    ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, PopoverMenu, ScrollableHandle as _,
+    TintColor, ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle,
+    ToggleButtonSimple, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::ResultExt as _;
 
-use super::rows::{ContentRow, render_section_with_actions};
+use super::header::PageHeader;
+use super::rows::{ContentRow, render_section};
 use super::search::searchable;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
@@ -37,52 +38,45 @@ impl SettingsPage {
         sections.into_iter().map(ContentRow::section).collect()
     }
 
-    /// The page's title (Zed's back button and breadcrumb on a sub-page) and the machine whose
-    /// agents it shows.
-    pub(super) fn render_agents_header(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = cx.theme().colors().clone();
-        let heading = match &self.agents_page {
-            AgentsPage::Installed => Headline::new("Agents")
-                .size(HeadlineSize::Small)
-                .into_any_element(),
-            // The agent's own heading follows, so a plain way back is enough.
-            AgentsPage::Agent(_) => h_flex()
-                .id("agents-back")
-                .debug_selector(|| "agents-back".into())
-                .ml_neg_1p5()
-                .px_1p5()
-                .py_0p5()
-                .gap_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.ghost_element_hover))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.show_agents_page(AgentsPage::Installed, window, cx)
-                }))
-                .child(
-                    Icon::new(IconName::ArrowLeft)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .child(
-                    Label::new("Agents")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .into_any_element(),
-            AgentsPage::Registry => self.render_breadcrumb("ACP Registry", cx),
-            AgentsPage::CustomAgent(form) => self.render_breadcrumb(
-                if form.agent_id.is_some() {
-                    "Configure Custom Agent"
-                } else {
-                    "Add Custom Agent"
-                },
-                cx,
+    /// The page's crumbs (a sub-page's after Agents, each a way back) and actions: the machine
+    /// whose agents it shows, and Add Agent over the installed ones.
+    pub(super) fn agents_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
+        const AGENTS_CRUMB: &str = "settings-crumb-agents";
+        let to_installed = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.show_agents_page(AgentsPage::Installed, window, cx)
+        };
+        let header = PageHeader::new("Agents");
+        let header = match &self.agents_page {
+            AgentsPage::Installed => header,
+            AgentsPage::Registry => header.sub_page("ACP Registry", AGENTS_CRUMB, to_installed),
+            AgentsPage::Agent(panel) => header.sub_page(
+                self.agent_name(&panel.agent_id, cx),
+                AGENTS_CRUMB,
+                to_installed,
             ),
+            // Configuring an agent goes back to its page, as Cancel does.
+            AgentsPage::CustomAgent(form) => match form
+                .agent_id
+                .as_ref()
+                .and_then(|id| self.registry(cx).read(cx).agent(id).cloned())
+            {
+                Some(agent) => header
+                    .sub_page(agent.name().clone(), AGENTS_CRUMB, to_installed)
+                    .sub_page(
+                        "Configure Custom Agent",
+                        "settings-crumb-agent",
+                        |this, window, cx| this.close_custom_agent_form(window, cx),
+                    ),
+                None => header.sub_page(
+                    if form.agent_id.is_some() {
+                        "Configure Custom Agent"
+                    } else {
+                        "Add Custom Agent"
+                    },
+                    AGENTS_CRUMB,
+                    to_installed,
+                ),
+            },
         };
         let machine = if !self.machines.read(cx).has_remotes() {
             None
@@ -92,13 +86,26 @@ impl SettingsPage {
         } else {
             Some(self.render_agents_machine_picker(window, cx))
         };
-        h_flex()
-            .h(px(28.))
-            .gap_4()
-            .justify_between()
-            .child(heading)
-            .children(machine)
-            .into_any_element()
+        let header = header.actions(machine);
+        match self.agents_page {
+            AgentsPage::Installed => header.action(self.render_add_agent_menu(cx)),
+            _ => header,
+        }
+    }
+
+    /// The agent's name, from the registry, else as its connection names it.
+    fn agent_name(&self, id: &AgentId, cx: &App) -> SharedString {
+        let listed = self
+            .registry(cx)
+            .read(cx)
+            .agent(id)
+            .map(|agent| agent.name().clone());
+        listed.unwrap_or_else(|| match self.agent_panel() {
+            Some(panel) if panel.agent_id == *id => {
+                panel.external.connection.read(cx).agent_name().clone()
+            }
+            _ => id.0.to_string().into(),
+        })
     }
 
     /// The machine a page belongs to, where a picker would let it change.
@@ -112,60 +119,6 @@ impl SettingsPage {
                     .color(Color::Muted),
             )
             .child(Label::new(machines.label(self.agents_machine, cx)).color(Color::Muted))
-            .into_any_element()
-    }
-
-    fn render_breadcrumb(&self, title: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        self.render_sub_page_heading(
-            "agents-back",
-            "Agents",
-            title,
-            |this, window, cx| {
-                if let AgentsPage::CustomAgent(_) = this.agents_page {
-                    this.close_custom_agent_form(window, cx)
-                } else {
-                    this.show_agents_page(AgentsPage::Installed, window, cx)
-                }
-            },
-            cx,
-        )
-    }
-
-    /// Zed's sub-page heading: a back button and "`parent` / `title`".
-    pub(super) fn render_sub_page_heading(
-        &self,
-        back_id: &'static str,
-        parent: &'static str,
-        title: &'static str,
-        on_back: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        h_flex()
-            .min_w_0()
-            .ml_neg_1p5()
-            .gap_1()
-            .child(
-                div().debug_selector(move || back_id.into()).child(
-                    IconButton::new(back_id, IconName::ArrowLeft)
-                        .icon_size(IconSize::Small)
-                        .shape(IconButtonShape::Square)
-                        .tooltip(Tooltip::text("Back"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| on_back(this, window, cx)),
-                        ),
-                ),
-            )
-            .child(
-                Headline::new(parent)
-                    .size(HeadlineSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(
-                Headline::new("/")
-                    .size(HeadlineSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(Headline::new(title).size(HeadlineSize::Small))
             .into_any_element()
     }
 
@@ -195,6 +148,11 @@ impl SettingsPage {
                 cx,
             ));
         }
+        vec![render_section("Installed", rows, cx)]
+    }
+
+    /// Add Agent, from the registry or as a custom agent.
+    fn render_add_agent_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
         let add = PopoverMenu::new("agents-add-menu")
             .trigger(
@@ -235,15 +193,10 @@ impl SettingsPage {
                     )
                 }))
             });
-        vec![render_section_with_actions(
-            "Installed",
-            rows,
-            div()
-                .debug_selector(|| "agents-add".into())
-                .child(add)
-                .into_any_element(),
-            cx,
-        )]
+        div()
+            .debug_selector(|| "agents-add".into())
+            .child(add)
+            .into_any_element()
     }
 
     /// A settings row that opens the agent's page: its icon, name and version, Update when
@@ -313,11 +266,10 @@ impl SettingsPage {
 
     /// Zed's ACP Registry page: a search, the All / Installed / Not Installed filter, and a
     /// card for each agent that runs on the machine.
-    /// The whole content area: the header and search stay put above Zed's `uniform_list` of
-    /// cards. Scrolling re-renders the page every frame, so only the visible cards are built.
+    /// The whole content area: the search stays put above Zed's `uniform_list` of cards.
+    /// Scrolling re-renders the page every frame, so only the visible cards are built.
     pub(super) fn render_registry(
         &self,
-        header: AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -465,23 +417,16 @@ impl SettingsPage {
         };
         v_flex()
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .child(
                 h_flex().flex_none().w_full().justify_center().child(
-                    column()
-                        .flex()
-                        .flex_col()
-                        .pt_6()
-                        .pb_3()
-                        .gap_6()
-                        .child(header)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(search)
-                                .child(div().flex_none().child(filter_buttons)),
-                        ),
+                    column().pt_6().pb_3().child(
+                        h_flex()
+                            .gap_2()
+                            .child(search)
+                            .child(div().flex_none().child(filter_buttons)),
+                    ),
                 ),
             )
             .child(list)

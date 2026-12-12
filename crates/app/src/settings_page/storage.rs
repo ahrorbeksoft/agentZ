@@ -17,6 +17,7 @@ use gpui::{AnyElement, App, Context, Hsla, Window};
 use projects::ProjectId;
 use ui::{Tooltip, prelude::*};
 
+use super::header::PageHeader;
 use super::sharing::MachineScope;
 use super::skills::render_error;
 use super::{Section, SettingsPage, render_rows};
@@ -141,27 +142,18 @@ impl SettingsPage {
         }
     }
 
-    /// The page's title, and the machine it shows or Shared, whose cleanup rules machines take.
-    pub(super) fn render_storage_header(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        h_flex()
-            .h(px(28.))
-            .gap_4()
-            .justify_between()
-            .child(Headline::new("Storage").size(HeadlineSize::Small))
-            .when(self.machines.read(cx).has_remotes(), |header| {
-                header.child(self.render_scope_picker(
-                    "storage-machine",
-                    self.storage_view(cx),
-                    |this, scope, cx| this.show_storage(scope, cx),
-                    window,
-                    cx,
-                ))
-            })
-            .into_any_element()
+    /// The page's header, with the machine it shows or Shared, whose cleanup rules machines
+    /// take.
+    pub(super) fn storage_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
+        PageHeader::new("Storage").actions(self.machines.read(cx).has_remotes().then(|| {
+            self.render_scope_picker(
+                "storage-machine",
+                self.storage_view(cx),
+                |this, scope, cx| this.show_storage(scope, cx),
+                window,
+                cx,
+            )
+        }))
     }
 
     pub(super) fn render_storage(

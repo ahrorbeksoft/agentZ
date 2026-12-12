@@ -18,11 +18,12 @@ use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Switch, ToggleState, Toolti
 use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
+use super::header::PageHeader;
 use super::rows::render_row_title;
 use super::search::wrap_section;
 use super::sharing::{MachineScope, count_summary};
 use super::skills::{join_with_and, render_error};
-use super::{EnvRow, SettingsPage, account_tag, on_page, render_section_with_actions};
+use super::{EnvRow, SettingsPage, account_tag, on_page, render_section};
 use crate::shared_settings::SharedSection;
 
 /// What Settings › MCP Servers shows.
@@ -64,27 +65,25 @@ enum ServerRow {
 }
 
 impl SettingsPage {
-    /// The page's title (a breadcrumb in the form) and the machine whose servers it shows.
-    pub(super) fn render_mcp_servers_header(
+    /// The page's crumbs (the form's after MCP Servers, a way back), the machine whose servers
+    /// it shows, and Add Server over the list.
+    pub(super) fn mcp_servers_header(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let heading = match &self.mcp_servers_page {
-            McpServersPage::Form(form) => self.render_sub_page_heading(
-                "mcp-servers-back",
-                "MCP Servers",
+    ) -> PageHeader {
+        let header = PageHeader::new("MCP Servers");
+        let header = match &self.mcp_servers_page {
+            McpServersPage::Form(form) => header.sub_page(
                 match (&form.replacing, form.remote) {
                     (Some(_), _) => "Configure MCP Server",
                     (None, false) => "Add Local MCP Server",
                     (None, true) => "Add Remote MCP Server",
                 },
+                "settings-crumb-mcp-servers",
                 |this, _, cx| this.close_mcp_server_form(cx),
-                cx,
             ),
-            McpServersPage::List => Headline::new("MCP Servers")
-                .size(HeadlineSize::Small)
-                .into_any_element(),
+            McpServersPage::List => header,
         };
         let machine = match &self.mcp_servers_page {
             _ if !self.offers_shared_list(SharedSection::McpServers, cx) => None,
@@ -98,13 +97,11 @@ impl SettingsPage {
                 cx,
             )),
         };
-        h_flex()
-            .h(px(28.))
-            .gap_4()
-            .justify_between()
-            .child(heading)
-            .children(machine)
-            .into_any_element()
+        let header = header.actions(machine);
+        match &self.mcp_servers_page {
+            McpServersPage::List => header.action(self.render_add_mcp_server_menu(cx)),
+            McpServersPage::Form(_) => header,
+        }
     }
 
     pub(super) fn render_mcp_servers(
@@ -154,10 +151,9 @@ impl SettingsPage {
                 self.render_mcp_server_row(index, server, &agents, row, window, cx)
             }));
         }
-        let list = render_section_with_actions(
+        let list = render_section(
             "Every agent and account gets these in agentZ threads.",
             rows,
-            self.render_add_mcp_server_menu(cx),
             cx,
         );
         let error = self
@@ -187,10 +183,9 @@ impl SettingsPage {
                 })
                 .collect()
         };
-        let section = render_section_with_actions(
+        let section = render_section(
             "Every machine that uses shared settings gives these to every agent and account.",
             rows,
-            self.render_add_mcp_server_menu(cx),
             cx,
         );
         let list = wrap_section(section, |section| {

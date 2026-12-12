@@ -72,8 +72,8 @@ fn installed_agents_open_their_own_page_and_the_registry_lists_the_rest(cx: &mut
     cx.simulate_click(account.center(), gpui::Modifiers::none());
     assert!(cx.debug_bounds("account-card").is_some());
     let back = cx
-        .debug_bounds("agents-back")
-        .expect("a sub-page has a back button");
+        .debug_bounds("settings-crumb-agents")
+        .expect("a sub-page links back to Agents");
     cx.simulate_click(back.center(), gpui::Modifiers::none());
     assert_eq!(agent_page_id(&page, cx), None);
     assert!(cx.debug_bounds("agent-row-codex").is_some());
@@ -259,8 +259,8 @@ fn custom_agents_are_added_and_configured_from_a_form(cx: &mut TestAppContext) {
         "a failed save says why"
     );
     let back = cx
-        .debug_bounds("agents-back")
-        .expect("the form has a way back");
+        .debug_bounds("settings-crumb-agents")
+        .expect("the form links back to Agents");
     cx.simulate_click(back.center(), gpui::Modifiers::none());
     assert!(cx.debug_bounds("agent-row-claude").is_some());
 
