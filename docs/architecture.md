@@ -1678,9 +1678,18 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
   ← and → step between left-rail tabs when search is empty; and Escape closes an open flyout,
   clears search, or dismisses the picker. A pick, by click or Enter, leaves the picker open, as
-  t3code's docked picker does: only a click outside or Escape closes it. It follows the thread
-  to the agent or account picked (`AgentView::sync_open_model_picker`), and a draft made again
-  with the pick opens it again on the new draft (`NewThreadScreen::is_model_menu_open`). Favorites are global (`AppSettings::favorite_models`),
+  t3code's docked picker does: only a click outside or Escape closes it. A pick is only a pick:
+  the rail keeps its tabs and the open one, updating which is current and which has the session
+  as the thread moves to the agent or account picked (`AgentView::sync_open_model_picker`,
+  `ModelPicker::set_targets`; mid-switch the thread offers its own agent alone, which once
+  dropped the open tab to Favorites). A model of the composer's own agent and account goes to its
+  session, a draft's too once its session has opened; another agent's moves a sent thread to it
+  (`Request::SwitchAgent`) or makes a draft again with it, which opens the picker again on the
+  new draft (`NewThreadScreen::is_model_menu_open`). Opening another agent's tab reads what it
+  offers again (`model_picker/reads.rs`): the server starts it once on that account, logged in,
+  with no prompt (`Request::OpenLoginSession`, as Settings' agent page does), learns its options
+  and stops it; the tab shows the account's last offer until the new one replaces it, with
+  nothing shown loading. Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
   tab dragging rows orders them and plain muted ⌘1–⌘9 hints mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.

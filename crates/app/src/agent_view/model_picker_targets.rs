@@ -58,6 +58,7 @@ impl AgentView {
             .clone()
             .map(|agent_id| (agent_id, session_account));
         let offers_all = picker == PickerFor::NewThread || self.offers_agent_switch(cx);
+        let session_live = self.session_takes_picks(picker, cx);
         let client = self.client.read(cx);
         let no_accounts = AgentAccounts::default();
         let mut targets = Vec::new();
@@ -96,7 +97,7 @@ impl AgentView {
                     color: entry.color,
                     working,
                     is_current: shown.as_ref() == Some(&(agent_id.clone(), account)),
-                    has_session: picker == PickerFor::SentThread
+                    has_session: session_live
                         && session.as_ref() == Some(&(agent_id.clone(), account)),
                     multi_account,
                     is_new_thread_account: account == accounts.new_thread_account(),
@@ -163,6 +164,13 @@ impl AgentView {
         });
     }
 
+    /// Whether picks for the composer's own agent and account go to its session: a sent
+    /// thread's always; a draft's once its session has opened, so a model of the draft's
+    /// own agent is only a model, not the draft made again.
+    fn session_takes_picks(&self, picker: PickerFor, cx: &App) -> bool {
+        picker == PickerFor::SentThread || !self.thread.read(cx).config_options().is_empty()
+    }
+
     /// A model picked for a target. The pick is only the model unless its effort row was
     /// picked too, so a click on a model keeps the effort it already has.
     pub(super) fn pick_model_target(
@@ -176,7 +184,7 @@ impl AgentView {
         let session_account = thread.as_ref().and_then(|thread| thread.account);
         let on_session =
             self.agent_id.as_ref() == Some(&target.agent_id) && session_account == target.account;
-        if on_session && picker == PickerFor::SentThread {
+        if on_session && self.session_takes_picks(picker, cx) {
             self.set_session_choices(choices, cx);
             // Picking the agent the turn already runs on cancels a switch that was waiting,
             // as picking that agent in the old picker did.
@@ -193,8 +201,9 @@ impl AgentView {
             return;
         }
         match picker {
-            // A draft's session may not exist yet, so even its own agent is made again with
-            // the pick: the create request carries it into whichever session answers first.
+            // Another agent or account, or the draft's own before its session opens: the
+            // draft is made again with the pick, which the create request carries into
+            // whichever session answers first.
             PickerFor::NewThread => {
                 let Some(project) = self.current_project(cx) else {
                     return;

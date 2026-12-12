@@ -604,6 +604,115 @@ fn clicking_a_model_keeps_the_picker_open(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("model-picker").is_none());
 }
 
+/// A model of another agent is only a pick: while the thread's switch to it is on its way, and
+/// the thread offers its own agent alone, the rail keeps every tab and the one open.
+#[gpui::test]
+fn picking_another_agents_model_keeps_its_tab_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let recorded = requests.clone();
+        client.hold_unanswered_for_test();
+        client.answer_for_test(move |request| {
+            recorded.borrow_mut().push(request.clone());
+            None
+        })
+    });
+
+    click_on("who-answers", cx);
+    click_selector("picker-target-codex-1", cx);
+    click_selector("picker-model-1-gpt-5", cx);
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::SwitchAgent { agent_id, .. } if agent_id == &AgentId::new("codex")
+    )));
+    assert!(view.read_with(cx, |view, _| view.switching_agent.is_some()));
+    // The server's state comes in meanwhile, as it does all the time.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("picker-models-1").is_some());
+    assert!(cx.debug_bounds("picker-target-mock-1").is_some());
+    assert!(cx.debug_bounds("picker-target-codex-1").is_some());
+}
+
+/// In a new thread whose session has opened, a model of its own agent goes to that session:
+/// the draft isn't made again.
+#[gpui::test]
+fn a_drafts_own_model_is_only_a_model(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let client = install_picker_agents(&view, cx);
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    let mut on_first = snapshot(Some("Fix the login"));
+    on_first.threads[0].account = Some(AccountId(1));
+    store.update(cx, |store, cx| store.set_snapshot(on_first, cx));
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| state.config_options = mock_models("sonnet", false),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let requests = record_switch_requests(&client, cx);
+
+    click_on("who-answers", cx);
+    click_selector("picker-model-0-opus", cx);
+    assert_eq!(config_values_sent(&client, "model", cx), ["opus"]);
+    assert!(
+        !requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::CreateThread { .. }))
+    );
+    assert!(cx.debug_bounds("model-picker").is_some());
+}
+
+/// Opening another agent's tab starts that agent once, logged in on its account, with no
+/// prompt, so the server learns the models it offers now; the tab shows the last ones until
+/// then. The thread's own agent, whose session reports its own, isn't started.
+#[gpui::test]
+fn opening_another_agents_tab_reads_its_models_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let recorded = requests.clone();
+        client.hold_unanswered_for_test();
+        client.answer_for_test(move |request| {
+            recorded.borrow_mut().push(request.clone());
+            None
+        })
+    });
+    let started = |requests: &RefCell<Vec<Request>>| {
+        requests
+            .borrow()
+            .iter()
+            .filter_map(|request| match request {
+                Request::OpenLoginSession { agent_id, account } => {
+                    Some((agent_id.0.to_string(), *account))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    click_on("who-answers", cx);
+    assert!(started(&requests).is_empty());
+    click_selector("picker-target-codex-1", cx);
+    // The last offer shows while the agent starts.
+    assert!(cx.debug_bounds("picker-model-1-gpt-5").is_some());
+    click_selector("picker-target-mock-1", cx);
+    click_selector("picker-target-codex-1", cx);
+    assert_eq!(
+        started(&requests),
+        vec![("codex".to_string(), Some(AccountId(1)))]
+    );
+}
+
 /// While the agent starts, the picker shows the models the account's last session offered,
 /// rather than waiting on the new session's.
 #[gpui::test]

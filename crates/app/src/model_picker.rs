@@ -12,6 +12,7 @@
 //! `render` draws the 3-column card and side flyout from it.
 
 mod data;
+mod reads;
 mod render;
 
 use std::cell::RefCell;
@@ -352,6 +353,8 @@ pub struct ModelPicker {
     pub(super) rail_scroll: ScrollHandle,
     pub(super) models_scroll: ScrollHandle,
     pub(super) options_scroll: ScrollHandle,
+    /// The tabs whose agent was started to read what it offers now: running, or done.
+    offer_reads: HashMap<usize, Option<reads::OfferRead>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -424,6 +427,7 @@ impl ModelPicker {
             rail_scroll: ScrollHandle::new(),
             models_scroll: ScrollHandle::new(),
             options_scroll: ScrollHandle::new(),
+            offer_reads: HashMap::new(),
             _subscriptions: subscriptions,
         };
         this.rebuild(cx);
@@ -479,6 +483,9 @@ impl ModelPicker {
             PickerTab::Target(target) => self.target_data(target).current_model_index.unwrap_or(0),
         };
         self.models_scroll.scroll_to_item(0);
+        if let PickerTab::Target(target) = tab {
+            self.read_offers(target, cx);
+        }
         window.focus(&self.search.focus_handle(cx), cx);
         cx.notify();
     }
@@ -660,19 +667,26 @@ impl ModelPicker {
     }
 
     /// Who answers, again: picking another agent or account moves the thread to it, so which
-    /// target is current and which has the session change while the picker is open.
+    /// target is current and which has the session change while the picker is open. The rail
+    /// keeps its tabs and the open one: while a switch is on its way the thread offers its own
+    /// agent alone, and a pick is only a pick, never a different list.
     pub(crate) fn set_targets(&mut self, targets: Vec<PickerTarget>, cx: &mut Context<Self>) {
-        if targets == self.targets {
-            return;
+        let mut changed = false;
+        for target in &mut self.targets {
+            let Some(new) = targets
+                .iter()
+                .find(|new| new.agent_id == target.agent_id && new.account == target.account)
+            else {
+                continue;
+            };
+            if new != target {
+                *target = new.clone();
+                changed = true;
+            }
         }
-        self.targets = targets;
-        if let PickerTab::Target(target) = self.active_tab
-            && target >= self.targets.len()
-        {
-            self.active_tab = PickerTab::Favorites;
-            self.selected_index = 0;
+        if changed {
+            self.rebuild(cx);
         }
-        self.rebuild(cx);
     }
 
     pub(super) fn manage_models(
