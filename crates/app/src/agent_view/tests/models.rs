@@ -26,6 +26,13 @@ fn model_options(
     ];
     if with_settings {
         options.push(
+            serde_json::json!({"id": "mode", "name": "Mode", "category": "mode",
+         "type": "select", "currentValue": "yolo",
+         "options": [{"value": "yolo", "name": "YOLO", "description": "Run tools without asking"},
+                     {"value": "plan", "name": "Plan", "description": "Draft a plan first"},
+                     {"value": "ask", "name": "Ask", "description": "Confirm edits"}]}),
+        );
+        options.push(
             serde_json::json!({"id": "fast", "name": "Fast mode", "category": "speed",
          "type": "boolean", "currentValue": false}),
         );
@@ -217,20 +224,27 @@ fn effort_keys_step_through_the_agents_levels(cx: &mut TestAppContext) {
     assert_eq!(last_set(cx).as_deref(), Some("high"));
 }
 
-/// Opening the picker shows one unified 2-column card (`design/model-picker-3`): left vertical
-/// rail with Favorites + every agent/account, and right pane with search, scrollable models,
-/// Effort segmented pill bar, and `[Standard | Fast]` + `[Ultracode]` + `Manage…` footer.
+/// Opening the picker shows one fixed-size 560 × 356 px 3-column card (`design/model-picker-5`):
+/// left 44 px icon rail with Favorites + targets + bottom ⚙ Manage button, middle search &
+/// scrollable models, and right 192 px docked column with Thinking/Effort radios, single
+/// canonical Mode row + side flyout, Speed row + side flyout, and inline Ultracode switch.
 #[gpui::test]
-fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestAppContext) {
+fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
+    cx: &mut TestAppContext,
+) {
     let (view, cx) = open(2, false, cx);
     let client = install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", true), cx);
 
     click_on("who-answers", cx);
-    let card = cx
-        .debug_bounds("model-picker")
-        .expect("the unified popover");
+    let card = cx.debug_bounds("model-picker").expect("the 3-column card");
+    assert_eq!(card.size.width, px(560.));
+    assert_eq!(card.size.height, px(356.));
+
     let rail = cx.debug_bounds("model-picker-rail").expect("the left rail");
+    let right_col = cx
+        .debug_bounds("model-picker-right-col")
+        .expect("the docked right column");
     assert!(cx.debug_bounds("picker-tab-favorites").is_some());
     assert!(cx.debug_bounds("picker-target-mock-1").is_some());
     assert!(cx.debug_bounds("picker-target-codex-1").is_some());
@@ -238,40 +252,58 @@ fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestApp
         .debug_bounds("picker-models-0")
         .expect("current agent's models open immediately");
     assert!(models.left() >= rail.right() - px(1.));
-    assert!(models.right() <= card.right() + px(1.));
+    assert!(models.right() <= right_col.left() + px(1.));
+    assert!(right_col.right() <= card.right() + px(1.));
     let search = cx
         .debug_bounds("model-picker-search")
-        .expect("search is at the top of the right pane");
+        .expect("search is at the top of the middle column");
     assert!(search.left() >= rail.right() - px(1.) && search.bottom() <= models.top() + px(1.));
     assert!(cx.debug_bounds("picker-model-0-opus").is_some());
     assert!(cx.debug_bounds("picker-model-0-sonnet").is_some());
 
-    // Effort segmented pill bar sits below models and above the footer toolbar.
-    let effort = cx
-        .debug_bounds("picker-setting-0-effort")
-        .expect("Effort segmented pill bar");
-    let fast = cx
-        .debug_bounds("picker-setting-0-fast")
-        .expect("[Standard | Fast] pill pair");
-    let ultracode = cx
-        .debug_bounds("picker-setting-0-ultracode")
-        .expect("[Ultracode] toggle pill");
+    // Manage gear sits pinned at the bottom of the left rail; no footer bar exists.
     let manage = cx
         .debug_bounds("picker-manage-0")
-        .expect("Manage… at the right of the footer");
-    assert!(models.bottom() <= effort.top() + px(1.));
-    assert!(effort.bottom() <= fast.top() + px(1.));
-    assert!(fast.right() <= ultracode.left() + px(1.));
-    assert!(ultracode.right() <= manage.left() + px(1.));
+        .expect("Manage gear at bottom of left rail");
+    assert!(rail.contains(&manage.center()));
+    assert!(cx.debug_bounds("picker-footer").is_none());
 
-    // One click on an Effort segment switches effort immediately without closing the picker.
+    // Right column holds Effort radios, single Mode row, Speed row, and Ultracode switch.
+    let effort = cx
+        .debug_bounds("picker-setting-0-effort")
+        .expect("Effort vertical radio list");
+    let mode = cx
+        .debug_bounds("picker-mode-0")
+        .expect("Single canonical Mode row");
+    let speed = cx.debug_bounds("picker-setting-0-fast").expect("Speed row");
+    let ultracode = cx
+        .debug_bounds("picker-setting-0-ultracode")
+        .expect("Ultracode inline switch row");
+    assert!(right_col.contains(&effort.center()));
+    assert!(effort.bottom() <= mode.top() + px(1.));
+    assert!(mode.bottom() <= speed.top() + px(1.));
+    assert!(speed.bottom() <= ultracode.top() + px(1.));
+
+    // One click on an Effort radio row switches effort immediately without closing the picker.
     assert!(cx.debug_bounds("picker-setting-choice-0").is_some());
     click_selector("picker-setting-choice-2", cx);
     assert!(cx.debug_bounds("model-picker").is_some());
     assert_eq!(config_values_sent(&client, "effort", cx), ["high"]);
 
-    // Clicking the Fast segment turns Fast mode on without closing the picker.
+    // Clicking Mode opens the side flyout; choosing Plan sets mode and closes only the flyout.
+    click_selector("picker-mode-0", cx);
+    assert!(cx.debug_bounds("picker-flyout").is_some());
+    click_selector("picker-mode-choice-1", cx);
+    assert!(cx.debug_bounds("picker-flyout").is_none());
+    assert!(cx.debug_bounds("model-picker").is_some());
+    assert_eq!(config_values_sent(&client, "mode", cx), ["plan"]);
+
+    // Clicking Speed opens its flyout; choosing Fast turns Fast mode on without closing picker.
+    click_selector("picker-setting-0-fast", cx);
+    assert!(cx.debug_bounds("picker-flyout").is_some());
     click_selector("picker-fast-on", cx);
+    assert!(cx.debug_bounds("picker-flyout").is_none());
+    assert!(cx.debug_bounds("model-picker").is_some());
     assert!(sent(&client, cx).iter().any(|request| matches!(
         request,
         Request::SetConfigOption {
@@ -281,7 +313,8 @@ fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestApp
         } if &*config_id.0 == "fast"
     )));
 
-    // Hovering another rail tab never steals the active tab; clicking switches tabs.
+    // Hovering another rail tab never steals the active tab; clicking switches tabs and keeps
+    // the exact 560 × 356 px card size.
     hover("picker-target-codex-1", cx);
     assert!(cx.debug_bounds("picker-models-0").is_some());
     assert!(cx.debug_bounds("picker-models-1").is_none());
@@ -289,8 +322,12 @@ fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestApp
     click_selector("picker-target-codex-1", cx);
     assert!(cx.debug_bounds("picker-models-1").is_some());
     assert!(cx.debug_bounds("picker-models-0").is_none());
+    assert_eq!(
+        cx.debug_bounds("model-picker").expect("card").size,
+        gpui::size(px(560.), px(356.))
+    );
 
-    // Clicking the Favorites tab shows global favorites inside the same pane.
+    // Favorites keeps the exact 560 × 356 px card size and keeps the active model's right column.
     set_global_favorites(
         vec![agentz_protocol::models::FavoriteModel::new(
             AgentId::new("mock"),
@@ -302,6 +339,41 @@ fn unified_picker_shows_rail_models_effort_bar_and_footer_pills(cx: &mut TestApp
     click_selector("picker-tab-favorites", cx);
     assert!(cx.debug_bounds("picker-favorite-0").is_some());
     assert!(cx.debug_bounds("picker-models-1").is_none());
+    assert!(cx.debug_bounds("picker-setting-0-effort").is_some());
+    assert!(cx.debug_bounds("picker-mode-0").is_some());
+    assert_eq!(
+        cx.debug_bounds("model-picker").expect("card").size,
+        gpui::size(px(560.), px(356.))
+    );
+}
+
+/// Models without Effort levels show a calm "No effort levels" row above Mode while keeping
+/// the exact 560 × 356 px card dimensions (`design/model-picker-5`, topic 3 A).
+#[gpui::test]
+fn non_effort_model_shows_no_effort_levels_and_keeps_fixed_card_size(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    install_picker_agents(&view, cx);
+    let options: Vec<acp::SessionConfigOption> = serde_json::from_value(serde_json::json!([
+        {"id": "model", "name": "Model", "category": "model", "type": "select",
+         "currentValue": "haiku",
+         "options": [{"value": "haiku", "name": "Haiku 5.5"}]},
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": "yolo",
+         "options": [{"value": "yolo", "name": "YOLO"}, {"value": "plan", "name": "Plan"}]},
+    ]))
+    .expect("options");
+    offer_models(&view, options, cx);
+
+    click_on("who-answers", cx);
+    assert_eq!(
+        cx.debug_bounds("model-picker").expect("card").size,
+        gpui::size(px(560.), px(356.))
+    );
+    let no_effort = cx
+        .debug_bounds("picker-no-effort")
+        .expect("No effort levels row");
+    let mode = cx.debug_bounds("picker-mode-0").expect("Mode row");
+    assert!(no_effort.bottom() <= mode.top() + px(1.));
 }
 
 /// The picker reads every target's models once as it opens, and again only when the
@@ -774,10 +846,10 @@ fn target_rows_mark_the_agents_and_accounts_that_are_working(cx: &mut TestAppCon
     assert!(row.contains(&dot.center()));
 }
 
-/// The first menu carries each target account's usage at its right. A used-up account names
-/// its reset instead.
+/// The model picker displays zero usage percentages or reset dates (`design/model-picker-5`):
+/// usage belongs in the Usage popover and thread panel, not the rail or model rows.
 #[gpui::test]
-fn target_rows_show_what_is_left_and_when_a_used_up_account_resets(cx: &mut TestAppContext) {
+fn model_picker_shows_no_usage_anywhere(cx: &mut TestAppContext) {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
     let (view, cx) = open(2, false, cx);
@@ -816,16 +888,12 @@ fn target_rows_show_what_is_left_and_when_a_used_up_account_resets(cx: &mut Test
     offer_models(&view, mock_models("sonnet", false), cx);
 
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("picker-target-usage-mock-1").is_some());
-    assert!(cx.debug_bounds("picker-target-usage-mock-2").is_some());
-    assert!(cx.debug_bounds("picker-target-usage-codex-1").is_some());
-    let personal = cx
-        .debug_bounds("picker-target-mock-1")
-        .expect("Personal's row");
-    let usage = cx
-        .debug_bounds("picker-target-usage-mock-1")
-        .expect("Personal's usage");
-    assert!(personal.contains(&usage.center()));
+    assert!(cx.debug_bounds("picker-target-mock-1").is_some());
+    assert!(cx.debug_bounds("picker-target-mock-2").is_some());
+    assert!(cx.debug_bounds("picker-target-codex-1").is_some());
+    assert!(cx.debug_bounds("picker-target-usage-mock-1").is_none());
+    assert!(cx.debug_bounds("picker-target-usage-mock-2").is_none());
+    assert!(cx.debug_bounds("picker-target-usage-codex-1").is_none());
 }
 
 /// Hidden models stay out of the cascade except the one in use, dimmed and tagged. Favorites
@@ -975,17 +1043,20 @@ fn claude_agents_agent_setting_is_hidden(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), 0);
 }
 
-/// Mode chip shows its status icon and switches to a tinted pill in Plan mode
-/// (`design/model-picker-3`, topic 9 A).
+/// Composer hides Mode in default modes and shows a quiet violet `Plan ×` pill only while in
+/// Plan mode; clicking the pill exits back to the previous non-Plan mode (`design/model-picker-5`,
+/// topic 4 A).
 #[gpui::test]
-fn mode_chip_tints_in_plan_mode(cx: &mut TestAppContext) {
+fn plan_pill_appears_only_in_plan_mode_and_exits_in_one_click(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
     let set_mode = |current: &str, cx: &mut VisualTestContext| {
         let options: Vec<acp::SessionConfigOption> = serde_json::from_value(serde_json::json!([
             {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
              "currentValue": current,
-             "options": [{"value": "yolo", "name": "YOLO"},
+             "options": [{"value": "ask", "name": "Ask"},
+                         {"value": "yolo", "name": "YOLO"},
                          {"value": "plan", "name": "Plan"}]},
         ]))
         .expect("mode options");
@@ -995,11 +1066,20 @@ fn mode_chip_tints_in_plan_mode(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
-    set_mode("yolo", cx);
-    assert!(cx.debug_bounds("composer-mode-chip").is_some());
+    // Everyday non-Plan modes show no Mode chip in the composer footer.
+    set_mode("ask", cx);
+    assert!(cx.debug_bounds("composer-mode-chip").is_none());
     assert!(cx.debug_bounds("composer-mode-plan").is_none());
 
+    set_mode("yolo", cx);
+    assert!(cx.debug_bounds("composer-mode-chip").is_none());
+    assert!(cx.debug_bounds("composer-mode-plan").is_none());
+
+    // Switching to Plan reveals the quiet `Plan ×` pill; clicking it exits back to `yolo`.
     set_mode("plan", cx);
     assert!(cx.debug_bounds("composer-mode-plan").is_some());
     assert!(cx.debug_bounds("composer-mode-chip").is_none());
+
+    click_selector("composer-mode-plan", cx);
+    assert_eq!(config_values_sent(&client, "mode", cx), ["yolo"]);
 }

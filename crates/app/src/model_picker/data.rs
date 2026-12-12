@@ -1,17 +1,9 @@
 //! The model picker's data: who can answer, which of their models the global favorites
-//! resolve to, cross-agent fuzzy search matches, and the effort / footer settings.
+//! resolve to, cross-agent fuzzy search matches, and the right column's effort, single
+//! canonical Mode, Speed and model settings. Zero usage data lives in the picker.
 
-use std::time::SystemTime;
-
-use agentz_protocol::accounts::LimitWindow;
 use agentz_protocol::models::FavoriteModel;
-
-use agentz_protocol::accounts::AccountStatus;
 use search_folding::fuzzy_match;
-
-use crate::usage_limits::model_limits::{
-    ModelRef, limits_model, pool_index, pools, tightest_for_model, window_model,
-};
 
 use super::*;
 
@@ -73,7 +65,33 @@ pub(super) struct SearchMatch {
     pub positions: Vec<usize>,
 }
 
-/// A setting in a target's Effort bar or bottom toolbar.
+/// One choice in the picker's single canonical Mode flyout.
+#[derive(Clone)]
+pub(crate) struct ModeChoice {
+    pub value: ModeChoiceValue,
+    pub name: SharedString,
+    pub description: Option<SharedString>,
+}
+
+/// Whether a Mode choice is sent as an ACP `mode` config option or a legacy `SessionModeId`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum ModeChoiceValue {
+    ConfigValue {
+        config_id: acp::SessionConfigId,
+        value: acp::SessionConfigValueId,
+    },
+    Legacy(acp::SessionModeId),
+}
+
+/// The target's single canonical Mode setting (`design/model-picker-5`, topic 2 A).
+#[derive(Clone)]
+pub(crate) struct ModeSetting {
+    pub current_name: SharedString,
+    pub current: ModeChoiceValue,
+    pub choices: Vec<ModeChoice>,
+}
+
+/// A setting in the right column (Effort, Speed, Ultracode, or another model setting).
 #[derive(Clone)]
 pub(crate) struct Setting {
     pub id: acp::SessionConfigId,
@@ -85,12 +103,17 @@ pub(crate) struct Setting {
 
 #[derive(Clone)]
 pub(crate) enum SettingKind {
-    /// Its choices, and the current one.
+    /// Its choices (value, display name, optional description), and the current one.
     Levels {
-        levels: Vec<(acp::SessionConfigValueId, SharedString)>,
+        levels: Vec<(
+            acp::SessionConfigValueId,
+            SharedString,
+            Option<SharedString>,
+        )>,
         current: acp::SessionConfigValueId,
     },
-    /// On or off (Fast mode renders as `[Standard | Fast]`, others as toggle pills).
+    /// On or off (Fast mode renders as a `Speed / Standard ›` flyout row; others as inline
+    /// switch rows).
     Switch { is_on: bool },
 }
 
@@ -101,16 +124,16 @@ impl Setting {
             acp::SessionConfigKind::Select(select) => (
                 option.name.clone().into(),
                 SettingKind::Levels {
-                    levels: select_choices(&select.options)
+                    levels: select_choices_with_descriptions(&select.options)
                         .into_iter()
-                        .map(|(_, value, name)| (value, name))
+                        .map(|(_, value, name, description)| (value, name, description))
                         .collect(),
                     current: select.current_value.clone(),
                 },
             ),
             acp::SessionConfigKind::Boolean(boolean) => (
                 if is_fast {
-                    "Fast mode".into()
+                    "Speed".into()
                 } else {
                     option.name.clone().into()
                 },
@@ -180,16 +203,8 @@ pub(crate) fn resolve_favorite_entries<'a>(
     entries
 }
 
-/// A pool's heading in a models list (`design/usage-panel`, topic 6 A): its name and its
-/// windows' %.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PoolHeading {
-    pub label: SharedString,
-    pub windows: Vec<LimitWindow>,
-}
-
-/// Everything the picker shows for one target, read once from its options and the model
-/// preferences it follows, so drawing the picker and moving its selection read nothing again.
+/// Everything the picker shows for one target, read once from its options, modes and model
+/// preferences, so drawing the picker and moving its selection read nothing again.
 #[derive(Default)]
 pub(crate) struct TargetData {
     /// The id of the agent's model setting, which a picked model is sent as.
@@ -200,20 +215,17 @@ pub(crate) struct TargetData {
     pub models: Vec<PickerModel>,
     /// The current model's row in `models`.
     pub current_model_index: Option<usize>,
-    /// The Effort bar's setting, when the agent has a model setting and an effort.
+    /// The right column's Thinking/Effort radio setting, when the model offers effort levels.
     pub effort: Option<Setting>,
-    /// The bottom toolbar's settings, Fast mode first.
-    pub footer_settings: Vec<Setting>,
-    /// The rail tab's %: the tightest window of the pool its current model spends
-    /// (`design/usage-panel`, topic 7 A). `None` without a read, or logged out.
-    pub usage: Option<LimitWindow>,
-    /// With several pools, each one's heading; the models' groups are then their pools.
-    pub pool_headings: Vec<PoolHeading>,
+    /// The single canonical Mode setting (modern `mode` config option, or legacy `modes`).
+    pub mode: Option<ModeSetting>,
+    /// Right-column settings under Mode (Speed first, then Ultracode and other model settings).
+    pub extra_settings: Vec<Setting>,
 }
 
 impl TargetData {
-    /// Reads the target's session options: live for the thread's target, the account's last
-    /// known ones otherwise, so an agent needn't start only to list its models.
+    /// Reads the target's session options and modes: live for the thread's target, the
+    /// account's last known ones otherwise, so an agent needn't start only to list its models.
     pub(crate) fn read(
         target: &PickerTarget,
         thread: &Entity<AgentThread>,
@@ -221,14 +233,18 @@ impl TargetData {
         cx: &App,
     ) -> Self {
         let start_options;
+        let account_settings = (!target.has_session).then(|| {
+            client
+                .read(cx)
+                .account_settings(&target.agent_id, target.account)
+        });
         let options: &[acp::SessionConfigOption] = if target.has_session {
             thread.read(cx).config_options()
         } else {
-            start_options = session_start_options(
-                &client
-                    .read(cx)
-                    .account_settings(&target.agent_id, target.account),
-            );
+            start_options = account_settings
+                .as_ref()
+                .map(session_start_options)
+                .unwrap_or_default();
             &start_options
         };
         let (model, effort) = model_and_effort(options);
@@ -236,7 +252,7 @@ impl TargetData {
             acp::SessionConfigKind::Select(select) => Some(select),
             _ => None,
         });
-        let mut models = select
+        let models = select
             .map(|select| {
                 picker_models(
                     &select.options,
@@ -247,38 +263,29 @@ impl TargetData {
             .unwrap_or_default();
         let current_model = select.map(|select| select.current_value.clone());
         let current_model_name = model.and_then(current_choice_name);
-        let client_state = client.read(cx);
-        let status = client_state
-            .agent_accounts(&target.agent_id)
-            .filter(|accounts| accounts.logged_in(target.account) != Some(false))
-            .and_then(|accounts| accounts.status(target.account))
-            .map(|read| &read.status);
-        let now = SystemTime::now();
-        let usage = status.and_then(|status| {
-            let current = current_model.as_ref().map(|id| ModelRef {
-                id: id.0.as_ref(),
-                name: current_model_name.as_deref().unwrap_or_default(),
-            });
-            tightest_for_model(status, current, now)
-        });
-        let pool_headings = status
-            .map(|status| sort_into_pools(&mut models, status))
-            .unwrap_or_default();
         let current_model_index = current_model
             .as_ref()
             .and_then(|current| models.iter().position(|model| model.value == *current));
-        let effort = model.and(effort).and_then(Setting::new).map(|mut setting| {
-            setting.name = "Effort".into();
-            setting
-        });
-        let mut footer_settings: Vec<Setting> = options
+        let effort = model.and(effort).and_then(Setting::new);
+        let mode = read_mode_setting(
+            options,
+            if target.has_session {
+                thread.read(cx).modes()
+            } else {
+                account_settings
+                    .as_ref()
+                    .and_then(|settings| settings.known_modes.as_ref())
+            },
+            account_settings.as_ref(),
+        );
+        let mut extra_settings: Vec<Setting> = options
             .iter()
             .filter(|option| is_model_setting(option))
             .filter(|option| !is_hidden_option(Some(&target.agent_id), option))
             .filter_map(Setting::new)
             .collect();
-        // Fast mode pill pair leads the toolbar.
-        footer_settings.sort_by_key(|setting| !setting.is_fast);
+        // Speed row leads the extra settings right below Mode.
+        extra_settings.sort_by_key(|setting| !setting.is_fast);
         Self {
             model_option: model.map(|model| model.id.clone()),
             current_model_name,
@@ -286,58 +293,87 @@ impl TargetData {
             models,
             current_model_index,
             effort,
-            footer_settings,
-            usage,
-            pool_headings,
+            mode,
+            extra_settings,
         }
     }
 }
 
-/// Gives each model the window named for it (Fable's "Weekly · Fable"), and with several
-/// pools groups the models under their pools, in the account's order, keeping the user's
-/// order inside each. Returns the pools' headings.
-fn sort_into_pools(models: &mut [PickerModel], status: &AccountStatus) -> Vec<PoolHeading> {
-    let pools = pools(status);
-    for model in models.iter_mut() {
-        let model_ref = ModelRef {
-            id: model.value.0.as_ref(),
-            name: &model.name,
-        };
-        model.own_window = pools
-            .iter()
-            .flat_map(|pool| pool.windows)
-            .find(|window| window_model(window).is_some() && limits_model(window, Some(model_ref)))
-            .cloned();
+/// Resolves the target's single canonical Mode setting: modern ACP `mode` config option first,
+/// else legacy `SessionModeState` when it offers more than one mode.
+fn read_mode_setting(
+    options: &[acp::SessionConfigOption],
+    legacy_modes: Option<&acp::SessionModeState>,
+    account_settings: Option<&AgentSettings>,
+) -> Option<ModeSetting> {
+    if let Some(option) = options.iter().find(|option| {
+        option.category == Some(acp::SessionConfigOptionCategory::Mode)
+            && matches!(option.kind, acp::SessionConfigKind::Select(_))
+    }) && let acp::SessionConfigKind::Select(select) = &option.kind
+    {
+        let choices: Vec<ModeChoice> = select_choices_with_descriptions(&select.options)
+            .into_iter()
+            .map(|(_, value, name, description)| ModeChoice {
+                value: ModeChoiceValue::ConfigValue {
+                    config_id: option.id.clone(),
+                    value,
+                },
+                name,
+                description,
+            })
+            .collect();
+        if !choices.is_empty() {
+            let current = ModeChoiceValue::ConfigValue {
+                config_id: option.id.clone(),
+                value: select.current_value.clone(),
+            };
+            let current_name = choices
+                .iter()
+                .find(|choice| choice.value == current)
+                .map(|choice| choice.name.clone())
+                .unwrap_or_else(|| select.current_value.0.to_string().into());
+            return Some(ModeSetting {
+                current_name,
+                current,
+                choices,
+            });
+        }
     }
-    if pools.len() < 2 {
-        return Vec::new();
-    }
-    let headings: Vec<PoolHeading> = pools
+
+    let modes = legacy_modes.filter(|modes| modes.available_modes.len() > 1)?;
+    let preferred = account_settings.and_then(|settings| {
+        settings
+            .default_mode
+            .as_ref()
+            .or(settings.last_mode.as_ref())
+            .filter(|mode| {
+                modes
+                    .available_modes
+                    .iter()
+                    .any(|available| available.id == **mode)
+            })
+    });
+    let current_id = preferred.unwrap_or(&modes.current_mode_id).clone();
+    let choices: Vec<ModeChoice> = modes
+        .available_modes
         .iter()
-        .map(|pool| PoolHeading {
-            label: pool.label.unwrap_or_default().to_string().into(),
-            windows: pool.windows.to_vec(),
+        .map(|mode| ModeChoice {
+            value: ModeChoiceValue::Legacy(mode.id.clone()),
+            name: mode.name.clone().into(),
+            description: mode.description.clone().map(SharedString::from),
         })
         .collect();
-    let mut ranks = Vec::with_capacity(models.len());
-    for model in models.iter_mut() {
-        let index = pool_index(
-            &pools,
-            Some(ModelRef {
-                id: model.value.0.as_ref(),
-                name: &model.name,
-            }),
-        );
-        model.group = headings.get(index).map(|heading| heading.label.clone());
-        ranks.push(index);
-    }
-    let mut ranked: Vec<(usize, PickerModel)> =
-        ranks.into_iter().zip(models.iter().cloned()).collect();
-    ranked.sort_by_key(|(rank, _)| *rank);
-    for (slot, (_, model)) in models.iter_mut().zip(ranked) {
-        *slot = model;
-    }
-    headings
+    let current = ModeChoiceValue::Legacy(current_id.clone());
+    let current_name = choices
+        .iter()
+        .find(|choice| choice.value == current)
+        .map(|choice| choice.name.clone())
+        .unwrap_or_else(|| current_id.0.to_string().into());
+    Some(ModeSetting {
+        current_name,
+        current,
+        choices,
+    })
 }
 
 /// How many direct rows a models list has before `index`'s model row, counting group headings.
@@ -463,9 +499,9 @@ impl ModelPicker {
         }
     }
 
-    /// Searches across every agent and account (`design/model-picker-3`, topic 5 A): fuzzy,
-    /// accent-insensitive match against model name (or target name when model name alone
-    /// doesn't match, so typing an agent or account name surfaces its models too).
+    /// Searches across every agent and account: fuzzy, accent-insensitive match against model
+    /// name (or target name when model name alone doesn't match, so typing an agent or account
+    /// name surfaces its models too).
     fn search_all_models(&self) -> Vec<SearchMatch> {
         let query = &self.search_query;
         if query.is_empty() {

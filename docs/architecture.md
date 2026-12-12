@@ -1503,14 +1503,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `model_picker.rs` with `model_picker/data.rs`, `model_picker/render.rs` and
   `model_picker/render/controls.rs`, `agent_view/model_picker_targets.rs`, `text_input`'s
   several-line mode; picked in `design/composer/`, `design/composer-2/`,
-  `design/composer-subthreads/`, `design/model-picker/`, `design/model-picker-2/` and
-  `design/model-picker-3/`): Zed's message editor, in a card
+  `design/composer-subthreads/`, `design/model-picker/`, `design/model-picker-2/`,
+  `design/model-picker-3/` and `design/model-picker-5/`): Zed's message editor, in a card
   (rounded and outlined, see below) in a sent thread as on the new thread screen, 16 px in
   from the thread's sides (`render_thread_composer`, composer-2 topic 1 B, from t3code's
-  context strip). The footer aligns on a 30 px baseline (`design/model-picker-3`, topics 6 B,
-  7 A, 8 A & 9 A): the left holds a 28 px circular paperclip attach button, then the 28 px
-  who-answers chip ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), then
-  the 28 px mode chip with a status icon (tinted accent in Plan mode) and any other session
+  context strip). The footer aligns on a 30 px baseline (`design/model-picker-5`, topic 4 A):
+  the left holds a 28 px circular paperclip attach button, then the 28 px who-answers chip
+  ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model), a quiet violet-tinted
+  `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
+  everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. While the session starts, "Loading options…" stands where its choices go. The
   footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
   in the panel's colors: accent, amber from 80%, red from 90%; hover for tokens and cost) right
@@ -1530,57 +1531,52 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   editor-colored thread (topic 2). The editor rests two lines tall (`TextInput::min_lines`,
   t3code's `min-h-[2lh]`), and says "Message the agent…" in every state of a thread, as
   t3code's one placeholder (a login it needs is asked for over the composer), or "Message
-  the subthread…" in one (topic 9 A). Every control in the footer (who answers, mode and the
+  the subthread…" in one (topic 9 A). Every control in the footer (who answers and the
   agent's other choices) has t3code's one neutral `ComposerControl` style
   (`ComposerControl.tsx`): no lines between them, muted icons, and a muted label that
   brightens to the text under the pointer (`composer::control_label`). The chip's model,
   effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
   before the model, and the side panel's footer stays one line while the buttons
-  keep their size. The chip's menu is the unified 2-column model picker of
-  `design/model-picker-3/`: a narrow vertical left rail holds the ★ Favorites tab and every
-  installed agent/account tab with its icon and what's left of the tightest window of the pool
-  its current model spends (`design/usage-panel` topic 7 A: the thread's tab its selected
-  model, the others the model that account would start on), in the panel's tiers, or the reset
-  date when used up; full agent & account email in its hover tooltip. An agent with several
-  pools lists its models under a heading per pool with its windows' % ("Gemini Models  5h 78% ·
-  Wk 34%", topic 6 A), and a model's own window (Claude's "Weekly · Fable") shows as a % at the
-  end of its row. Which limits a model spends is `usage_limits/model_limits.rs`, shared by the
-  panel, the headings and the tabs: a pool is matched by its name (a Gemini model spends
-  "Gemini Models", a model no pool names the account's other pool), and a window named for a
-  model ("Weekly · Fable") limits only that model.
-  Opening the picker lands directly on the current thread's agent/account tab with the search
-  field focused; clicking any rail tab switches to it cleanly without hover drift. The right
-  pane holds `Search models…` at top (typing searches fuzzily and accent-insensitively across
-  every agent and account at once, showing each match's icon and account label), a scrollable
-  models list in the middle (`model_picker::{followed_preferences, picker_models}`,
-  `design/model-visibility`, topics 2, 3 and 10; hidden ones stay out except the active model,
-  which stays dimmed and tagged Hidden until another is picked), a segmented `Effort` pill bar
-  with `"Effort   <Model>"` header below it (one click switches effort immediately), and a
-  compact bottom toolbar with a `[Standard | Fast]` pill pair (no leading bolt icon), toggle
-  pills for other model settings (such as `Ultracode`), and `⚙ Manage…` at the right
-  (`AgentViewEvent::OpenAgentModels`). A setting of the thread's target changes its session;
-  another target has no session, so it is written to the account's last choices
-  (`AgentSettingsChange::SetLastConfigOption`), which its next session starts from. ↑, ↓ and
-  Enter pick; ← and → step between left-rail tabs when search is empty; and Escape clears
-  search or dismisses the picker. Favorites are global (`AppSettings::favorite_models`, topic
-  6 A), one ordered list of agent, model and the account of an agent with several; in the ★
-  Favorites tab dragging rows orders them and ⌘1–⌘9 badges mark the first nine. Settings'
-  Models tab keeps its stars writing the same list but has no favorites list of its own (topic
-  8 C).
-  The picker reads each target's options once (`model_picker::TargetData`: its models,
-  current model, Effort and footer settings, its tab's usage and its pools' headings), resolves the favorites against that, and keeps
-  it until something it was read from changes: the thread's options
-  (`AgentThread::config_revision`, raised only when they change, not per streamed chunk), the
-  machine's agent settings or accounts (`ServerClient::settings_revision`) or the app settings
-  (favorites, model preferences). Search matches are found again only when the query changes,
-  and drawing, hovering and moving the selection only read the cache. The composer gathers
-  the targets as the menu opens and counts favorites as the chip's tooltip shows, not on every
-  frame, so ⌥⌘/ opens the menu after the view's update (`window.defer`). Picking what the
-  session has already (a model or a setting) sends nothing. On the server, a thread's message
-  updates its account's known options and MCP capabilities only when they differ from what's
-  kept (`server/thread_changes.rs`), so streaming doesn't copy and compare every account's
-  settings per chunk.
+  keep their size. The chip's menu is the fixed-size `560 × 356 px` 3-column model picker of
+  `design/model-picker-5/` (modeled on latest t3code's `ProviderModelPicker` /
+  `ComposerModelEffort`, with zero usage clutter anywhere in the picker):
+  - Left `44 px` icon rail: `★` Favorites tab, hairline, scrollable agent/account icons using
+    agentZ's colored rounded-square tiles for multi-account agents (`AgentIcon`, topic 5 C)
+    with a right-edge accent active bar and full agent/account tooltips, and a quiet `⚙` Manage
+    Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`).
+  - Middle column: `44 px` accent-underlined `Search models…` bar (typing searches fuzzily and
+    accent-insensitively across every agent and account at once) over a scrollable list of
+    models (`model_picker::{followed_preferences, picker_models}`; hidden models stay out
+    except the active one, dimmed and tagged Hidden).
+  - Right `192 px` docked column (`model_picker/render/controls.rs`): `44 px` header aligned on
+    the same top rule (`Thinking` / `Effort` + active model name), vertical Effort radio list
+    (or calm `"No effort levels"` on models without Effort, topic 3 A; on Favorites and Search,
+    bound to the active thread's model), hairline, one single canonical `Mode / <current> ›`
+    row opening a floating side flyout (topic 2 A, fixing t3code's duplicate `Session Mode` +
+    `Permissions` bug), `Speed / <Standard|Fast> ›` flyout row, and inline toggle switch rows
+    (such as `Ultracode`). Zero footer bar.
+  A setting or mode of the thread's target changes its session; another target has no session,
+  so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
+  and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
+  ← and → step between left-rail tabs when search is empty; and Escape closes an open flyout,
+  clears search, or dismisses the picker. Favorites are global (`AppSettings::favorite_models`),
+  one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
+  tab dragging rows orders them and ⌘1–⌘9 badges mark the first nine. Settings' Models tab keeps
+  its stars writing the same list but has no favorites list of its own.
+  The picker reads each target's options and modes once (`model_picker::TargetData`: its models,
+  current model, Effort, single canonical Mode and extra settings), resolves the favorites
+  against that, and keeps it until something it was read from changes: the thread's options or
+  modes (`AgentThread::config_revision`, raised only when they change, not per streamed chunk),
+  the machine's agent settings or accounts (`ServerClient::settings_revision`) or the app
+  settings (favorites, model preferences). Search matches are found again only when the query
+  changes, and drawing, hovering and moving the selection only read the cache. The composer
+  gathers the targets as the menu opens and counts favorites as the chip's tooltip shows, not on
+  every frame, so ⌥⌘/ opens the menu after the view's update (`window.defer`). Picking what the
+  session has already (a model, mode or setting) sends nothing. On the server, a thread's
+  message updates its account's known options and MCP capabilities only when they differ from
+  what's kept (`server/thread_changes.rs`), so streaming doesn't copy and compare every
+  account's settings per chunk.
   ⌥⌘/ (Ctrl-Alt-/ on Linux) opens the picker, ⌘1–⌘9 picks the favorite with that number,
   and ⌥⇥ cycles through every favorite across agents (Zed's `ToggleModelSelector` and
   `CycleFavoriteModels`, topic 12 A); the chip's tooltip names both, the second only with
@@ -1595,11 +1591,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   agent has a model (`model_picker::is_model_setting`). While Fast mode is on, the chip
   starts with a bolt ("⚡ Opus 5.5 · High", the user's pick over its name); another on/off
   setting that's on is named after the effort. An agent without effort keeps the model
-  alone, one without a model its effort's and model settings' own controls, and the mode
-  stays its own menu. Claude Agent's Agent setting (a persona for the main thread) is
-  hidden, in the composer and in Settings' defaults (`model_picker::is_hidden_option`), on
-  the user's word: its adapter offers Claude Code's own web-fetch agent there, which
-  Claude Code refuses.
+  alone, one without a model keeps its effort's and model settings' own controls, and Mode lives
+  inside the picker (surfacing only the `Plan ×` pill in Plan mode). Claude Agent's Agent
+  setting (a persona for the main thread) is hidden, in the composer and in Settings' defaults
+  (`model_picker::is_hidden_option`), on the user's word: its adapter offers Claude Code's own
+  web-fetch agent there, which Claude Code refuses.
   The view switch's waiting count is drawn in the solid editor color
   (`window_background::solid_editor_background`), as a background picture's see-through
   theme makes it clear.

@@ -189,8 +189,10 @@ impl AgentView {
                     .h_full()
                     .px_2()
                     .gap_1p5()
-                    .rounded(px(7.))
-                    .bg(colors.element_background.opacity(0.45))
+                    .rounded(px(8.))
+                    .bg(colors.element_background.opacity(0.55))
+                    .border_1()
+                    .border_color(colors.border)
                     .child(
                         div()
                             .flex_none()

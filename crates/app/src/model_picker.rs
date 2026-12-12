@@ -1,15 +1,19 @@
-//! Every agent's models in one unified 2-column popover (`design/model-picker-3`):
-//! a narrow vertical rail on the left (Favorites + each agent/account with its usage pill),
-//! and a main pane on the right with cross-agent search, scrollable models, a segmented
-//! Effort pill bar, and a compact footer toolbar (`Standard | Fast`, `Ultracode`, `Manage…`).
+//! Every agent's models in one fixed-size 3-column popover (`design/model-picker-5`):
+//! - Left 44 px icon rail: Favorites star + every agent/account with colored square tiles for
+//!   multi-account agents, right-edge accent active bar, and quiet ⚙ Manage Models at bottom.
+//! - Middle column: accent-underlined cross-agent search and scrollable models (zero usage).
+//! - Right 192 px docked column: Thinking/Effort vertical radio levels (or quiet "No effort
+//!   levels"), hairline, single canonical Mode row opening a side flyout, Speed row, and inline
+//!   switches (such as Ultracode).
 //!
-//! `data` resolves targets, favorites, cross-agent search and settings once, into a cache
-//! rebuilt only when the thread's options, the accounts or the app settings change; `render`
-//! draws the unified popover card from it.
+//! `data` resolves targets, favorites, cross-agent search, effort, mode and settings once, into
+//! a cache rebuilt only when the thread's options/modes, accounts or app settings change;
+//! `render` draws the 3-column card and side flyout from it.
 
 mod data;
 mod render;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -18,8 +22,8 @@ use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings, select_offers};
 use agentz_protocol::models::{self, FavoriteModel, ModelPreferences};
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    KeyContext, MouseDownEvent, ScrollHandle, Subscription, Window,
+    App, Bounds, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    KeyContext, MouseDownEvent, Pixels, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
@@ -30,7 +34,9 @@ use crate::thread_entity::AgentThread;
 
 #[cfg(test)]
 pub(crate) use data::rebuilds_for_test;
-pub(crate) use data::{FavoriteEntry, PickerTarget, TargetData, resolve_favorite_entries};
+pub(crate) use data::{
+    FavoriteEntry, ModeChoiceValue, PickerTarget, TargetData, resolve_favorite_entries,
+};
 
 const KEY_CONTEXT: &str = "ModelPicker";
 
@@ -112,10 +118,32 @@ pub(crate) fn select_choices(
     acp::SessionConfigValueId,
     SharedString,
 )> {
+    select_choices_with_descriptions(options)
+        .into_iter()
+        .map(|(group, value, name, _)| (group, value, name))
+        .collect()
+}
+
+/// A select setting's choices with their optional descriptions.
+pub(crate) fn select_choices_with_descriptions(
+    options: &acp::SessionConfigSelectOptions,
+) -> Vec<(
+    Option<SharedString>,
+    acp::SessionConfigValueId,
+    SharedString,
+    Option<SharedString>,
+)> {
     match options {
         acp::SessionConfigSelectOptions::Ungrouped(options) => options
             .iter()
-            .map(|choice| (None, choice.value.clone(), choice.name.clone().into()))
+            .map(|choice| {
+                (
+                    None,
+                    choice.value.clone(),
+                    choice.name.clone().into(),
+                    choice.description.clone().map(SharedString::from),
+                )
+            })
             .collect(),
         acp::SessionConfigSelectOptions::Grouped(groups) => groups
             .iter()
@@ -126,6 +154,7 @@ pub(crate) fn select_choices(
                         Some(group_name.clone()),
                         choice.value.clone(),
                         choice.name.clone().into(),
+                        choice.description.clone().map(SharedString::from),
                     )
                 })
             })
@@ -205,8 +234,6 @@ pub(crate) struct PickerModel {
     pub name: SharedString,
     /// Hidden from the pickers, and listed only because it's the one in use.
     pub is_hidden: bool,
-    /// The window named for it, as Claude's "Weekly · Fable", shown at the end of its row.
-    pub own_window: Option<agentz_protocol::accounts::LimitWindow>,
 }
 
 /// The models a target's tab lists, in the user's order inside the agent's groups. Hidden
@@ -228,7 +255,6 @@ pub(crate) fn picker_models(
                 value,
                 name,
                 is_hidden,
-                own_window: None,
             })
         })
         .collect();
@@ -290,11 +316,18 @@ pub(super) enum PickerTab {
     Target(usize),
 }
 
+/// Which right-column option row's side flyout is currently open.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum FlyoutKey {
+    Mode(usize),
+    Setting(usize, acp::SessionConfigId),
+}
+
 pub struct ModelPicker {
     pub(super) thread: Entity<AgentThread>,
     pub(super) client: Entity<ServerClient>,
     pub(super) targets: Vec<PickerTarget>,
-    /// Each target's models and settings, by index in `targets`.
+    /// Each target's models, effort, mode and settings, by index in `targets`.
     data: Vec<data::TargetData>,
     /// The global favorites resolved against `data`.
     favorites: Vec<FavoriteEntry>,
@@ -310,8 +343,14 @@ pub struct ModelPicker {
     clearing_search: bool,
     pub(super) active_tab: PickerTab,
     pub(super) selected_index: usize,
+    pub(super) open_flyout: Option<FlyoutKey>,
+    /// Painted bounds of the open side flyout, so clicks inside it don't dismiss the picker.
+    pub(super) flyout_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// Painted bounds of right-column option rows, so the flyout attaches beside the clicked row.
+    pub(super) row_bounds: Rc<RefCell<HashMap<FlyoutKey, Bounds<Pixels>>>>,
     pub(super) rail_scroll: ScrollHandle,
     pub(super) models_scroll: ScrollHandle,
+    pub(super) options_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -339,12 +378,14 @@ impl ModelPicker {
                 if this.clearing_search {
                     return;
                 }
+                this.open_flyout = None;
                 this.selected_index = 0;
                 this.models_scroll.scroll_to_item(0);
                 cx.notify();
             }),
             // The thread notifies for every streamed chunk and the client for every change on
-            // its machine: the picker reads them again only when its options or accounts did.
+            // its machine: the picker reads them again only when its options, modes or accounts
+            // changed.
             cx.observe(&thread, |this, thread, cx| {
                 if thread.read(cx).config_revision() != this.thread_revision {
                     this.rebuild(cx);
@@ -376,13 +417,16 @@ impl ModelPicker {
             clearing_search: false,
             active_tab: PickerTab::Favorites,
             selected_index: 0,
+            open_flyout: None,
+            flyout_bounds: Rc::default(),
+            row_bounds: Rc::default(),
             rail_scroll: ScrollHandle::new(),
             models_scroll: ScrollHandle::new(),
+            options_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.rebuild(cx);
-        // Open directly on the current thread's agent/account tab (`design/model-picker-3`,
-        // topic 5 A), with search focused so typing searches across every agent right away.
+        // Open directly on the current thread's agent/account tab with search focused.
         if let Some(target) = this.default_target_index() {
             this.active_tab = PickerTab::Target(target);
             this.selected_index = this.target_data(target).current_model_index.unwrap_or(0);
@@ -391,11 +435,23 @@ impl ModelPicker {
         this
     }
 
-    fn default_target_index(&self) -> Option<usize> {
+    pub(super) fn default_target_index(&self) -> Option<usize> {
         self.targets
             .iter()
             .position(|target| target.is_current)
             .or_else(|| (!self.targets.is_empty()).then_some(0))
+    }
+
+    /// Which target the right column displays (`design/model-picker-5`, topic 3 A): the open
+    /// agent/account tab, or on Favorites and Search the currently active thread's target.
+    pub(super) fn options_target(&self, cx: &App) -> Option<usize> {
+        if self.search_active(cx) {
+            return self.default_target_index();
+        }
+        match self.active_tab {
+            PickerTab::Target(target) => Some(target),
+            PickerTab::Favorites => self.default_target_index(),
+        }
     }
 
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
@@ -414,6 +470,7 @@ impl ModelPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_flyout = None;
         self.clear_search(cx);
         self.active_tab = tab;
         self.selected_index = match tab {
@@ -422,6 +479,15 @@ impl ModelPicker {
         };
         self.models_scroll.scroll_to_item(0);
         window.focus(&self.search.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_flyout(&mut self, key: FlyoutKey, cx: &mut Context<Self>) {
+        if self.open_flyout.as_ref() == Some(&key) {
+            self.open_flyout = None;
+        } else {
+            self.open_flyout = Some(key);
+        }
         cx.notify();
     }
 
@@ -436,6 +502,7 @@ impl ModelPicker {
     }
 
     fn select_next(&mut self, _: &menu::SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_flyout = None;
         self.move_selection(true, cx);
     }
 
@@ -445,6 +512,7 @@ impl ModelPicker {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_flyout = None;
         self.move_selection(false, cx);
     }
 
@@ -502,6 +570,11 @@ impl ModelPicker {
     }
 
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.open_flyout.is_some() {
+            self.open_flyout = None;
+            cx.notify();
+            return;
+        }
         if self.search_active(cx) {
             self.clear_search(cx);
             self.selected_index = match self.active_tab {
@@ -598,6 +671,54 @@ impl ModelPicker {
         (self.manage_models)(agent_id, window, cx);
     }
 
+    /// Sets the target's canonical Mode, either via its ACP `mode` config option or its legacy
+    /// session modes.
+    pub(super) fn set_target_mode(
+        &mut self,
+        target: usize,
+        value: ModeChoiceValue,
+        cx: &mut Context<Self>,
+    ) {
+        match value {
+            ModeChoiceValue::ConfigValue { config_id, value } => {
+                self.set_target_setting(
+                    target,
+                    config_id,
+                    acp::SessionConfigOptionValue::value_id(value),
+                    cx,
+                );
+            }
+            ModeChoiceValue::Legacy(mode_id) => {
+                let Some(target) = self.targets.get(target).cloned() else {
+                    return;
+                };
+                if target.has_session {
+                    let already_set = self
+                        .thread
+                        .read(cx)
+                        .modes()
+                        .is_some_and(|modes| modes.current_mode_id == mode_id);
+                    if !already_set {
+                        self.thread
+                            .update(cx, |thread, cx| thread.set_mode(mode_id, cx));
+                    }
+                } else {
+                    self.client.update(cx, |client, cx| {
+                        client.update_account_settings(
+                            &target.agent_id,
+                            target.account,
+                            |settings| {
+                                settings.default_mode = Some(mode_id);
+                            },
+                            cx,
+                        )
+                    });
+                }
+                cx.notify();
+            }
+        }
+    }
+
     /// The current target's setting changes its session. Another target has no session here,
     /// so its account remembers the choice for the session picking one of its models starts.
     pub(super) fn set_target_setting(
@@ -633,10 +754,16 @@ impl ModelPicker {
 
     fn dismiss_on_mouse_down_out(
         &mut self,
-        _: &MouseDownEvent,
+        event: &MouseDownEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.emit(DismissEvent);
+        let in_flyout = self
+            .flyout_bounds
+            .borrow()
+            .is_some_and(|bounds| bounds.contains(&event.position));
+        if !in_flyout {
+            cx.emit(DismissEvent);
+        }
     }
 }

@@ -1,25 +1,144 @@
-//! Bottom controls of the unified model picker (`design/model-picker-3`):
-//! - Effort segmented pill bar with quiet `"Effort   <Model>"` header (topic 3 A).
-//! - Compact footer toolbar: `[Standard | Fast]` pill pair (no bolt), `[Ultracode]` / other
-//!   model toggle pills, and `⚙ Manage…` on the right (topic 4 B).
+//! Right docked column and side flyout of the 3-column model picker (`design/model-picker-5`):
+//! - Aligned 44 px header: `"Thinking"` (or `"Effort"`) + active model name.
+//! - Vertical Effort radio list, or quiet `"No effort levels"` when the model has none (topic 3 A).
+//! - Hairline + single canonical `Mode / <current> ›` row (topic 2 A, fixing t3code's duplicate
+//!   access bug), `Speed / <Standard|Fast> ›` row, and inline `Ultracode` / boolean switch rows.
+//! - Side flyout menu floating beside the clicked Mode / Speed / Select option row.
 
 use agent_client_protocol::v1::schema as acp;
-use gpui::AnyElement;
+use gpui::{Anchor, AnyElement, FontWeight, Window, anchored, deferred, point};
 use ui::{Tooltip, prelude::*};
 
-use super::super::ModelPicker;
-use super::super::data::{Setting, SettingKind};
+use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
+use super::super::{FlyoutKey, ModelPicker};
+use super::{HEADER_HEIGHT, RIGHT_COL_WIDTH, record_bounds};
+
+const FLYOUT_WIDTH: Pixels = px(204.);
 
 impl ModelPicker {
-    /// Quiet `"Effort   <Model>"` header above a full-width rounded segmented pill track
-    /// (`design/model-picker-3`, topic 3 A). One click switches effort with immediate highlight.
-    pub(super) fn render_effort_bar(
+    /// Fixed 192 px right column, always bound to `options_target` so Favorites and Search
+    /// keep the active model's Effort & Mode editable without resizing the card.
+    pub(super) fn render_right_column(&self, cx: &mut Context<Self>) -> AnyElement {
+        let border = cx.theme().colors().border;
+        let surface_bg = cx.theme().colors().surface_background.opacity(0.45);
+        let target = self.options_target(cx);
+        let data = target.map(|target| self.target_data(target));
+        let has_effort = data.is_some_and(|data| {
+            data.effort
+                .as_ref()
+                .is_some_and(|effort| match &effort.kind {
+                    SettingKind::Levels { levels, .. } => !levels.is_empty(),
+                    SettingKind::Switch { .. } => false,
+                })
+        });
+        let heading = if has_effort { "Thinking" } else { "Effort" };
+        let model_name = data
+            .and_then(|data| data.current_model_name.clone())
+            .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())));
+
+        let header = h_flex()
+            .h(HEADER_HEIGHT)
+            .flex_none()
+            .px(px(12.))
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        Label::new(heading)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .when_some(model_name, |row, name| {
+                        row.child(
+                            div().min_w_0().child(
+                                Label::new(name)
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
+                        )
+                    }),
+            );
+
+        let mut body_items: Vec<AnyElement> = Vec::new();
+        if let Some(target) = target {
+            let data = self.target_data(target);
+            if let Some(effort_list) = self.render_effort_radios(target, data.effort.as_ref(), cx) {
+                body_items.push(effort_list);
+            } else {
+                body_items.push(
+                    h_flex()
+                        .debug_selector(|| "picker-no-effort".into())
+                        .h(px(32.))
+                        .px(px(9.))
+                        .items_center()
+                        .child(
+                            Label::new("No effort levels")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .into_any_element(),
+                );
+            }
+
+            let has_below = data.mode.is_some() || !data.extra_settings.is_empty();
+            if has_below {
+                body_items.push(
+                    div()
+                        .h_px()
+                        .mx(px(4.))
+                        .my(px(5.))
+                        .bg(border)
+                        .into_any_element(),
+                );
+            }
+
+            if let Some(mode) = data.mode.as_ref() {
+                body_items.push(self.render_mode_row(target, mode, cx));
+            }
+            for setting in &data.extra_settings {
+                body_items.push(self.render_extra_setting_row(target, setting, cx));
+            }
+        }
+
+        v_flex()
+            .debug_selector(|| "model-picker-right-col".into())
+            .w(RIGHT_COL_WIDTH)
+            .h_full()
+            .flex_none()
+            .bg(surface_bg)
+            .border_l_1()
+            .border_color(border)
+            .child(header)
+            .child(
+                v_flex()
+                    .id("model-picker-options-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.options_scroll)
+                    .p(px(8.))
+                    .gap(px(2.))
+                    .children(body_items),
+            )
+            .into_any_element()
+    }
+
+    fn render_effort_radios(
         &self,
         target: usize,
+        effort: Option<&Setting>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let data = self.target_data(target);
-        let effort = data.effort.as_ref()?;
+        let effort = effort?;
         let SettingKind::Levels { levels, current } = &effort.kind else {
             return None;
         };
@@ -27,48 +146,54 @@ impl ModelPicker {
             return None;
         }
         let colors = cx.theme().colors();
-        let model_name = data.current_model_name.clone();
         let setting_id = effort.id.clone();
         let track_selector = format!("picker-setting-{target}-{}", effort.id.0);
 
-        let segments = levels.iter().enumerate().map(|(index, (value, name))| {
+        let rows = levels.iter().enumerate().map(|(index, (value, name, _))| {
             let is_active = value == current;
             let value = value.clone();
             let id = setting_id.clone();
             let choice_selector = format!("picker-setting-choice-{index}");
-            div()
+            h_flex()
                 .id(("picker-effort-choice", index))
                 .debug_selector(move || choice_selector)
-                .flex_1()
-                .min_w_0()
-                .h(px(24.))
-                .px_1()
-                .rounded_md()
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(px(7.))
                 .cursor_pointer()
-                .flex()
+                .justify_between()
                 .items_center()
-                .justify_center()
-                .when(is_active, |seg| {
-                    seg.bg(colors.element_selected)
-                        .border_1()
-                        .border_color(colors.border)
-                })
-                .when(!is_active, |seg| {
-                    seg.border_1()
-                        .border_color(gpui::transparent_black())
-                        .hover(|style| style.bg(colors.element_hover))
+                .gap_2()
+                .when(is_active, |row| row.bg(colors.element_selected))
+                .when(!is_active, |row| {
+                    row.hover(|style| style.bg(colors.element_hover))
                 })
                 .child(
-                    Label::new(name.clone())
-                        .size(LabelSize::XSmall)
-                        .color(if is_active {
-                            Color::Default
-                        } else {
-                            Color::Muted
-                        })
-                        .truncate(),
+                    div().min_w_0().child(
+                        Label::new(name.clone())
+                            .size(LabelSize::Small)
+                            .weight(if is_active {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .color(if is_active {
+                                Color::Default
+                            } else {
+                                Color::Muted
+                            })
+                            .truncate(),
+                    ),
                 )
+                .when(is_active, |row| {
+                    row.child(
+                        Icon::new(IconName::Check)
+                            .size(IconSize::Small)
+                            .color(Color::Default),
+                    )
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_flyout = None;
                     this.set_target_setting(
                         target,
                         id.clone(),
@@ -80,283 +205,494 @@ impl ModelPicker {
 
         Some(
             v_flex()
-                .flex_none()
-                .border_t_1()
-                .border_color(colors.border)
-                .px_2p5()
-                .pt_1p5()
-                .pb_2()
-                .gap_1()
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .px_0p5()
-                        .child(
-                            Label::new("Effort")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                        .when_some(model_name, |header, name| {
-                            header.child(
-                                Label::new(name)
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Placeholder)
-                                    .truncate(),
-                            )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .debug_selector(move || track_selector)
-                        .w_full()
-                        .p(px(2.))
-                        .gap(px(2.))
-                        .rounded_lg()
-                        .bg(colors.element_background)
-                        .border_1()
-                        .border_color(colors.border_variant)
-                        .children(segments),
-                )
+                .debug_selector(move || track_selector)
+                .gap(px(2.))
+                .children(rows)
                 .into_any_element(),
         )
     }
 
-    /// Bottom toolbar: `[Standard | Fast]` pill pair (no bolt), `[Ultracode]` / other toggle
-    /// pills, and `⚙ Manage…` at the right (`design/model-picker-3`, topic 4 B).
-    pub(super) fn render_footer_bar(&self, target: usize, cx: &mut Context<Self>) -> AnyElement {
-        let pills: Vec<AnyElement> = self
-            .target_data(target)
-            .footer_settings
-            .iter()
-            .map(|setting| self.render_footer_setting(target, setting, cx))
-            .collect();
-        let colors = cx.theme().colors();
-
-        let manage = div()
-            .id(("model-picker-manage", target))
-            .debug_selector(move || format!("picker-manage-{target}"))
-            .flex_none()
-            .h(px(24.))
-            .px_1p5()
-            .rounded_md()
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .gap_1()
-            .hover(|style| style.bg(colors.element_hover))
-            .child(
-                Icon::new(IconName::Settings)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            )
-            .child(
-                Label::new("Manage…")
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
-            .tooltip(Tooltip::text("Manage Models…"))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.manage_models(target, window, cx)),
-            );
-
-        h_flex()
-            .debug_selector(|| "picker-footer".into())
-            .flex_none()
-            .border_t_1()
-            .border_color(colors.border)
-            .px_2p5()
-            .py_1p5()
-            .gap_2()
-            .justify_between()
-            .items_center()
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap_1p5()
-                    .items_center()
-                    .children(pills),
-            )
-            .child(manage)
-            .into_any_element()
+    fn render_mode_row(
+        &self,
+        target: usize,
+        mode: &ModeSetting,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = FlyoutKey::Mode(target);
+        let is_open = self.open_flyout.as_ref() == Some(&key);
+        let selector = format!("picker-mode-{target}");
+        self.render_option_menu_row(
+            SharedString::from(format!("picker-mode-row-{target}")),
+            selector,
+            "Mode".into(),
+            mode.current_name.clone(),
+            None,
+            key,
+            is_open,
+            cx,
+        )
     }
 
-    fn render_footer_setting(
+    fn render_extra_setting_row(
         &self,
         target: usize,
         setting: &Setting,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
         let id = setting.id.clone();
         let selector = format!("picker-setting-{target}-{}", setting.id.0);
         let description = setting.description.clone();
-
         match &setting.kind {
             &SettingKind::Switch { is_on } if setting.is_fast => {
-                // Two-segment `[Standard | Fast]` pill (no bolt icon; topic 4 B).
-                let id_std = id.clone();
-                let id_fast = id.clone();
-                h_flex()
-                    .id(SharedString::from(format!("picker-fast-pill-{}", id.0)))
-                    .debug_selector(move || selector)
-                    .flex_none()
-                    .p(px(2.))
-                    .gap(px(2.))
-                    .rounded_md()
-                    .bg(colors.element_background)
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .when_some(description, |pill, description| {
-                        pill.tooltip(Tooltip::text(description))
-                    })
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("picker-fast-std-{}", id.0)))
-                            .debug_selector(|| "picker-fast-standard".into())
-                            .h(px(20.))
-                            .px_1p5()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .when(!is_on, |seg| seg.bg(colors.element_selected))
-                            .when(is_on, |seg| {
-                                seg.hover(|style| style.bg(colors.element_hover))
-                            })
-                            .child(
-                                Label::new("Standard")
-                                    .size(LabelSize::XSmall)
-                                    .color(if !is_on { Color::Default } else { Color::Muted }),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if is_on {
-                                    this.set_target_setting(
-                                        target,
-                                        id_std.clone(),
-                                        acp::SessionConfigOptionValue::boolean(false),
-                                        cx,
-                                    );
-                                }
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("picker-fast-on-{}", id.0)))
-                            .debug_selector(|| "picker-fast-on".into())
-                            .h(px(20.))
-                            .px_1p5()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .when(is_on, |seg| seg.bg(colors.element_selected))
-                            .when(!is_on, |seg| {
-                                seg.hover(|style| style.bg(colors.element_hover))
-                            })
-                            .child(Label::new("Fast").size(LabelSize::XSmall).color(if is_on {
-                                Color::Default
-                            } else {
-                                Color::Muted
-                            }))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !is_on {
-                                    this.set_target_setting(
-                                        target,
-                                        id_fast.clone(),
-                                        acp::SessionConfigOptionValue::boolean(true),
-                                        cx,
-                                    );
-                                }
-                            })),
-                    )
-                    .into_any_element()
-            }
-            &SettingKind::Switch { is_on } => div()
-                .id(SharedString::from(format!("picker-toggle-pill-{}", id.0)))
-                .debug_selector(move || selector)
-                .flex_none()
-                .h(px(24.))
-                .px_2()
-                .rounded_md()
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .border_1()
-                .when(is_on, |pill| {
-                    pill.bg(colors.text_accent.opacity(0.14))
-                        .border_color(colors.text_accent.opacity(0.45))
-                })
-                .when(!is_on, |pill| {
-                    pill.bg(colors.element_background)
-                        .border_color(colors.border_variant)
-                        .hover(|style| style.bg(colors.element_hover))
-                })
-                .when_some(description, |pill, description| {
-                    pill.tooltip(Tooltip::text(description))
-                })
-                .child(
-                    Label::new(setting.name.clone())
-                        .size(LabelSize::XSmall)
-                        .color(if is_on { Color::Accent } else { Color::Muted }),
+                let key = FlyoutKey::Setting(target, id.clone());
+                let is_open = self.open_flyout.as_ref() == Some(&key);
+                let value: SharedString = if is_on { "Fast" } else { "Standard" }.into();
+                self.render_option_menu_row(
+                    SharedString::from(format!("picker-setting-row-{target}-{}", id.0)),
+                    selector,
+                    setting.name.clone(),
+                    value,
+                    description,
+                    key,
+                    is_open,
+                    cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_target_setting(
-                        target,
-                        id.clone(),
-                        acp::SessionConfigOptionValue::boolean(!is_on),
-                        cx,
-                    );
-                }))
-                .into_any_element(),
+            }
+            &SettingKind::Switch { is_on } => {
+                self.render_inline_switch_row(target, setting, is_on, selector, cx)
+            }
             SettingKind::Levels { levels, current } => {
-                let current_idx = levels
-                    .iter()
-                    .position(|(value, _)| value == current)
-                    .unwrap_or(0);
                 let current_name = levels
-                    .get(current_idx)
-                    .map(|(_, name)| name.clone())
+                    .iter()
+                    .find(|(value, _, _)| value == current)
+                    .map(|(_, name, _)| name.clone())
                     .unwrap_or_else(|| current.0.to_string().into());
-                let next_value = levels
-                    .get((current_idx + 1) % levels.len().max(1))
-                    .map(|(value, _)| value.clone());
-                div()
-                    .id(SharedString::from(format!("picker-select-pill-{}", id.0)))
-                    .debug_selector(move || selector)
-                    .flex_none()
-                    .h(px(24.))
-                    .px_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .bg(colors.element_background)
-                    .border_1()
-                    .border_color(colors.border_variant)
-                    .hover(|style| style.bg(colors.element_hover))
-                    .when_some(description, |pill, description| {
-                        pill.tooltip(Tooltip::text(description))
-                    })
+                let key = FlyoutKey::Setting(target, id.clone());
+                let is_open = self.open_flyout.as_ref() == Some(&key);
+                self.render_option_menu_row(
+                    SharedString::from(format!("picker-setting-row-{target}-{}", id.0)),
+                    selector,
+                    setting.name.clone(),
+                    current_name,
+                    description,
+                    key,
+                    is_open,
+                    cx,
+                )
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_option_menu_row(
+        &self,
+        element_id: SharedString,
+        selector: String,
+        label: SharedString,
+        value: SharedString,
+        description: Option<SharedString>,
+        key: FlyoutKey,
+        is_open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let row_bounds = self.row_bounds.clone();
+        let key_for_bounds = key.clone();
+
+        h_flex()
+            .id(element_id)
+            .relative()
+            .debug_selector(move || selector)
+            .px(px(9.))
+            .py(px(6.))
+            .rounded(px(7.))
+            .gap_2()
+            .items_center()
+            .cursor_pointer()
+            .when(is_open, |row| row.bg(colors.element_selected))
+            .when(!is_open, |row| {
+                row.hover(|style| style.bg(colors.element_hover))
+            })
+            .when_some(description, |row, description| {
+                row.tooltip(Tooltip::text(description))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
                     .child(
-                        Label::new(format!("{}: {current_name}", setting.name))
+                        Label::new(label)
                             .size(LabelSize::XSmall)
                             .color(Color::Muted),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(value) = next_value.clone() {
-                            this.set_target_setting(
-                                target,
-                                id.clone(),
-                                acp::SessionConfigOptionValue::value_id(value),
-                                cx,
-                            );
-                        }
-                    }))
-                    .into_any_element()
+                    .child(
+                        Label::new(value)
+                            .size(LabelSize::Small)
+                            .color(Color::Default)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .child(record_bounds(move |bounds| {
+                row_bounds
+                    .borrow_mut()
+                    .insert(key_for_bounds.clone(), bounds);
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_flyout(key.clone(), cx);
+            }))
+            .into_any_element()
+    }
+
+    fn render_inline_switch_row(
+        &self,
+        target: usize,
+        setting: &Setting,
+        is_on: bool,
+        selector: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let id = setting.id.clone();
+        let description = setting.description.clone();
+        let track_bg = if is_on {
+            colors.text_accent
+        } else {
+            colors.text.opacity(0.16)
+        };
+
+        h_flex()
+            .id(SharedString::from(format!(
+                "picker-switch-row-{target}-{}",
+                id.0
+            )))
+            .debug_selector(move || selector)
+            .px(px(9.))
+            .py(px(6.))
+            .rounded(px(7.))
+            .gap_2()
+            .items_center()
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.element_hover))
+            .when_some(description, |row, description| {
+                row.tooltip(Tooltip::text(description))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        Label::new(setting.name.clone())
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted)
+                            .truncate(),
+                    )
+                    .child(
+                        Label::new(if is_on { "On" } else { "Off" })
+                            .size(LabelSize::Small)
+                            .color(Color::Default),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .w(px(28.))
+                    .h(px(16.))
+                    .p(px(2.))
+                    .rounded_full()
+                    .bg(track_bg)
+                    .when(is_on, |track| track.justify_end())
+                    .when(!is_on, |track| track.justify_start())
+                    .child(div().size(px(12.)).rounded_full().bg(gpui::white())),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_flyout = None;
+                this.set_target_setting(
+                    target,
+                    id.clone(),
+                    acp::SessionConfigOptionValue::boolean(!is_on),
+                    cx,
+                );
+            }))
+            .into_any_element()
+    }
+
+    /// Floating side flyout beside the clicked Mode / Speed / Select row.
+    pub(super) fn render_flyout(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let key = self.open_flyout.as_ref()?.clone();
+        let (title, rows) = match &key {
+            FlyoutKey::Mode(target) => {
+                let target = *target;
+                let mode = self.target_data(target).mode.as_ref()?;
+                let rows = mode
+                    .choices
+                    .iter()
+                    .enumerate()
+                    .map(|(index, choice)| {
+                        self.render_mode_flyout_choice(
+                            target,
+                            index,
+                            choice,
+                            choice.value == mode.current,
+                            cx,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (SharedString::from("Agent Mode"), rows)
             }
-        }
+            FlyoutKey::Setting(target, setting_id) => {
+                let target = *target;
+                let setting = self
+                    .target_data(target)
+                    .extra_settings
+                    .iter()
+                    .find(|setting| setting.id == *setting_id)?;
+                let rows = match &setting.kind {
+                    &SettingKind::Switch { is_on } if setting.is_fast => vec![
+                        self.render_fast_flyout_choice(
+                            target,
+                            setting.id.clone(),
+                            false,
+                            !is_on,
+                            "Standard",
+                            "picker-fast-standard",
+                            cx,
+                        ),
+                        self.render_fast_flyout_choice(
+                            target,
+                            setting.id.clone(),
+                            true,
+                            is_on,
+                            "Fast",
+                            "picker-fast-on",
+                            cx,
+                        ),
+                    ],
+                    SettingKind::Levels { levels, current } => levels
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (value, name, desc))| {
+                            self.render_select_flyout_choice(
+                                target,
+                                setting.id.clone(),
+                                index,
+                                value.clone(),
+                                name.clone(),
+                                desc.clone(),
+                                value == current,
+                                cx,
+                            )
+                        })
+                        .collect(),
+                    _ => return None,
+                };
+                (setting.name.clone(), rows)
+            }
+        };
+
+        let bounds_ref = self.flyout_bounds.clone();
+        let flyout_card = v_flex()
+            .id("model-picker-flyout")
+            .relative()
+            .debug_selector(|| "picker-flyout".into())
+            .w(FLYOUT_WIDTH)
+            .elevation_3(cx)
+            .rounded(px(11.))
+            .p(px(5.))
+            .gap(px(2.))
+            .child(
+                div().px(px(8.)).pt(px(4.)).pb(px(3.)).child(
+                    Label::new(title)
+                        .size(LabelSize::XSmall)
+                        .weight(FontWeight::SEMIBOLD)
+                        .color(Color::Muted),
+                ),
+            )
+            .children(rows)
+            .child(record_bounds(move |bounds| {
+                *bounds_ref.borrow_mut() = Some(bounds);
+            }));
+
+        let attach = self.row_bounds.borrow().get(&key).copied();
+        let viewport = window.viewport_size();
+        let positioned = if let Some(row) = attach {
+            let fits_right = row.right() + px(14.) + FLYOUT_WIDTH <= viewport.width - px(8.);
+            if fits_right {
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .attach(row, Anchor::TopRight)
+                    .offset(point(px(14.), px(-6.)))
+                    .child(flyout_card)
+            } else {
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(px(8.))
+                    .attach(row, Anchor::TopLeft)
+                    .offset(point(px(-14.), px(-6.)))
+                    .child(flyout_card)
+            }
+        } else {
+            anchored()
+                .anchor(Anchor::TopLeft)
+                .snap_to_window_with_margin(px(8.))
+                .position_mode(gpui::AnchoredPositionMode::Local)
+                .position(point(super::CARD_WIDTH + px(8.), px(160.)))
+                .child(flyout_card)
+        };
+
+        Some(deferred(positioned).with_priority(2).into_any_element())
+    }
+
+    fn render_mode_flyout_choice(
+        &self,
+        target: usize,
+        index: usize,
+        choice: &ModeChoice,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let value = choice.value.clone();
+        let selector = format!("picker-mode-choice-{index}");
+        self.render_flyout_choice_row(
+            SharedString::from(format!("picker-mode-choice-{index}")),
+            selector,
+            choice.name.clone(),
+            choice.description.clone(),
+            is_selected,
+            cx.listener(move |this, _, _, cx| {
+                this.open_flyout = None;
+                this.set_target_mode(target, value.clone(), cx);
+            }),
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_fast_flyout_choice(
+        &self,
+        target: usize,
+        id: acp::SessionConfigId,
+        fast: bool,
+        is_selected: bool,
+        label: &'static str,
+        selector: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_flyout_choice_row(
+            SharedString::from(selector),
+            selector.to_string(),
+            label.into(),
+            None,
+            is_selected,
+            cx.listener(move |this, _, _, cx| {
+                this.open_flyout = None;
+                this.set_target_setting(
+                    target,
+                    id.clone(),
+                    acp::SessionConfigOptionValue::boolean(fast),
+                    cx,
+                );
+            }),
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_select_flyout_choice(
+        &self,
+        target: usize,
+        id: acp::SessionConfigId,
+        index: usize,
+        value: acp::SessionConfigValueId,
+        name: SharedString,
+        description: Option<SharedString>,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selector = format!("picker-flyout-choice-{index}");
+        self.render_flyout_choice_row(
+            SharedString::from(format!("picker-flyout-choice-{index}")),
+            selector,
+            name,
+            description,
+            is_selected,
+            cx.listener(move |this, _, _, cx| {
+                this.open_flyout = None;
+                this.set_target_setting(
+                    target,
+                    id.clone(),
+                    acp::SessionConfigOptionValue::value_id(value.clone()),
+                    cx,
+                );
+            }),
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_flyout_choice_row(
+        &self,
+        element_id: SharedString,
+        selector: String,
+        name: SharedString,
+        description: Option<SharedString>,
+        is_selected: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        h_flex()
+            .id(element_id)
+            .debug_selector(move || selector)
+            .px(px(8.))
+            .py(px(6.))
+            .gap_2()
+            .rounded(px(7.))
+            .items_center()
+            .cursor_pointer()
+            .when(is_selected, |row| row.bg(colors.element_selected))
+            .when(!is_selected, |row| {
+                row.hover(|style| style.bg(colors.element_hover))
+            })
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.))
+                    .child(
+                        Label::new(name)
+                            .size(LabelSize::Small)
+                            .weight(if is_selected {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .color(Color::Default)
+                            .truncate(),
+                    )
+                    .when_some(description, |col, desc| {
+                        col.child(Label::new(desc).size(LabelSize::XSmall).color(Color::Muted))
+                    }),
+            )
+            .when(is_selected, |row| {
+                row.child(
+                    Icon::new(IconName::Check)
+                        .size(IconSize::Small)
+                        .color(Color::Accent),
+                )
+            })
+            .on_click(on_click)
+            .into_any_element()
     }
 }

@@ -1,6 +1,6 @@
-//! Tests of the panel's Usage section and the picker's usage (`design/usage-panel`): the
-//! selected model's pool, a model's own window, the rail tab's %, and a used-up window's ways
-//! on.
+//! Tests of the panel's Usage section and the Usage Popover (`design/usage-panel` and
+//! `design/model-picker-4`): the selected model's pool, a model's own window, a used-up
+//! window's ways on, and the pool-tabbed usage popover.
 
 use super::*;
 
@@ -8,9 +8,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountStatus, LimitPool, LimitResets, StatusRead};
-
-use crate::agent_view::agent_picker::PickerFor;
-use crate::model_picker::TargetData;
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -114,21 +111,9 @@ fn assert_left(row: usize, left: f32, cx: &mut VisualTestContext) {
     );
 }
 
-/// The rail tab's % for the thread's account: its data as the picker reads it.
-fn rail_usage(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> Option<u8> {
-    view.read_with(cx, |view, cx| {
-        let targets = view.model_picker_targets(PickerFor::SentThread, cx);
-        let target = targets.iter().find(|target| target.has_session)?;
-        TargetData::read(target, &view.thread, &view.client, cx)
-            .usage
-            .map(|window| window.left_percent())
-    })
-}
-
 /// Antigravity on Claude Opus spends the Claude and GPT models' pool, so the panel shows its
-/// windows under the pool's chip, and the rail's tab its tightest (Weekly's 50%); on a Gemini
-/// model it shows Gemini's, and the tab 34%. The picker groups the models under each pool's
-/// heading.
+/// windows under the pool's chip; on a Gemini model it shows Gemini's. The model picker itself
+/// shows zero usage pool headings (`design/model-picker-5`).
 #[gpui::test]
 fn the_panel_shows_the_selected_models_pool(cx: &mut TestAppContext) {
     let now = SystemTime::now();
@@ -140,37 +125,30 @@ fn the_panel_shows_the_selected_models_pool(cx: &mut TestAppContext) {
     assert_left(0, 100., cx);
     assert_left(1, 50., cx);
     assert!(cx.debug_bounds("panel-usage-2-track").is_none());
-    assert_eq!(rail_usage(&view, cx), Some(50));
 
     // The panel follows the model chip.
     select_model(&view, ANTIGRAVITY_MODELS, "gemini-3-pro", cx);
     assert_left(0, 78., cx);
     assert_left(1, 34., cx);
-    assert_eq!(rail_usage(&view, cx), Some(34));
     // Each row has the tick where even spending would be.
     assert!(cx.debug_bounds("panel-usage-0-tick").is_some());
 
     click_on("who-answers", cx);
-    let gemini = cx
-        .debug_bounds("picker-pool-heading-0-Gemini Models")
-        .expect("Gemini's heading");
-    let others = cx
-        .debug_bounds("picker-pool-heading-0-Claude and GPT models")
-        .expect("the third-party models' heading");
-    let gemini_row = cx
-        .debug_bounds("picker-model-0-gemini-3-pro")
-        .expect("Gemini 3 Pro");
-    let opus_row = cx
-        .debug_bounds("picker-model-0-claude-opus-4-6")
-        .expect("Claude Opus 4.6");
-    assert!(gemini.bottom() <= gemini_row.top());
-    assert!(gemini_row.bottom() <= others.top());
-    assert!(others.bottom() <= opus_row.top());
+    assert!(
+        cx.debug_bounds("picker-pool-heading-0-Gemini Models")
+            .is_none()
+    );
+    assert!(
+        cx.debug_bounds("picker-pool-heading-0-Claude and GPT models")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("picker-model-0-gemini-3-pro").is_some());
+    assert!(cx.debug_bounds("picker-model-0-claude-opus-4-6").is_some());
 }
 
 /// Claude's "Weekly · Fable" limits Fable alone: the panel shows it only while Fable is
-/// selected, beside the shared windows, and the picker shows its % at the end of Fable's row.
-/// Claude has one pool, so no headings and no chip.
+/// selected, beside the shared windows. Claude has one pool, so no chip, and the model picker
+/// shows zero per-model usage badges (`design/model-picker-5`).
 #[gpui::test]
 fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
     let now = SystemTime::now();
@@ -187,14 +165,12 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("panel-usage-1-track").is_some());
     assert!(cx.debug_bounds("panel-usage-2-track").is_none());
     assert!(cx.debug_bounds("panel-usage-pool").is_none());
-    assert_eq!(rail_usage(&view, cx), Some(28));
 
     select_model(&view, CLAUDE_MODELS, "fable", cx);
     assert_left(2, 93., cx);
-    assert_eq!(rail_usage(&view, cx), Some(28));
 
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("picker-model-usage-0-fable").is_some());
+    assert!(cx.debug_bounds("picker-model-usage-0-fable").is_none());
     assert!(cx.debug_bounds("picker-model-usage-0-opus").is_none());
     assert!(
         cx.debug_bounds("picker-pool-heading-0-Gemini Models")

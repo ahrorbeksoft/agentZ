@@ -188,7 +188,9 @@ impl AgentThread {
                     // again), the entries that didn't change keep their revisions, so views
                     // don't build them again.
                     let previous = std::mem::replace(&mut this.view, view);
-                    if previous.config_options() != this.view.config_options() {
+                    if previous.config_options() != this.view.config_options()
+                        || previous.modes() != this.view.modes()
+                    {
                         this.config_revision += 1;
                     }
                     this.entry_revisions.truncate(this.view.entries.len());
@@ -241,11 +243,10 @@ impl AgentThread {
     }
 
     fn apply(&mut self, update: ThreadUpdate) {
-        if update
-            .state
-            .as_ref()
-            .is_some_and(|state| state.config_options != self.view.state.config_options)
-        {
+        if update.state.as_ref().is_some_and(|state| {
+            state.config_options != self.view.state.config_options
+                || state.modes != self.view.state.modes
+        }) {
             self.config_revision += 1;
         }
         let changed: Vec<usize> = update

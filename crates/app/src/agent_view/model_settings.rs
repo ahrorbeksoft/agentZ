@@ -1,8 +1,10 @@
-//! The agent's session settings in the composer: its mode and other choices, the effort
-//! keys and favorites, and the who-answers chip's model label.
+//! The agent's session settings in the composer: effort keys, mode cycling (`⇧Tab`), the quiet
+//! `Plan ×` pill shown only in Plan mode (`design/model-picker-5`, topic 4 A), any other
+//! non-mode session settings, and the who-answers chip's model label.
 
 use agent_client_protocol::v1::schema as acp;
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, App, Context, FontWeight, Hsla, Window};
+use theme::Appearance;
 use ui::{
     ButtonLike, ContextMenu, IconPosition, PopoverMenu, Switch, ToggleState, Tooltip, prelude::*,
 };
@@ -11,11 +13,106 @@ use crate::model_picker::{
     current_choice_name, is_fast_mode, is_hidden_option, is_model_setting, model_and_effort,
     select_choices,
 };
+use crate::theme_colors::parse_hex;
 
 use super::composer::control_label;
 use super::{AgentView, CycleFavoriteModels, CycleModeSelector, ToggleModelSelector};
 
 impl AgentView {
+    /// Remembers the current mode whenever it isn't Plan, so clicking `Plan ×` returns there.
+    pub(super) fn remember_non_plan_mode(&mut self, cx: &App) {
+        let Some((id, name)) = self.current_mode_id_and_name(cx) else {
+            return;
+        };
+        if !is_plan_mode(&id, &name) {
+            self.last_non_plan_mode = Some(id);
+        }
+    }
+
+    fn current_mode_id_and_name(&self, cx: &App) -> Option<(String, SharedString)> {
+        let thread = self.thread.read(cx);
+        if let Some(option) = thread.config_options().iter().find(|option| {
+            option.category == Some(acp::SessionConfigOptionCategory::Mode)
+                && matches!(option.kind, acp::SessionConfigKind::Select(_))
+        }) && let acp::SessionConfigKind::Select(select) = &option.kind
+        {
+            let name = select_choice_name(&select.options, &select.current_value)
+                .unwrap_or_else(|| select.current_value.0.to_string().into());
+            return Some((select.current_value.0.to_string(), name));
+        }
+        let modes = thread.modes()?;
+        let name: SharedString = modes
+            .available_modes
+            .iter()
+            .find(|mode| mode.id == modes.current_mode_id)
+            .map_or_else(
+                || modes.current_mode_id.0.to_string(),
+                |mode| mode.name.clone(),
+            )
+            .into();
+        Some((modes.current_mode_id.0.to_string(), name))
+    }
+
+    /// Exits Plan mode in one click (`design/model-picker-5`, topic 4 A), returning to the
+    /// last non-Plan mode, the account's default mode, or the best non-Plan mode offered.
+    pub(super) fn exit_plan_mode(&mut self, cx: &mut Context<Self>) {
+        let default_mode_id = self.default_non_plan_mode(cx);
+        let thread = self.thread.read(cx);
+        if let Some(option) = thread.config_options().iter().find(|option| {
+            option.category == Some(acp::SessionConfigOptionCategory::Mode)
+                && matches!(option.kind, acp::SessionConfigKind::Select(_))
+        }) && let acp::SessionConfigKind::Select(select) = &option.kind
+        {
+            let choices: Vec<(String, String)> = select_choices(&select.options)
+                .into_iter()
+                .map(|(_, value, name)| (value.0.to_string(), name.to_string()))
+                .collect();
+            if let Some(target_id) = pick_non_plan_mode(
+                &choices,
+                self.last_non_plan_mode.as_deref(),
+                default_mode_id.as_deref(),
+            ) {
+                let config_id = option.id.clone();
+                let value = acp::SessionConfigOptionValue::value_id(
+                    acp::SessionConfigValueId::new(target_id),
+                );
+                self.thread.update(cx, |thread, cx| {
+                    thread.set_config_option(config_id, value, cx)
+                });
+            }
+            return;
+        }
+        if let Some(modes) = thread.modes() {
+            let choices: Vec<(String, String)> = modes
+                .available_modes
+                .iter()
+                .map(|mode| (mode.id.0.to_string(), mode.name.clone()))
+                .collect();
+            if let Some(target_id) = pick_non_plan_mode(
+                &choices,
+                self.last_non_plan_mode.as_deref(),
+                default_mode_id.as_deref(),
+            ) {
+                self.thread.update(cx, |thread, cx| {
+                    thread.set_mode(acp::SessionModeId::new(target_id), cx)
+                });
+            }
+        }
+    }
+
+    fn default_non_plan_mode(&self, cx: &App) -> Option<String> {
+        let (agent_id, account) = self.shown_agent(cx)?;
+        let settings = self.client.read(cx).account_settings(&agent_id, account);
+        if let Some(value) = settings
+            .default_config_options
+            .get("mode")
+            .and_then(|value| value.as_value_id())
+        {
+            return Some(value.0.to_string());
+        }
+        settings.default_mode.map(|mode| mode.0.to_string())
+    }
+
     /// t3code's Increase and Decrease Effort: the agent's reasoning effort one of the levels it
     /// offers up or down, wrapping around, set as its picker sets it. An on/off thinking setting
     /// flips, as Zed's `CycleThinkingEffort` flips it.
@@ -102,6 +199,7 @@ impl AgentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.remember_non_plan_mode(cx);
         let thread = self.thread.read(cx);
         let mode_option = thread.config_options().iter().find(|option| {
             option.category == Some(acp::SessionConfigOptionCategory::Mode)
@@ -152,14 +250,21 @@ impl AgentView {
             .update(cx, |thread, cx| thread.set_mode(next_mode, cx));
     }
 
-    /// The agent's session settings but its model (mode, …) as Zed shows them, after the
-    /// who-answers chip: a muted dropdown button per choice and a switch per on/off setting.
+    /// Quiet violet-tinted `Plan ×` pill shown only in Plan mode (`design/model-picker-5`,
+    /// topic 4 A), plus any non-mode/non-model session settings. Mode itself lives inside the
+    /// model picker so everyday threads stay uncluttered.
     pub(super) fn render_session_settings(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let thread = self.thread.read(cx);
         let mut controls = Vec::new();
+        if let Some((mode_id, mode_name)) = self.current_mode_id_and_name(cx)
+            && is_plan_mode(&mode_id, &mode_name)
+        {
+            controls.push(self.render_plan_pill(mode_name, cx));
+        }
+
+        let thread = self.thread.read(cx);
         let (model_option, effort_option) = model_and_effort(thread.config_options());
         for option in thread.config_options() {
-            // The who-answers chip has the model, its effort and its other settings.
+            // Model, effort, model settings and Mode live inside the model picker.
             if model_option.is_some_and(|model| model.id == option.id) {
                 continue;
             }
@@ -167,6 +272,12 @@ impl AgentView {
                 && (effort_option.is_some_and(|effort| effort.id == option.id)
                     || is_model_setting(option))
             {
+                continue;
+            }
+            if matches!(
+                option.category,
+                Some(acp::SessionConfigOptionCategory::Mode)
+            ) {
                 continue;
             }
             if is_hidden_option(self.agent_id.as_ref(), option) {
@@ -180,12 +291,6 @@ impl AgentView {
                 acp::SessionConfigKind::Select(select) => {
                     let current_name = select_choice_name(&select.options, &select.current_value)
                         .unwrap_or_else(|| select.current_value.0.to_string().into());
-                    let is_mode = matches!(
-                        option.category,
-                        Some(acp::SessionConfigOptionCategory::Mode)
-                    );
-                    let mode_style =
-                        is_mode.then(|| mode_chip_style(&select.current_value.0, &current_name));
                     let thread = self.thread.clone();
                     controls.push(
                         PopoverMenu::new(element_id.clone())
@@ -244,7 +349,6 @@ impl AgentView {
                                 setting_control(
                                     SharedString::from(format!("{element_id}-trigger")),
                                     current_name,
-                                    mode_style,
                                     cx,
                                 ),
                                 setting_tooltip(tooltip_title, tooltip_description),
@@ -290,76 +394,101 @@ impl AgentView {
                 _ => {}
             }
         }
-
-        // Agents that predate config options report modes separately.
-        let has_mode_option = thread.config_options().iter().any(|option| {
-            matches!(
-                option.category,
-                Some(acp::SessionConfigOptionCategory::Mode)
-            )
-        });
-        if let Some(modes) = thread
-            .modes()
-            .filter(|modes| !has_mode_option && modes.available_modes.len() > 1)
-        {
-            let current_name: SharedString = modes
-                .available_modes
-                .iter()
-                .find(|mode| mode.id == modes.current_mode_id)
-                .map_or_else(
-                    || modes.current_mode_id.0.to_string(),
-                    |mode| mode.name.clone(),
-                )
-                .into();
-            let mode_style = Some(mode_chip_style(&modes.current_mode_id.0, &current_name));
-            let thread = self.thread.clone();
-            controls.insert(
-                0,
-                PopoverMenu::new("session-mode")
-                    .menu(move |window, cx| {
-                        // Read as the menu opens, not on every frame.
-                        let modes = thread.read(cx).modes()?;
-                        let current_mode = modes.current_mode_id.clone();
-                        let available: Vec<(acp::SessionModeId, SharedString)> = modes
-                            .available_modes
-                            .iter()
-                            .map(|mode| (mode.id.clone(), mode.name.clone().into()))
-                            .collect();
-                        let thread = thread.clone();
-                        Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                            for (mode_id, name) in available {
-                                let thread = thread.clone();
-                                let is_current = mode_id == current_mode;
-                                menu = menu.toggleable_entry(
-                                    name,
-                                    is_current,
-                                    IconPosition::End,
-                                    None,
-                                    move |_, cx| {
-                                        let mode_id = mode_id.clone();
-                                        thread
-                                            .update(cx, |thread, cx| thread.set_mode(mode_id, cx));
-                                    },
-                                );
-                            }
-                            menu
-                        }))
-                    })
-                    .trigger_with_tooltip(
-                        setting_control(
-                            "session-mode-trigger".into(),
-                            current_name,
-                            mode_style,
-                            cx,
-                        ),
-                        Tooltip::text("Mode"),
-                    )
-                    .anchor(gpui::Anchor::BottomLeft)
-                    .into_any_element(),
-            );
-        }
         controls
     }
+
+    fn render_plan_pill(&self, label: SharedString, cx: &Context<Self>) -> AnyElement {
+        let (bg, hover_bg, border, text) = plan_pill_colors(cx);
+        h_flex()
+            .id("composer-mode-plan")
+            .debug_selector(|| "composer-mode-plan".into())
+            .flex_none()
+            .h(px(28.))
+            .px(px(9.))
+            .gap(px(5.))
+            .rounded(px(8.))
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .tooltip(Tooltip::text("Plan mode — click to exit (⇧Tab)"))
+            .child(
+                Icon::new(IconName::ListTodo)
+                    .size(IconSize::XSmall)
+                    .color(Color::Custom(text)),
+            )
+            .child(
+                Label::new(label)
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::MEDIUM)
+                    .color(Color::Custom(text)),
+            )
+            .child(
+                Icon::new(IconName::Close)
+                    .size(IconSize::XSmall)
+                    .color(Color::Custom(text.opacity(0.7))),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.exit_plan_mode(cx)))
+            .into_any_element()
+    }
+}
+
+fn plan_pill_colors(cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
+    match cx.theme().appearance {
+        Appearance::Dark => {
+            let base = parse_hex("#8b7cf6");
+            (
+                base.opacity(0.16),
+                base.opacity(0.24),
+                base.opacity(0.38),
+                parse_hex("#b9aeff"),
+            )
+        }
+        Appearance::Light => {
+            let base = parse_hex("#7c5ce0");
+            (
+                base.opacity(0.12),
+                base.opacity(0.19),
+                base.opacity(0.35),
+                parse_hex("#6542c8"),
+            )
+        }
+    }
+}
+
+pub(crate) fn is_plan_mode(id: &str, name: &str) -> bool {
+    id.to_ascii_lowercase().contains("plan") || name.to_ascii_lowercase().contains("plan")
+}
+
+fn pick_non_plan_mode(
+    choices: &[(String, String)],
+    last_non_plan: Option<&str>,
+    default_mode: Option<&str>,
+) -> Option<String> {
+    let offered = |candidate: &str| {
+        choices
+            .iter()
+            .find(|(id, name)| id == candidate && !is_plan_mode(id, name))
+            .map(|(id, _)| id.clone())
+    };
+    if let Some(id) = last_non_plan.and_then(offered) {
+        return Some(id);
+    }
+    if let Some(id) = default_mode.and_then(offered) {
+        return Some(id);
+    }
+    for preferred in ["yolo", "bypass", "default", "code", "auto"] {
+        if let Some((id, _)) = choices.iter().find(|(id, name)| {
+            !is_plan_mode(id, name) && id.to_ascii_lowercase().contains(preferred)
+        }) {
+            return Some(id.clone());
+        }
+    }
+    choices
+        .iter()
+        .find(|(id, name)| !is_plan_mode(id, name))
+        .map(|(id, _)| id.clone())
 }
 
 /// The who-answers chip's model label: a bolt while Fast mode is on (the user's pick over
@@ -400,99 +529,22 @@ pub(super) fn model_chip_label(
     }
 }
 
-/// Status icon and Plan-mode tint for the composer's Mode chip (`design/model-picker-3`,
-/// topic 9 A).
-#[derive(Clone, Copy)]
-struct ModeChipStyle {
-    icon: IconName,
-    is_plan: bool,
-}
-
-fn mode_chip_style(id: &str, name: &str) -> ModeChipStyle {
-    let id = id.to_ascii_lowercase();
-    let name = name.to_ascii_lowercase();
-    if id.contains("plan") || name.contains("plan") {
-        ModeChipStyle {
-            icon: IconName::ListTodo,
-            is_plan: true,
-        }
-    } else if id.contains("yolo")
-        || id.contains("bypass")
-        || id.contains("danger")
-        || name.contains("yolo")
-        || name.contains("bypass")
-        || name.contains("full")
-    {
-        ModeChipStyle {
-            icon: IconName::LockOff,
-            is_plan: false,
-        }
-    } else if id.contains("edit") || name.contains("edit") || id == "auto" {
-        ModeChipStyle {
-            icon: IconName::Pencil,
-            is_plan: false,
-        }
-    } else {
-        ModeChipStyle {
-            icon: IconName::Lock,
-            is_plan: false,
-        }
-    }
-}
-
-/// A setting's dropdown in the composer's footer (`design/model-picker-3`, topics 6 B & 9 A):
-/// 28 px height, mode status icon, and accent tint in Plan mode so Plan stands out immediately.
-fn setting_control(
-    id: SharedString,
-    current_name: SharedString,
-    mode_style: Option<ModeChipStyle>,
-    cx: &App,
-) -> ButtonLike {
-    let colors = cx.theme().colors();
-    let is_plan = mode_style.is_some_and(|style| style.is_plan);
+fn setting_control(id: SharedString, current_name: SharedString, cx: &App) -> ButtonLike {
     ButtonLike::new(id)
         .style(ButtonStyle::Subtle)
         .size(ButtonSize::None)
         .height(px(28.).into())
         .child(
             h_flex()
-                .when(mode_style.is_some(), |chip| {
-                    chip.debug_selector(move || {
-                        if is_plan {
-                            "composer-mode-plan".into()
-                        } else {
-                            "composer-mode-chip".into()
-                        }
-                    })
-                })
                 .h_full()
                 .px_2()
                 .gap_1()
                 .rounded(px(7.))
-                .when(is_plan, |chip| chip.bg(colors.text_accent.opacity(0.14)))
-                .when_some(mode_style, |chip, style| {
-                    chip.child(Icon::new(style.icon).size(IconSize::XSmall).color(
-                        if style.is_plan {
-                            Color::Accent
-                        } else {
-                            Color::Muted
-                        },
-                    ))
-                })
-                .child(if is_plan {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_ui_sm(cx)
-                        .text_color(colors.text_accent)
-                        .child(current_name)
-                } else {
-                    control_label(current_name, true, cx)
-                })
+                .child(control_label(current_name, true, cx))
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(IconSize::XSmall)
-                        .color(if is_plan { Color::Accent } else { Color::Muted }),
+                        .color(Color::Muted),
                 ),
         )
 }

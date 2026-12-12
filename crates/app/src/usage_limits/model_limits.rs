@@ -150,15 +150,6 @@ pub(crate) fn tightest<'a>(
         .min_by_key(|window| window.left_percent())
 }
 
-/// The tightest of the windows the model spends.
-pub(crate) fn tightest_for_model(
-    status: &AccountStatus,
-    model: Option<ModelRef>,
-    now: SystemTime,
-) -> Option<LimitWindow> {
-    tightest(&model_limits(status, model).windows, now).cloned()
-}
-
 /// A pool's name in a chip: "Claude & GPT" for "Claude and GPT models", "Gemini" for "Gemini
 /// Models".
 pub(crate) fn pool_short_name(label: &str) -> String {
@@ -171,17 +162,6 @@ pub(crate) fn pool_short_name(label: &str) -> String {
         label.to_string()
     } else {
         words.join(" ")
-    }
-}
-
-/// A window's name in a heading's summary: "5h" for "5-hour", "Wk" for "Weekly".
-pub(crate) fn window_short_label(label: &str) -> String {
-    match label.to_lowercase().as_str() {
-        "5-hour" | "session" | "5h" => "5h".to_string(),
-        "weekly" => "Wk".to_string(),
-        "daily" => "Day".to_string(),
-        "monthly" => "Mo".to_string(),
-        _ => label.to_string(),
     }
 }
 
@@ -282,12 +262,7 @@ mod tests {
             Some("Gemini Models")
         );
         assert_eq!(
-            tightest_for_model(
-                &status,
-                model("claude-opus-4-6", "Claude Opus 4.6"),
-                SystemTime::now()
-            )
-            .map(|window| window.left_percent()),
+            tightest(&opus.windows, SystemTime::now()).map(|window| window.left_percent()),
             Some(50)
         );
     }
@@ -308,8 +283,7 @@ mod tests {
         let fable = model_limits(&status, model("fable", "Fable 5.2"));
         assert_eq!(fable.windows.len(), 3);
         assert_eq!(
-            tightest_for_model(&status, model("opus", "Opus 5.5"), SystemTime::now())
-                .map(|window| window.left_percent()),
+            tightest(&opus.windows, SystemTime::now()).map(|window| window.left_percent()),
             Some(28)
         );
         assert_eq!(window_model(&status.windows[2]), Some("Fable"));
@@ -320,8 +294,5 @@ mod tests {
     fn short_names() {
         assert_eq!(pool_short_name("Claude and GPT models"), "Claude & GPT");
         assert_eq!(pool_short_name("Gemini Models"), "Gemini");
-        assert_eq!(window_short_label("5-hour"), "5h");
-        assert_eq!(window_short_label("Weekly"), "Wk");
-        assert_eq!(window_short_label("Weekly · Fable"), "Weekly · Fable");
     }
 }

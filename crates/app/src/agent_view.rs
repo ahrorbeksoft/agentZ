@@ -621,6 +621,8 @@ pub struct AgentView {
     merging: Option<Task<()>>,
     /// The composer's switch to another agent or account, while it's on its way.
     switching_agent: Option<Task<()>>,
+    /// The last non-Plan mode seen on this thread, so clicking `Plan ×` returns to it.
+    last_non_plan_mode: Option<String>,
     /// Use Reset, from the limit notice or the usage gauge, while it's on its way.
     using_limit_reset: Option<Task<()>>,
     /// The panel's Refresh of the account's usage, till the read is in.
@@ -691,6 +693,7 @@ impl AgentView {
                 if thread.read(cx).is_working() {
                     this.limit_notice_dismissed = false;
                 }
+                this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
                 this.schedule_find_rescan(cx);
@@ -883,6 +886,7 @@ impl AgentView {
             replaced_messages: HashMap::default(),
             merging: None,
             switching_agent: None,
+            last_non_plan_mode: None,
             using_limit_reset: None,
             usage_refresh: None,
             limit_notice_dismissed: false,
@@ -899,6 +903,7 @@ impl AgentView {
             _subscriptions: subscriptions,
             _elapsed_refresh: elapsed_refresh,
         };
+        this.remember_non_plan_mode(cx);
         this.make_inspector(cx);
         let unsent = this
             .store
