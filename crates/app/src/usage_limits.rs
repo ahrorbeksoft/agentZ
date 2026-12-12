@@ -6,26 +6,20 @@
 //! model spends.
 
 pub(crate) mod model_limits;
+mod popover;
 
-use std::rc::Rc;
+pub(crate) use popover::{LimitResetAction, UsagePopover};
+
 use std::time::{Duration, SystemTime};
 
-use agentz_protocol::Request;
 use agentz_protocol::accounts::{
-    AccountId, AccountStatus, ExtraUsage, LimitResets, LimitWindow, used_up_window,
+    AccountStatus, ExtraUsage, LimitResets, LimitWindow, used_up_window,
 };
 pub(crate) use agentz_protocol::accounts::{Pace, pace};
-use agentz_protocol::agents::AgentId;
-use gpui::{
-    AnyElement, App, ClickEvent, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, Hsla, KeyDownEvent, Subscription, Task, relative,
-};
+use gpui::{AnyElement, App, ClickEvent, FontWeight, Hsla, relative};
 use ui::{Tooltip, prelude::*};
 
 use crate::app_settings::UsageWindow;
-use crate::server_client::ServerClient;
-use crate::settings_page::{account_entry, render_entry_avatar};
-use crate::sidebar::format_relative_time;
 
 /// At or under this much left, a bar turns red (critically low).
 pub(crate) const CRITICAL_PERCENT: u8 = 10;
@@ -33,8 +27,6 @@ pub(crate) const CRITICAL_PERCENT: u8 = 10;
 pub(crate) const LOW_PERCENT: u8 = 15;
 const LABEL_WIDTH: Pixels = px(140.);
 const RESET_WIDTH: Pixels = px(116.);
-/// How often the gauge's popover redraws, so its countdowns and "Read 2m ago" move on.
-const POPOVER_TICK: Duration = Duration::from_secs(5);
 
 /// What the row says beside its reset: `~4% spare` when it will be close, `runs out in 9h 12m`
 /// when it won't last. Nothing while it's on course.
@@ -187,7 +179,7 @@ fn render_window(
 }
 
 /// `~4% spare` in yellow, or the flame and `runs out in 9h 12m` in red.
-fn render_pace_note(key: &str, index: usize, pace: Pace) -> Option<AnyElement> {
+pub(super) fn render_pace_note(key: &str, index: usize, pace: Pace) -> Option<AnyElement> {
     let note = pace_note(pace)?;
     let color = match pace {
         Pace::RunsOut { .. } => Color::Error,
@@ -473,195 +465,11 @@ pub(crate) fn render_bar(
         .into_any_element()
 }
 
-fn capitalize(text: &str) -> String {
+pub(super) fn capitalize(text: &str) -> String {
     let mut characters = text.chars();
     match characters.next() {
         Some(first) => first.to_uppercase().chain(characters).collect(),
         None => String::new(),
-    }
-}
-
-/// What the composer's usage gauge opens: the thread's account, its plan and its windows, and
-/// the agent's usage page, with the account's limit resets, and when it was read, with
-/// Refresh.
-pub(crate) struct UsagePopover {
-    client: Entity<ServerClient>,
-    agent_id: AgentId,
-    /// `None` being the External one.
-    account: Option<AccountId>,
-    usage_page: Option<String>,
-    limit_reset: LimitResetAction,
-    focus_handle: FocusHandle,
-    _subscription: Subscription,
-    _tick: Task<()>,
-}
-
-/// What the popover's Use Reset does: the thread asks first, so it closes the popover for the
-/// thread's dialog.
-#[derive(Clone)]
-pub(crate) struct LimitResetAction {
-    pub(crate) using: bool,
-    pub(crate) ask: Rc<dyn Fn(&mut Window, &mut App)>,
-}
-
-impl EventEmitter<DismissEvent> for UsagePopover {}
-
-impl Focusable for UsagePopover {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl UsagePopover {
-    pub(crate) fn new(
-        client: Entity<ServerClient>,
-        agent_id: AgentId,
-        account: Option<AccountId>,
-        usage_page: Option<String>,
-        limit_reset: LimitResetAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
-        // A read that lands while it's open shows in it.
-        let subscription = cx.observe(&client, |_, _, cx| cx.notify());
-        let tick = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POPOVER_TICK).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            client,
-            agent_id,
-            account,
-            usage_page,
-            limit_reset,
-            focus_handle,
-            _subscription: subscription,
-            _tick: tick,
-        }
-    }
-
-    /// The footer: when the account was last read, and Refresh, which reads it now.
-    fn render_footer(&self, read_at: Option<SystemTime>, cx: &mut Context<Self>) -> AnyElement {
-        let read = read_at.map(|read_at| {
-            match format_relative_time(read_at, SystemTime::now()).as_str() {
-                "now" => "Read just now".to_string(),
-                ago => format!("Read {ago} ago"),
-            }
-        });
-        h_flex()
-            .debug_selector(|| "usage-gauge-footer".into())
-            .gap_2()
-            .children(read.map(|read| {
-                Label::new(read)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder)
-            }))
-            .child(div().flex_1())
-            .child(
-                div().debug_selector(|| "usage-gauge-refresh".into()).child(
-                    Button::new("usage-gauge-refresh", "Refresh")
-                        .label_size(LabelSize::XSmall)
-                        .color(Color::Muted)
-                        .start_icon(
-                            Icon::new(IconName::RotateCw)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let request = Request::RefreshUsage {
-                                agent_id: this.agent_id.clone(),
-                                account: this.account,
-                            };
-                            this.client.read(cx).send(request, cx);
-                        })),
-                ),
-            )
-            .into_any_element()
-    }
-}
-
-impl Render for UsagePopover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let accounts = self.client.read(cx).accounts(&self.agent_id);
-        let entry = account_entry(&accounts, self.account);
-        let read = accounts.status(self.account);
-        let windows = read
-            .map(|read| windows_with_pool_labels(&read.status))
-            .unwrap_or_default();
-        let read_at = read.map(|read| read.read_at);
-        let footer = self.render_footer(read_at, cx);
-        let usage_button = self.usage_page.clone().map(|url| {
-            Button::new("usage-gauge-page", "Usage")
-                .label_size(LabelSize::Small)
-                .color(Color::Muted)
-                .end_icon(
-                    Icon::new(IconName::ArrowUpRight)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        });
-        v_flex()
-            .debug_selector(|| "usage-gauge-popover".into())
-            .track_focus(&self.focus_handle)
-            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-            // The composer binds Escape to Cancel, which would stop the turn.
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(DismissEvent)
-                }
-            }))
-            .elevation_3(cx)
-            .w(px(420.))
-            .px_3p5()
-            .py_3()
-            .gap_2p5()
-            .child(
-                h_flex()
-                    .min_h(px(22.))
-                    .gap_2()
-                    .child(render_entry_avatar(&entry, px(18.), cx))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(Label::new(entry.name.clone()).truncate()),
-                    )
-                    .children(
-                        entry.plan.clone().map(|plan| {
-                            Label::new(plan).size(LabelSize::Small).color(Color::Muted)
-                        }),
-                    )
-                    .child(div().flex_1())
-                    .children(usage_button),
-            )
-            .child(render_limit_windows(
-                "gauge",
-                &windows,
-                SystemTime::now(),
-                cx,
-            ))
-            .children(entry.limit_resets.map(|resets| {
-                let ask = self.limit_reset.ask.clone();
-                div().pt_0p5().child(render_limit_resets(
-                    "gauge",
-                    IconName::RotateCcw,
-                    resets,
-                    self.limit_reset.using,
-                    SystemTime::now(),
-                    cx.listener(move |_, _, window, cx| {
-                        cx.emit(DismissEvent);
-                        ask(window, cx);
-                    }),
-                ))
-            }))
-            .child(footer)
     }
 }
 

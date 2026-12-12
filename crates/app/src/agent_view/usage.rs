@@ -10,6 +10,7 @@ use gpui::{Anchor, AnyElement, App, Context, Window};
 use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::usage_limits::model_limits::{ModelRef, pool_index, pools};
 use crate::usage_limits::{LOW_PERCENT, LimitResetAction, UsagePopover, shown_window};
 
 use super::AgentView;
@@ -200,6 +201,17 @@ impl AgentView {
             .and_then(|support| support.usage_page.clone());
         let client = self.client.clone();
         let limit_reset = self.limit_reset_action(agent_id.clone(), account, cx);
+        let model = self.panel_model(&agent_id, account, cx);
+        let initial_pool = self
+            .client
+            .read(cx)
+            .accounts(&agent_id)
+            .status(account)
+            .map(|read| {
+                let model = model.as_ref().map(|(id, name)| ModelRef { id, name });
+                pool_index(&pools(&read.status), model)
+            })
+            .unwrap_or(0);
         Some(
             div()
                 .debug_selector(|| "usage-gauge".into())
@@ -231,6 +243,7 @@ impl AgentView {
                                     account,
                                     usage_page.clone(),
                                     limit_reset.clone(),
+                                    initial_pool,
                                     window,
                                     cx,
                                 )

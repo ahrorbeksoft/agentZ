@@ -25,7 +25,8 @@ use crate::thread_inspector::{
     METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_VALUE_WIDTH, foot_column_width, rows,
 };
 use crate::usage_limits::model_limits::{
-    ModelLimits, ModelRef, UsageTone, model_limits, pool_short_name, tightest, usage_tone,
+    ModelLimits, ModelRef, UsageTone, model_limits, pool_index, pool_short_name, pools, tightest,
+    usage_tone,
 };
 use crate::usage_limits::{
     UsagePopover, format_resets_in, is_resetting, pace, pace_note, pace_projection, reset_time,
@@ -62,7 +63,7 @@ enum UsageState {
 impl AgentView {
     /// The model the composer's chip shows: its session's, or the one its account would start
     /// on. Its value and name.
-    fn panel_model(
+    pub(in crate::agent_view) fn panel_model(
         &self,
         agent_id: &AgentId,
         account: Option<AccountId>,
@@ -192,10 +193,15 @@ impl AgentView {
                 section = section.child(render_reading_row(rem_size, cx));
             }
             UsageState::Windows { limits, reading } => {
+                let initial_pool = read
+                    .as_ref()
+                    .map(|read| pool_index(&pools(&read.status), model))
+                    .unwrap_or(0);
                 section = section.child(self.render_meters(
                     &limits.windows,
                     &agent_id,
                     account,
+                    initial_pool,
                     reading,
                     now,
                     rem_size,
@@ -235,6 +241,7 @@ impl AgentView {
         windows: &[LimitWindow],
         agent_id: &AgentId,
         account: Option<AccountId>,
+        initial_pool: usize,
         reading: bool,
         now: SystemTime,
         rem_size: Pixels,
@@ -387,6 +394,7 @@ impl AgentView {
                                     account,
                                     usage_page.clone(),
                                     limit_reset.clone(),
+                                    initial_pool,
                                     window,
                                     cx,
                                 )

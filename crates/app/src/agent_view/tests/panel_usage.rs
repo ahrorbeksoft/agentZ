@@ -274,3 +274,56 @@ fn a_used_up_window_offers_a_reset_and_another_account(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("panel-usage-0-track").is_none());
     assert!(cx.debug_bounds("panel-usage-unknown").is_some());
 }
+
+/// The redesigned UsagePopover (`design/model-picker-4`, topics 5 B & 6 A): multi-pool accounts
+/// show segmented pool tabs with a red dot on any used-up pool, open on the active model's pool,
+/// switch pools without closing, and single-pool accounts omit the tabs.
+#[gpui::test]
+fn usage_popover_uses_pool_tabs_and_two_line_rows(cx: &mut TestAppContext) {
+    let now = SystemTime::now();
+    let mut status = antigravity_status(now);
+    status.plan = Some("AI Pro".into());
+    // Mark the second pool (Claude & GPT) used up so its tab carries the red dot.
+    status.other_pools[0].windows = vec![window("Weekly", 100., now)];
+    let accounts = first_account(Some(read(status, now)));
+    let (view, cx) = open_with_usage(accounts, ANTIGRAVITY_MODELS, "claude-opus-4-6", cx);
+
+    click_on("panel-usage-0", cx);
+    assert!(cx.debug_bounds("usage-gauge-popover").is_some());
+    assert!(cx.debug_bounds("usage-gauge-header").is_some());
+    assert!(cx.debug_bounds("usage-gauge-plan").is_some());
+    assert!(cx.debug_bounds("usage-gauge-footer").is_some());
+    assert!(cx.debug_bounds("usage-gauge-pool-tabs").is_some());
+    assert!(cx.debug_bounds("usage-gauge-pool-dot-0").is_none());
+    assert!(cx.debug_bounds("usage-gauge-pool-dot-1").is_some());
+    // Opens on Claude & GPT (pool 1), which has 1 window.
+    assert!(cx.debug_bounds("limit-gauge-window-0").is_some());
+    assert!(cx.debug_bounds("limit-gauge-window-1").is_none());
+
+    // Switching to Gemini Models (pool 0) keeps the popover open and shows its 2 windows.
+    click_on("usage-gauge-pool-tab-0", cx);
+    assert!(cx.debug_bounds("usage-gauge-popover").is_some());
+    assert!(cx.debug_bounds("limit-gauge-window-0").is_some());
+    assert!(cx.debug_bounds("limit-gauge-window-1").is_some());
+    dismiss_menu(cx);
+
+    // Single-pool account omits the pool tab switcher.
+    let single = first_account(Some(read(
+        AccountStatus {
+            email: Some("alex@example.com".into()),
+            windows: vec![window("5-hour", 37., now), window("Weekly", 72., now)],
+            ..AccountStatus::default()
+        },
+        now,
+    )));
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(AgentId::new("mock"), single)].into(), cx)
+    });
+    select_model(&view, CLAUDE_MODELS, "opus", cx);
+    click_on("panel-usage-0", cx);
+    assert!(cx.debug_bounds("usage-gauge-popover").is_some());
+    assert!(cx.debug_bounds("usage-gauge-pool-tabs").is_none());
+    assert!(cx.debug_bounds("limit-gauge-window-0").is_some());
+    assert!(cx.debug_bounds("limit-gauge-window-1").is_some());
+}
