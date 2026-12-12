@@ -436,6 +436,7 @@ dependencies = [
  "assets",
  "async-compression",
  "base64 0.22.1",
+ "child_process",
  "chrono",
  "collections",
  "dirs",

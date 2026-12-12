@@ -106,6 +106,7 @@ impl Server {
             client,
             Client {
                 outgoing,
+                hello: None,
                 subscribed_to_session: false,
                 watches_storage: false,
                 threads: Default::default(),

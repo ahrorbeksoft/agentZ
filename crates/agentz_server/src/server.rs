@@ -37,6 +37,7 @@ mod prompt_suggestions;
 mod queue_requests;
 mod repository_reads;
 pub(crate) mod restarts;
+mod server_status;
 mod session_requests;
 mod skill_requests;
 mod space_requests;
@@ -106,6 +107,8 @@ pub(crate) enum Input {
     Connected {
         client: ClientId,
         outgoing: mpsc::UnboundedSender<ServerMessage>,
+        /// Who the client said it is, for `agentz-server status`.
+        hello: agentz_protocol::server_status::ConnectedClient,
     },
     Request {
         client: ClientId,
@@ -158,6 +161,9 @@ pub(crate) struct FollowUp {
 
 struct Client {
     outgoing: mpsc::UnboundedSender<ServerMessage>,
+    /// Who it said it is; `None` for the server's own clients (agents' tool calls on their ACP
+    /// connections).
+    hello: Option<agentz_protocol::server_status::ConnectedClient>,
     subscribed_to_session: bool,
     /// The client shows Settings › Storage ([`agentz_protocol::Request::WatchStorage`]).
     watches_storage: bool,
@@ -213,6 +219,9 @@ pub(crate) struct Server {
     pausing_threads: HashSet<ThreadId>,
     /// Set once it's done, as the server stops.
     handed_off: Arc<AtomicBool>,
+    /// When this process started, in milliseconds since the Unix epoch, for
+    /// [`agentz_protocol::Request::ServerStatus`].
+    started_at: u64,
     /// The tool credentials, each given to one thread's agent for its MCP server (the bridge's,
     /// or the server id on its ACP connection). Dropped with the agent.
     tool_sessions: HashMap<String, ThreadId>,

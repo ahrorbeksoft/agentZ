@@ -289,6 +289,7 @@ async fn hands_off_to_a_newer_version() {
         .connection
         .request(Request::HandOff {
             stop_running_turns: false,
+            executable: None,
         })
         .await
         .expect("hands off");

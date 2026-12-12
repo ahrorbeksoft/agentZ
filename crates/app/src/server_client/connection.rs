@@ -1,6 +1,7 @@
 //! Keeping the connection up: connecting to this Mac's server or over SSH, taking in the
 //! session and the server's events, and reconnecting with herdr's backoff when it drops.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -470,8 +471,11 @@ async fn connect(
 }
 
 /// Whether the binary next to the app changed since the server started from it, as after
-/// `cargo build` or installing a new version.
+/// `cargo build` or installing a new version, or the server runs another binary.
 fn local_server_is_outdated(connection: &Connection) -> bool {
+    if runs_elsewhere(connection.welcome()).is_some() {
+        return true;
+    }
     let Some(started_from) = connection.welcome().binary_modified else {
         return false;
     };
@@ -482,6 +486,14 @@ fn local_server_is_outdated(connection: &Connection) -> bool {
         .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|modified| u64::try_from(modified.as_millis()).ok());
     installed.is_some_and(|installed| installed != started_from)
+}
+
+/// The binary this Mac's server runs, when it isn't the app's own.
+pub(super) fn runs_elsewhere(welcome: &agentz_protocol::ServerWelcome) -> Option<PathBuf> {
+    let executable = welcome.executable.clone()?;
+    let own = server_binary().ok()?;
+    let own = std::fs::canonicalize(&own).unwrap_or(own);
+    (executable != own).then_some(executable)
 }
 
 /// Connects to this Mac's server, starting it first if nothing is listening.

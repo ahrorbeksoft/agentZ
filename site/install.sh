@@ -1,13 +1,21 @@
 #!/bin/sh
-# Installs the agentZ app from its GitHub releases, on a Mac or a Linux desktop. A machine you
-# reach from the app over SSH needs nothing installed: the app installs its server there.
+# Installs the agentZ app from its GitHub releases, on a Mac or a Linux desktop, or with
+# --server only its server, for a machine with no app. A machine you reach from the app over
+# SSH needs nothing installed: the app installs its server there.
 #
 #   curl -fsSL https://ahrorbeksoft.github.io/agentZ/install.sh | sh
+#   curl -fsSL https://ahrorbeksoft.github.io/agentZ/install.sh | sh -s -- --server
 #
-# Run it again to update. AGENTZ_VERSION=0.1.0 installs that release instead of the latest one.
-# On a Mac, AGENTZ_APP_DIR picks where the app goes (/Applications by default, or
-# ~/Applications when /Applications isn't writable). On Linux, the app goes in ~/.local, when
-# this runs in a desktop session or with AGENTZ_APP=1.
+# Run it again to update; a server that's running is then handed over to the new one with its
+# terminals and agents (`agentz-server update`). AGENTZ_VERSION=0.1.0 installs that release
+# instead of the latest one. On a Mac, AGENTZ_APP_DIR picks where the app goes (/Applications by
+# default, or ~/Applications when /Applications isn't writable). On Linux, the app goes in
+# ~/.local, when this runs in a desktop session or with AGENTZ_APP=1; without a desktop session
+# it installs the server.
+#
+# The server goes in ~/.agentz/server/agentz-server, where the app's SSH upload puts it, linked
+# from ~/.local/bin/agentz-server. On a Mac with agentZ.app, the link goes to the app's own
+# server instead, and nothing is downloaded.
 set -eu
 
 repository=ahrorbeksoft/agentZ
@@ -108,6 +116,77 @@ install_mac() {
     say "If agentZ was running, quit and reopen it to use the new version."
 }
 
+# The server alone, at the app's SSH upload path with the SHA-256 beside it as the upload
+# records it, so the app sees the same file. Linked from ~/.local/bin, as t3code's and herdr's
+# scripts link theirs.
+install_server() {
+    bin_directory="$HOME/.local/bin"
+    link="$bin_directory/agentz-server"
+    server_directory="$HOME/.agentz/server"
+    app_directory=${AGENTZ_APP_DIR:-/Applications}
+    app_server="$app_directory/agentZ.app/Contents/MacOS/agentz-server"
+    if [ "$(uname -s)" = Darwin ] && [ -x "$app_server" ]; then
+        # The app's own server, which macOS permissions are granted to; it updates with the app.
+        target=$app_server
+    else
+        target="$server_directory/agentz-server"
+    fi
+    # Something else of that name is there: leave it to the user, as t3code does.
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        case "$(readlink "$link" 2> /dev/null || true)" in
+            "$server_directory/agentz-server" | */agentZ.app/Contents/MacOS/agentz-server) ;;
+            *) fail "$link is there and isn't agentZ's link; remove it and run this again" ;;
+        esac
+    fi
+
+    if [ "$target" != "$app_server" ]; then
+        case "$(uname -s)" in
+            Darwin) rust_target="$arch-apple-darwin" ;;
+            *) rust_target="$arch-unknown-linux-musl" ;;
+        esac
+        asset="agentz-server-$rust_target.gz"
+        has_asset "$asset" || fail "agentZ $version has no server for $(uname -s) $arch"
+        need gzip
+        say "Downloading the agentZ server $version..."
+        download "$base/$asset" "$temporary/$asset"
+        verify "$temporary/$asset" "$asset"
+        gzip -dc "$temporary/$asset" > "$temporary/agentz-server" || fail "$asset arrived damaged"
+        hash=$(sha256 "$temporary/agentz-server")
+        mkdir -p "$server_directory"
+        # Renamed into place, so a server running from the old file keeps running.
+        staged="$server_directory/agentz-server.tmp.$$"
+        cp "$temporary/agentz-server" "$staged" || fail "couldn't write to $server_directory"
+        chmod 755 "$staged"
+        mv "$staged" "$target" || fail "couldn't put the server in $server_directory"
+        printf '%s\n' "$hash" > "$server_directory/agentz-server.sha256"
+        say "Installed the agentZ server $version in $target"
+    else
+        say "Using the server of $app_directory/agentZ.app, which updates with the app."
+    fi
+    mkdir -p "$bin_directory"
+    ln -sfn "$target" "$link"
+    say "Linked $link"
+    case ":$PATH:" in
+        *":$bin_directory:"*) ;;
+        *)
+            say ""
+            say "$bin_directory isn't on your PATH. Add it with this line in your shell's profile:"
+            say "    export PATH=\"\$HOME/.local/bin:\$PATH\""
+            ;;
+    esac
+
+    # A running server hands its terminals and agents to the new binary; when something can't
+    # be handed over, it keeps running and `update` says how to finish.
+    if [ "$target" != "$app_server" ]; then
+        say ""
+        "$target" update || exit $?
+    fi
+    say ""
+    say "Next:"
+    say "    agentz-server service install   # start the server at boot and keep it running"
+    say "    agentz-server status            # see whether it runs and what runs in it"
+}
+
 # The app, as Zed's install.sh puts Zed in ~/.local: agentz.app there, agentz in ~/.local/bin,
 # and its desktop entry pointing at both.
 install_linux_app() {
@@ -163,6 +242,14 @@ install_linux_app() {
     say "If agentZ was running, quit and reopen it to use the new version."
 }
 
+server_only=
+for argument in "$@"; do
+    case "$argument" in
+        --server) server_only=1 ;;
+        *) fail "unknown option $argument (--server installs only the server)" ;;
+    esac
+done
+
 need curl
 need uname
 need awk
@@ -197,17 +284,30 @@ trap 'exit 1' INT TERM
 download "$base/SHA256SUMS" "$temporary/SHA256SUMS"
 
 case "$(uname -s)" in
-    Darwin) install_mac ;;
+    Darwin)
+        if [ -n "$server_only" ]; then
+            install_server
+        else
+            install_mac
+        fi
+        ;;
     Linux)
         if [ "$(uname -o 2> /dev/null)" = Android ]; then
             fail "Android isn't supported"
         fi
-        if [ "${AGENTZ_APP:-}" != 1 ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
-            say "A machine you reach from agentZ over SSH needs nothing installed: add it under"
-            say "Settings > Machines, and the app installs its server there."
-            fail "this isn't a desktop session, so there's no app to install (AGENTZ_APP=1 installs it anyway)"
+        if [ -z "$server_only" ] && [ "${AGENTZ_APP:-}" != 1 ] &&
+            [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+            say "This isn't a desktop session, so this installs the agentZ server (AGENTZ_APP=1"
+            say "installs the app instead). A machine you reach from agentZ over SSH needs nothing"
+            say "installed: add it under Settings > Machines, and the app installs its server there."
+            say ""
+            server_only=1
         fi
-        install_linux_app
+        if [ -n "$server_only" ]; then
+            install_server
+        else
+            install_linux_app
+        fi
         ;;
     *) fail "this installs on macOS and Linux, not $(uname -s)" ;;
 esac

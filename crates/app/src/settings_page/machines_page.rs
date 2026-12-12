@@ -246,8 +246,15 @@ impl SettingsPage {
             is_error,
             hint,
             server_version,
+            warning,
         } = connection;
-        let subtitle: SharedString = [Some(transport), Some(status), server_version]
+        // How its server runs (`design/standalone-server` topic 8 A).
+        let service = (profile.is_some()
+            && client
+                .as_ref()
+                .is_some_and(|client| client.read(cx).runs_as_service()))
+        .then(|| "Service".to_string());
+        let subtitle: SharedString = [Some(transport), service, Some(status), server_version]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -360,10 +367,20 @@ impl SettingsPage {
                     .min_w_0()
                     .child(Label::new(label).truncate())
                     .child(
-                        Label::new(subtitle)
-                            .size(LabelSize::Small)
-                            .color(if is_error { Color::Error } else { Color::Muted })
-                            .truncate(),
+                        h_flex()
+                            .min_w_0()
+                            .child(
+                                Label::new(subtitle)
+                                    .size(LabelSize::Small)
+                                    .color(if is_error { Color::Error } else { Color::Muted })
+                                    .truncate(),
+                            )
+                            .children(warning.map(|warning| {
+                                Label::new(format!(" · {warning}"))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Warning)
+                                    .truncate()
+                            })),
                     )
                     .children(
                         hint.map(|hint| {
@@ -482,6 +499,9 @@ pub(super) struct ConnectionLine {
     pub(super) hint: Option<SharedString>,
     /// Its server's version, when there's an update.
     pub(super) server_version: Option<String>,
+    /// What's off about its server, in the warning color: this Mac's running from another
+    /// binary than the app's.
+    pub(super) warning: Option<String>,
 }
 
 pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> ConnectionLine {
@@ -495,7 +515,18 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
             }
         }
         MachineStatus::Online => {
-            if client.is_outdated() {
+            // `design/standalone-server` topic 6 B: a server the app didn't start, and where
+            // Update Server takes it.
+            if let Some((executable, version)) = client.runs_elsewhere() {
+                line.warning = Some(format!("Runs {} {version}", home_relative(&executable)));
+                line.hint = crate::server_client::server_binary().ok().map(|own| {
+                    format!(
+                        "Update Server hands it over to {} {VERSION}.",
+                        home_relative(&own)
+                    )
+                    .into()
+                });
+            } else if client.is_outdated() {
                 line.server_version = client
                     .connection()
                     .map(|connection| connection.welcome().server_version.clone());
@@ -517,4 +548,12 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
         }
     }
     line
+}
+
+/// A path with the home folder as `~`.
+fn home_relative(path: &std::path::Path) -> String {
+    match path.strip_prefix(util::paths::home_dir()) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
 }

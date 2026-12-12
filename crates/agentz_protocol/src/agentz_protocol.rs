@@ -31,6 +31,7 @@ mod messages;
 pub mod models;
 mod prompts;
 mod request;
+pub mod server_status;
 pub mod skills;
 pub mod spaces;
 pub mod storage;

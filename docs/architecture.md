@@ -54,7 +54,10 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
-  (Zed's design).
+  (Zed's design). With the boot service installed (Keep running, under Machines over SSH), a
+  launcher the system runs keeps the server running from boot (Linux) or login (macOS) and
+  starts it again after a crash; `start` and `stop` then go through the service, so a stop
+  isn't undone by it, and a handoff is followed, not restarted.
 - **Agent lifetimes** (`Server::update_thread`, `Server::stop_idle_agents`): a thread's agent
   starts when a client opens the thread or something is sent to it. It stops when the thread is
   deleted, or once it has had nothing to do (no turn, question, login, queued message, unfinished
@@ -203,21 +206,21 @@ macOS keeps privacy grants (Full Disk Access, Local Network, Files and Folders) 
 app's designated requirement, as t3code relies on with its Developer ID: an ad-hoc
 signature's is the binary's hash, so every update was a new app and lost them, while the
 certificate's (`identifier "dev.agentz.agentZ" and certificate leaf = H"…"`) stays the same.
-`agentz-server` is signed as `dev.agentz.agentZ.server`: started by the login item, it's an
-app of its own to macOS. Each build imports the certificate into a keychain of its own,
+`agentz-server` is signed as `dev.agentz.agentZ.server`: started by the boot service's launch
+agent, it's an app of its own to macOS. Each build imports the certificate into a keychain of its own,
 outside the search list, so `codesign` never asks for it. Without the certificate a local
 bundle is signed ad hoc with a warning, and `--dmg` fails. The Info.plist declares Local
 Network use (`NSLocalNetworkUsageDescription`, and `NSBonjourServices` with `_agentz._tcp`),
 which macOS 15 needs before the app or its children reach this network.
-`agentz-server` carries an Info.plist of its own with the same keys: started by the login
-item (parent launchd), it's the responsible process for every agent and terminal command,
+`agentz-server` carries an Info.plist of its own with the same keys: started by the boot
+service (parent launchd), it's the responsible process for every agent and terminal command,
 so macOS asks it, not the app, for Local Network access, and without a usage description
 there it refuses every connection to this network (EHOSTUNREACH) and never asks.
 `crates/agentz_server/build.rs` embeds `resources/Info.plist` in the macOS binary's
 `__TEXT,__info_plist` section (`-sectcreate`), with `CFBundleIdentifier`
 `dev.agentz.agentZ.server` to match its signature, and codesign binds it as it signs;
 `bundle-mac.sh` fails if a server's signature shows `Info.plist=not bound`. Embedding keeps
-the server a single binary, so the login item, `agentz-server update` and the app's lookup
+the server a single binary, so the boot service, `agentz-server update` and the app's lookup
 beside its executable stay as they are, where a helper bundle
 (`Contents/Helpers/agentz-server.app`) would have moved it. The grant is kept for the
 server's designated requirement, so it survives updates as the app's does.
@@ -246,7 +249,18 @@ server's designated requirement, so it survives updates as the app's does.
   builds that may run out of memory on GitHub's Mac runners.
 - **Installing** (`site/install.sh`, served at `https://ahrorbeksoft.github.io/agentZ/install.sh`):
   takes the latest release (or `AGENTZ_VERSION`) and checks it against `SHA256SUMS`. It installs
-  only the app: a machine reached over SSH gets its server from the app. On a Mac it copies
+  the app, or with `--server` (chosen by itself on Linux without `DISPLAY` or
+  `WAYLAND_DISPLAY`) only the server, for a machine with no app (`design/standalone-server`
+  topics 1 A and 2 A, t3code's and herdr's scripts): `agentz-server-<rust target>.gz`, unpacked
+  to `~/.agentz/server/agentz-server` with its SHA-256 in `agentz-server.sha256`, the app's SSH
+  upload path and record (whatever `AGENTZ_DATA_DIR` says), so the app sees the same file;
+  renamed into place, so a running server keeps its open copy; and linked from
+  `~/.local/bin/agentz-server`, with the line to add that folder to `PATH` when it's missing.
+  Something else of that name there stops it, as t3code's does. On a Mac with `agentZ.app`
+  (topic 6 B) it links the bundle's `agentz-server` and downloads nothing. Run again, it
+  replaces the file and runs `agentz-server update`, passing its outcome and exit code
+  through, then names `service install` and `status` as what to run next. A machine reached
+  over SSH needs none of it: the app installs its server there. On a Mac it copies
   `agentZ.app` out of the DMG for its chip into `/Applications` (curl doesn't quarantine it,
   so the self-signed certificate is enough, with no notarization). Releases up to 0.3.0 had a universal zip and a
   `.tar.gz`, which it still installs. On Linux, in a desktop session (or with `AGENTZ_APP=1`), it puts the app in
@@ -303,6 +317,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
+| `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
 | `settings.json` | app | Theme, the window's picture, saved machines, the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
@@ -350,7 +365,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   top corners are rounded: the sidebar and panes reach the bottom with square backgrounds,
   which GPUI can't clip. No traffic-light room, and no app menu (its items all have keys, the
   command palette and buttons).
-- **Start at login** (`login_item.rs`): an XDG autostart entry in `~/.config/autostart`.
+- **Keep running** (`boot_service.rs`): a systemd user unit with lingering, so the server runs
+  from boot (Keep running, under Machines over SSH).
 - **Sounds** (`sound.rs`): the desktop's player, `pw-play` else `paplay`, on a copy of the sound
   in the cache folder, at the settings' volume (`--volume`: a factor for `pw-play`, 0 to 65536
   for `paplay`).
@@ -854,7 +870,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   default, tooltip "Reset to Default", which puts the default back. agentZ knows the default of
   the settings in its own settings file (`reset_app_setting!`, against `AppSettings::default()`:
   General, Threads, Subthreads, Appearance, Notifications, Artifacts' auto-open and design
-  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Start at login, the
+  defaults) and of Thread order (`ThreadOrder::default()`, on the server); Keep running, the
   picture, Thread titles, Storage's rules, a project's own design defaults and the pages built
   from data show none.
 - **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/header.rs`,
@@ -881,7 +897,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and picker, the machine and Shared pickers among them, is framed in the theme's line color
   with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
   `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
-  (combining repositories, start at login, Experimental), Appearance (Zed's theme modes, the
+  (combining repositories, Keep running, Experimental), Appearance (Zed's theme modes, the
   text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
@@ -4019,10 +4035,21 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   version; then icon buttons for Update Server, Retry Now (while offline), Restart Server… (this
   Mac), Edit… and Remove…, and another machine's switch (connect or not). The icon opens a grid
   of the machine kinds' icons, named in tooltips (t3code's `EnvironmentIconMenu`). A switched-off row dims. The
-  page's header has Update All and Add Machine, which opens the Add/Edit dialog. Servers aren't stopped from the app.
+  page's header has Update All and Add Machine, which opens the Add/Edit dialog. An SSH
+  machine's line says Service when its server runs under the boot service's launcher
+  (`ServerWelcome::service`, `ServerClient::runs_as_service`; `design/standalone-server` topic
+  8 A): "SSH root@proton · Service · Connected". Its server is used as it runs, through
+  `proxy`, and updated as any other: the script installs it at the upload's path. This Mac's
+  server running from another binary than the app's (`ServerWelcome::executable`,
+  `ServerClient::runs_elsewhere`; topic 6 B) counts as outdated, its line says "Runs
+  ~/.agentz/server/agentz-server 0.5.1" in the warning color, with "Update Server hands it over
+  to …/agentz-server 0.5.2." under it, and Update Server sends `Request::HandOff` with the
+  app's binary as `executable`, so the server is the bundle's, the one macOS permissions are
+  granted to.
 - **Server handoff** (`handoff.rs`, `server/hand_off.rs`, `terminals.rs`, `terminals/pty.rs`,
   `terminals/replay.rs`, herdr's live
-  handoff): `Request::HandOff` starts the installed binary as `run --handoff` with a socket pair
+  handoff): `Request::HandOff` starts the installed binary (or the request's `executable`,
+  the app's own for This Mac) as `run --handoff` with a socket pair
   as its stdin, flushes `state.json` and `spaces.json`, pauses every terminal's event loop and
   sends a JSON manifest (each terminal's key, spawn, size, title and its screen and scrollback
   as escape sequences, `screen_replay`), then the listening socket, the pages server's
@@ -4118,7 +4145,62 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   the draft there with that agent, keeping what's typed (`change_new_thread_machine`).
 - **Machine icons** (`machine_kind.rs`, t3code's `ServerEnvironmentMachine.ts`): detected from
   the hardware, or chosen by clicking the machine's icon in Settings › Machines.
-- **Start at login** (`login_item.rs`): a launch agent that runs `agentz-server start` once.
+- **Keep running: the boot service** (`agentz_server/src/service.rs` with `service/systemd.rs`,
+  `service/launchd.rs` and `service/launcher.rs`, `service_commands.rs`; t3code's
+  `serviceLauncher.ts`, `bootService.ts` and `cli/service.ts`; `design/standalone-server`
+  topics 3 A and 5 A). `agentz-server service install` writes a systemd user unit
+  (`~/.config/systemd/user/agentz-server.service`: `Restart=always`, `RestartSec=5`,
+  `KillMode=mixed`, `StartLimitBurst=5` in 300 s), reloads systemd, clears a failed state and
+  `enable --now`s it, then turns lingering on (`loginctl enable-linger --no-ask-password`) so it
+  runs from boot with nobody logged in, reporting `linger-disabled` with the `sudo` command
+  when that's refused. On macOS it's a launch agent, `~/Library/LaunchAgents/dev.agentz.server.plist`
+  (`RunAtLoad`, `KeepAlive`, `ThrottleInterval` 5, `ProcessType` Interactive,
+  `AbandonProcessGroup`, output to `logs/server.log`), bootstrapped into `gui/<uid>`: it runs
+  from login, not boot, so a Mac nobody logs in to needs automatic login; a launch daemon would
+  run as root, outside the user's keychain and logins. It replaces the login item of before
+  (same label, which ran `start` once): installing boots that out first, unless a launcher is
+  running, whose job is left loaded with the new file for its next start. A scratch data
+  directory (`AGENTZ_DATA_DIR`) gets its own unit or label with the variable set. Both run
+  `agentz-server service run`, the launcher, which never serves: it starts `run` (output to
+  the log), or adopts a server already listening, and watches its pid (a pidfd on Linux, as
+  the children's subreaper, so the server a handoff starts becomes its child within the unit;
+  kqueue's `NOTE_EXIT` on macOS). When it exits, the socket is asked who answers: another pid
+  is the server it handed off to, which it follows (t3code's launcher starts each version
+  itself; ours follows because the old server passes the new one its sockets, terminals and
+  agents). Nothing answering is a crash, and it starts `run` again 5 seconds later
+  (`RESTART_DELAY`), unless `server/.service-stopping` in the data directory says the stop was
+  asked for. SIGTERM (systemd's or launchd's stop) marks the stop, sends the server SIGTERM and
+  waits for it. It notes itself in `server/launcher.json` (pid, version, binary), which the
+  server reads for each client's welcome (`ServerWelcome::service`) and `status` for
+  `launcher-outdated`. `service uninstall` stops it, and the server with it, and removes it;
+  `service restart` stops and starts it, a new launcher included; `service status [--json]`
+  reads it (`ServiceStatus`). `start` starts the service when it's installed, and only falls
+  back to starting the server by itself when that fails; `stop` stops the service (systemd's
+  stop, launchd's `bootout`), marks the stop for a launcher run by hand, then sends
+  `Request::Shutdown` to whatever still answers, or SIGTERM to a server that refuses this
+  binary's protocol. `agentz-server uninstall` stops it all and removes the service,
+  `~/.agentz/server/agentz-server` with its SHA-256 and the `~/.local/bin` link, and keeps the
+  data directory, which it names.
+  Settings › General › Keep running (`boot_service.rs`, `settings_page/keep_running.rs`; topic
+  7 A) runs `service install` or `uninstall` through the server beside the app and reads
+  `service status --json`, so one set up from a shell shows on; under its description is
+  "Running as a service · up 3 days" (`Request::ServerStatus`'s start), or the first problem
+  with its command, in the warning color. Turning it off stops the server, which the app
+  starts again as it reconnects. An SSH machine's Edit… dialog has Keep running at boot (topic
+  9 A), which runs the same commands there through the machine's shared connection
+  (`~/.agentz/server/agentz-server service …`) as it's switched, and shows a problem with the
+  command to run on that machine ("… Run `sudo loginctl enable-linger root` on devbox1.").
+- **`agentz-server status`** (`agentz_server/src/status.rs`, herdr's `herdr status`; topic
+  4 B): read without starting anything. The server (pid, version, since when from
+  `Request::ServerStatus`), its binary (the welcome's `executable`, or this one) with that
+  file's version now, what runs in it (turns, live terminals, agent processes, and the
+  connected clients by kind, version and the machine their hello names), the service, and the
+  log; then each problem by name with the command that fixes it: `not-running`,
+  `socket-stale`, `protocol-mismatch` (`stop`), `update-installed` (the file changed since the
+  server started, by its SHA-256 or else its modification time: `update`), and the service's
+  `service-stopped`, `service-disabled`, `linger-disabled` and `launcher-outdated` (`service
+  restart`). `--json` prints the same as one object. It exits 0 when the server runs with no
+  problems, 1 when it doesn't run, 2 when it runs with problems.
 
 ### Workspaces view
 

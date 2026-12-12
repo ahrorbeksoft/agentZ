@@ -1,11 +1,17 @@
 //! Settings › Machines' Add Machine and Edit… dialog (t3code's Add Environment dialog, SSH
-//! only): the target ssh is given and the name shown for it.
+//! only): the target ssh is given and the name shown for it, and when editing, Keep running at
+//! boot (`design/standalone-server` topic 9 A), which installs the machine's boot service over
+//! SSH.
 
-use gpui::{App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding};
+use gpui::{
+    AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyBinding,
+};
 use text_input::{TextInput, TextInputEvent};
-use ui::prelude::*;
+use ui::{Switch, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
+use crate::boot_service::{self, KeepRunning, ServiceHost};
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 
 const KEY_CONTEXT: &str = "MachineModal";
@@ -25,6 +31,9 @@ pub struct MachineModal {
     target_input: Entity<TextInput>,
     label_input: Entity<TextInput>,
     error: Option<SharedString>,
+    /// The edited machine's name and SSH target as saved, for its boot service.
+    machine: Option<(SharedString, String)>,
+    keep_running: KeepRunning,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -57,14 +66,100 @@ impl MachineModal {
             cx.subscribe(&label_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
         ];
         window.focus(&target_input.focus_handle(cx), cx);
-        Self {
+        let mut modal = Self {
             editing: editing.map(|profile| profile.id),
             app_settings: AppSettingsStore::global(cx),
             target_input,
             label_input,
             error: None,
+            machine: editing
+                .map(|profile| (profile.display_label().into(), profile.target.clone())),
+            keep_running: KeepRunning::default(),
             _subscriptions: subscriptions,
-        }
+        };
+        modal.change_keep_running(None, cx);
+        modal
+    }
+
+    /// Reads the machine's boot service over SSH, after installing (`Some(true)`) or removing
+    /// it.
+    fn change_keep_running(&mut self, enabled: Option<bool>, cx: &mut Context<Self>) {
+        let Some((_, target)) = &self.machine else {
+            return;
+        };
+        let host = ServiceHost::Ssh(target.clone());
+        let task = match enabled {
+            Some(enabled) => boot_service::set(host, enabled, cx),
+            None => boot_service::read(host, cx),
+        };
+        self.keep_running.changing_to = enabled;
+        self.keep_running.error = None;
+        self.keep_running.task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.keep_running.changing_to = None;
+                match result {
+                    Ok(status) => this.keep_running.status = Some(status),
+                    Err(error) => {
+                        log::error!("the machine's boot service: {error:#}");
+                        this.keep_running.error = Some(format!("{error:#}").into());
+                    }
+                }
+                this.keep_running.task = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn render_keep_running(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (name, _) = self.machine.as_ref()?;
+        let keep_running = &self.keep_running;
+        let reading = keep_running.status.is_none() && keep_running.task.is_some();
+        let (status, color): (Option<SharedString>, Color) = match keep_running.changing_to {
+            Some(true) => (Some("Installing the service…".into()), Color::Muted),
+            Some(false) => (Some("Removing the service…".into()), Color::Muted),
+            None if reading => (Some("Reading the service…".into()), Color::Muted),
+            None => match (&keep_running.error, keep_running.problem(Some(name))) {
+                (Some(error), _) => (Some(error.clone()), Color::Error),
+                (None, Some(problem)) => (Some(problem), Color::Warning),
+                (None, None) => (None, Color::Muted),
+            },
+        };
+        Some(
+            h_flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(Label::new("Keep running at boot").size(LabelSize::Small))
+                        .child(
+                            Label::new(format!(
+                                "Starts {name}’s server at boot and again if it stops, with or \
+                                 without agentZ."
+                            ))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                        )
+                        .children(
+                            status.map(|status| {
+                                Label::new(status).size(LabelSize::Small).color(color)
+                            }),
+                        ),
+                )
+                .child(
+                    Switch::new("machine-keep-running", keep_running.is_on().into())
+                        .disabled(keep_running.task.is_some())
+                        .on_click(cx.listener(|this, state, _, cx| {
+                            this.change_keep_running(Some(*state == ToggleState::Selected), cx)
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Tab and Shift-Tab go between the dialog's two fields.
@@ -155,6 +250,7 @@ impl MachineModal {
 
 impl Render for MachineModal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let keep_running = self.render_keep_running(cx);
         let divider = cx.theme().colors().border;
         let is_editing = self.editing.is_some();
         let has_target = !self.target_input.read(cx).text().trim().is_empty();
@@ -212,7 +308,8 @@ impl Render for MachineModal {
                         "Shown in the sidebar. Leave it empty for the target.",
                         self.label_input.clone(),
                         cx,
-                    )),
+                    ))
+                    .children(keep_running),
             )
             .child(
                 h_flex()

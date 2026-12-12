@@ -48,16 +48,29 @@ struct Sockets {
 }
 
 impl Server {
-    pub(super) fn hand_off(&mut self, client: ClientId, id: u64, stop_running_turns: bool) {
+    /// Hands off to `executable`, or else the binary at this server's own path.
+    pub(super) fn hand_off(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        stop_running_turns: bool,
+        executable: Option<PathBuf>,
+    ) {
         self.hand_off_then(
             stop_running_turns,
+            executable,
             Box::new(move |server, result| server.respond(client, id, result)),
         );
     }
 
     /// Hands off unless turns that can't be handed over run (and aren't to be stopped), or it
     /// can't start; `reply` hears which.
-    pub(crate) fn hand_off_then(&mut self, stop_running_turns: bool, reply: HandOffReply) {
+    pub(crate) fn hand_off_then(
+        &mut self,
+        stop_running_turns: bool,
+        executable: Option<PathBuf>,
+        reply: HandOffReply,
+    ) {
         if !stop_running_turns {
             let running = self.turns_blocking_hand_off();
             if !running.is_empty() {
@@ -65,7 +78,7 @@ impl Server {
                 return;
             }
         }
-        match self.hand_off_sockets() {
+        match self.hand_off_sockets(executable) {
             Ok(sockets) => self.start_hand_off(sockets, reply),
             Err(error) => reply(self, Err(error)),
         }
@@ -88,15 +101,16 @@ impl Server {
         running
     }
 
-    fn hand_off_sockets(&self) -> Result<Sockets> {
+    fn hand_off_sockets(&self, executable: Option<PathBuf>) -> Result<Sockets> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
-        let executable = self
+        let own = self
             .agent_control
             .as_ref()
             .map(|control| control.executable.clone())
             .context("this server doesn't know its binary")?;
+        let executable = executable.unwrap_or(own);
         let listener = self
             .listener
             .context("this server doesn't know its socket")?;

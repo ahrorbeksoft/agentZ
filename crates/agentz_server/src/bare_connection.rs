@@ -130,6 +130,7 @@ async fn hand_off(
     on_server(inputs, move |server| {
         server.hand_off_then(
             stop_running_turns,
+            None,
             Box::new(move |_, result| {
                 sender.send(result).ok();
             }),

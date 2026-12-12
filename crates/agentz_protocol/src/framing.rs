@@ -73,6 +73,7 @@ mod tests {
             client_version: "0.1.0".into(),
             client_kind: ClientKind::App,
             bare: false,
+            machine: None,
         };
         let request = ClientMessage::Request {
             id: 7,

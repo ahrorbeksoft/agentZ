@@ -60,6 +60,7 @@ fn starts_proxies_and_stops() {
             client_version: "0.0.0-test".into(),
             client_kind: ClientKind::App,
             bare: false,
+            machine: None,
         }))
         .expect("hello");
     let mut stdout = proxy.stdout.take().expect("stdout");
@@ -373,4 +374,135 @@ fn a_damaged_download_keeps_the_old_server() {
     let output = run_installed(&installed, data_dir.path(), release.url(), &["stop"]);
     assert!(output.status.success());
     wait_for_exit(&old_pid);
+}
+
+/// `status --json`'s object and exit code.
+fn status(data_dir: &Path) -> (serde_json::Value, Option<i32>) {
+    let output = server(data_dir, "status")
+        .arg("--json")
+        .output()
+        .expect("status");
+    let status = serde_json::from_slice(&output.stdout).expect("JSON");
+    (status, output.status.code())
+}
+
+/// The pid `status` names once it's running and isn't one of `others`.
+fn wait_for_server(data_dir: &Path, others: &[&str]) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (status, _) = status(data_dir);
+        if let Some(pid) = status["pid"].as_u64().map(|pid| pid.to_string())
+            && !others.contains(&pid.as_str())
+        {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "no new server: {status:#}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `status` reads without starting anything, and says by its exit code whether the server
+/// runs.
+#[test]
+fn status_tells_whether_the_server_runs() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let (not_running, code) = status(data_dir.path());
+    assert_eq!(code, Some(1));
+    assert_eq!(not_running["running"], false);
+    assert_eq!(not_running["problems"][0]["name"], "not-running");
+    assert_eq!(not_running["problems"][0]["fix"], "agentz-server start");
+    assert!(!data_dir.path().join("server.sock").exists());
+
+    let started = server(data_dir.path(), "start").status().expect("start");
+    assert!(started.success());
+    let (running, code) = status(data_dir.path());
+    assert_eq!(code, Some(0), "{running:#}");
+    assert_eq!(
+        running["pid"].as_u64().map(|pid| pid.to_string()),
+        Some(pid(data_dir.path()))
+    );
+    assert_eq!(running["work"]["turns"], 0);
+    assert_eq!(running["clients"][0]["kind"], "Cli");
+    assert_eq!(running["service"]["installed"], false);
+    assert_eq!(running["problems"], serde_json::json!([]));
+
+    let stopped = server(data_dir.path(), "stop").status().expect("stop");
+    assert!(stopped.success());
+    // A socket left by a server that died.
+    let socket =
+        std::os::unix::net::UnixListener::bind(data_dir.path().join("server.sock")).expect("binds");
+    drop(socket);
+    let (stale, code) = status(data_dir.path());
+    assert_eq!(code, Some(1));
+    assert_eq!(stale["problems"][0]["name"], "socket-stale");
+}
+
+/// The boot service's launcher (`service run`) adopts the server that's running, follows it
+/// as it hands off rather than starting another, starts it again after a crash, and exits once
+/// a stop is asked for.
+#[test]
+fn the_launcher_follows_the_server() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    // One the app started before the service was installed.
+    let started = server(data_dir.path(), "start").status().expect("start");
+    assert!(started.success());
+    let adopted = pid(data_dir.path());
+    let mut launcher = server(data_dir.path(), "service")
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("runs the launcher");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, _) = status(data_dir.path());
+        if status["service"]["launcher"]["pid"] == launcher.id() {
+            assert_eq!(
+                status["pid"].as_u64().map(|pid| pid.to_string()),
+                Some(adopted.clone())
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "the launcher didn't start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let output = server(data_dir.path(), "update").output().expect("update");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let handed_to = pid(data_dir.path());
+    assert_ne!(handed_to, adopted);
+    wait_for_exit(&adopted);
+    // Followed, not replaced.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(wait_for_server(data_dir.path(), &[&adopted]), handed_to);
+    assert!(launcher.try_wait().expect("the launcher").is_none());
+
+    let killed = Command::new("kill")
+        .args(["-9", &handed_to])
+        .status()
+        .expect("kill");
+    assert!(killed.success());
+    let restarted = wait_for_server(data_dir.path(), &[&adopted, &handed_to]);
+    assert!(launcher.try_wait().expect("the launcher").is_none());
+
+    let stopped = server(data_dir.path(), "stop").status().expect("stop");
+    assert!(stopped.success());
+    wait_for_exit(&restarted);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let exit = loop {
+        if let Some(exit) = launcher.try_wait().expect("the launcher") {
+            break exit;
+        }
+        assert!(Instant::now() < deadline, "the launcher didn't exit");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(exit.success());
+    assert!(!data_dir.path().join("server/launcher.json").exists());
+    assert!(!data_dir.path().join("server/.service-stopping").exists());
+    let (_, code) = status(data_dir.path());
+    assert_eq!(code, Some(1));
 }

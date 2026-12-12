@@ -718,7 +718,14 @@ pub enum Request {
     HandOff {
         #[serde(default)]
         stop_running_turns: bool,
+        /// The binary to hand over to, in place of the one at the server's own path: the app's
+        /// own, for a server that runs from where the install script put it.
+        #[serde(default)]
+        executable: Option<std::path::PathBuf>,
     },
+    /// Since when the server runs, and what runs in it: [`Response::ServerStatus`], for
+    /// `agentz-server status`.
+    ServerStatus,
 
     /// The agent-control tools, as MCP tool definitions: [`Response::Tools`]. With a caller,
     /// the design tool's description ends with its project's design defaults.

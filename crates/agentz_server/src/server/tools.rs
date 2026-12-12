@@ -699,7 +699,7 @@ impl Server {
             .map_err(|error| failure("orchestration_error", format!("{error:#}")))
     }
 
-    fn thread_status(&self, thread_id: ThreadId) -> &'static str {
+    pub(super) fn thread_status(&self, thread_id: ThreadId) -> &'static str {
         let Some(thread) = self.threads.get(&thread_id) else {
             return "idle";
         };

@@ -117,6 +117,7 @@ async fn hands_terminals_to_a_new_server() {
     let response = connection
         .request(Request::HandOff {
             stop_running_turns: false,
+            executable: None,
         })
         .await
         .expect("hands off");
@@ -197,6 +198,7 @@ async fn leaves_out_an_account_folder_it_inherited() {
     let response = connection
         .request(Request::HandOff {
             stop_running_turns: false,
+            executable: None,
         })
         .await
         .expect("hands off");
@@ -371,6 +373,7 @@ async fn hands_agents_to_a_new_server() {
     let response = connection
         .request(Request::HandOff {
             stop_running_turns: false,
+            executable: None,
         })
         .await
         .expect("hands off");
