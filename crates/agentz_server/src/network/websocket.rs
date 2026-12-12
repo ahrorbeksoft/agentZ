@@ -23,6 +23,10 @@ const TAILSCALE_USER_HEADER: &str = "Tailscale-User-Login";
 /// How much a device can have in flight between the WebSocket and the protocol.
 const BRIDGE_BUFFER: usize = 1 << 16;
 
+#[allow(
+    clippy::result_large_err,
+    reason = "tungstenite's handshake callback refuses with its own response"
+)]
 pub(super) async fn serve(
     network: Network,
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -116,6 +120,10 @@ pub(super) async fn serve(
 }
 
 /// Lets in an upgrade at `/connect` from agent.1lc.uz alone, while Browsers is on.
+#[allow(
+    clippy::result_large_err,
+    reason = "tungstenite's handshake callback refuses with its own response"
+)]
 fn check_request(request: &Request, browsers: bool) -> Result<(), ErrorResponse> {
     let refuse = |status: StatusCode, reason: &str| {
         let mut response = ErrorResponse::new(Some(reason.to_string()));

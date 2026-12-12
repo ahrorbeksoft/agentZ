@@ -28,9 +28,8 @@ impl Server {
             NetworkRequest::Set(settings) => match network.set_settings(settings) {
                 // Answered once the listener has started or stopped, with how that went.
                 Ok(()) => {
-                    let applied = network.clone();
                     self.spawn_then(
-                        async move { applied.apply(false).await },
+                        async move { network.apply(false).await },
                         move |server, ()| {
                             let status = server.network.status();
                             server.respond(

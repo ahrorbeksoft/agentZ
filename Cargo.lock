@@ -467,6 +467,7 @@ dependencies = [
  "paths",
  "percent-encoding",
  "projects",
+ "qrcodegen",
  "regex",
  "releases",
  "reqwest_client",

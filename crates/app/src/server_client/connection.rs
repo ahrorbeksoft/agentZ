@@ -55,6 +55,9 @@ impl ServerClient {
         self.upload_progress = None;
         self.queued_session_events = Some(Vec::new());
         self.send_storage_watch(cx);
+        self.network.reconnected();
+        self.send_network_watch(cx);
+        self.ask_for_device_token(cx);
         self.refresh_editors(cx);
         let threads: Vec<_> = self
             .threads
@@ -171,6 +174,7 @@ impl ServerClient {
             Event::MachineIcon(icon) => self.set_machine_icon_state(icon, cx),
             Event::TitleGeneration(state) => self.set_title_generation(state, cx),
             Event::Storage(storage) => self.set_storage(storage, cx),
+            Event::Network(status) => self.set_network(status, cx),
             Event::Artifacts(artifacts) => {
                 // Only a change is a publish: the session's list is what was there before.
                 let published: Vec<Artifact> = artifacts

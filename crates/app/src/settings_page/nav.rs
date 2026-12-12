@@ -45,6 +45,7 @@ const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
         "Machines",
         &[
             ("Machines", IconName::Server, Section::Machines),
+            ("Sharing", IconName::Share, Section::Sharing),
             ("Storage", IconName::DatabaseZap, Section::Storage),
         ],
     ),
@@ -222,6 +223,7 @@ impl SettingsPage {
             Section::Skills => "settings-nav-skills".into(),
             Section::McpServers => "settings-nav-mcp-servers".into(),
             Section::Machines => "settings-nav-machines".into(),
+            Section::Sharing => "settings-nav-sharing".into(),
             Section::Storage => "settings-nav-storage".into(),
             Section::Project(key) => format!(
                 "settings-nav-project-{}-{}",
