@@ -172,12 +172,12 @@ async fn agents_manage_the_threads_of_their_project() {
     assert_eq!(result.value["currentThreadId"], Value::Null);
     assert_eq!(result.value["total"], json!(2));
 
-    // The policy.
+    // The policy. Naming a project keeps a thread id to that project's threads.
     let code = client
         .tool_failure(
             ToolCaller::Thread(orchestrator),
             "agentz_thread_read",
-            json!({"threadId": elsewhere.0}),
+            json!({"threadId": elsewhere.0, "project": project_id.0}),
         )
         .await;
     assert_eq!(code, "thread_not_found");

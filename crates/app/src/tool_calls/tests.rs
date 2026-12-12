@@ -695,6 +695,12 @@ fn agentzs_tools_say_what_came_of_them() {
             words("storefront"),
         ),
         (
+            OwnTool::ProjectList,
+            json!({}),
+            json!({"projects": [{"name": "storefront"}, {"name": "agentZ"}]}),
+            words("2 projects"),
+        ),
+        (
             OwnTool::ArtifactList,
             json!({}),
             json!({"artifacts": [{}, {}]}),

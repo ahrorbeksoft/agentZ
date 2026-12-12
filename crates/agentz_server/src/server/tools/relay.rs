@@ -203,6 +203,21 @@ impl Relays {
             .find(|checkouts| checkouts.project_id == project_id)
     }
 
+    /// The machines where the app combines the project with a checkout, each once.
+    pub(super) fn checkout_machines(&self, project_id: Option<ProjectId>) -> Vec<String> {
+        let mut machines: Vec<String> = Vec::new();
+        for checkout in self
+            .checkouts(project_id)
+            .into_iter()
+            .flat_map(|checkouts| &checkouts.checkouts)
+        {
+            if !machines.contains(&checkout.machine) {
+                machines.push(checkout.machine.clone());
+            }
+        }
+        machines
+    }
+
     /// Whether the app combines the project with a checkout on that machine.
     pub(super) fn has_checkout(&self, project_id: Option<ProjectId>, machine: &str) -> bool {
         self.checkouts(project_id).is_some_and(|checkouts| {
@@ -337,6 +352,10 @@ impl Server {
         };
         let mut arguments = arguments.0.clone();
         arguments.remove("machine");
+        // A project named here is the checkout the call goes to; ids are per machine.
+        if !caller.is_chat() {
+            arguments.remove("project");
+        }
         // The other machine has no calling thread to take the agent from.
         if name == "agentz_thread_launch"
             && !arguments.contains_key("agentId")
@@ -722,6 +741,7 @@ impl Server {
             project_id: Some(thread.project_id),
             thread_id: None,
             relayed: false,
+            named_project: false,
         };
         Some(
             self.relay_target(caller, &runs_on.machine, true)
@@ -845,7 +865,7 @@ impl Server {
         let is_first_page = arguments.0.get("cursor").is_none_or(|cursor| cursor == 0);
         // A chat's list spans every machine's projects, unless it names one here.
         let others: Vec<String> = if caller.is_chat() {
-            if arguments.0.contains_key("projectId") {
+            if arguments.0.contains_key("project") {
                 Vec::new()
             } else {
                 self.relays
@@ -861,24 +881,16 @@ impl Server {
                     .unwrap_or_default()
             }
         } else {
-            self.relays
-                .checkouts(caller.project_id)
-                .map(|checkouts| {
-                    let mut machines: Vec<String> = Vec::new();
-                    for checkout in &checkouts.checkouts {
-                        if !machines.contains(&checkout.machine) {
-                            machines.push(checkout.machine.clone());
-                        }
-                    }
-                    machines
-                })
-                .unwrap_or_default()
+            self.relays.checkout_machines(caller.project_id)
         };
         if !is_first_page || others.is_empty() {
             return Step::Done(local);
         }
         let mut arguments = arguments.0.clone();
         arguments.remove("machine");
+        if !caller.is_chat() {
+            arguments.remove("project");
+        }
         let limit = arguments
             .get("limit")
             .and_then(Value::as_u64)

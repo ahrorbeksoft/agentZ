@@ -163,6 +163,7 @@ impl OwnTool {
                 (!matched.is_empty()).then(|| OwnResult::Words(matched.join(", ")))
             }
             Self::ProjectAdd => text_in(output.get("name")).and_then(words),
+            Self::ProjectList => words(counted(count("projects")?, "project", "projects")),
             // A publish's card says the version; a list says how many there are.
             Self::DocumentPublish | Self::DesignPublish => None,
             Self::ArtifactList => words(counted(count("artifacts")?, "artifact", "artifacts")),
@@ -458,6 +459,19 @@ impl OwnTool {
             Self::ArtifactRead => text_in(output.get("text"))
                 .map(|text| OwnPart::Printed(text.chars().take(2000).collect::<String>()))
                 .into_iter()
+                .collect(),
+            Self::ProjectList => output
+                .get("projects")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|project| {
+                    let mut spans = vec![Span::bright(text_in(project.get("name"))?)];
+                    if let Some(path) = text_in(project.get("path")) {
+                        spans.push(Span::dim(path));
+                    }
+                    Some(OwnPart::Line(spans))
+                })
                 .collect(),
             Self::ProjectAdd => {
                 let Some(name) = text_in(output.get("name")) else {

@@ -3244,8 +3244,23 @@ for `t3_`.
   (`tools/background_wait.rs`), which marks the thread's own background commands awaited
   (Background tasks); `agentz_project_add`
   (`tools/project_tools.rs`), the app's Add Project, which looks the repository up before
-  answering.
-- **Policy**: the caller's project only; no broader permissions than the caller; agents can't
+  answering, and `agentz_project_list`, the machine's projects (id, name, path, repository,
+  `isCaller`, and `machines`, the other machines where the app combines a checkout with it).
+- **Other projects** (`tools/project_tools.rs`): a thread id alone reaches its thread in any
+  project on the machine, so reading, messaging, waiting for, interrupting, renaming,
+  organizing a thread, reading its diff or its pending questions works across projects; a
+  thread outside the caller's project names its `projectId` and `projectName`. The thread tools
+  (`PROJECT_TOOLS`) take `project` (an id, a name only one project has, or a path) to list,
+  launch (`agentz_thread_launch`, `create_threads`) and list workspaces in another project,
+  and a thread id given with it must be that project's (`Caller::named_project`). Without it
+  they keep to the caller's project. A thread an agent launches there is marked as the
+  caller's, as here. Chats and threads started in Workspaces panes belong to no project and
+  stay out of reach, a thread's terminals stay with its project (`project_target`), and
+  delegated tasks stay in the caller's project. With `machine`, `project` names a project here
+  and the call goes to the checkout the app combines with it there, `project` itself left
+  out (ids are per machine); a relayed call reaches only the project it was sent for, by
+  thread id too.
+- **Policy**: the machine's projects (above); no broader permissions than the caller; agents can't
   delete threads or answer permissions; `clientRequestId` idempotency; agent-created threads and
   messages are marked `createdBy: agent` and shown as such. The message that tells an agent its
   delegated tasks ended (`send_follow_ups`, `task_notice`) is the exception: it goes in the

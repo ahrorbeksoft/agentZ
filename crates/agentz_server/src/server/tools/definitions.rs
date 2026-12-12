@@ -88,7 +88,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_list",
             "title": "List agentZ threads",
-            "description": "List agentZ threads in the calling thread's project, newest first. Filter by status (idle, starting, running, waiting_for_approval, waiting_for_input, queued, needs_login, failed), title, or archived state, and paginate with the returned cursor. Threads from other projects are never exposed.",
+            "description": "List agentZ threads in the calling thread's project, or with project in another project on this machine (agentz_project_list), newest first. Filter by status (idle, starting, running, waiting_for_approval, waiting_for_input, queued, needs_login, failed), title, or archived state, and paginate with the returned cursor.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -105,7 +105,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_read",
             "title": "Read an agentZ thread",
-            "description": "Read a thread's state and a paginated timeline, from a thread in the calling project. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true. position reads the one item there, whatever its kind, as a context handoff names the items it left out. Long item text is cut at maxCharsPerItem and marked textTruncated.",
+            "description": "Read a thread's state and a paginated timeline, from a thread in any project; a thread outside the calling project names its projectId and projectName. The default messages view returns user messages, agent messages and plans; activity also returns thoughts and summarized tool calls. Continue with afterPosition=nextPosition while hasMore is true. position reads the one item there, whatever its kind, as a context handoff names the items it left out. Long item text is cut at maxCharsPerItem and marked textTruncated.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -124,14 +124,14 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_launch",
             "title": "Launch an agentZ thread",
-            "description": "Create one ORDINARY TOP-LEVEL agentZ thread in this project, optionally with a first prompt, agent, model and effort. Use it only when the user asks for a separate or new thread or conversation. The new thread is marked as created by this thread's agent. Use agentz_thread_wait or agentz_thread_read to follow its work.",
+            "description": "Create one ORDINARY TOP-LEVEL agentZ thread in this project, or with project in another project on this machine (agentz_project_list), optionally with a first prompt, agent, model and effort. Use it only when the user asks for a separate or new thread or conversation. The new thread is marked as created by this thread's agent. Use agentz_thread_wait or agentz_thread_read to follow its work.",
             "inputSchema": launch_with_request_id,
             "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
         },
         {
             "name": "create_threads",
             "title": "Create agentZ threads",
-            "description": "Create one or more ORDINARY TOP-LEVEL agentZ threads in this project, sharing this checkout. This is not delegation. Prefer agentz_thread_launch for a single thread. Both require the user to request separate, new or top-level threads or conversations. Each entry may choose its agent, model and effort; omitted settings inherit.",
+            "description": "Create one or more ORDINARY TOP-LEVEL agentZ threads in this project, or all in another project on this machine with project (agentz_project_list), sharing its checkout. This is not delegation. Prefer agentz_thread_launch for a single thread. Both require the user to request separate, new or top-level threads or conversations. Each entry may choose its agent, model and effort; omitted settings inherit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -146,7 +146,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_send",
             "title": "Send to an agentZ thread",
-            "description": "Send a message to another agentZ thread in the calling project. mode='auto' (the default) starts an idle thread's turn, steers a running thread directly if its agent takes messages mid-turn (delivery='steered'), or queues behind the running turn; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. A task this thread delegated takes more work with task_send; a subagent an agent runs itself is read-only, so message its parent. A thread waiting on a question isn't steered: answer it with agentz_pending_request. clientRequestId makes retries idempotent.",
+            "description": "Send a message to another agentZ thread, in any project. mode='auto' (the default) starts an idle thread's turn, steers a running thread directly if its agent takes messages mid-turn (delivery='steered'), or queues behind the running turn; queue always waits for the current turn; restart interrupts the running turn and sends the message once it has stopped. The message is marked as sent by this thread's agent. A task this thread delegated takes more work with task_send; a subagent an agent runs itself is read-only, so message its parent. A thread waiting on a question isn't steered: answer it with agentz_pending_request. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -163,7 +163,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_wait",
             "title": "Wait for an agentZ thread",
-            "description": "Wait until another thread in the calling project finishes its current turn and the messages queued for it, then return its status and last agent message. An idle thread returns immediately. timeoutMs defaults to 10 minutes; a timeout returns timedOut=true and doesn't interrupt the work, so call again or read the thread later. A task this thread delegated returns its task_status at once: its end is announced to this thread, so end the turn instead of waiting.",
+            "description": "Wait until another thread, in any project, finishes its current turn and the messages queued for it, then return its status and last agent message. An idle thread returns immediately. timeoutMs defaults to 10 minutes; a timeout returns timedOut=true and doesn't interrupt the work, so call again or read the thread later. A task this thread delegated returns its task_status at once: its end is announced to this thread, so end the turn instead of waiting.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -178,7 +178,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_interrupt",
             "title": "Interrupt an agentZ thread",
-            "description": "Stop the running turn of another thread in the calling project, and drop the messages agents queued for it. A thread without a running turn returns no_active_run. clientRequestId makes retries idempotent.",
+            "description": "Stop the running turn of another thread, in any project, and drop the messages agents queued for it. A thread without a running turn returns no_active_run. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -194,7 +194,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_update",
             "title": "Rename an agentZ thread",
-            "description": "Rename a thread in the calling project with action='rename' and title. Omit threadId to rename this thread. The new title replaces automatic titles, as a rename by the user does.",
+            "description": "Rename a thread, in any project, with action='rename' and title. Omit threadId to rename this thread. The new title replaces automatic titles, as a rename by the user does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -211,7 +211,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_organize",
             "title": "Organize an agentZ thread",
-            "description": "Pin, unpin, archive or unarchive a thread in the calling project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Thread History, unpinned. Deleting threads is left to the user.",
+            "description": "Pin, unpin, archive or unarchive a thread, in any project. Omit threadId for this thread. Pinned threads list first in the sidebar; pinning an archived thread brings it back. Archiving doesn't stop a turn in progress; archived threads move to Thread History, unpinned. Deleting threads is left to the user.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -227,7 +227,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_diff",
             "title": "Read an agentZ thread's changes",
-            "description": "Read the file changes a thread in the calling project made, from the git checkpoints agentZ takes before its first turn and after each turn. Omit threadId for this thread. scope='all' (the default) covers every finished turn; latest_turn only the last one. Changes are those of the thread's folder, so they include edits by anyone else working there at the same time. A turn still running isn't included yet. format='files' returns only the changed files with line counts; the default patch also returns the unified diff, cut at maxChars. status is not_repository outside git and no_turns before a turn has finished.",
+            "description": "Read the file changes a thread, in any project, made, from the git checkpoints agentZ takes before its first turn and after each turn. Omit threadId for this thread. scope='all' (the default) covers every finished turn; latest_turn only the last one. Changes are those of the thread's folder, so they include edits by anyone else working there at the same time. A turn still running isn't included yet. format='files' returns only the changed files with line counts; the default patch also returns the unified diff, cut at maxChars. status is not_repository outside git and no_turns before a turn has finished.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -288,7 +288,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_workspace_list",
             "title": "List branches and workspaces",
-            "description": "List the project repository's local branches, most recently committed first, with the checkouts each is checked out in, and the project's worktrees and pastures with the threads working in each. pastures tells whether new pastures are copy_on_write, a full_copy (slow and as big as the project) or unsupported here.",
+            "description": "List the project repository's local branches (this thread's project, or with project another one, which a chat must name), most recently committed first, with the checkouts each is checked out in, and the project's worktrees and pastures with the threads working in each. pastures tells whether new pastures are copy_on_write, a full_copy (slow and as big as the project) or unsupported here.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -416,6 +416,10 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
             "maxLength": 256,
             "description": "Another machine with this project, by its name in orchestrator_capabilities' otherMachines. Thread ids are per machine, so pass it again for that machine's threads. Omit for this machine.",
         });
+        let project = json!({
+            "type": ["integer", "string"],
+            "description": "Another project on this machine, by its projectId, name or path from agentz_project_list, to list or start threads there. Omit for this thread's project. A threadId alone reaches its thread in any project; with project, it must be that project's. With machine, a project here, for the checkout combined with it there (agentz_project_list's machines).",
+        });
         let any_machine = json!({
             "type": "string",
             "maxLength": 256,
@@ -423,6 +427,11 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         });
         for tool in tools {
             let name = tool["name"].as_str().unwrap_or_default().to_string();
+            if project_tools::PROJECT_TOOLS.contains(&name.as_str())
+                && let Some(properties) = tool["inputSchema"]["properties"].as_object_mut()
+            {
+                properties.insert("project".into(), project.clone());
+            }
             if !relay::RELAYED_TOOLS.contains(&name.as_str()) {
                 continue;
             }

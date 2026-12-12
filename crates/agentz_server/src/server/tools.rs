@@ -1,6 +1,7 @@
 //! The agent-control tools, after t3code's orchestrator MCP server: agents list, read, start,
-//! message, wait for, interrupt, rename and archive the threads of their own project, read
-//! their changes, and delegate tasks to subthreads. The MCP bridge and the CLI both call them with
+//! message, wait for, interrupt, rename and archive the threads of their own project and, by
+//! thread id or with `project`, of the machine's other projects, read their changes, and
+//! delegate tasks to subthreads. The MCP bridge and the CLI both call them with
 //! [`Request::CallTool`](agentz_protocol::Request).
 //!
 //! A delegated task runs in a subthread that gets only the task as its prompt. It ends once
@@ -12,9 +13,9 @@
 //! restart loses neither. A thread runs at most [`Server::subthread_limit`] tasks at once; the
 //! rest wait their turn ([`Task::queued`]).
 //!
-//! The policy is t3code's: a caller only reaches threads in its own project, can't message,
-//! wait for or interrupt itself, and can't delete threads or answer permission requests, which
-//! stay with the user. Mutations take an optional `clientRequestId`, so a retry returns the
+//! The policy is t3code's, but for reaching the machine's other projects
+//! (`tools/project_tools.rs`): a caller can't message, wait for or interrupt itself, and can't
+//! delete threads or answer permission requests, which stay with the user. Mutations take an optional `clientRequestId`, so a retry returns the
 //! first answer instead of doing the work again.
 
 mod artifact_tools;
@@ -137,6 +138,8 @@ struct Caller {
     thread_id: Option<ThreadId>,
     /// Relayed from another machine ([`ToolCaller::Relayed`]), so it isn't relayed again.
     relayed: bool,
+    /// The call named `project_id` with `project`, so a thread id must be in that project.
+    named_project: bool,
 }
 
 impl Caller {
@@ -165,7 +168,7 @@ impl Caller {
 
 /// What a chat may call: reading every project's threads, diffs and workspaces, and delegated
 /// tasks, terminals and commands in its own folder. Nothing that starts or changes a thread.
-const CHAT_TOOLS: [&str; 22] = [
+const CHAT_TOOLS: [&str; 23] = [
     "orchestrator_capabilities",
     "agentz_usage",
     "agentz_thread_list",
@@ -188,6 +191,7 @@ const CHAT_TOOLS: [&str; 22] = [
     "agentz_design_publish",
     "agentz_artifact_list",
     "agentz_artifact_read",
+    "agentz_project_list",
 ];
 
 /// What a chat may call on other machines, which have no folder of its own.
@@ -412,6 +416,7 @@ impl Server {
                     project_id: Some(ProjectId::CHATS),
                     thread_id: None,
                     relayed: true,
+                    named_project: false,
                 });
             }
             ToolCaller::Relayed(None) => {
@@ -419,6 +424,7 @@ impl Server {
                     project_id: None,
                     thread_id: None,
                     relayed: true,
+                    named_project: false,
                 });
             }
             ToolCaller::Directory(path) | ToolCaller::Relayed(Some(path)) => {
@@ -449,6 +455,7 @@ impl Server {
                     project_id: Some(project_id),
                     thread_id: None,
                     relayed: matches!(caller, ToolCaller::Relayed(_)),
+                    named_project: false,
                 });
             }
         };
@@ -462,6 +469,7 @@ impl Server {
             project_id: Some(thread.project_id),
             thread_id: Some(thread_id),
             relayed: false,
+            named_project: false,
         })
     }
 
@@ -493,6 +501,7 @@ impl Server {
                 ),
             ));
         }
+        let caller = self.scoped_to_project(caller, name, &arguments)?;
         if !caller.relayed
             && let Some(outcome) = self.relay_if_elsewhere(caller, name, &arguments)
         {
@@ -568,6 +577,7 @@ impl Server {
             "agentz_command_run" => self.command_run(caller, &arguments),
             "agentz_background_wait" => self.background_wait(caller, &arguments),
             "agentz_project_add" => self.project_add(&arguments),
+            "agentz_project_list" => self.project_list(caller),
             "agentz_document_publish" => self.document_publish(caller, &arguments),
             "agentz_design_publish" => self.design_publish(caller, &arguments),
             "agentz_artifact_list" => self.artifact_list(caller, &arguments),
@@ -597,26 +607,17 @@ impl Server {
         })
     }
 
-    /// The project a chat's call names with `projectId`, which `required` calls must.
+    /// The project a chat's call names with `project`, which `required` calls must.
     fn chat_project(
         &self,
         arguments: &Arguments,
         required: bool,
     ) -> Result<Option<ProjectId>, Failure> {
-        match arguments.number("projectId")? {
-            Some(id) => {
-                let project = self.projects.project(ProjectId(id)).ok_or_else(|| {
-                    failure(
-                        "project_not_found",
-                        format!("There is no project {id} on this machine."),
-                    )
-                })?;
-                Ok(Some(project.id))
-            }
+        match self.project_argument(arguments)? {
             None if required => Err(invalid(
-                "projectId is required in a chat, which belongs to no project.",
+                "project is required in a chat, which belongs to no project.",
             )),
-            None => Ok(None),
+            project_id => Ok(project_id),
         }
     }
 
@@ -631,9 +632,29 @@ impl Server {
             || thread.created_by == Some(ThreadCreator::Thread(chat))
     }
 
-    /// A thread the caller may manage: one in its project. A chat reads any project's, and
-    /// manages its own tasks.
+    /// A thread the caller may manage: a thread id alone reaches its thread in any project,
+    /// unless the call named the project or came from another machine for one. A chat reads
+    /// any project's, and manages its own tasks.
     fn target(&self, caller: Caller, thread_id: Option<ThreadId>) -> Result<ThreadId, Failure> {
+        self.thread_in_reach(caller, thread_id, !caller.named_project && !caller.relayed)
+    }
+
+    /// A thread of the caller's own project, for the tools that reach no further: a thread's
+    /// terminals.
+    fn project_target(
+        &self,
+        caller: Caller,
+        thread_id: Option<ThreadId>,
+    ) -> Result<ThreadId, Failure> {
+        self.thread_in_reach(caller, thread_id, false)
+    }
+
+    fn thread_in_reach(
+        &self,
+        caller: Caller,
+        thread_id: Option<ThreadId>,
+        any_project: bool,
+    ) -> Result<ThreadId, Failure> {
         if caller.is_chat() {
             let thread_id = thread_id.ok_or_else(|| invalid("threadId is required."))?;
             return match self.projects.thread(thread_id) {
@@ -651,9 +672,17 @@ impl Server {
         }
         let project_id = caller.project()?;
         let thread_id = thread_id.ok_or_else(|| invalid("threadId is required."))?;
-        // Threads of other projects are reported as missing, so they can't be probed for.
+        // Threads out of reach are reported as missing, so they can't be probed for. Chats and
+        // threads started in Workspaces panes belong to no project, and stay out of reach.
         match self.projects.thread(thread_id) {
             Some(thread) if thread.project_id == project_id => Ok(thread_id),
+            Some(thread) if any_project && self.projects.project(thread.project_id).is_some() => {
+                Ok(thread_id)
+            }
+            _ if any_project => Err(failure(
+                "thread_not_found",
+                format!("There is no thread {} in any project.", thread_id.0),
+            )),
             _ => Err(failure(
                 "thread_not_found",
                 format!("There is no thread {} in this project.", thread_id.0),
@@ -700,8 +729,9 @@ impl Server {
 
     fn thread_summary(&self, caller: Caller, thread: &projects::Thread) -> Value {
         let mut summary = self.project_thread_summary(caller, thread);
-        // A chat's list spans projects.
-        if caller.is_chat()
+        // Named when it isn't the caller's: a chat's list spans projects, and a thread id
+        // reaches any project's thread.
+        if caller.project_id != Some(thread.project_id)
             && let Some(project) = self.projects.project(thread.project_id)
         {
             summary["projectId"] = json!(project.id.0);

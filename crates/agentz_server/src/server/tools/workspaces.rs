@@ -213,7 +213,7 @@ impl Server {
         let project_id = match caller.is_chat() {
             true => self
                 .chat_project(arguments, true)?
-                .ok_or_else(|| invalid("projectId is required."))?,
+                .ok_or_else(|| invalid("project is required."))?,
             false => caller.project()?,
         };
         let root = self.caller_project_path(project_id)?;

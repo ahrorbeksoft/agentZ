@@ -387,6 +387,11 @@ impl OwnTool {
                 argument("path").map(Subject::code),
                 None,
             ),
+            Self::ProjectList => (
+                verbs("List projects", "Listing projects", "Listed projects"),
+                None,
+                None,
+            ),
             // Its row is the artifact's card, so a finished publish has no result words.
             Self::DocumentPublish => (
                 verbs(
