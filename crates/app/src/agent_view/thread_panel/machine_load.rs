@@ -349,9 +349,9 @@ fn render_rows(load: &MachineLoad, rem_size: Pixels, cx: &App) -> AnyElement {
             div()
                 .debug_selector(move || format!("{id}-track"))
                 .w_full()
-                .h(px(4.))
+                .h(rows::BAR_HEIGHT)
                 .rounded_full()
-                .bg(colors.element_background)
+                .bg(rows::bar_track(cx))
                 .when(fill > 0, |track| {
                     track.child(
                         div()

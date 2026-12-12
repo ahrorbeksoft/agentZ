@@ -1,8 +1,9 @@
-//! The usage popover (`design/model-picker-4`, topics 5 B & 6 A): separated account header with
-//! avatar, email and plan pill; segmented pool tabs for multi-pool accounts (with a red dot on
-//! any used-up pool); spacious 2-line window rows with full-width 6 px pace bars and a single
-//! reset + pace meta line; limit resets and extra usage above a 38 px hairline footer with
-//! Refresh.
+//! The usage popover, as OpenUsage's card (`design/usage-panel-2`, topic 6 C): the account's
+//! header with its plan and the usage page; segmented pool tabs for an account with several
+//! pools (`design/model-picker-4`, topic 5 B), a red dot on any used up; one 24 px row a window
+//! (label, bar, value, and its reset lane, "3d 4h") drawn as the panel's rows are, the pace
+//! note only under a row off pace; limit resets and extra usage; and a footer saying when it
+//! was read, with Refresh.
 
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -14,19 +15,30 @@ use gpui::{
     AnyElement, App, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
     KeyDownEvent, Subscription, Task,
 };
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 
 use crate::server_client::ServerClient;
 use crate::settings_page::{account_entry, render_entry_avatar};
 use crate::sidebar::format_relative_time;
 
-use super::model_limits::{Pool, pool_short_name, pools};
-use super::{
-    capitalize, format_resets_in, is_resetting, pace, render_bar, render_extra_usage,
-    render_limit_resets, render_pace_note,
-};
+use super::meter::{MeterState, meter_state, render_meter_bar, reset_lane, tone_text};
+use super::model_limits::{Pool, pool_short_name, pools, usage_tone};
+use super::{pace, render_extra_usage, render_limit_resets, render_pace_note};
 
-const POPOVER_WIDTH: Pixels = px(348.);
+/// OpenUsage's card, about half as tall as the two-line rows were.
+const POPOVER_WIDTH: Pixels = px(320.);
+/// Zed's popovers' corners.
+const POPOVER_RADIUS: Pixels = px(10.);
+/// OpenUsage's `DashboardMetricRow`.
+const WINDOW_ROW_HEIGHT: Pixels = px(24.);
+/// The pace note's line under a row off pace.
+const NOTE_HEIGHT: Pixels = px(16.);
+/// The value column fits "100%", the reset lane "23h 59m".
+const VALUE_WIDTH: Pixels = px(34.);
+const RESET_WIDTH: Pixels = px(44.);
+const PADDING: Pixels = px(12.);
+/// The reset lane's and the footer's 11 px.
+const SMALL_TEXT: f32 = 11.;
 /// How often the popover redraws, so its countdowns and "Read 2m ago" move on.
 const POPOVER_TICK: Duration = Duration::from_secs(5);
 
@@ -41,6 +53,9 @@ pub(crate) struct UsagePopover {
     usage_page: Option<String>,
     limit_reset: LimitResetAction,
     active_pool: usize,
+    /// What Refresh does in place of asking the server itself: the thread panel's, which
+    /// turns the section's spinner till the read is in.
+    on_refresh: Option<Rc<dyn Fn(&mut App)>>,
     focus_handle: FocusHandle,
     _subscription: Subscription,
     _tick: Task<()>,
@@ -93,10 +108,16 @@ impl UsagePopover {
             usage_page,
             limit_reset,
             active_pool: initial_pool,
+            on_refresh: None,
             focus_handle,
             _subscription: subscription,
             _tick: tick,
         }
+    }
+
+    pub(crate) fn on_refresh(mut self, on_refresh: Rc<dyn Fn(&mut App)>) -> Self {
+        self.on_refresh = Some(on_refresh);
+        self
     }
 
     /// Segmented pool tab switcher shown only when an account has multiple pools. A subtle red
@@ -174,66 +195,56 @@ impl UsagePopover {
             .into_any_element()
     }
 
-    /// Dedicated 38 px hairline footer: when the account was last read on the left, and a soft
-    /// pill Refresh button on the right.
+    /// OpenUsage's `PopoverFooter`: when the account was read, and Refresh.
     fn render_footer(
         &self,
         read_at: Option<SystemTime>,
         now: SystemTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let pill_bg = colors.text.opacity(0.05);
-        let pill_hover = colors.ghost_element_hover;
         let read = read_at.map(
             |read_at| match format_relative_time(read_at, now).as_str() {
-                "now" => "Read just now".to_string(),
-                ago => format!("Read {ago} ago"),
+                "now" => "Updated just now".to_string(),
+                ago => format!("Updated {ago} ago"),
             },
         );
         h_flex()
             .debug_selector(|| "usage-gauge-footer".into())
-            .h(px(38.))
-            .pl(px(16.))
-            .pr(px(12.))
+            .h(px(32.))
+            .pl(PADDING)
+            .pr(px(8.))
             .border_t_1()
-            .border_color(colors.border)
+            .border_color(cx.theme().colors().border)
             .gap_2()
             .children(read.map(|read| {
                 Label::new(read)
-                    .size(LabelSize::XSmall)
+                    .size(LabelSize::Custom(rems_from_px(SMALL_TEXT)))
                     .color(Color::Placeholder)
             }))
             .child(div().flex_1())
             .child(
-                h_flex()
-                    .id("usage-gauge-refresh")
-                    .debug_selector(|| "usage-gauge-refresh".into())
-                    .h(px(26.))
-                    .px(px(9.))
-                    .gap(px(5.))
-                    .rounded(px(7.))
-                    .bg(pill_bg)
-                    .hover(move |button| button.bg(pill_hover))
-                    .cursor_pointer()
-                    .child(
-                        Icon::new(IconName::RotateCw)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new("Refresh")
-                            .size(LabelSize::XSmall)
-                            .weight(FontWeight::MEDIUM)
-                            .color(Color::Muted),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let request = Request::RefreshUsage {
-                            agent_id: this.agent_id.clone(),
-                            account: this.account,
-                        };
-                        this.client.read(cx).send(request, cx);
-                    })),
+                div().debug_selector(|| "usage-gauge-refresh".into()).child(
+                    Button::new("usage-gauge-refresh", "Refresh")
+                        .style(ButtonStyle::Subtle)
+                        .label_size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .start_icon(
+                            Icon::new(IconName::RotateCw)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(on_refresh) = &this.on_refresh {
+                                on_refresh(cx);
+                                return;
+                            }
+                            let request = Request::RefreshUsage {
+                                agent_id: this.agent_id.clone(),
+                                account: this.account,
+                            };
+                            this.client.read(cx).send(request, cx);
+                        })),
+                ),
             )
             .into_any_element()
     }
@@ -259,17 +270,16 @@ impl Render for UsagePopover {
             multi_pool.then(|| self.render_pool_tabs(&account_pools, active_pool, now, cx));
         let footer = self.render_footer(read_at, now, cx);
         let usage_button = self.usage_page.clone().map(|url| {
-            div().flex_none().child(
-                Button::new("usage-gauge-page", "Usage")
-                    .label_size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .end_icon(
-                        Icon::new(IconName::ArrowUpRight)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            )
+            div()
+                .flex_none()
+                .debug_selector(|| "usage-gauge-page".into())
+                .child(
+                    IconButton::new("usage-gauge-page", IconName::ArrowUpRight)
+                        .icon_size(IconSize::XSmall)
+                        .icon_color(Color::Muted)
+                        .tooltip(Tooltip::text("Usage"))
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
         });
         let limit_resets = entry.limit_resets.map(|resets| {
             let ask = self.limit_reset.ask.clone();
@@ -295,20 +305,19 @@ impl Render for UsagePopover {
 
         let header = h_flex()
             .debug_selector(|| "usage-gauge-header".into())
-            .px(px(16.))
-            .pt(px(13.))
-            .pb(px(11.))
-            .gap(px(9.))
-            .border_b_1()
-            .border_color(border)
+            .px(PADDING)
+            .pt(px(10.))
+            .pb(px(8.))
+            .gap_2()
             .child(
                 div()
                     .flex_none()
-                    .child(render_entry_avatar(&entry, px(20.), cx)),
+                    .child(render_entry_avatar(&entry, px(18.), cx)),
             )
             .child(
                 div().min_w_0().child(
                     Label::new(entry.name.clone())
+                        .size(LabelSize::Custom(rems_from_px(13_f32)))
                         .weight(FontWeight::SEMIBOLD)
                         .truncate(),
                 ),
@@ -317,8 +326,8 @@ impl Render for UsagePopover {
                 div()
                     .debug_selector(|| "usage-gauge-plan".into())
                     .flex_none()
-                    .px(px(7.))
-                    .py(px(1.5))
+                    .px(px(6.))
+                    .py(px(1.))
                     .rounded_full()
                     .bg(plan_pill_bg)
                     .child(
@@ -332,19 +341,6 @@ impl Render for UsagePopover {
             .child(div().flex_1())
             .children(usage_button);
 
-        let body = v_flex()
-            .px(px(16.))
-            .pt(px(12.))
-            .pb(px(14.))
-            .gap(px(12.))
-            .children(pool_tabs)
-            .children(
-                active_windows
-                    .iter()
-                    .enumerate()
-                    .map(|(index, window)| render_popover_window(index, window, now, cx)),
-            );
-
         v_flex()
             .debug_selector(|| "usage-gauge-popover".into())
             .track_focus(&self.focus_handle)
@@ -357,17 +353,22 @@ impl Render for UsagePopover {
                 }
             }))
             .elevation_3(cx)
-            .rounded(px(14.))
+            .rounded(POPOVER_RADIUS)
             .border_color(border)
             .overflow_hidden()
             .w(POPOVER_WIDTH)
             .child(header)
-            .child(body)
+            .children(pool_tabs.map(|tabs| div().px(PADDING).pb(px(6.)).child(tabs)))
+            .child(div().px(PADDING).pb(px(6.)).child(render_popover_windows(
+                active_windows,
+                now,
+                cx,
+            )))
             .when(has_extras, |popover| {
                 popover.child(
                     v_flex()
-                        .px(px(16.))
-                        .py(px(10.))
+                        .px(PADDING)
+                        .py(px(8.))
                         .gap_2()
                         .border_t_1()
                         .border_color(border)
@@ -394,79 +395,100 @@ pub(super) fn pool_tab_label(label: Option<&str>) -> String {
     }
 }
 
-/// A spacious 2-line window block inside `UsagePopover`:
-/// - Line 1: window label on the left, bold `100% left` / red `Used up` / `Resetting` on the right.
-/// - Full-width 6 px rounded progress bar with vertical pace tick and hover tooltip.
-/// - Line 2: quiet `Resets in …` / `Resetting` on the left, pace note right-aligned on the same row.
-fn render_popover_window(
-    index: usize,
-    window: &LimitWindow,
-    now: SystemTime,
-    cx: &App,
-) -> AnyElement {
-    let left = window.left_percent();
-    let resetting = is_resetting(window, now);
-    let value = if resetting {
-        Label::new("Resetting")
-            .size(LabelSize::Small)
-            .weight(FontWeight::SEMIBOLD)
-            .color(Color::Muted)
-    } else if left == 0 {
-        Label::new("Used up")
-            .size(LabelSize::Small)
-            .weight(FontWeight::SEMIBOLD)
-            .color(Color::Error)
-    } else {
-        Label::new(format!("{left}% left"))
-            .size(LabelSize::Small)
-            .weight(FontWeight::SEMIBOLD)
-    };
-    let resets = format_resets_in(window, now).map(|text| capitalize(&text));
-    let note = pace(window, now).and_then(|pace| render_pace_note("gauge", index, pace));
-    let has_meta = resets.is_some() || note.is_some();
-    let selector = format!("limit-gauge-window-{index}");
-    let reset_selector = format!("limit-gauge-reset-{index}");
-
-    v_flex()
-        .debug_selector(move || selector)
-        .gap(px(4.))
-        .child(
-            h_flex()
-                .w_full()
-                .gap_2()
-                .items_baseline()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Label::new(window.label.clone())
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-                )
-                .child(div().flex_none().child(value)),
-        )
-        // Wrap `render_bar` in `h_flex().w_full()` so its internal `.flex_1()` expands horizontally.
-        .child(
-            h_flex()
-                .w_full()
-                .child(render_bar("gauge", index, window, now, px(6.), cx)),
-        )
-        .when(has_meta, |block| {
-            block.child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .children(resets.map(|text| {
-                        div().debug_selector(move || reset_selector).child(
-                            Label::new(text)
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
-                        )
-                    }))
-                    .child(div().flex_1())
-                    .children(note),
-            )
+/// OpenUsage's `DashboardMetricRow`s, in columns so the bars start and end together: a row a
+/// window (its label, the panel's bar, what's left, and its reset lane), with the pace note
+/// on a line of its own under a row off pace, starting where the bars do. Past its reset a
+/// row says so across its bar; a used-up one fades, its reset in red.
+fn render_popover_windows(windows: &[LimitWindow], now: SystemTime, cx: &App) -> AnyElement {
+    let cell = || h_flex().h(WINDOW_ROW_HEIGHT).flex_none();
+    let note_cell = || div().h(NOTE_HEIGHT).flex_none();
+    let notes: Vec<Option<AnyElement>> = windows
+        .iter()
+        .enumerate()
+        .map(|(index, window)| {
+            pace(window, now).and_then(|pace| render_pace_note("gauge", index, pace))
         })
+        .collect();
+    let mut labels = v_flex().flex_none();
+    let mut bars = v_flex().flex_1().min_w_0();
+    let mut values = v_flex().flex_none().min_w(VALUE_WIDTH).items_end();
+    let mut resets = v_flex().flex_none().min_w(RESET_WIDTH).items_end();
+    for ((index, window), note) in windows.iter().enumerate().zip(notes) {
+        let state = meter_state(window, now);
+        let faded = state == MeterState::UsedUp;
+        let selector = format!("limit-gauge-window-{index}");
+        labels = labels.child(
+            cell().debug_selector(move || selector).child(
+                Label::new(window.label.clone())
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .single_line()
+                    .when(faded, |label| label.alpha(0.5)),
+            ),
+        );
+        let id = format!("limit-gauge-{index}");
+        bars = bars.child(cell().w_full().map(|cell| {
+            match state {
+                MeterState::Resetting => cell.child(
+                    Label::new("Resetting")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .single_line(),
+                ),
+                _ => cell.child(
+                    render_meter_bar(&id, window, now, false, cx)
+                        .when(faded, |bar| bar.opacity(0.5)),
+                ),
+            }
+        }));
+        let value_selector = format!("limit-gauge-value-{index}");
+        let value = match state {
+            MeterState::Left(left) => {
+                Some(Label::new(format!("{left}%")).color(tone_text(usage_tone(window, now), cx)))
+            }
+            MeterState::UsedUp => Some(Label::new("0%").color(Color::Muted).alpha(0.5)),
+            MeterState::Resetting => None,
+        };
+        values = values.child(
+            cell()
+                .debug_selector(move || value_selector)
+                .children(value.map(|value| value.size(LabelSize::Small).single_line())),
+        );
+        let reset_selector = format!("limit-gauge-reset-{index}");
+        let lane = reset_lane(window, now).map(|lane| {
+            Label::new(lane)
+                .size(LabelSize::Custom(rems_from_px(SMALL_TEXT)))
+                .single_line()
+                .color(if faded {
+                    Color::Error
+                } else {
+                    Color::Placeholder
+                })
+        });
+        resets = resets.child(cell().debug_selector(move || reset_selector).children(lane));
+        if let Some(note) = note {
+            labels = labels.child(note_cell());
+            // Across the bar, value and reset columns, as OpenUsage's `col-span-3`.
+            bars = bars.child(
+                note_cell().relative().child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .whitespace_nowrap()
+                        .child(note),
+                ),
+            );
+            values = values.child(note_cell());
+            resets = resets.child(note_cell());
+        }
+    }
+    h_flex()
+        .items_start()
+        .gap_2()
+        .child(labels)
+        .child(bars)
+        .child(values)
+        .child(resets)
         .into_any_element()
 }
