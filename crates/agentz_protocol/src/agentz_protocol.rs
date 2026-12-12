@@ -10,12 +10,14 @@
 //! - **Compatibility:** the app and its servers update together, so the envelope and hot
 //!   payload enums refuse variants they don't know. New fields need serde defaults, and clients
 //!   turn off features the server's [`ServerWelcome::capabilities`] don't list (herdr's and
-//!   t3code's rule).
+//!   t3code's rule). A change the other side would refuse raises [`PROTOCOL_VERSION`]; peers
+//!   whose versions differ then speak only the [`bare`] protocol, which updates the server.
 
 pub mod accounts;
 pub mod agents;
 pub mod artifacts;
 pub mod attachments;
+pub mod bare;
 pub mod diff;
 pub mod editors;
 mod framing;
@@ -56,7 +58,9 @@ pub use tool_calls::{
 /// `projects` can too.
 pub use projects::ThreadId;
 
-/// Bumped when a change can't be made compatibly.
+/// Raised by hand when frames change in a way the other side would refuse (a request, response
+/// or event it doesn't know, a field changed or removed). A client and server whose versions
+/// differ can only update the server, over the [`bare`] protocol, which never changes.
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// [`ServerWelcome::capabilities`]: the server answers [`Request::ThreadDiff`].

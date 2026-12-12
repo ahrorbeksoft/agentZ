@@ -7,6 +7,7 @@ use agentz_protocol::ClientKind;
 use anyhow::{Context as _, Result};
 
 use super::{RemotePlatform, Ssh, SshError, sha256_hex};
+use crate::bare::BareConnection;
 use crate::{Connection, Events};
 
 /// A session with a machine's server.
@@ -103,4 +104,28 @@ where
         events,
         is_outdated,
     })
+}
+
+/// A connection to the machine's server for the bare protocol, which updates it whatever
+/// protocol it speaks. Nothing is installed first: the server is updated to the binary
+/// [`connect`] put at its path, or asked to download its own. Call it on the runtime.
+pub async fn connect_bare(
+    ssh: &Ssh,
+    version: &str,
+    client_kind: ClientKind,
+) -> Result<BareConnection, SshError> {
+    let connect = async {
+        ssh.prepare_shared_connection().await?;
+        let stream = ssh.proxy().await?;
+        BareConnection::new(
+            stream,
+            client_kind,
+            version.to_string(),
+            crate::REMOTE_WELCOME_TIMEOUT,
+        )
+        .await
+    };
+    connect
+        .await
+        .map_err(|error| SshError::classify(ssh.terminal_command(), &error))
 }

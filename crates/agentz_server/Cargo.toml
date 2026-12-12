@@ -43,6 +43,7 @@ polling.workspace = true
 projects.workspace = true
 pulldown-cmark.workspace = true
 registry.workspace = true
+releases.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 rusqlite.workspace = true
@@ -50,7 +51,9 @@ search_folding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
+sha2.workspace = true
 sysinfo.workspace = true
+tempfile.workspace = true
 toml.workspace = true
 ignore.workspace = true
 tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
@@ -68,5 +71,5 @@ core-foundation.workspace = true
 
 [dev-dependencies]
 http_client = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
+releases = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }

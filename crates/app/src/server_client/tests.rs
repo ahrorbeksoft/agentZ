@@ -69,10 +69,26 @@ fn downloads_other_machines_servers_from_the_release() {
          {digest}  agentZ-linux-x86_64.tar.xz\n"
     );
     let downloads = Arc::new(AtomicUsize::new(0));
+    let asset = |name: &str| {
+        serde_json::json!({
+            "name": name,
+            "browser_download_url": format!("https://example.com/download/v9.9.9/{name}"),
+        })
+    };
+    let release = serde_json::json!({
+        "tag_name": "v9.9.9",
+        "assets": [
+            asset("SHA256SUMS"),
+            asset("agentz-server-aarch64-unknown-linux-musl.gz"),
+            asset("agentz-server-x86_64-unknown-linux-musl.gz"),
+        ],
+    })
+    .to_string();
     let http_client = {
         let downloads = downloads.clone();
         http_client::FakeHttpClient::create(move |request| {
             let body = match request.uri().path() {
+                "/repos/agentZ/releases/tags/v9.9.9" => Some(release.clone().into_bytes()),
                 "/download/v9.9.9/SHA256SUMS" => Some(checksums.clone().into_bytes()),
                 "/download/v9.9.9/agentz-server-aarch64-unknown-linux-musl.gz"
                 | "/download/v9.9.9/agentz-server-x86_64-unknown-linux-musl.gz" => {
@@ -100,7 +116,7 @@ fn downloads_other_machines_servers_from_the_release() {
         smol::block_on(download_remote_server(
             http_client.as_ref(),
             directory.path(),
-            "https://example.com/download",
+            "https://example.com/repos/agentZ",
             "v9.9.9",
             platform,
         ))
@@ -115,7 +131,7 @@ fn downloads_other_machines_servers_from_the_release() {
 
     let error = download("Linux", "x86_64").expect_err("is damaged");
     assert!(
-        format!("{error:#}").contains("SHA-256 mismatch"),
+        format!("{error:#}").contains("doesn't match agentZ v9.9.9's SHA256SUMS"),
         "{error:#}"
     );
     assert!(
@@ -127,7 +143,8 @@ fn downloads_other_machines_servers_from_the_release() {
     let error = download("Darwin", "arm64").expect_err("isn't in the release");
     assert_eq!(
         format!("{error:#}"),
-        "agentZ v9.9.9 has no agentz-server for macOS aarch64"
+        "downloading agentz-server for macOS aarch64: SHA256SUMS of agentZ v9.9.9 doesn't name \
+         agentz-server-aarch64-apple-darwin.gz"
     );
 }
 /// herdr's wake recovery: a machine over SSH that waits to reconnect is tried now, keeping

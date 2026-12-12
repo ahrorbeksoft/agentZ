@@ -1,0 +1,197 @@
+//! `agentz-server update`: has the running server hand off to the binary installed at its
+//! path, or with `--latest [version]` download that release's server itself first (round
+//! topic 8 A in `design/updates/`), printing each step. It speaks the bare protocol, so a
+//! newer binary can update an older server whatever their protocol versions.
+
+use std::time::{Duration, Instant};
+
+use agentz_client::bare::{BareConnection, BareResult};
+use agentz_protocol::CAPABILITY_HAND_OFF;
+use agentz_protocol::ClientKind;
+use agentz_protocol::bare::{BareResponse, UpdateFailure, UpdateStage, UpdateStep};
+use anyhow::{Context as _, Result, bail};
+use reqwest_client::ReqwestClient;
+
+use crate::VERSION;
+
+/// How long the new server has to answer once the old one handed off.
+const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `latest` is `Some` with `--latest`, holding the version asked for, if any.
+pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<String>>) -> Result<()> {
+    let socket = paths::server_socket();
+    let Some(mut connection) = connect(&socket).await? else {
+        return match latest {
+            Some(version) => install_without_server(version).await,
+            None => {
+                println!("No server is running on {}.", socket.display());
+                Ok(())
+            }
+        };
+    };
+    let old_pid = connection.welcome().pid;
+    if !connection
+        .welcome()
+        .capabilities
+        .iter()
+        .any(|capability| capability == CAPABILITY_HAND_OFF)
+    {
+        bail!(
+            "the server (pid {old_pid}) can't hand off. `agentz-server stop` stops it, ending \
+             its terminals and turns"
+        );
+    }
+    let result = match latest {
+        Some(version) => {
+            let mut printer = StepPrinter::default();
+            connection
+                .update_to(version, stop_running_turns, &mut |step| printer.print(step))
+                .await
+        }
+        None => connection.hand_off(stop_running_turns).await,
+    };
+    let result = result.with_context(|| {
+        format!(
+            "the server (pid {old_pid}) closed the connection before it answered; see {}",
+            paths::server_log_file().display()
+        )
+    })?;
+    drop(connection);
+    match outcome(result, old_pid)? {
+        Some(message) => println!("{message}"),
+        None => wait_for_new_server(&socket, old_pid).await?,
+    }
+    Ok(())
+}
+
+async fn connect(socket: &std::path::Path) -> Result<Option<BareConnection>> {
+    agentz_client::bare::connect_local(socket, ClientKind::Cli, VERSION.to_string()).await
+}
+
+/// What to print when the server didn't hand off, `None` when it did, or why it failed.
+fn outcome(result: BareResult, old_pid: u32) -> Result<Option<String>> {
+    match result {
+        Ok(BareResponse::HandedOff) => Ok(None),
+        Ok(BareResponse::AlreadyCurrent(version)) => Ok(Some(format!(
+            "The server (pid {old_pid}) already runs agentZ {version}."
+        ))),
+        Ok(BareResponse::TurnsRunning(threads)) => bail!(
+            "the server (pid {old_pid}) wasn't updated: turns that can't be handed over are \
+             running in {}. `agentz-server update --stop-running-turns` stops them and updates",
+            threads.join(", ")
+        ),
+        Ok(response) => bail!("unexpected response: {response:?}"),
+        Err(failure) => Err(failure_message(&failure, Some(old_pid))),
+    }
+}
+
+fn failure_message(failure: &UpdateFailure, old_pid: Option<u32>) -> anyhow::Error {
+    let what = match failure.stage {
+        UpdateStage::Download => "downloading the server failed",
+        UpdateStage::Checksum => "the download didn't match the release's checksums",
+        UpdateStage::Install => "installing the server failed",
+        UpdateStage::HandOff => "handing off failed",
+    };
+    match old_pid {
+        Some(pid) => anyhow::anyhow!(
+            "{what}, so the server (pid {pid}) keeps running: {}",
+            failure.message
+        ),
+        None => anyhow::anyhow!("{what}: {}", failure.message),
+    }
+}
+
+/// The new server listens on the same socket; the old one may still accept a connection as it
+/// exits.
+async fn wait_for_new_server(socket: &std::path::Path, old_pid: u32) -> Result<()> {
+    let deadline = Instant::now() + TAKEOVER_TIMEOUT;
+    loop {
+        if let Some(connection) = connect(socket).await.ok().flatten()
+            && connection.welcome().pid != old_pid
+        {
+            println!(
+                "Updated the server: pid {old_pid} handed its terminals and agents to pid {} \
+                 ({}).",
+                connection.welcome().pid,
+                connection.welcome().server_version
+            );
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "the server (pid {old_pid}) handed off, but the new one doesn't answer; see {}",
+                paths::server_log_file().display()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// With no server running, `--latest` installs the release's server over this binary, for
+/// the next start.
+async fn install_without_server(version: Option<String>) -> Result<()> {
+    let executable = std::env::current_exe().context("finding this executable")?;
+    let http_client = ReqwestClient::user_agent(&format!("agentZ/{VERSION}"))?;
+    let printer = std::sync::Mutex::new(StepPrinter::default());
+    let installed = agentz_server::self_update::install_release(
+        &http_client,
+        &releases::releases_url(),
+        VERSION,
+        &executable,
+        version.as_deref(),
+        &|step| {
+            if let Ok(mut printer) = printer.lock() {
+                printer.print(step);
+            }
+        },
+    )
+    .await
+    .map_err(|failure| failure_message(&failure, None))?;
+    match installed {
+        agentz_server::self_update::Installed::Version(version) => println!(
+            "No server is running; installed agentz-server {version} at {}.",
+            executable.display()
+        ),
+        agentz_server::self_update::Installed::AlreadyCurrent(version) => {
+            println!("No server is running, and this one is agentZ {version} already.")
+        }
+    }
+    Ok(())
+}
+
+/// Prints each step once as it starts, and the download every 25%.
+#[derive(Default)]
+struct StepPrinter {
+    last: Option<UpdateStep>,
+    downloaded_quarter: Option<u64>,
+}
+
+impl StepPrinter {
+    fn print(&mut self, step: UpdateStep) {
+        match step {
+            UpdateStep::Downloading { received, total } => {
+                let quarter = total
+                    .filter(|total| *total > 0)
+                    .map(|total| received.saturating_mul(4) / total);
+                if !matches!(self.last, Some(UpdateStep::Downloading { .. })) {
+                    match total {
+                        Some(total) => println!("Downloading agentz-server ({} KB)…", total / 1024),
+                        None => println!("Downloading agentz-server…"),
+                    }
+                } else if let Some(quarter) = quarter
+                    && self.downloaded_quarter != Some(quarter)
+                    && quarter > 0
+                {
+                    println!("  {}%", quarter * 25);
+                }
+                self.downloaded_quarter = quarter;
+            }
+            step if self.last == Some(step) => {}
+            UpdateStep::Checking => println!("Reading the release…"),
+            UpdateStep::Verifying => println!("Checking it against the release's SHA256SUMS…"),
+            UpdateStep::Installing => println!("Installing it over the server's binary…"),
+            UpdateStep::HandingOff => println!("Handing the terminals and agents to it…"),
+        }
+        self.last = Some(step);
+    }
+}

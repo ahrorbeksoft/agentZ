@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
-    CAPABILITY_HAND_OFF, ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, Request,
-    Response, ServerMessage, ServerWelcome, ToolCaller, read_message, write_message,
+    ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, Request, Response, ServerMessage,
+    ServerWelcome, ToolCaller, read_message, write_message,
 };
 use agentz_server::handoff::{HandedOver, Takeover};
 use agentz_server::{AgentControl, CustomAgent, ServerConfig};
@@ -27,6 +27,7 @@ use tokio::net::{UnixListener, UnixStream};
 use util::ResultExt as _;
 
 mod mcp_bridge;
+mod update_command;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,6 +68,11 @@ enum Command {
         /// Stops turns that can't be handed over instead of refusing to update.
         #[arg(long)]
         stop_running_turns: bool,
+        /// First has the server download the newest release's server (or VERSION's), check it
+        /// against the release's SHA256SUMS and install it at its path. With no server
+        /// running, installs it over this binary.
+        #[arg(long, value_name = "VERSION", num_args = 0..=1)]
+        latest: Option<Option<String>>,
     },
     /// Serves the agent-control tools to an agent over MCP's stdio transport. agentZ gives it
     /// to every agent session, with its credential in `AGENTZ_MCP_TOKEN`.
@@ -123,7 +129,10 @@ fn main() {
         Command::Start => start(),
         Command::Proxy => start().and_then(|()| run_proxy()),
         Command::Stop => block_on(stop()),
-        Command::Update { stop_running_turns } => block_on(update(stop_running_turns)),
+        Command::Update {
+            stop_running_turns,
+            latest,
+        } => block_on(update_command::update(stop_running_turns, latest)),
         Command::McpBridge => block_on(mcp_bridge::run()),
         Command::Tools => block_on(tools()),
         Command::Call {
@@ -241,6 +250,7 @@ async fn serve(
             data_dir: paths::data_dir().clone(),
             version: VERSION.to_string(),
             http_client,
+            releases_url: releases::releases_url(),
             shell_environment_ready,
             custom_agents,
             agent_control: Some(AgentControl {
@@ -565,6 +575,7 @@ async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer, ServerWelc
         protocol_version: PROTOCOL_VERSION,
         client_version: VERSION.to_string(),
         client_kind: ClientKind::Cli,
+        bare: false,
     };
     write_message(&mut writer, &hello).await?;
     let welcome: ServerWelcome = read_message(&mut reader)
@@ -613,72 +624,4 @@ async fn stop() -> Result<()> {
     }
     log::info!("stopped the server (pid {})", welcome.pid);
     Ok(())
-}
-
-/// Has the running server hand off to the binary installed at its path, as the app's Update
-/// Server does, and waits for the new server to answer.
-async fn update(stop_running_turns: bool) -> Result<()> {
-    let socket = paths::server_socket();
-    let Some((mut reader, mut writer, welcome)) = connect_cli(&socket).await? else {
-        println!("No server is running on {}.", socket.display());
-        return Ok(());
-    };
-    let old_pid = welcome.pid;
-    if let Some(error) = welcome.error {
-        bail!(
-            "the server (pid {old_pid}) refused the connection, so it can't be asked to hand \
-             off: {error}. `agentz-server stop` stops it, ending its terminals and turns"
-        );
-    }
-    if !welcome
-        .capabilities
-        .iter()
-        .any(|capability| capability == CAPABILITY_HAND_OFF)
-    {
-        bail!(
-            "the server (pid {old_pid}) can't hand off. `agentz-server stop` stops it, ending \
-             its terminals and turns"
-        );
-    }
-    let request = Request::HandOff { stop_running_turns };
-    match request_once(&mut reader, &mut writer, request).await? {
-        Some(Ok(Response::Ok)) => {}
-        Some(Ok(Response::TurnsRunning(threads))) => bail!(
-            "the server (pid {old_pid}) wasn't updated: turns that can't be handed over are \
-             running in {}. `agentz-server update --stop-running-turns` stops them and updates",
-            threads.join(", ")
-        ),
-        Some(Ok(response)) => bail!("unexpected response: {response:?}"),
-        Some(Err(error)) => bail!(
-            "handing off failed, so the server (pid {old_pid}) keeps running: {}",
-            error.message
-        ),
-        None => bail!(
-            "the server (pid {old_pid}) closed the connection before it answered; see {}",
-            paths::server_log_file().display()
-        ),
-    }
-    drop((reader, writer));
-    // The new server listens on the same socket; the old one may still accept a connection
-    // as it exits.
-    let deadline = Instant::now() + START_TIMEOUT;
-    loop {
-        if let Some((_, _, welcome)) = connect_cli(&socket).await.ok().flatten()
-            && welcome.pid != old_pid
-        {
-            println!(
-                "Updated the server: pid {old_pid} handed its terminals and agents to pid {} \
-                 ({}).",
-                welcome.pid, welcome.server_version
-            );
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            bail!(
-                "the server (pid {old_pid}) handed off, but the new one doesn't answer; see {}",
-                paths::server_log_file().display()
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }

@@ -275,7 +275,15 @@ pub(super) async fn maintain_connection(
                 connect(&runtime, ssh, http_client.clone(), upload_progress)
                     .await
                     .map_err(|error| {
-                        if error.needs_attention {
+                        if let Some(mismatch) = error
+                            .protocol_mismatch
+                            .as_ref()
+                            .filter(|mismatch| mismatch.server_is_older())
+                        {
+                            MachineStatus::NeedsUpdate {
+                                server_version: mismatch.server_version.clone().into(),
+                            }
+                        } else if error.needs_attention {
                             MachineStatus::Attention {
                                 error: error.message.into(),
                                 hint: error.hint.map(SharedString::from),
@@ -365,7 +373,9 @@ pub(super) async fn maintain_connection(
             return;
         };
         let wait = match &status {
-            MachineStatus::Attention { .. } => ATTENTION_RETRY_DELAY,
+            MachineStatus::Attention { .. } | MachineStatus::NeedsUpdate { .. } => {
+                ATTENTION_RETRY_DELAY
+            }
             _ if woke_recently => delay.min(WAKE_RETRY_DELAY),
             _ => delay,
         };
@@ -425,6 +435,9 @@ async fn connect(
                 message: format!("{error:#}"),
                 needs_attention: false,
                 hint: None,
+                protocol_mismatch: error
+                    .downcast_ref::<agentz_client::ProtocolMismatch>()
+                    .cloned(),
             }),
         Some(ssh) => runtime
             .spawn(async move {
@@ -444,6 +457,7 @@ async fn connect(
                 message: format!("the connection task ended: {error}"),
                 needs_attention: false,
                 hint: None,
+                protocol_mismatch: None,
             })?
             .map(|connected| {
                 (

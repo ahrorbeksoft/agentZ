@@ -189,6 +189,7 @@ dependencies = [
  "agentz_protocol",
  "agentz_server",
  "anyhow",
+ "base64 0.22.1",
  "child_process",
  "collections",
  "futures",
@@ -256,12 +257,14 @@ dependencies = [
  "pulldown-cmark",
  "regex",
  "registry",
+ "releases",
  "reqwest_client",
  "rusqlite",
  "search_folding",
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha2 0.10.9",
  "sysinfo",
  "tempfile",
  "tokio",
@@ -456,7 +459,7 @@ dependencies = [
  "percent-encoding",
  "projects",
  "regex",
- "registry",
+ "releases",
  "reqwest_client",
  "scheduler",
  "search_folding",
@@ -6862,6 +6865,25 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "util",
+]
+
+[[package]]
+name = "releases"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-compression",
+ "async-fs",
+ "futures",
+ "http_client",
+ "log",
+ "reqwest_client",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
  "util",
 ]
 

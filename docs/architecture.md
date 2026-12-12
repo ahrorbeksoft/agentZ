@@ -82,6 +82,19 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 - Length-prefixed JSON over any byte stream. The handshake carries protocol and server versions,
   machine id, OS/arch, the build hash, and a capability list. Clients disable only the feature a
   capability is missing for, never the connection: remote servers outlive client releases.
+- **The protocol gate** (`bare.rs`, the server's `connection.rs` and `bare_connection.rs`,
+  `agentz_client/src/bare.rs`; t3code's outdated-host path, `design/updates/` topic 9 A):
+  `PROTOCOL_VERSION` is raised by hand whenever frames change in a way the other side would
+  refuse. `ClientHello` and `ServerWelcome` never change but by new fields with defaults, so
+  any client can say hello to any server. A server whose protocol differs from the client's
+  answers with `welcome.error` and keeps the connection for the bare protocol only: a small
+  enum of its own (`BareRequest`: `UpdateTo`, `UploadServer`, `HandOff`, with
+  `BareServerMessage`'s progress and answers), which never changes either, so a newer client
+  can always update an older server; any other frame ends the connection. A client asks for
+  the bare protocol outright with `ClientHello::bare` (`agentz-server update` does, whatever
+  the server's protocol). The app shows a machine whose server is older as needing an update
+  (`MachineStatus::NeedsUpdate`, `agentz_client::ProtocolMismatch`; below, under Machines
+  over SSH); a newer one needs attention, as before.
 - Requests have ids; the server sends a request's changes before its response, so after
   `CreateThread` returns, the client already has the thread (`agentz_client`).
 - The session subscription (projects, threads, states, spaces) is always on; thread details and
@@ -152,17 +165,18 @@ GPUI resolves a `secondary-` keystroke (Cmd on macOS, Ctrl elsewhere) only in
 `KeyBinding::load`, at run time, for the web; agentZ binds its keys in code with
 `KeyBinding::new` and `text_input::secondary!`, which gives `cmd-` or `ctrl-` as it's built.
 Zed's `github_releases` downloads on a GPUI executor, which the server doesn't have, so
-`registry::download` is its download and extraction, awaited directly, for agents' binaries,
-Node.js and the servers the app downloads for other machines. The workspace's `chrono` takes
+`registry::download` is its download and extraction, awaited directly, for agents' binaries
+and Node.js; agentZ's own servers come through `releases`. The workspace's `chrono` takes
 `clock`, which Zed's other crates turn on for `ui`, and the external dependencies mirror Zed's
 list, most of them unused (`unused_workspace_dependencies` is allowed).
 
 | Crate | What it is |
 |---|---|
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
-| `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update`, `mcp-bridge`, `tools`, `call`, and the hidden `open-url`). `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
+| `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update` (in `update_command.rs`), `mcp-bridge`, `tools`, `call`, and the hidden `open-url`); `self_update.rs` puts a downloaded or uploaded server at its path. `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
 | `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
-| `agentz_client` | A connection to a server, and starting a local one; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`). |
+| `agentz_client` | A connection to a server, and starting a local one; `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`). |
+| `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.8.0 (ACP schema 1.24.0) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
@@ -216,8 +230,14 @@ server's designated requirement, so it survives updates as the app's does.
   server (`agentZ-macos-aarch64.dmg` and `agentZ-macos-x86_64.dmg`, LZMA-compressed, and
   `agentZ-linux-x86_64.tar.xz` from `tooling/bundle-linux.sh`, on Ubuntu 22.04 for an older
   glibc), and publishes a GitHub release with them, each server as
-  `agentz-server-<rust target>.gz`, and `SHA256SUMS`. There's no update server: remote
-  machines install and update over SSH (Machines over SSH below). Servers are built with the
+  `agentz-server-<rust target>.gz`, and `SHA256SUMS`. There's no update server: releases are
+  read from GitHub's API (`https://api.github.com/repos/ahrorbeksoft/agentZ/releases/latest`
+  or `/releases/tags/v<version>`, unauthenticated, as t3code reads them) by the `releases`
+  crate, which the app and the server share, and every server downloaded is checked against
+  the release's `SHA256SUMS` before it's unpacked, beside where it goes so the final rename
+  never crosses file systems; one the sums don't name, or that doesn't match, is deleted and
+  nothing is installed (`design/updates/plan.md`). Remote machines install and update over
+  SSH, or download their own server (Machines over SSH below). Servers are built with the
   `release-server` profile: fat LTO and stripped, which make them smaller without slowing
   them; not `opt-level = "s"`, which makes slower code, since speed comes before size (the
   user's word of October 22, 2026); and not `panic = "abort"`, which would let one task's
@@ -3946,9 +3966,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   `AGENTZ_REMOTE_SERVERS`, beside itself, in the bundle's `Resources` and in
   `target/remote-servers` (development builds); a published app (built with
   `AGENTZ_RELEASE_TAG`) carries none of them and downloads
-  `agentz-server-<rust target>.gz` from its own release instead, as Zed downloads its remote
-  server, checked against the release's `SHA256SUMS` and kept unpacked in
-  `remote-servers/<tag>/` in the data directory, older releases' removed.
+  `agentz-server-<rust target>.gz` from its own release instead (`releases::download_server`),
+  as Zed downloads its remote server, checked against the release's `SHA256SUMS` and kept
+  unpacked in `remote-servers/<tag>/` in the data directory, older releases' removed.
 - **Updates**: an older server keeps running beside the new binary (over SSH told by the
   installed SHA-256, on this Mac by the binary's modification time); the title bar shows it and
   Settings › Machines offers Update Server (Restart Server… for servers without the
@@ -3963,6 +3983,36 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   the update anyway, stopping what runs there. `agentz-server update` sends the same handoff
   from the command line, prints the outcome (the new server's pid), and fails with the reason,
   the old server still running, when it can't; with no server running it says so.
+- **A server's own download** (`self_update.rs`, `bare_connection.rs`; `design/updates/`
+  topics 7 A, 8 A and 10 D): `BareRequest::UpdateTo { version }` has the server read the
+  release of `version` (the newest with none) from `AGENTZ_RELEASES_URL` or GitHub, download
+  its own `agentz-server-<rust target>.gz` beside its binary, check it, rename it over its
+  own path and record its SHA-256 beside it (`agentz-server.sha256`, as the SSH installer
+  does, so an app that would upload the same binary sees it's there; not inside an app
+  bundle, whose signature a new file would break), then hand off as `HandOff` does. It
+  reports its steps (reading the release, downloading with how much has arrived, verifying,
+  installing, handing off) as `BareServerMessage::Progress`. A release of the version it runs
+  downloads nothing (`AlreadyCurrent`), and turns that can't be handed over are asked about
+  before anything is downloaded. Failures come back as `UpdateFailure` with their stage
+  (download, checksum, install, hand-off) and reason, and the old binary keeps running; a
+  binary renamed in but not handed off to is left in place, as after an SSH upload. When the
+  server can't reach the release (a download failure), the client sends its own copy in
+  parts over the same connection (`BareRequest::UploadServer`, checked against its SHA-256
+  before it's renamed in) and asks for the hand-off (`BareConnection::update_with_fallback`),
+  so a machine reached only over the network can be updated; over SSH the app installs it
+  as it connects, as before. `agentz-server update --latest [version]` asks the running
+  server for the same, printing each step, and fails with the stage's reason, the old server
+  still running ("the download didn't match the release's checksums, so the server (pid 4121)
+  keeps running: …"); with no server running, it installs the release's server over the
+  binary it runs. Plain `update` asks for the hand-off over the bare protocol too, so a newly
+  installed binary can update a server of another protocol.
+- **A server too old to connect to** (`server_client/bare_update.rs`, the gate under
+  Protocol): its row in Settings › Machines says "Needs an update to connect · runs 0.5.0"
+  with Update Server (and Update All counts it), its threads stay closed with "Update proton
+  to open" over the composer, the title bar marks it, and breadcrumbs say "Update required".
+  Update Server asks it for the hand-off over a bare connection of its own (the binary
+  connecting installed over SSH, or this Mac's bundle's), then reconnects at once; a failed
+  hand-off asks as above.
 - **Machines settings** (`settings_page/machines_page.rs`, `machine_modal.rs`, `machine_icon_picker.rs`,
   t3code's `ConnectionsSettings.tsx` and `EnvironmentRow`): one row per machine with its icon,
   name, and one line of transport, status and (when an update is installed) the server's

@@ -1,0 +1,341 @@
+//! Reading agentZ's GitHub releases and downloading a server from one, checked against the
+//! release's `SHA256SUMS` before it's unpacked. The app (other machines' servers) and the
+//! server (its own update, `agentz-server update --latest`) share it, so there's one way a
+//! release is read and checked (`design/updates/plan.md`, Reading releases and Verifying).
+
+use std::path::Path;
+
+use anyhow::{Context as _, Result, anyhow};
+use async_compression::futures::bufread::GzipDecoder;
+use futures::io::BufReader;
+use futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use http_client::{
+    AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request, StatusCode,
+};
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+
+/// GitHub's API for agentZ's repository, unauthenticated, as t3code reads its releases.
+pub const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/ahrorbeksoft/agentZ";
+/// Names another place that answers as [`GITHUB_RELEASES_URL`] does, as tests serve a fake
+/// release from a local server.
+pub const RELEASES_URL_VARIABLE: &str = "AGENTZ_RELEASES_URL";
+/// The release's listing of every asset's SHA-256, as `sha256sum` prints it.
+const CHECKSUMS_ASSET: &str = "SHA256SUMS";
+const COPY_BUFFER_SIZE: usize = 64 * 1024;
+
+/// Where releases are read from: [`RELEASES_URL_VARIABLE`], or GitHub.
+pub fn releases_url() -> String {
+    std::env::var(RELEASES_URL_VARIABLE)
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| GITHUB_RELEASES_URL.to_string())
+}
+
+/// A published release, as GitHub's API describes it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Release {
+    #[serde(rename = "tag_name")]
+    pub tag: String,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Asset {
+    pub name: String,
+    #[serde(rename = "browser_download_url")]
+    pub url: String,
+}
+
+impl Release {
+    /// The version it publishes: its tag without the `v`.
+    pub fn version(&self) -> &str {
+        self.tag.strip_prefix('v').unwrap_or(&self.tag)
+    }
+
+    pub fn asset(&self, name: &str) -> Result<&Asset> {
+        self.assets
+            .iter()
+            .find(|asset| asset.name == name)
+            .ok_or_else(|| anyhow!("agentZ {} has no {name}", self.tag))
+    }
+}
+
+/// The tag a version is published under: `0.5.1` and `v0.5.1` are both `v0.5.1`.
+pub fn tag(version: &str) -> String {
+    format!("v{}", version.trim_start_matches('v'))
+}
+
+/// The asset holding the server for a Rust target.
+pub fn server_asset_name(rust_target: &str) -> String {
+    format!("agentz-server-{rust_target}.gz")
+}
+
+/// The newest release, or the one of `version`. A draft or prerelease is never the latest.
+pub async fn read_release(
+    http_client: &dyn HttpClient,
+    releases_url: &str,
+    version: Option<&str>,
+) -> Result<Release> {
+    let url = match version {
+        Some(version) => format!("{releases_url}/releases/tags/{}", tag(version)),
+        None => format!("{releases_url}/releases/latest"),
+    };
+    let request = Request::builder()
+        .uri(&url)
+        .header("Accept", "application/vnd.github+json")
+        .follow_redirects(RedirectPolicy::FollowAll)
+        .body(AsyncBody::empty())?;
+    let mut response = http_client
+        .send(request)
+        .await
+        .with_context(|| format!("reading {url}"))?;
+    if response.status() == StatusCode::NOT_FOUND
+        && let Some(version) = version
+    {
+        anyhow::bail!("agentZ has no release {}", tag(version));
+    }
+    anyhow::ensure!(
+        response.status().is_success(),
+        "reading {url}: {}",
+        response.status()
+    );
+    let mut body = String::new();
+    response
+        .body_mut()
+        .read_to_string(&mut body)
+        .await
+        .with_context(|| format!("reading {url}"))?;
+    serde_json::from_str(&body).with_context(|| format!("parsing {url}"))
+}
+
+/// An asset's SHA-256 in a `sha256sum` listing.
+pub fn checksum<'a>(checksums: &'a str, asset: &str) -> Option<&'a str> {
+    checksums.lines().find_map(|line| {
+        let (digest, name) = line.split_once(char::is_whitespace)?;
+        let name = name.trim_start();
+        (name.strip_prefix('*').unwrap_or(name) == asset).then_some(digest)
+    })
+}
+
+/// Where a download is, for showing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadStep {
+    /// Reported as each whole percent arrives, or every megabyte when the size isn't known.
+    Downloading {
+        received: u64,
+        total: Option<u64>,
+    },
+    Verifying,
+    Installing,
+}
+
+/// Which part of a download failed, so each can say so (round topic 10) and the app can tell
+/// a server that can't reach the release from one that can't install it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedStep {
+    /// The release, its `SHA256SUMS` or the asset couldn't be read.
+    Download,
+    /// The asset isn't in `SHA256SUMS`, or doesn't match it.
+    Checksum,
+    /// It couldn't be unpacked or put in place (permissions, a full disk).
+    Install,
+}
+
+#[derive(Debug)]
+pub struct DownloadError {
+    pub step: FailedStep,
+    pub error: anyhow::Error,
+}
+
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:#}", self.error)
+    }
+}
+
+impl std::error::Error for DownloadError {}
+
+fn failed(step: FailedStep) -> impl FnOnce(anyhow::Error) -> DownloadError {
+    move |error| DownloadError { step, error }
+}
+
+/// Downloads `agentz-server-<rust target>.gz` from the release beside `destination`, checks it
+/// against the release's `SHA256SUMS`, unpacks it and renames it over `destination`, ready
+/// to run. A download that doesn't match is deleted, and `destination` is left as it was.
+/// Returns the SHA-256 of the unpacked server, which the SSH installer records beside it.
+pub async fn download_server(
+    http_client: &dyn HttpClient,
+    release: &Release,
+    rust_target: &str,
+    destination: &Path,
+    on_step: &(dyn Fn(DownloadStep) + Send + Sync),
+) -> Result<String, DownloadError> {
+    let name = server_asset_name(rust_target);
+    let checksums = release
+        .asset(CHECKSUMS_ASSET)
+        .map_err(failed(FailedStep::Download))?;
+    let checksums = download_text(http_client, &checksums.url)
+        .await
+        .map_err(failed(FailedStep::Download))?;
+    let expected = checksum(&checksums, &name)
+        .ok_or_else(|| {
+            anyhow!(
+                "{CHECKSUMS_ASSET} of agentZ {} doesn't name {name}",
+                release.tag
+            )
+        })
+        .map_err(failed(FailedStep::Checksum))?
+        .to_string();
+    let asset = release.asset(&name).map_err(failed(FailedStep::Download))?;
+
+    // Beside the destination, so the final rename never crosses file systems.
+    let directory = destination
+        .parent()
+        .with_context(|| format!("{} has no folder", destination.display()))
+        .map_err(failed(FailedStep::Install))?;
+    async_fs::create_dir_all(directory)
+        .await
+        .with_context(|| format!("creating {}", directory.display()))
+        .map_err(failed(FailedStep::Install))?;
+    let compressed = temporary_file(directory, ".agentz-server-download-")?;
+
+    log::info!("downloading {}", asset.url);
+    let mut response = http_client
+        .get(&asset.url, AsyncBody::empty(), true)
+        .await
+        .with_context(|| format!("downloading {}", asset.url))
+        .map_err(failed(FailedStep::Download))?;
+    if !response.status().is_success() {
+        return Err(DownloadError {
+            step: FailedStep::Download,
+            error: anyhow!("downloading {}: {}", asset.url, response.status()),
+        });
+    }
+    let total = response
+        .headers()
+        .get(http_client::http::header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse().ok());
+    let mut file = async_file(&compressed)?;
+    let report = |received| on_step(DownloadStep::Downloading { received, total });
+    let digest = copy_hashing(response.body_mut(), &mut file, report, total)
+        .await
+        .with_context(|| format!("downloading {}", asset.url))
+        .map_err(failed(FailedStep::Download))?;
+
+    on_step(DownloadStep::Verifying);
+    if !digest.eq_ignore_ascii_case(&expected) {
+        // Dropping the temporary file deletes it.
+        return Err(DownloadError {
+            step: FailedStep::Checksum,
+            error: anyhow!(
+                "{name} doesn't match agentZ {}'s {CHECKSUMS_ASSET} (expected {expected}, got \
+                 {digest})",
+                release.tag
+            ),
+        });
+    }
+
+    on_step(DownloadStep::Installing);
+    let unpacked = temporary_file(directory, ".agentz-server-unpack-")?;
+    let install = async {
+        let reader = async_fs::File::open(compressed.path())
+            .await
+            .context("reading the download")?;
+        let mut decoder = GzipDecoder::new(BufReader::new(reader));
+        let mut file = async_file(&unpacked).map_err(|error| error.error)?;
+        let digest = copy_hashing(&mut decoder, &mut file, |_| {}, None)
+            .await
+            .with_context(|| format!("unpacking {name}"))?;
+        util::fs::make_file_executable(unpacked.path())
+            .await
+            .context("making it executable")?;
+        anyhow::Ok(digest)
+    };
+    let digest = install.await.map_err(failed(FailedStep::Install))?;
+    unpacked
+        .persist(destination)
+        .map_err(|error| anyhow::Error::from(error.error))
+        .with_context(|| format!("installing {}", destination.display()))
+        .map_err(failed(FailedStep::Install))?;
+    Ok(digest)
+}
+
+fn temporary_file(
+    directory: &Path,
+    prefix: &str,
+) -> Result<tempfile::NamedTempFile, DownloadError> {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempfile_in(directory)
+        .with_context(|| format!("creating a file in {}", directory.display()))
+        .map_err(failed(FailedStep::Install))
+}
+
+fn async_file(file: &tempfile::NamedTempFile) -> Result<async_fs::File, DownloadError> {
+    file.as_file()
+        .try_clone()
+        .map(async_fs::File::from)
+        .with_context(|| format!("opening {}", file.path().display()))
+        .map_err(failed(FailedStep::Install))
+}
+
+async fn download_text(http_client: &dyn HttpClient, url: &str) -> Result<String> {
+    let mut response = http_client
+        .get(url, AsyncBody::empty(), true)
+        .await
+        .with_context(|| format!("downloading {url}"))?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "downloading {url}: {}",
+        response.status()
+    );
+    let mut text = String::new();
+    response
+        .body_mut()
+        .read_to_string(&mut text)
+        .await
+        .with_context(|| format!("reading {url}"))?;
+    Ok(text)
+}
+
+/// Copies `reader` into `writer`, returning the SHA-256 of what passed. `on_progress` hears
+/// how much has, at each whole percent of `total`, or every megabyte without one.
+async fn copy_hashing(
+    mut reader: impl AsyncRead + Unpin,
+    writer: &mut (impl AsyncWrite + Unpin),
+    on_progress: impl Fn(u64),
+    total: Option<u64>,
+) -> Result<String> {
+    const UNSIZED_STEP: u64 = 1024 * 1024;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; COPY_BUFFER_SIZE];
+    let mut received = 0u64;
+    let mut reported = None;
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..read]).await?;
+        hasher.update(&buffer[..read]);
+        received += read as u64;
+        let mark = match total {
+            Some(total) if total > 0 => received.saturating_mul(100) / total,
+            _ => received / UNSIZED_STEP,
+        };
+        if reported != Some(mark) {
+            reported = Some(mark);
+            on_progress(received);
+        }
+    }
+    writer.flush().await?;
+    writer.close().await?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+#[cfg(test)]
+mod tests;

@@ -59,6 +59,7 @@ fn starts_proxies_and_stops() {
             protocol_version: PROTOCOL_VERSION,
             client_version: "0.0.0-test".into(),
             client_kind: ClientKind::App,
+            bare: false,
         }))
         .expect("hello");
     let mut stdout = proxy.stdout.take().expect("stdout");
@@ -210,5 +211,166 @@ fn a_failed_update_keeps_the_old_server() {
 
     let status = server(data_dir.path(), "stop").status().expect("stop");
     assert!(status.success());
+    wait_for_exit(&old_pid);
+}
+
+/// A copy of the server in a folder of its own, gzipped as a release publishes it.
+fn server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
+    let bin_dir = tempfile::tempdir().expect("temp dir");
+    let installed = bin_dir.path().join("agentz-server");
+    std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
+    let compressed = Command::new("gzip")
+        .arg("-c")
+        .arg(&installed)
+        .output()
+        .expect("gzip");
+    assert!(compressed.status.success());
+    (bin_dir, installed, compressed.stdout)
+}
+
+fn release_asset() -> String {
+    let platform = agentz_client::ssh::RemotePlatform::current().expect("a published platform");
+    releases::server_asset_name(platform.rust_target())
+}
+
+fn run_installed(
+    installed: &Path,
+    data_dir: &Path,
+    releases_url: &str,
+    arguments: &[&str],
+) -> std::process::Output {
+    Command::new(installed)
+        .args(arguments)
+        .env("AGENTZ_DATA_DIR", data_dir)
+        .env(releases::RELEASES_URL_VARIABLE, releases_url)
+        .env("RUST_LOG", "warn")
+        .output()
+        .expect("runs")
+}
+
+/// `update --latest <version>` has the server download that release's server from a fake
+/// release, check it against `SHA256SUMS`, install it over its own binary (recording its
+/// SHA-256 as the SSH installer does) and hand off to it; with no server running, it installs
+/// over the binary it runs.
+#[test]
+fn updates_to_a_downloaded_release() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let (bin_dir, installed, compressed) = server_copy();
+    let binary = std::fs::read(&installed).expect("reads the server");
+    let digest = releases::test_support::sha256_hex(&binary);
+    let release = releases::test_support::FakeRelease::serve(
+        "99.0.0",
+        vec![(release_asset(), compressed)],
+        None,
+    );
+    let build_file = bin_dir.path().join("agentz-server.sha256");
+
+    let output = run_installed(
+        &installed,
+        data_dir.path(),
+        release.url(),
+        &["update", "--latest", "99.0.0"],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("No server is running; installed agentz-server 99.0.0"),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&build_file).expect("the build"),
+        format!("{digest}\n")
+    );
+    std::fs::remove_file(&build_file).expect("removes the build");
+
+    let output = run_installed(&installed, data_dir.path(), release.url(), &["start"]);
+    assert!(output.status.success());
+    let old_pid = pid(data_dir.path());
+    let output = run_installed(
+        &installed,
+        data_dir.path(),
+        release.url(),
+        &["update", "--latest", "99.0.0"],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for step in [
+        "Reading the release",
+        "Downloading agentz-server",
+        "SHA256SUMS",
+        "Handing the terminals",
+    ] {
+        assert!(stdout.contains(step), "{step}: {stdout}");
+    }
+    assert!(stdout.contains("Updated the server"), "{stdout}");
+    let new_pid = pid(data_dir.path());
+    assert_ne!(new_pid, old_pid);
+    wait_for_exit(&old_pid);
+    assert_eq!(std::fs::read(&installed).expect("reads the server"), binary);
+    assert_eq!(
+        std::fs::read_to_string(&build_file).expect("the build"),
+        format!("{digest}\n")
+    );
+    assert_eq!(
+        release
+            .requests()
+            .iter()
+            .filter(|path| path.as_str() == "/releases/tags/v99.0.0")
+            .count(),
+        2
+    );
+
+    let output = run_installed(&installed, data_dir.path(), release.url(), &["stop"]);
+    assert!(output.status.success());
+    wait_for_exit(&new_pid);
+}
+
+/// A download that doesn't match the release's checksums installs nothing, and the server
+/// keeps running.
+#[test]
+fn a_damaged_download_keeps_the_old_server() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let (bin_dir, installed, compressed) = server_copy();
+    let binary = std::fs::read(&installed).expect("reads the server");
+    let checksums = format!("{}  {}\n", "0".repeat(64), release_asset());
+    let release = releases::test_support::FakeRelease::serve(
+        "99.0.0",
+        vec![(release_asset(), compressed)],
+        Some(checksums),
+    );
+    let output = run_installed(&installed, data_dir.path(), release.url(), &["start"]);
+    assert!(output.status.success());
+    let old_pid = pid(data_dir.path());
+
+    let output = run_installed(
+        &installed,
+        data_dir.path(),
+        release.url(),
+        &["update", "--latest"],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "the download didn't match the release's checksums, so the server (pid {old_pid}) \
+             keeps running"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(pid(data_dir.path()), old_pid);
+    assert!(is_running(&old_pid));
+    assert_eq!(std::fs::read(&installed).expect("reads the server"), binary);
+    assert_eq!(std::fs::read_dir(bin_dir.path()).expect("lists").count(), 1);
+
+    let output = run_installed(&installed, data_dir.path(), release.url(), &["stop"]);
+    assert!(output.status.success());
     wait_for_exit(&old_pid);
 }

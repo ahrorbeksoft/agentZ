@@ -3,8 +3,9 @@
 
 use super::*;
 
+/// Clients of other protocol versions are in `updates.rs`: they can only update the server.
 #[tokio::test(flavor = "multi_thread")]
-async fn refuses_other_protocol_versions() {
+async fn welcomes_clients_of_its_protocol() {
     let Some(server) = TestServer::start() else {
         return;
     };
@@ -12,11 +13,6 @@ async fn refuses_other_protocol_versions() {
     assert_eq!(client.welcome.error, None);
     assert_eq!(client.welcome.pid, std::process::id());
     assert!(!client.welcome.machine.id.is_empty());
-
-    let mut client = TestClient::connect_with_version(&server.handle, PROTOCOL_VERSION + 1).await;
-    assert!(client.welcome.error.is_some());
-    let closed: Option<ServerMessage> = read_message(&mut client.reader).await.expect("read");
-    assert_eq!(closed, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -69,6 +65,7 @@ async fn an_unreadable_state_stops_the_server_and_keeps_the_threads_files() {
         data_dir: data_dir.path().to_path_buf(),
         version: "0.0.0-test".into(),
         http_client: Arc::new(http_client::BlockedHttpClient),
+        releases_url: "http://127.0.0.1:9".into(),
         shell_environment_ready: futures::future::ready(()).boxed().shared(),
         custom_agents: BTreeMap::new(),
         agent_control: None,

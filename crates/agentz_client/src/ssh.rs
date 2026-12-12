@@ -19,7 +19,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub use connect::{Connected, UploadProgress, connect};
+pub use connect::{Connected, UploadProgress, connect, connect_bare};
 pub use forwards::{HeldForward, LocalForward};
 
 /// Printed before a remote command's own output, so whatever the user's shell startup files
@@ -147,6 +147,8 @@ pub struct SshError {
     pub needs_attention: bool,
     /// What to do about it.
     pub hint: Option<String>,
+    /// The server speaks another protocol: it can only be updated.
+    pub protocol_mismatch: Option<crate::ProtocolMismatch>,
 }
 
 impl std::fmt::Display for SshError {
@@ -161,6 +163,7 @@ impl SshError {
     /// herdr's `saved_ssh_failure_needs_attention` and its hints. `command` is what reaches the
     /// machine from a terminal, which the hints name.
     pub fn classify(command: &str, error: &anyhow::Error) -> Self {
+        let protocol_mismatch = error.downcast_ref::<crate::ProtocolMismatch>().cloned();
         let message = format!("{error:#}");
         let lowercase = message.to_lowercase();
         let host_key = [
@@ -210,6 +213,7 @@ impl SshError {
             message,
             needs_attention,
             hint,
+            protocol_mismatch,
         }
     }
 }

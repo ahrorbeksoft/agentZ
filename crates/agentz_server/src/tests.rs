@@ -81,6 +81,7 @@ mod thread_watching;
 mod threads;
 mod titles;
 mod turns;
+mod updates;
 mod usage;
 mod usage_stats;
 mod workspaces;
@@ -162,6 +163,7 @@ impl TestServer {
             data_dir: data_dir.path().to_path_buf(),
             version: "0.0.0-test".into(),
             http_client: Arc::new(http_client::BlockedHttpClient),
+            releases_url: "http://127.0.0.1:9".into(),
             shell_environment_ready: futures::future::ready(()).boxed().shared(),
             custom_agents,
             agent_control,
@@ -214,6 +216,7 @@ impl TestClient {
             protocol_version,
             client_version: "0.0.0-test".into(),
             client_kind: ClientKind::App,
+            bare: false,
         };
         write_message(&mut writer, &hello).await.expect("hello");
         let welcome: ServerWelcome = read_message(&mut reader)

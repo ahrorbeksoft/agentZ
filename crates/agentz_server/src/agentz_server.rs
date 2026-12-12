@@ -9,6 +9,7 @@ mod accounts;
 mod agent_resume;
 mod agent_settings;
 mod artifacts;
+mod bare_connection;
 pub mod browser;
 mod checkpoints;
 pub mod claude_steering;
@@ -33,6 +34,7 @@ mod message_search;
 pub mod orchestration_instructions;
 mod pages;
 mod repositories;
+pub mod self_update;
 mod server;
 mod skills;
 mod spaces;
@@ -73,6 +75,8 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     pub version: String,
     pub http_client: Arc<dyn HttpClient>,
+    /// Where the server reads releases to update itself ([`releases::releases_url`]).
+    pub releases_url: String,
     pub shell_environment_ready: ShellEnvironmentReady,
     /// Agents started from a fixed command rather than from the registry.
     pub custom_agents: BTreeMap<AgentId, CustomAgent>,
@@ -133,6 +137,7 @@ pub struct ServerHandle {
     next_client_id: Arc<AtomicU64>,
     stopped: tokio::sync::watch::Receiver<bool>,
     handed_off: Arc<AtomicBool>,
+    update: Arc<self_update::UpdateContext>,
 }
 
 /// Reads `agents/custom.json`: agent ids, each with a `name` and a `command` (`path`, `args`,
@@ -224,6 +229,15 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         binary_modified: binary_modified(),
         error: None,
     };
+    let update = Arc::new(self_update::UpdateContext {
+        http_client: config.http_client.clone(),
+        releases_url: config.releases_url.clone(),
+        version: config.version.clone(),
+        executable: config
+            .agent_control
+            .as_ref()
+            .map(|control| control.executable.clone()),
+    });
     let (inputs, inbox) = mpsc::unbounded();
     let (stopped_sender, stopped) = tokio::sync::watch::channel(false);
     let handed_off = Arc::new(AtomicBool::new(false));
@@ -251,6 +265,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         next_client_id,
         stopped,
         handed_off,
+        update,
     })
 }
 
@@ -264,8 +279,9 @@ impl ServerHandle {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let welcome = ServerWelcome::clone(&self.welcome);
         let inputs = self.inputs.clone();
+        let update = self.update.clone();
         self.runtime.spawn(async move {
-            if let Err(error) = connection::serve(stream, client, welcome, inputs).await {
+            if let Err(error) = connection::serve(stream, client, welcome, inputs, update).await {
                 log::warn!("client {client}: {error:#}");
             }
         });

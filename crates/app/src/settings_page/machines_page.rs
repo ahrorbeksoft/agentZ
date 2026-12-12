@@ -89,6 +89,10 @@ impl SettingsPage {
             };
             this.update(cx, |this, _| this.updating.remove(&machine))
                 .ok();
+            // A machine too old to connect to waits to retry; the new server is there now.
+            if matches!(result, Ok(ServerUpdate::Started)) {
+                client.update(cx, |client, _| client.retry());
+            }
             // The old server took its terminals and agents back, so it keeps running them
             // (herdr's failed live handoff); restarting applies the update anyway, ending them.
             if let Err(error) = result {
@@ -175,7 +179,7 @@ impl SettingsPage {
             .read(cx)
             .clients()
             .into_iter()
-            .filter(|client| client.read(cx).is_outdated())
+            .filter(|client| client.read(cx).needs_update())
             .cloned()
             .collect();
         let actions = h_flex()
@@ -252,27 +256,24 @@ impl SettingsPage {
         let is_online = client
             .as_ref()
             .is_some_and(|client| client.read(cx).is_online());
-        let is_outdated = client
+        let needs_update = client
             .as_ref()
-            .is_some_and(|client| client.read(cx).is_outdated());
+            .is_some_and(|client| client.read(cx).needs_update());
         let id_suffix = machine.slug();
         let element_id = |action: &str| SharedString::from(format!("machine-{action}-{id_suffix}"));
         let current_icon = self.machines.read(cx).machine_icon(machine, cx);
 
         // Updating hands the terminals to the new server, or restarts an older one; either
         // asks first only when something running would stop.
-        let update_button = client
-            .clone()
-            .filter(|_| is_online && is_outdated)
-            .map(|client| {
-                IconButton::new(element_id("update"), IconName::CircleArrowUp)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
-                    .tooltip(Tooltip::text("Update Server"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.update_server(client.clone(), window, cx)
-                    }))
-            });
+        let update_button = client.clone().filter(|_| needs_update).map(|client| {
+            IconButton::new(element_id("update"), IconName::CircleArrowUp)
+                .icon_size(IconSize::Small)
+                .icon_color(Color::Muted)
+                .tooltip(Tooltip::text("Update Server"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.update_server(client.clone(), window, cx)
+                }))
+        });
         // Another machine's switch connects to it or not; Remove… is its own button.
         let switch = profile.map(|profile| {
             let id = profile.id;
@@ -295,7 +296,7 @@ impl SettingsPage {
         });
         let retry_button = client
             .clone()
-            .filter(|client| !client.read(cx).is_online())
+            .filter(|client| !client.read(cx).is_online() && !needs_update)
             .map(|client| {
                 IconButton::new(element_id("retry"), IconName::RotateCw)
                     .icon_size(IconSize::Small)
@@ -504,6 +505,10 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
         MachineStatus::Reconnecting(error) => {
             line.status = format!("Reconnecting: {error}");
             line.is_error = true;
+        }
+        MachineStatus::NeedsUpdate { server_version } => {
+            line.status = "Needs an update to connect".into();
+            line.server_version = Some(format!("runs {server_version}"));
         }
         MachineStatus::Attention { error, hint } => {
             line.status = error.to_string();

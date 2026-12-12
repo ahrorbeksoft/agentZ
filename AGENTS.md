@@ -75,7 +75,9 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   running when the app quits, and logs to `logs/server.log` in the data directory.
   `agentz-server update` does what Settings › Machines' Update Server does: the running
   server hands its terminals and agents, turns in progress included, to the binary installed
-  at its own path now, and exits. It prints the outcome; when handing off fails, the old server
+  at its own path now, and exits (`update --latest [version]` has it download that GitHub
+  release's server over its binary first, checked against `SHA256SUMS`; tests point
+  `AGENTZ_RELEASES_URL` at a fake release, `releases::test_support`, never at GitHub). It prints the outcome; when handing off fails, the old server
   keeps running and it exits with the reason (`--stop-running-turns` stops turns that can't be
   handed over, which it names). `agentz-server stop` ends the server, its terminals and every
   turn in progress; use it only when a full stop is really wanted.
@@ -97,10 +99,10 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
 - **Check:**
   ```sh
   cargo fmt --all
-  cargo clippy -p app -p agent_thread -p projects -p registry -p text_input -p agentz_protocol \
-    -p agentz_server -p agentz_client -p child_process --all-targets
-  cargo test -p app -p agent_thread -p projects -p registry -p agentz_protocol -p agentz_server \
-    -p agentz_client -p child_process
+  cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input \
+    -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets
+  cargo test -p app -p agent_thread -p projects -p registry -p releases -p agentz_protocol \
+    -p agentz_server -p agentz_client -p child_process
   ```
   `cargo clippy --workspace` fails on a gpui example that needs an unported crate; that's
   expected.

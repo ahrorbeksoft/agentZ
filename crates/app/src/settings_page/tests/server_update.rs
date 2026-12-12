@@ -1,8 +1,10 @@
-//! Settings › Machines' Update Server when the handoff fails.
+//! Settings › Machines' Update Server: when the handoff fails, and for a server too old to
+//! connect to.
 
 use std::rc::Rc;
 
 use crate::confirm_dialog::ConfirmRequest;
+use crate::server_client::MachineStatus;
 
 use super::*;
 
@@ -108,4 +110,44 @@ fn the_failed_handoff_says_what_restarting_stops() {
     assert!(message("devbox1", None, 0, 1).ends_with(" and stops 1 terminal."));
     assert!(message("devbox1", None, 0, 0).ends_with(&format!("Restarting starts v{version}.")));
     assert!(message("devbox1", None, 0, 0).starts_with("The server on devbox1 is still running,"));
+}
+
+/// A server too old to connect to (round topic 9 A) shows as needing an update, which Update
+/// Server and Update All offer, and its threads' machine reads "Update required".
+#[gpui::test]
+fn a_server_too_old_to_connect_to_needs_an_update(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_status_for_test(
+                MachineStatus::NeedsUpdate {
+                    server_version: "0.4.2".into(),
+                },
+                cx,
+            )
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    cx.update(|cx| {
+        let line = super::super::machines_page::connection_line(&client, cx);
+        assert_eq!(line.status, "Needs an update to connect");
+        assert_eq!(line.server_version.as_deref(), Some("runs 0.4.2"));
+        assert!(!line.is_error);
+        let client = client.read(cx);
+        assert!(client.needs_update());
+        assert!(client.can_update_server());
+        assert!(!client.is_online());
+        assert_eq!(client.server_version(), Some("0.4.2"));
+        assert_eq!(
+            crate::sheet_header::machine_state(MachineId::Local, cx),
+            Some(("Update required".into(), Color::Warning))
+        );
+    });
 }

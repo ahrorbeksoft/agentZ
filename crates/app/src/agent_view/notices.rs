@@ -91,19 +91,28 @@ impl AgentView {
     /// stays in the editor for when it's back.
     pub(super) fn render_offline_notice(&self, cx: &mut Context<Self>) -> AnyElement {
         let label = self.client.read(cx).label().clone();
-        let description = match self.client.read(cx).status() {
-            MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => {
-                format!("{error}. New messages can be sent once it reconnects.")
-            }
-            MachineStatus::Connecting | MachineStatus::Online => {
-                "New messages can be sent once it reconnects.".to_string()
-            }
+        let (title, description) = match self.client.read(cx).status() {
+            MachineStatus::NeedsUpdate { server_version } => (
+                format!("Update {label} to open"),
+                format!(
+                    "Its server runs agentZ {server_version}, too old for this app. Update it \
+                     in Settings › Machines."
+                ),
+            ),
+            MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => (
+                format!("{label} is offline"),
+                format!("{error}. New messages can be sent once it reconnects."),
+            ),
+            MachineStatus::Connecting | MachineStatus::Online => (
+                format!("{label} is offline"),
+                "New messages can be sent once it reconnects.".to_string(),
+            ),
         };
         Callout::new()
             .border_position(ui::CalloutBorderPosition::Top)
             .severity(Severity::Warning)
             .icon(IconName::Disconnected)
-            .title(format!("{label} is offline"))
+            .title(title)
             .description(description)
             .into_any_element()
     }

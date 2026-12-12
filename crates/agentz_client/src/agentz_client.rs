@@ -4,6 +4,7 @@
 //! sent before it were taken, which means a client that applies events as it takes them is up
 //! to date when it hears back.
 
+pub mod bare;
 pub mod ssh;
 
 use std::path::Path;
@@ -35,6 +36,34 @@ enum Incoming {
         result: Result<Response, ErrorResponse>,
     },
 }
+
+/// The server speaks another protocol version, so the only thing a client can do there is
+/// update it, over [`bare`] (round topic 9 A in `design/updates/`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProtocolMismatch {
+    pub server_protocol: u32,
+    pub server_version: String,
+}
+
+impl ProtocolMismatch {
+    /// Whether the server is the older one, so updating it lets this client connect.
+    pub fn server_is_older(&self) -> bool {
+        self.server_protocol < PROTOCOL_VERSION
+    }
+}
+
+impl std::fmt::Display for ProtocolMismatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the server runs agentZ {} (protocol version {}), this client protocol version \
+             {PROTOCOL_VERSION}",
+            self.server_version, self.server_protocol
+        )
+    }
+}
+
+impl std::error::Error for ProtocolMismatch {}
 
 /// Ends when the connection does.
 pub struct Events {
@@ -97,6 +126,7 @@ impl Connection {
             protocol_version: PROTOCOL_VERSION,
             client_version,
             client_kind,
+            bare: false,
         };
         let welcome = runtime
             .spawn(async move {
@@ -122,6 +152,13 @@ impl Connection {
             .await
             .context("the connection task ended")?;
         let (welcome, mut reader, mut writer) = welcome?;
+        if welcome.protocol_version != PROTOCOL_VERSION {
+            return Err(ProtocolMismatch {
+                server_protocol: welcome.protocol_version,
+                server_version: welcome.server_version,
+            }
+            .into());
+        }
         if let Some(error) = &welcome.error {
             bail!("the server refused the connection: {error}");
         }
@@ -404,6 +441,7 @@ mod tests {
                 data_dir: data_dir.to_path_buf(),
                 version: "0.0.0-test".into(),
                 http_client: Arc::new(http_client::BlockedHttpClient),
+                releases_url: "http://127.0.0.1:9".into(),
                 shell_environment_ready: futures::future::ready(()).boxed().shared(),
                 custom_agents,
                 agent_control: None,

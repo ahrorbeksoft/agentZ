@@ -1,14 +1,18 @@
-//! One client's connection: the handshake, then requests in and messages out.
+//! One client's connection: the handshake, then requests in and messages out, or only the
+//! bare protocol's ([`crate::bare_connection`]).
 
 use agentz_protocol::{
     ClientHello, ClientMessage, PROTOCOL_VERSION, ServerMessage, ServerWelcome, read_message,
     write_message,
 };
+use std::sync::Arc;
+
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::self_update::UpdateContext;
 use crate::server::{ClientId, Input};
 
 pub(crate) async fn serve(
@@ -16,19 +20,30 @@ pub(crate) async fn serve(
     client: ClientId,
     mut welcome: ServerWelcome,
     inputs: mpsc::UnboundedSender<Input>,
+    update: Arc<UpdateContext>,
 ) -> Result<()> {
     let (mut reader, mut writer) = tokio::io::split(stream);
     let Some(hello) = read_message::<ClientHello>(&mut reader).await? else {
         return Ok(());
     };
-    if hello.protocol_version != PROTOCOL_VERSION {
-        let error = format!(
-            "the server speaks protocol version {PROTOCOL_VERSION}, the client {}",
+    // A client of another protocol can still update the server (round topic 9 A), and
+    // nothing else.
+    let gated = hello.protocol_version != PROTOCOL_VERSION;
+    if gated || hello.bare {
+        if gated {
+            welcome.error = Some(format!(
+                "the server speaks protocol version {PROTOCOL_VERSION}, the client {}",
+                hello.protocol_version
+            ));
+        }
+        write_message(&mut writer, &welcome).await?;
+        log::info!(
+            "client {client} connected to update the server: {:?} {} (protocol {})",
+            hello.client_kind,
+            hello.client_version,
             hello.protocol_version
         );
-        welcome.error = Some(error.clone());
-        write_message(&mut writer, &welcome).await?;
-        return Err(anyhow!(error));
+        return crate::bare_connection::serve(reader, writer, inputs, update).await;
     }
     write_message(&mut writer, &welcome).await?;
     log::info!(

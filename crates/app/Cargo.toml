@@ -46,8 +46,8 @@ menu.workspace = true
 paths.workspace = true
 percent-encoding.workspace = true
 projects.workspace = true
-# `registry::download`: the servers a published app downloads for other machines.
-registry.workspace = true
+# The servers a published app downloads for other machines.
+releases.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 search_folding.workspace = true

@@ -48,6 +48,7 @@ members = [
     "crates/paths",
     "crates/projects",
     "crates/registry",
+    "crates/releases",
     "crates/reqwest_client",
     "crates/rope",
     "crates/search_folding",
@@ -109,6 +110,7 @@ paths = { path = "crates/paths" }
 projects = { path = "crates/projects" }
 search_folding = { path = "crates/search_folding" }
 registry = { path = "crates/registry" }
+releases = { path = "crates/releases" }
 reqwest_client = { path = "crates/reqwest_client" }
 rope = { path = "crates/rope" }
 settings_macros = { path = "crates/settings_macros" }

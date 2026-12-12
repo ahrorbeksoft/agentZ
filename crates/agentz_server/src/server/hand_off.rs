@@ -24,10 +24,14 @@ use crate::handoff::{self, AgentPipes, HandedOffThread, Handover, Manifest};
 /// How long threads get to pause; those that haven't by then end with this server.
 const PAUSE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Hears how a handoff went: `Response::Ok` once the new server took over,
+/// `Response::TurnsRunning` when it didn't start for them, or the error. A client's request
+/// answers the client; the bare protocol's ([`crate::bare_connection`]) its own connection.
+pub(crate) type HandOffReply = Box<dyn FnOnce(&mut Server, Result<Response>) + Send>;
+
 /// A handoff waiting for threads to pause.
 pub(crate) struct PendingHandOff {
-    client: ClientId,
-    id: u64,
+    reply: HandOffReply,
     executable: PathBuf,
     listener: OwnedFd,
     /// The pages server's socket, whose port links name.
@@ -36,20 +40,55 @@ pub(crate) struct PendingHandOff {
     threads: Vec<ThreadId>,
 }
 
+/// What a handoff starts with.
+struct Sockets {
+    executable: PathBuf,
+    listener: OwnedFd,
+    pages_listener: Option<OwnedFd>,
+}
+
 impl Server {
     pub(super) fn hand_off(&mut self, client: ClientId, id: u64, stop_running_turns: bool) {
-        if let Err(error) = self.start_hand_off(client, id, stop_running_turns) {
-            self.respond(client, id, Err(error));
+        self.hand_off_then(
+            stop_running_turns,
+            Box::new(move |server, result| server.respond(client, id, result)),
+        );
+    }
+
+    /// Hands off unless turns that can't be handed over run (and aren't to be stopped), or it
+    /// can't start; `reply` hears which.
+    pub(crate) fn hand_off_then(&mut self, stop_running_turns: bool, reply: HandOffReply) {
+        if !stop_running_turns {
+            let running = self.turns_blocking_hand_off();
+            if !running.is_empty() {
+                reply(self, Ok(Response::TurnsRunning(running)));
+                return;
+            }
+        }
+        match self.hand_off_sockets() {
+            Ok(sockets) => self.start_hand_off(sockets, reply),
+            Err(error) => reply(self, Err(error)),
         }
     }
 
-    /// Answers at once when it can't start, or when turns that can't be handed over run.
-    fn start_hand_off(
-        &mut self,
-        client: ClientId,
-        id: u64,
-        stop_running_turns: bool,
-    ) -> Result<()> {
+    /// The titles of the threads whose turns run and can't be handed over as they are, which
+    /// a handoff would stop.
+    pub(crate) fn turns_blocking_hand_off(&self) -> Vec<String> {
+        let mut running: Vec<String> = self
+            .threads
+            .iter()
+            // A subagent goes on with the agent that runs it.
+            .filter(|(thread_id, thread)| {
+                self.is_busy(**thread_id) && !thread.can_hand_off() && !thread.runs_in_parent()
+            })
+            .filter_map(|(thread_id, _)| self.projects.thread(*thread_id))
+            .map(|thread| thread.title.to_string())
+            .collect();
+        running.sort();
+        running
+    }
+
+    fn hand_off_sockets(&self) -> Result<Sockets> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
@@ -61,23 +100,6 @@ impl Server {
         let listener = self
             .listener
             .context("this server doesn't know its socket")?;
-        if !stop_running_turns {
-            let mut running: Vec<String> = self
-                .threads
-                .iter()
-                // A subagent goes on with the agent that runs it.
-                .filter(|(thread_id, thread)| {
-                    self.is_busy(**thread_id) && !thread.can_hand_off() && !thread.runs_in_parent()
-                })
-                .filter_map(|(thread_id, _)| self.projects.thread(*thread_id))
-                .map(|thread| thread.title.to_string())
-                .collect();
-            if !running.is_empty() {
-                running.sort();
-                self.respond(client, id, Ok(Response::TurnsRunning(running)));
-                return Ok(());
-            }
-        }
         // SAFETY: the socket stays open while the server runs.
         let listener = unsafe { BorrowedFd::borrow_raw(listener) }
             .try_clone_to_owned()
@@ -88,6 +110,14 @@ impl Server {
             .map(|pages| pages.listener())
             .transpose()
             .context("handing off the pages socket")?;
+        Ok(Sockets {
+            executable,
+            listener,
+            pages_listener,
+        })
+    }
+
+    fn start_hand_off(&mut self, sockets: Sockets, reply: HandOffReply) {
         self.handing_off = true;
         let mut threads = Vec::new();
         for (thread_id, thread) in &mut self.threads {
@@ -97,11 +127,10 @@ impl Server {
         }
         self.pausing_threads = threads.iter().copied().collect();
         self.pending_hand_off = Some(PendingHandOff {
-            client,
-            id,
-            executable,
-            listener,
-            pages_listener,
+            reply,
+            executable: sockets.executable,
+            listener: sockets.listener,
+            pages_listener: sockets.pages_listener,
             threads,
         });
         if self.pausing_threads.is_empty() {
@@ -111,7 +140,6 @@ impl Server {
                 server.continue_hand_off()
             });
         }
-        Ok(())
     }
 
     /// A thread paused for the handoff; once all have, it goes on.
@@ -204,8 +232,7 @@ impl Server {
             pending.executable.display()
         );
         let PendingHandOff {
-            client,
-            id,
+            reply,
             executable,
             listener,
             pages_listener,
@@ -228,14 +255,13 @@ impl Server {
                 .map_err(anyhow::Error::from)
                 .and_then(|handover| handover)
             },
-            move |server, handover| server.finish_hand_off(client, id, keys, threads, handover),
+            move |server, handover| server.finish_hand_off(reply, keys, threads, handover),
         );
     }
 
     fn finish_hand_off(
         &mut self,
-        client: ClientId,
-        id: u64,
+        reply: HandOffReply,
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
         handover: Result<(Handover, bool)>,
@@ -270,7 +296,7 @@ impl Server {
                 self.artifacts.stop_writing();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
-                self.respond(client, id, Ok(Response::Ok));
+                reply(self, Ok(Response::Ok));
                 self.stopping = true;
             }
             Err(error) => {
@@ -281,11 +307,7 @@ impl Server {
                     }
                 }
                 self.resume_terminals(&keys);
-                self.respond(
-                    client,
-                    id,
-                    Err(error.context("handing off to the new server")),
-                );
+                reply(self, Err(error.context("handing off to the new server")));
             }
         }
     }

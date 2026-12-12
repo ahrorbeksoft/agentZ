@@ -6,12 +6,11 @@ use std::sync::Arc;
 
 use agentz_client::ssh::RemotePlatform;
 use anyhow::{Context as _, Result, anyhow};
-use futures::{AsyncReadExt as _, StreamExt as _};
-use http_client::{AsyncBody, HttpClient};
-use registry::download::AssetKind;
+use futures::StreamExt as _;
+use http_client::HttpClient;
 use util::ResultExt as _;
 
-use super::{RELEASE_TAG, RELEASES_URL, REMOTE_SERVERS_ENV_VAR, SERVER_BINARY_ENV_VAR};
+use super::{RELEASE_TAG, REMOTE_SERVERS_ENV_VAR, SERVER_BINARY_ENV_VAR};
 
 /// `agentz-server` next to the app's executable, as `cargo build` and the app bundle place it.
 pub(crate) fn server_binary() -> Result<PathBuf> {
@@ -67,7 +66,7 @@ pub(super) async fn remote_server_binary(
             download_remote_server(
                 http_client.as_ref(),
                 &paths::remote_servers_dir(),
-                RELEASES_URL,
+                &releases::releases_url(),
                 tag,
                 platform,
             )
@@ -90,60 +89,29 @@ pub(super) async fn download_remote_server(
     tag: &str,
     platform: RemotePlatform,
 ) -> Result<PathBuf> {
-    let name = format!("agentz-server-{}", platform.rust_target());
     let release_directory = directory.join(tag);
-    let path = release_directory.join(&name);
+    let path = release_directory.join(format!("agentz-server-{}", platform.rust_target()));
     if path.is_file() {
         return Ok(path);
     }
-    let release = format!("{releases_url}/{tag}");
-    let checksums = download_text(http_client, &format!("{release}/SHA256SUMS")).await?;
-    let asset = format!("{name}.gz");
-    let digest = release_checksum(&checksums, &asset)
-        .with_context(|| format!("agentZ {tag} has no agentz-server for {platform}"))?;
-    smol::fs::create_dir_all(&release_directory)
-        .await
-        .with_context(|| format!("creating {}", release_directory.display()))?;
     log::info!("downloading agentz-server for {platform} from agentZ {tag}");
-    registry::download::download_server_binary(
-        http_client,
-        &format!("{release}/{asset}"),
-        Some(digest),
-        &path,
-        AssetKind::Gz,
-    )
-    .await
-    .with_context(|| format!("downloading agentz-server for {platform}"))?;
+    let download = async {
+        let release = releases::read_release(http_client, releases_url, Some(tag)).await?;
+        releases::download_server(
+            http_client,
+            &release,
+            platform.rust_target(),
+            &path,
+            &|_| {},
+        )
+        .await?;
+        anyhow::Ok(())
+    };
+    download
+        .await
+        .with_context(|| format!("downloading agentz-server for {platform}"))?;
     remove_other_releases(directory, tag).await.log_err();
     Ok(path)
-}
-
-async fn download_text(http_client: &dyn HttpClient, url: &str) -> Result<String> {
-    let mut response = http_client
-        .get(url, AsyncBody::empty(), true)
-        .await
-        .with_context(|| format!("downloading {url}"))?;
-    anyhow::ensure!(
-        response.status().is_success(),
-        "downloading {url}: {}",
-        response.status()
-    );
-    let mut text = String::new();
-    response
-        .body_mut()
-        .read_to_string(&mut text)
-        .await
-        .with_context(|| format!("reading {url}"))?;
-    Ok(text)
-}
-
-/// The asset's SHA-256 in a `sha256sum` listing.
-fn release_checksum<'a>(checksums: &'a str, asset: &str) -> Option<&'a str> {
-    checksums.lines().find_map(|line| {
-        let (digest, name) = line.split_once(char::is_whitespace)?;
-        let name = name.trim_start();
-        (name.strip_prefix('*').unwrap_or(name) == asset).then_some(digest)
-    })
 }
 
 async fn remove_other_releases(directory: &Path, tag: &str) -> Result<()> {

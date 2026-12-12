@@ -27,11 +27,17 @@ use crate::{
     ToolResult, title_generation,
 };
 
+/// Never changes but by new fields with defaults, so any client can still say hello to any
+/// server: the server's answer tells whether they can talk ([`crate::bare`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClientHello {
     pub protocol_version: u32,
     pub client_version: String,
     pub client_kind: ClientKind,
+    /// The connection carries only [`crate::bare`] frames, as one whose protocol versions
+    /// differ does: for updating the server, whatever protocol it speaks.
+    #[serde(default)]
+    pub bare: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,6 +49,7 @@ pub enum ClientKind {
     Mcp,
 }
 
+/// Never changes but by new fields with defaults, as [`ClientHello`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServerWelcome {
     pub protocol_version: u32,
@@ -62,7 +69,8 @@ pub struct ServerWelcome {
     /// read as it started. A client next to a rebuilt binary can tell the server is older.
     #[serde(default)]
     pub binary_modified: Option<u64>,
-    /// Set when the server refuses the client, e.g. for an unsupported protocol version.
+    /// Set when the server refuses the client, e.g. for another protocol version, after which
+    /// the connection carries only [`crate::bare`] frames.
     #[serde(default)]
     pub error: Option<String>,
 }

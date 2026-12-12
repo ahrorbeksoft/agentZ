@@ -433,6 +433,12 @@ impl Shell {
                     warning,
                     Color::Muted,
                 ),
+                MachineStatus::NeedsUpdate { server_version } => (
+                    "Needs an update to connect",
+                    format!("Runs agentZ {server_version}, too old for this app"),
+                    accent,
+                    Color::Muted,
+                ),
             };
             let title: SharedString = format!("{label} · {summary}").into();
             let detail: SharedString = detail.into();

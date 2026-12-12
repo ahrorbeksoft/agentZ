@@ -38,6 +38,7 @@ use crate::registry_store::AgentRegistryStore;
 use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
+mod bare_update;
 mod connection;
 mod machine_load;
 mod server_binary;
@@ -71,7 +72,6 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Other machines' servers are downloaded from it. A development build has none, and carries
 /// the servers it was built with instead.
 const RELEASE_TAG: Option<&str> = option_env!("AGENTZ_RELEASE_TAG");
-const RELEASES_URL: &str = "https://github.com/ahrorbeksoft/agentZ/releases/download";
 
 /// How the server is reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +91,11 @@ pub enum MachineStatus {
     Attention {
         error: SharedString,
         hint: Option<SharedString>,
+    },
+    /// Its server speaks an older protocol, so the app can only update it, over the bare
+    /// connection (round topic 9 A in `design/updates/`); its threads stay closed meanwhile.
+    NeedsUpdate {
+        server_version: SharedString,
     },
 }
 
@@ -443,6 +448,12 @@ impl ServerClient {
         self.is_outdated && self.is_online()
     }
 
+    /// Whether Update Server has something to do: the server is older than the one installed,
+    /// or too old to connect to.
+    pub fn needs_update(&self) -> bool {
+        self.is_outdated() || matches!(self.status, MachineStatus::NeedsUpdate { .. })
+    }
+
     /// What restarting the machine's server would stop: turns in progress, programs running in
     /// front of a terminal's shell, and agent CLIs in workspace panes. Idle shells come back.
     pub fn running(&self, cx: &App) -> Vec<String> {
@@ -488,6 +499,9 @@ impl ServerClient {
         if let Some(version) = &self.server_version_for_test {
             return Some(version);
         }
+        if let MachineStatus::NeedsUpdate { server_version } = &self.status {
+            return Some(server_version);
+        }
         self.connection
             .as_ref()
             .map(|connection| connection.welcome().server_version.as_str())
@@ -500,14 +514,21 @@ impl ServerClient {
     }
 
     /// Whether the server can update without ending its terminals ([`Self::update_server`]).
+    /// One too old to connect to always can, over the bare connection.
     pub fn can_update_server(&self) -> bool {
-        self.has_capability(CAPABILITY_HAND_OFF)
+        matches!(self.status, MachineStatus::NeedsUpdate { .. })
+            || self.has_capability(CAPABILITY_HAND_OFF)
     }
 
     /// Has the server hand its terminals to the binary installed now and exit, as herdr's
     /// server handoff does. Agents start again in the new server and load their sessions. A
-    /// turn that's running stops only with `stop_running_turns`.
+    /// turn that's running stops only with `stop_running_turns`. A server too old to connect
+    /// to is asked over a bare connection of its own.
     pub fn update_server(&self, stop_running_turns: bool, cx: &App) -> Task<Result<ServerUpdate>> {
+        if matches!(self.status, MachineStatus::NeedsUpdate { .. }) {
+            let transport = self.transport.clone();
+            return cx.background_spawn(bare_update::hand_off(transport, stop_running_turns));
+        }
         let response = self.request(Request::HandOff { stop_running_turns });
         cx.background_spawn(async move {
             match response.await? {
@@ -776,6 +797,12 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_server_version_for_test(&mut self, version: &str) {
         self.server_version_for_test = Some(version.to_string());
+    }
+
+    #[cfg(test)]
+    pub fn set_status_for_test(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
+        self.status = status;
+        cx.notify();
     }
 
     /// Reads as connected, though a test client has no connection.

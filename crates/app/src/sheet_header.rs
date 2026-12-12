@@ -404,21 +404,26 @@ pub(crate) fn machine_reach(machine: MachineId, cx: &App) -> Reach {
     match client.status() {
         MachineStatus::Online if client.is_session_loaded() => Reach::Online,
         MachineStatus::Online | MachineStatus::Connecting => Reach::Connecting,
-        MachineStatus::Reconnecting(_) | MachineStatus::Attention { .. } => Reach::Unreachable,
+        MachineStatus::Reconnecting(_)
+        | MachineStatus::Attention { .. }
+        | MachineStatus::NeedsUpdate { .. } => Reach::Unreachable,
     }
 }
 
 /// A machine's state in a breadcrumb menu (topic 15 A): connecting, out of reach, or online
 /// with a server older than the app.
 pub(crate) fn machine_state(machine: MachineId, cx: &App) -> Option<(SharedString, Color)> {
+    let needs_update = Machines::global(cx)
+        .read(cx)
+        .client(machine, cx)
+        .is_some_and(|client| client.read(cx).needs_update());
+    if needs_update {
+        return Some(("Update required".into(), Color::Warning));
+    }
     match machine_reach(machine, cx) {
         Reach::Connecting => Some(("Connecting…".into(), Color::Muted)),
         Reach::Unreachable => Some(("Can't be reached".into(), Color::Warning)),
-        Reach::Online => Machines::global(cx)
-            .read(cx)
-            .client(machine, cx)
-            .filter(|client| client.read(cx).is_outdated())
-            .map(|_| ("Update required".into(), Color::Warning)),
+        Reach::Online => None,
     }
 }
 
