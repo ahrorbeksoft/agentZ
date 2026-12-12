@@ -18,6 +18,11 @@ impl AgentView {
         // Saved before the server hears the draft was left, or it would remove it as empty.
         if kept {
             self.save_unsent_text_now(cx);
+            self.hovered_image = None;
+            self.turn_rail_hover = Default::default();
+            if let Some(inspector) = &self.inspector {
+                inspector.update(cx, |inspector, cx| inspector.clear_hover_card(cx));
+            }
         }
         self.thread
             .update(cx, |thread, cx| thread.set_view_kept(kept, cx));

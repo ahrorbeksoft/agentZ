@@ -353,3 +353,40 @@ fn a_cards_row_shows_its_latest_line(cx: &mut TestAppContext) {
         .expect("its latest line");
     assert!(row.contains(&line.center()));
 }
+
+/// Clicking a hovered lineage row (subthread or parent) or leaving a kept view clears its
+/// hover card so it isn't stuck on screen when returning to the thread.
+#[gpui::test]
+fn clicking_or_hiding_a_hovered_lineage_row_clears_its_card(cx: &mut TestAppContext) {
+    let (view, cx) = open_parent(subthreads_snapshot(&[10]), cx);
+    cx.simulate_resize(gpui::size(px(1300.), px(800.)));
+    cx.run_until_parked();
+
+    let row = cx
+        .debug_bounds("inspector-subthread-10")
+        .expect("the running subthread row");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(crate::sidebar::DETAILS_DELAY);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-lineage-card").is_some());
+
+    // Clicking opens the subthread and dismisses the hover card; closing the side panel shows
+    // the inspector again without the stale card.
+    click_on("inspector-subthread-10", cx);
+    click_on("side-thread-close", cx);
+    assert!(cx.debug_bounds("inspector-lineage-card").is_none());
+
+    // Leaving a kept view while a card is shown (or pending) also clears it.
+    let row = cx
+        .debug_bounds("inspector-subthread-10")
+        .expect("the running subthread row");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(crate::sidebar::DETAILS_DELAY);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-lineage-card").is_some());
+
+    view.update(cx, |view, cx| view.set_kept(true, cx));
+    view.update(cx, |view, cx| view.set_kept(false, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-lineage-card").is_none());
+}

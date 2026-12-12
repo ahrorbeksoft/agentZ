@@ -214,6 +214,15 @@ impl ThreadInspector {
         )
     }
 
+    /// Hides any open or pending lineage hover card (e.g. when a row is clicked or the view is
+    /// hidden while navigating to another thread).
+    pub(crate) fn clear_hover_card(&mut self, cx: &mut Context<Self>) {
+        self.card_delay = None;
+        if self.card_row.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Shows a lineage row's card once the pointer has stayed on it a moment, as the sidebar
     /// shows its details popover, and hides it as the pointer leaves.
     pub(super) fn hover_lineage_row(
@@ -322,11 +331,13 @@ impl ThreadInspector {
                 this.hover_lineage_row(id, *hovered, cx)
             }))
             .children(card.map(render_card_beside))
-            .on_click(cx.listener(move |_, event: &gpui::ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                this.clear_hover_card(cx);
                 cx.emit(open(wants_other_place(event, cx)))
             }))
-            .on_aux_click(cx.listener(move |_, event: &gpui::ClickEvent, _, cx| {
+            .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.is_middle_click() {
+                    this.clear_hover_card(cx);
                     cx.emit(open(true))
                 }
             }))

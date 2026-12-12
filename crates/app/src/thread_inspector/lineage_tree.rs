@@ -387,14 +387,16 @@ impl ThreadInspector {
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover_lineage_row(id, *hovered, cx)
             }))
-            .on_click(cx.listener(move |_, event: &gpui::ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                this.clear_hover_card(cx);
                 cx.emit(ThreadInspectorEvent::OpenSubthread {
                     thread: id,
                     other_place: wants_other_place(event, cx),
                 })
             }))
-            .on_aux_click(cx.listener(move |_, event: &gpui::ClickEvent, _, cx| {
+            .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.is_middle_click() {
+                    this.clear_hover_card(cx);
                     cx.emit(ThreadInspectorEvent::OpenSubthread {
                         thread: id,
                         other_place: true,
