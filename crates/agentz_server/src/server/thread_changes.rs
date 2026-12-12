@@ -1,5 +1,6 @@
 //! What a thread's agent reports, applied to the projects and its account's settings.
 
+use agent_client_protocol::v1::schema as acp;
 use agent_thread::AgentThreadEvent;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountId;
@@ -30,7 +31,67 @@ fn known_settings<'a>(
     }
 }
 
+/// The settings and modes a session offers, and the account it taught them.
+#[derive(Clone)]
+pub(super) struct Offers {
+    account: Option<AccountId>,
+    config_options: Vec<acp::SessionConfigOption>,
+    modes: Option<acp::SessionModeState>,
+}
+
+impl Offers {
+    /// Whether a session offers the same settings and choices, whatever it has chosen: a
+    /// thread switching its own model teaches its account nothing new.
+    fn same_as(
+        &self,
+        account: Option<AccountId>,
+        config_options: &[acp::SessionConfigOption],
+        modes: Option<&acp::SessionModeState>,
+    ) -> bool {
+        self.account == account
+            && self.config_options.len() == config_options.len()
+            && self
+                .config_options
+                .iter()
+                .zip(config_options)
+                .all(|(taught, offered)| same_option(taught, offered))
+            && match (&self.modes, modes) {
+                (Some(taught), Some(offered)) => taught.available_modes == offered.available_modes,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+/// Whether two settings offer the same choices, whichever is chosen.
+fn same_option(taught: &acp::SessionConfigOption, offered: &acp::SessionConfigOption) -> bool {
+    taught.id == offered.id
+        && taught.name == offered.name
+        && taught.description == offered.description
+        && taught.category == offered.category
+        && match (&taught.kind, &offered.kind) {
+            (acp::SessionConfigKind::Select(taught), acp::SessionConfigKind::Select(offered)) => {
+                taught.options == offered.options
+            }
+            (acp::SessionConfigKind::Boolean(_), acp::SessionConfigKind::Boolean(_)) => true,
+            (taught, offered) => taught == offered,
+        }
+}
+
 impl Server {
+    /// Keeps what the session just taught its account. Connections that have gone are dropped
+    /// here, as each new one is first kept, so the map stays as long as the live ones.
+    fn remember_taught_offers(&mut self, connection: ConnectionId, offers: Offers) {
+        if !self.taught_offers.contains_key(&connection) {
+            let (threads, login_sessions) = (&self.threads, &self.login_sessions);
+            self.taught_offers.retain(|connection, _| match connection {
+                ConnectionId::Thread(thread_id) => threads.contains_key(thread_id),
+                ConnectionId::LoginSession(id) => login_sessions.contains_key(id),
+            });
+        }
+        self.taught_offers.insert(connection, offers);
+    }
+
     /// Applies what the thread reports to the projects and its account's settings.
     pub(super) fn thread_changed(&mut self, connection: ConnectionId) {
         self.changed_connections.insert(connection);
@@ -92,14 +153,21 @@ impl Server {
         let known = agent_id.as_ref().and_then(|agent_id| {
             known_settings(&self.accounts, &self.agent_settings, agent_id, account)
         });
-        let offers_changed = (!thread.config_options().is_empty() || thread.modes().is_some())
-            && known.is_none_or(|known| {
-                known.copied_defaults
-                    || known.known_config_options != thread.config_options()
-                    || known.known_modes.as_ref() != thread.modes()
-            });
-        let offers =
-            offers_changed.then(|| (thread.config_options().to_vec(), thread.modes().cloned()));
+        // Only what this session offers anew is taught: the account's sessions can each offer
+        // something else (one of Devin's started earlier lists other models, and each has its
+        // own model chosen), and teaching whichever reported last swapped the account's models
+        // back and forth with every message its threads streamed.
+        let has_offers = !thread.config_options().is_empty() || thread.modes().is_some();
+        let offers_changed = has_offers
+            && (known.is_none_or(|known| known.copied_defaults)
+                || self.taught_offers.get(&connection).is_none_or(|taught| {
+                    !taught.same_as(account, thread.config_options(), thread.modes())
+                }));
+        let offers = offers_changed.then(|| Offers {
+            account,
+            config_options: thread.config_options().to_vec(),
+            modes: thread.modes().cloned(),
+        });
         // Known once it has started.
         let mcp_capabilities = thread
             .state
@@ -261,10 +329,11 @@ impl Server {
         }
         // And so the account's settings can list its options without starting it.
         if let Some(agent_id) = &agent_id
-            && let Some((config_options, modes)) = offers
+            && let Some(offers) = offers
         {
+            self.remember_taught_offers(connection, offers.clone());
             self.update_account_settings(agent_id, account, |settings| {
-                settings.learn_offers(config_options, modes)
+                settings.learn_offers(offers.config_options, offers.modes)
             });
         }
         if let Some(agent_id) = &agent_id {

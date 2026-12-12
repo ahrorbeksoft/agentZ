@@ -5,6 +5,7 @@
 //! account that sets its own keeps them on its machine. Favorites themselves are ordered only
 //! in the picker (`design/model-picker`, topic 8 C), so there is no list of them here.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use agent_client_protocol::v1::schema as acp;
@@ -128,53 +129,73 @@ impl ModelsTarget {
 
     /// The account the favorite belongs to: exact only for an agent with several, as the
     /// picker's stars save it; one account's id would only make the favorite vanish with it.
-    fn favorite_account(&self, cx: &App) -> Option<AccountId> {
+    fn favorite_account(&self, accounts: &AgentAccounts) -> Option<AccountId> {
         match self.view {
             AccountView::Shared => None,
             AccountView::Account(account) => {
-                let multi_account =
-                    self.client.read(cx).accounts(&self.agent_id).listed().len() >= 2;
+                let multi_account = accounts.listed().len() >= 2;
                 multi_account.then_some(account).flatten()
             }
         }
     }
 
-    /// The global favorite this row's star shows, exact first. One saved without an account
-    /// resolves on Shared, on the account new threads use, and on an agent with only one.
+    /// Whether a favorite saved without an account is this context's: on Shared, on the
+    /// account new threads use, and on an agent with only one.
+    fn takes_unassigned_favorites(&self, accounts: &AgentAccounts) -> bool {
+        match self.view {
+            AccountView::Shared => true,
+            AccountView::Account(account) => {
+                accounts.listed().len() < 2 || account == accounts.new_thread_account()
+            }
+        }
+    }
+
+    /// The global favorite this row's star shows, exact first, else one saved without an
+    /// account where [`Self::takes_unassigned_favorites`].
     fn favorite(&self, model: &str, cx: &App) -> Option<FavoriteModel> {
         let settings = self.app_settings.read(cx).settings();
         let accounts = self.client.read(cx).accounts(&self.agent_id);
-        let account = self.favorite_account(cx);
-        settings
-            .favorite_models
+        let account = self.favorite_account(&accounts);
+        let of_model = |favorite: &&FavoriteModel| {
+            favorite.agent_id == self.agent_id && favorite.model == model
+        };
+        let favorites = &settings.favorite_models;
+        favorites
             .iter()
-            .find(|favorite| {
-                favorite.agent_id == self.agent_id
-                    && favorite.model == model
-                    && favorite.account == account
-            })
-            .cloned()
+            .filter(of_model)
+            .find(|favorite| favorite.account == account)
             .or_else(|| {
-                let resolves_here = match self.view {
-                    AccountView::Shared => true,
-                    AccountView::Account(account) => {
-                        accounts.listed().len() < 2 || account == accounts.new_thread_account()
-                    }
-                };
-                resolves_here
+                self.takes_unassigned_favorites(&accounts)
                     .then(|| {
-                        settings
-                            .favorite_models
+                        favorites
                             .iter()
-                            .find(|favorite| {
-                                favorite.agent_id == self.agent_id
-                                    && favorite.model == model
-                                    && favorite.account.is_none()
-                            })
-                            .cloned()
+                            .filter(of_model)
+                            .find(|favorite| favorite.account.is_none())
                     })
                     .flatten()
             })
+            .cloned()
+    }
+
+    /// The models whose star [`Self::favorite`] shows filled, found once for the whole list:
+    /// finding each row's on its own read the agent's accounts, every one's settings with
+    /// all its models, twice a row and twice again for the counts, on every frame.
+    fn starred(&self, cx: &App) -> HashSet<String> {
+        let accounts = self.client.read(cx).accounts(&self.agent_id);
+        let account = self.favorite_account(&accounts);
+        let takes_unassigned = self.takes_unassigned_favorites(&accounts);
+        self.app_settings
+            .read(cx)
+            .settings()
+            .favorite_models
+            .iter()
+            .filter(|favorite| {
+                favorite.agent_id == self.agent_id
+                    && (favorite.account == account
+                        || (takes_unassigned && favorite.account.is_none()))
+            })
+            .map(|favorite| favorite.model.clone())
+            .collect()
     }
 
     /// Stars or unstars the model in the global favorites, keeping every other settings
@@ -182,7 +203,7 @@ impl ModelsTarget {
     fn set_favorite(&self, model: &str, is_favorite: bool, cx: &mut App) {
         let existing = self.favorite(model, cx);
         let agent_id = self.agent_id.clone();
-        let account = self.favorite_account(cx);
+        let account = self.favorite_account(&self.client.read(cx).accounts(&self.agent_id));
         let model = model.to_string();
         self.app_settings.update(cx, |store, cx| {
             store.update(
@@ -202,14 +223,14 @@ impl ModelsTarget {
             )
         });
     }
+}
 
-    /// How many of these models the account context has starred.
-    fn favorite_count(&self, models: &[OfferedModel], cx: &App) -> usize {
-        models
-            .iter()
-            .filter(|model| self.favorite(&model.id, cx).is_some())
-            .count()
-    }
+/// How many of these models are starred.
+fn favorite_count(models: &[OfferedModel], starred: &HashSet<String>) -> usize {
+    models
+        .iter()
+        .filter(|model| starred.contains(&model.id))
+        .count()
 }
 
 /// The models the agent's model setting offers, in its order.
@@ -366,11 +387,18 @@ impl SettingsPage {
         let AccountView::Account(account) = view else {
             return self.render_models_list(&models, &shared, &target, cx);
         };
-        let own = client.read(cx).account_settings(&agent_id, account).models;
+        let own = client
+            .read(cx)
+            .own_model_preferences(&agent_id, account)
+            .cloned();
         let use_shared = render_use_shared_models_row(
             &accounts,
             account,
-            shared_summary(&models, &shared, target.favorite_count(&models, cx)),
+            shared_summary(
+                &models,
+                &shared,
+                favorite_count(&models, &target.starred(cx)),
+            ),
             &shared,
             own.is_none(),
             &target,
@@ -447,7 +475,8 @@ impl SettingsPage {
                         }),
                 )
         });
-        let counts = list_counts(models, preferences, target.favorite_count(models, cx));
+        let starred = target.starred(cx);
+        let counts = list_counts(models, preferences, favorite_count(models, &starred));
         let heading = h_flex()
             .min_h(px(24.))
             .justify_between()
@@ -527,6 +556,7 @@ impl SettingsPage {
             for (index, model) in in_group.into_iter().enumerate() {
                 let row = self.render_model_row(
                     model,
+                    starred.contains(&model.id),
                     group,
                     preferences,
                     &order,
@@ -577,6 +607,7 @@ impl SettingsPage {
     fn render_model_row(
         &self,
         model: &OfferedModel,
+        is_favorite: bool,
         group: ModelGroup,
         preferences: &ModelPreferences,
         order: &Rc<Vec<String>>,
@@ -586,7 +617,6 @@ impl SettingsPage {
     ) -> AnyElement {
         let id = model.id.clone();
         let is_shown = preferences.is_shown(&id);
-        let is_favorite = target.favorite(&id, cx).is_some();
         let drop_background = cx.theme().colors().drop_target_background;
         // While the list is filtered, rows between those shown would move unseen.
         let grip = div()
