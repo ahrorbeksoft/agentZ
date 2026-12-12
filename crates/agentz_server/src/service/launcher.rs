@@ -41,14 +41,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// Runs the launcher for the server at `executable` on `data_dir`'s socket until a stop is
 /// asked for: SIGTERM or SIGINT, or a stop marked before the server exits.
 pub fn run(executable: PathBuf, data_dir: PathBuf, socket: PathBuf, log: PathBuf) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    // SAFETY: only sets this process's attribute.
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
-        log::error!(
-            "couldn't become the subreaper: {}",
-            std::io::Error::last_os_error()
-        );
-    }
+    become_subreaper();
     // A launcher starting is asked to run the server, whatever stop came before.
     take_stop_marker(&data_dir);
     let note = launcher_path(&data_dir);
@@ -301,6 +294,31 @@ async fn wait_for_exit(pid: u32, child_exited: &mut Signal) {
                 return;
             },
             _ = child_exited.recv() => reap_children(),
+        }
+    }
+}
+
+/// On Linux, a server's orphans (the server a handoff started, once the old one exits) become
+/// the launcher's children rather than init's, so they stay in the service. macOS has no
+/// subreaper; there the server is watched by its pid alone.
+fn become_subreaper() {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: only sets this process's attribute.
+        let result = unsafe {
+            libc::prctl(
+                libc::PR_SET_CHILD_SUBREAPER,
+                1 as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
+            )
+        };
+        if result != 0 {
+            log::error!(
+                "couldn't become the subreaper: {}",
+                std::io::Error::last_os_error()
+            );
         }
     }
 }
