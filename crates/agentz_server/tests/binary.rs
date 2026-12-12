@@ -19,6 +19,8 @@ fn server(data_dir: &Path, argument: &str) -> Command {
     command
         .arg(argument)
         .env("AGENTZ_DATA_DIR", data_dir)
+        // Never the server of the agent running the tests.
+        .env_remove("AGENTZ_SOCKET")
         .env("RUST_LOG", "warn");
     command
 }
@@ -505,4 +507,120 @@ fn the_launcher_follows_the_server() {
     assert!(!data_dir.path().join("server/.service-stopping").exists());
     let (_, code) = status(data_dir.path());
     assert_eq!(code, Some(1));
+}
+
+/// Stops the server on the data directory however the test ends.
+struct StopsServer<'a>(&'a Path);
+
+impl Drop for StopsServer<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = server(self.0, "stop").status() {
+            eprintln!("couldn't stop the server: {error}");
+        }
+    }
+}
+
+/// `pair` prints the address and code on a line of their own, the link and its QR code, and
+/// waits until a device uses the code; `devices` lists it and `devices revoke` removes it.
+/// Only Browsers is turned on, so the listener takes 127.0.0.1 and nothing else.
+#[test]
+fn pair_prints_a_code_and_waits_for_the_device() {
+    use std::io::BufRead as _;
+
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let _stops = StopsServer(data_dir.path());
+    // Whatever port is free, not 7400.
+    std::fs::create_dir_all(data_dir.path().join("network")).expect("folder");
+    std::fs::write(
+        data_dir.path().join("network/settings.json"),
+        r#"{"port": 0}"#,
+    )
+    .expect("settings");
+
+    let off = server(data_dir.path(), "pair").output().expect("pair");
+    assert!(!off.status.success());
+    assert!(String::from_utf8_lossy(&off.stderr).contains("network access is off"));
+
+    let mut pair = server(data_dir.path(), "pair")
+        .arg("--browsers")
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("pair");
+    let mut output = std::io::BufReader::new(pair.stdout.take().expect("stdout"));
+    let mut printed = Vec::new();
+    loop {
+        let mut line = String::new();
+        let read = output.read_line(&mut line).expect("reads");
+        assert!(read > 0, "pair ended early: {printed:#?}");
+        let done = line.contains("Waiting…");
+        printed.push(line.trim_end().to_string());
+        if done {
+            break;
+        }
+    }
+    assert!(printed[0].contains("Turned on Browsers"), "{printed:#?}");
+    // "<address>  <code>": the address, then the code in two groups.
+    let (address, code) = printed
+        .iter()
+        .find_map(|line| {
+            let mut words = line.split_whitespace();
+            let address = words.next()?;
+            let code: String = words.collect();
+            (address.starts_with("127.0.0.1:") && code.len() == 6).then(|| (address, code))
+        })
+        .expect("the address and code");
+    let link = printed
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("or open "))
+        .expect("the link");
+    assert!(link.starts_with(&format!("https://agent.1lc.uz/pair#{address}/")));
+    assert!(
+        printed.iter().filter(|line| line.contains('█')).count() > 10,
+        "a QR code: {printed:#?}"
+    );
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let (mut stream, _) = agentz_client::network::connect_tls(address, None)
+            .await
+            .expect("TLS");
+        let hello = agentz_protocol::network::NetworkHello::Pair {
+            code: code.clone(),
+            name: "Studio".into(),
+            kind: agentz_protocol::network::DeviceKind::App,
+        };
+        let (_, token) = agentz_client::network::say_hello(&mut stream, &hello)
+            .await
+            .expect("paired");
+        assert!(token.is_some());
+    });
+    let mut rest = String::new();
+    output.read_to_string(&mut rest).expect("reads");
+    assert!(rest.contains("✓ Paired Studio"), "{rest}");
+    assert!(pair.wait().expect("pair exits").success());
+
+    let listed = server(data_dir.path(), "devices")
+        .output()
+        .expect("devices");
+    let listed = String::from_utf8_lossy(&listed.stdout).to_string();
+    assert!(
+        listed.starts_with("Studio  App · This machine · "),
+        "{listed}"
+    );
+
+    let revoked = server(data_dir.path(), "devices")
+        .args(["revoke", "studio"])
+        .output()
+        .expect("revoke");
+    assert_eq!(String::from_utf8_lossy(&revoked.stdout), "Revoked Studio\n");
+    let listed = server(data_dir.path(), "devices")
+        .output()
+        .expect("devices");
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "No devices are paired with this machine.\n"
+    );
 }

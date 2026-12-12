@@ -133,6 +133,7 @@ impl Server {
             self.storage_sent = self.storage.clone();
             self.broadcast(Event::Storage(self.storage.clone()));
         }
+        self.send_network_changes();
         if self.artifacts.revision() != self.artifacts_revision_sent {
             self.artifacts_revision_sent = self.artifacts.revision();
             self.broadcast(Event::Artifacts(self.artifacts_snapshot()));

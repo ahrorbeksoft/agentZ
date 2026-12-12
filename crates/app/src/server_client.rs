@@ -41,6 +41,7 @@ use crate::thread_entity::AgentThread;
 mod bare_update;
 mod connection;
 mod machine_load;
+mod network;
 mod server_binary;
 mod session_state;
 
@@ -224,6 +225,8 @@ pub struct ServerClient {
     watches_storage: bool,
     /// What the server was last told of it, this connection.
     watches_storage_sent: bool,
+    /// The machine's network access, for Settings › Sharing.
+    network: network::NetworkState,
     #[cfg(test)]
     sent_for_test: std::cell::RefCell<Vec<Request>>,
     /// Answers requests as the server would, for a test client.
@@ -300,6 +303,7 @@ impl ServerClient {
                 page_theme_sent: None,
                 watches_storage: false,
                 watches_storage_sent: false,
+                network: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),
                 #[cfg(test)]

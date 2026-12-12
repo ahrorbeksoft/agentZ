@@ -59,6 +59,7 @@ mod machines;
 mod message_edits;
 mod message_search;
 mod mid_turn;
+mod network;
 mod orchestration_instructions;
 mod pasture_cleanup;
 mod project_details;

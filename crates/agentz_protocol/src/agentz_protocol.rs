@@ -29,6 +29,7 @@ pub mod mcp_servers;
 pub mod message_search;
 mod messages;
 pub mod models;
+pub mod network;
 mod prompts;
 mod request;
 pub mod server_status;
@@ -62,7 +63,7 @@ pub use projects::ThreadId;
 /// Raised by hand when frames change in a way the other side would refuse (a request, response
 /// or event it doesn't know, a field changed or removed). A client and server whose versions
 /// differ can only update the server, over the [`bare`] protocol, which never changes.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// [`ServerWelcome::capabilities`]: the server answers [`Request::ThreadDiff`].
 pub const CAPABILITY_THREAD_DIFF: &str = "thread_diff";

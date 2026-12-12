@@ -16,13 +16,17 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::self_update::UpdateContext;
 use crate::server::{ClientId, Input};
 
+/// Serves the client until either side closes the connection or `until` resolves (a
+/// device revoked).
 pub(crate) async fn serve(
     stream: impl AsyncRead + AsyncWrite + Send + 'static,
     client: ClientId,
     mut welcome: ServerWelcome,
     inputs: mpsc::UnboundedSender<Input>,
     update: Arc<UpdateContext>,
+    until: impl Future<Output = ()> + Send,
 ) -> Result<()> {
+    let mut until = std::pin::pin!(until);
     let (mut reader, mut writer) = tokio::io::split(stream);
     let Some(hello) = read_message::<ClientHello>(&mut reader).await? else {
         return Ok(());
@@ -44,7 +48,10 @@ pub(crate) async fn serve(
             hello.client_version,
             hello.protocol_version
         );
-        return crate::bare_connection::serve(reader, writer, inputs, update).await;
+        return tokio::select! {
+            result = crate::bare_connection::serve(reader, writer, inputs, update) => result,
+            () = &mut until => Ok(()),
+        };
     }
     write_message(&mut writer, &welcome).await?;
     log::info!(
@@ -94,6 +101,7 @@ pub(crate) async fn serve(
     let result = tokio::select! {
         result = write => result,
         result = read => result,
+        () = &mut until => Ok(()),
     };
     inputs.unbounded_send(Input::Disconnected(client)).ok();
     log::info!("client {client} disconnected");

@@ -98,6 +98,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   the server's protocol). The app shows a machine whose server is older as needing an update
   (`MachineStatus::NeedsUpdate`, `agentz_client::ProtocolMismatch`; below, under Machines
   over SSH); a newer one needs attention, as before.
+- Over the network (Network access, below), a device's `NetworkHello` and the server's
+  `NetworkWelcome` come before `ClientHello`; a browser sends frames as WebSocket messages.
 - Requests have ids; the server sends a request's changes before its response, so after
   `CreateThread` returns, the client already has the thread (`agentz_client`).
 - The session subscription (projects, threads, states, spaces) is always on; thread details and
@@ -367,10 +369,12 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
+| `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches and port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
 | `settings.json` | app | Theme, the window's picture, saved machines, the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
 | `viewed.json` | app | Completions this client has displayed |
+| `machine-tokens.json` | app | Device tokens machines reached over SSH issued this app, with their certificates' fingerprints, by machine id |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
 | `remote-servers/<tag>/agentz-server-<rust target>` | app | Servers for other kinds of machine that a published app downloaded from its release |
 | `updates/<version>/`, `updates/updated-to` | app | The app's update while it downloads and unpacks (removed once installed), and the version it installed, which that version's first launch reads to say so |
@@ -4251,6 +4255,58 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   `service-stopped`, `service-disabled`, `linger-disabled` and `launcher-outdated` (`service
   restart`). `--json` prints the same as one object. It exits 0 when the server runs with no
   problems, 1 when it doesn't run, 2 when it runs with problems.
+
+### Network access
+
+Step 1 of `design/network-access/plan.md`, built as `design/network-access/decisions.md`
+picked (topics 3 A, 4 B, 9 A, 10 A and B, and the agent.1lc.uz picks); t3code's remote access
+is the model for pairing. Routes and Bonjour (step 2), Tailscale (step 3) and the web app
+(step 4) come later: the listener already tells their connections apart.
+
+- **Listener** (`agentz_server/src/network.rs`, `network/listener.rs`): off by default, per
+  machine (`network/settings.json`: This network, Browsers, and the port). One port, 7400 or
+  the next free one, saved so it stays the same; after a handoff the new server waits up to
+  10 seconds for the old one to let it go. This network listens on every IPv4 address
+  (`0.0.0.0`) and lets in only connections from this network's addresses or this machine
+  (`network/addresses.rs`, from `getifaddrs`; tailnet addresses are refused until step 3);
+  Browsers alone listens on `127.0.0.1`, for `tailscale serve`. The first byte tells TLS
+  (`0x16`) from plain, and after TLS the first bytes tell HTTP (`GET `) from the framed
+  protocol. Plain connections are taken only from `127.0.0.1`, and only for HTTP.
+- **TLS** (`network/identity.rs`): the server's own Ed25519 key (`network/identity.key`,
+  made once) and a self-signed certificate built from it, the same each start. Apps pin its
+  SHA-256 at pairing (`agentz_client/src/network.rs`, `PinnedCertificate`), so a changed
+  certificate is refused rather than trusted.
+- **Devices** (`network/pairing.rs`): before `ClientHello`, a device sends `NetworkHello`:
+  its token, or a pairing code with its name and kind; the server answers `NetworkWelcome`
+  (`agentz_protocol/src/network.rs`), with a new token after pairing. `network/devices.json`
+  keeps each device's name, kind, route, when it paired and was last seen, and only its
+  token's SHA-256. A device unused for 30 days is dropped and pairs again; Revoke drops it
+  and closes its connections (`ServerHandle::serve_until`).
+- **Pairing**: a code is 6 digits plus a long secret for the link
+  (`https://agent.1lc.uz/pair#<address>/<secret>`); either redeems it, once, within 10
+  minutes. Five wrong codes withdraw every open one. The address is this network's first
+  address with the port, or `127.0.0.1` with Browsers alone.
+- **Browsers** (`network/websocket.rs`): HTTP and WebSocket at `/connect`, only with Browsers
+  on and only for `Origin: https://agent.1lc.uz`; each WebSocket text message is one frame's
+  JSON, without its length, bridged to the framed protocol. A `Tailscale-User-Login` header on
+  a loopback connection marks the device's route as Tailscale.
+- **Requests** (`server/network_requests.rs`): `Request::Network` reads the status, watches it
+  (`Event::Network`), sets the switches, makes, waits for and withdraws pairing codes, revokes
+  devices, and issues a token to an app connected over SSH.
+- **CLI** (`agentz_server/src/pair_command.rs`): `agentz-server pair` prints the address, the
+  code, the link and a QR code, and waits until a device pairs (`✓ Paired <name>`); Ctrl-C
+  withdraws the code. It refuses while network access is off, unless `--this-network` or
+  `--browsers` turns that on. `agentz-server devices` lists the devices (`<name>  <kind> ·
+  <route> · <last seen>`), and `devices revoke <name>` removes one.
+- **Sharing** (`settings_page/network_access.rs`, `server_client/network.rs`): Settings ›
+  Sharing, beside Machines, with the machine picker at the top: This network and Browsers
+  switches with where it listens, Pair a Device (the code, link and QR code inline, until a
+  device pairs or it's withdrawn), who can connect, and the devices with Revoke. It watches
+  the picked machine's status only while shown.
+- **Trust over SSH** (topic 3 A): an app connected over SSH asks that server for a device
+  token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
+  `machine-tokens.json`, by machine id, so it can reach the machine on the network later. The
+  device shows as an app over SSH.
 
 ### Workspaces view
 

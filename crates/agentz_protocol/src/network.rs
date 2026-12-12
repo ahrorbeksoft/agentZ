@@ -1,0 +1,233 @@
+//! Network access (design/network-access): what a client asks a server about its network
+//! listener, pairing and the devices it let in ([`NetworkRequest`]), and what a device says
+//! first on that listener, before the ordinary handshake ([`NetworkHello`]).
+//!
+//! On the network a connection starts with one [`NetworkHello`] and the server's
+//! [`NetworkWelcome`], framed as every message is (over a WebSocket, one message each, with no
+//! length). Once accepted, the [`crate::ClientHello`] and everything after it follow, as on
+//! the socket.
+
+use serde::{Deserialize, Serialize};
+
+/// Where pairing links open, and the only page whose WebSockets a server lets in.
+pub const WEB_APP_ORIGIN: &str = "https://agent.1lc.uz";
+
+/// How long a pairing code and its link work, once.
+pub const PAIRING_LIFETIME_MS: u64 = 10 * 60 * 1000;
+
+/// A device unused this long must pair again (t3code's rule).
+pub const DEVICE_UNUSED_LIMIT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// The first port the listener tries; it takes the next free one when that's taken.
+pub const DEFAULT_PORT: u16 = 7400;
+
+/// A paired app's or browser's id on a server.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct DeviceId(pub String);
+
+/// Sharing's switches for one machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkSettings {
+    /// Listen on this network's addresses (TLS, for apps).
+    #[serde(default)]
+    pub this_network: bool,
+    /// Let WebSockets from [`WEB_APP_ORIGIN`] in, and serve them on 127.0.0.1 for
+    /// `tailscale serve`.
+    #[serde(default)]
+    pub browsers: bool,
+}
+
+impl NetworkSettings {
+    pub fn is_on(&self) -> bool {
+        self.this_network || self.browsers
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceKind {
+    App,
+    Browser,
+}
+
+impl DeviceKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            DeviceKind::App => "App",
+            DeviceKind::Browser => "Browser",
+        }
+    }
+}
+
+/// How a device last reached the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceRoute {
+    /// The listener on this network's addresses.
+    ThisNetwork,
+    /// Through `tailscale serve`, which forwards to 127.0.0.1 and names the tailnet user.
+    Tailscale,
+    /// 127.0.0.1 with no word from Tailscale: something on this machine.
+    ThisMachine,
+}
+
+impl DeviceRoute {
+    pub fn label(self) -> &'static str {
+        match self {
+            DeviceRoute::ThisNetwork => "This network",
+            DeviceRoute::Tailscale => "Tailscale",
+            DeviceRoute::ThisMachine => "This machine",
+        }
+    }
+}
+
+/// A device the server let in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: DeviceId,
+    pub name: String,
+    pub kind: DeviceKind,
+    /// The route it last connected over; `None` before it has (a token given over SSH).
+    pub route: Option<DeviceRoute>,
+    /// Milliseconds since the Unix epoch.
+    pub paired_at: u64,
+    pub last_seen: u64,
+    /// It's connected now.
+    pub connected: bool,
+}
+
+/// A machine's network access, for Settings › Sharing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkStatus {
+    pub settings: NetworkSettings,
+    /// The port it listens on, while it does.
+    pub port: Option<u16>,
+    /// This network's addresses, which the listener takes while This network is on.
+    pub addresses: Vec<String>,
+    /// Why it couldn't listen.
+    pub error: Option<String>,
+    /// The SHA-256 of the server's certificate, in hex, which apps pin when they pair.
+    pub fingerprint: String,
+    /// The devices let in, the most recently seen first.
+    pub devices: Vec<Device>,
+}
+
+/// A one-time way in, good for [`PAIRING_LIFETIME_MS`]: the code to type, or the link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingOffer {
+    pub id: u64,
+    /// Six digits.
+    pub code: String,
+    /// The link's secret, which works as the code does.
+    pub secret: String,
+    /// Where a device reaches the server: `host:port`.
+    pub address: String,
+    /// `https://agent.1lc.uz/pair#<address>/<secret>`.
+    pub link: String,
+    /// Milliseconds since the Unix epoch.
+    pub expires_at: u64,
+}
+
+impl PairingOffer {
+    /// The code as it's shown, "482 913".
+    pub fn spaced_code(&self) -> String {
+        spaced_code(&self.code)
+    }
+}
+
+/// A six-digit code as it's shown, in two groups of three.
+pub fn spaced_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+/// The link a pairing opens at [`WEB_APP_ORIGIN`]: the address and secret go after the `#`,
+/// which the browser never sends to the site.
+pub fn pairing_link(address: &str, secret: &str) -> String {
+    format!("{WEB_APP_ORIGIN}/pair#{address}/{secret}")
+}
+
+/// What lets an app in on a machine's other routes: a token given over a connection already
+/// trusted (SSH, round topic 3 A), with the certificate to pin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceGrant {
+    pub device: DeviceId,
+    /// A new token, or `None` when the one the app holds still works.
+    pub token: Option<String>,
+    pub fingerprint: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum NetworkRequest {
+    /// [`NetworkResponse::Status`].
+    Status,
+    /// Whether the client shows Settings › Sharing for this machine: it's sent
+    /// [`crate::Event::Network`] at once and as the status changes.
+    Watch(bool),
+    /// Sharing's switches. Answered once the listener has started or stopped, with the
+    /// status.
+    Set(NetworkSettings),
+    /// Pair a Device: a new [`NetworkResponse::Pairing`]. Refused while nothing listens.
+    CreatePairing,
+    /// Answered with [`NetworkResponse::Paired`] once a device uses the offer, or an error once
+    /// it expires or is withdrawn.
+    WaitForPairing(u64),
+    /// Withdraws an offer that wasn't used.
+    CancelPairing(u64),
+    /// Removes the device and closes its connections.
+    Revoke(DeviceId),
+    /// A token for the app asking, over a connection the server already trusts (SSH): it
+    /// keeps `current` when that still works.
+    IssueDeviceToken {
+        name: String,
+        current: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum NetworkResponse {
+    Status(NetworkStatus),
+    Pairing(PairingOffer),
+    Paired(Device),
+    Granted(DeviceGrant),
+}
+
+/// What a device says first on the network listener.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NetworkHello {
+    /// A device paired before.
+    Token(String),
+    /// A pairing code or a link's secret, with what the device calls itself.
+    Pair {
+        code: String,
+        name: String,
+        kind: DeviceKind,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NetworkWelcome {
+    /// Let in: the ordinary handshake follows. `token` is the new device's, after pairing.
+    Accepted {
+        device: DeviceId,
+        token: Option<String>,
+    },
+    /// The connection closes after it.
+    Refused(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_and_codes() {
+        assert_eq!(
+            pairing_link("192.168.1.40:7400", "abc"),
+            "https://agent.1lc.uz/pair#192.168.1.40:7400/abc"
+        );
+        assert_eq!(spaced_code("482913"), "482 913");
+        assert_eq!(spaced_code("48291"), "48291");
+    }
+}

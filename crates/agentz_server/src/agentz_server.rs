@@ -31,6 +31,7 @@ mod machine_load;
 mod mcp_servers;
 pub mod mcp_tools;
 mod message_search;
+mod network;
 pub mod orchestration_instructions;
 mod pages;
 mod repositories;
@@ -251,6 +252,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
     let (stopped_sender, stopped) = tokio::sync::watch::channel(false);
     let handed_off = Arc::new(AtomicBool::new(false));
     let next_client_id = Arc::new(AtomicU64::new(1));
+    let network = network::Network::new(&data_dir, runtime.clone(), inputs.clone());
     let server = {
         // The stores spawn their background work onto the runtime as they're created.
         let _guard = runtime.enter();
@@ -261,13 +263,14 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             inputs.clone(),
             next_client_id.clone(),
             handed_off.clone(),
+            network.clone(),
         )?
     };
     runtime.spawn(async move {
         server.run(inbox).await;
         stopped_sender.send_replace(true);
     });
-    Ok(ServerHandle {
+    let handle = ServerHandle {
         runtime,
         inputs,
         welcome: Arc::new(welcome),
@@ -276,7 +279,9 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         handed_off,
         update,
         data_dir,
-    })
+    };
+    network.start(handle.clone());
+    Ok(handle)
 }
 
 impl ServerHandle {
@@ -286,6 +291,16 @@ impl ServerHandle {
 
     /// Serves one client on the stream until either side closes it.
     pub fn serve(&self, stream: impl AsyncRead + AsyncWrite + Send + 'static) {
+        self.runtime
+            .spawn(self.serve_until(stream, std::future::pending()));
+    }
+
+    /// Serves one client on the stream until either side closes it or `until` resolves.
+    pub(crate) fn serve_until(
+        &self,
+        stream: impl AsyncRead + AsyncWrite + Send + 'static,
+        until: impl Future<Output = ()> + Send + 'static,
+    ) -> impl Future<Output = ()> + Send + 'static {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let mut welcome = ServerWelcome::clone(&self.welcome);
         // Read for each client: a launcher may adopt a server that's running.
@@ -295,11 +310,13 @@ impl ServerHandle {
         }
         let inputs = self.inputs.clone();
         let update = self.update.clone();
-        self.runtime.spawn(async move {
-            if let Err(error) = connection::serve(stream, client, welcome, inputs, update).await {
+        async move {
+            if let Err(error) =
+                connection::serve(stream, client, welcome, inputs, update, until).await
+            {
                 log::warn!("client {client}: {error:#}");
             }
-        });
+        }
     }
 
     /// Stops the agents, saves, and ends the server.

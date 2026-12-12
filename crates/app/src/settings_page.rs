@@ -1,6 +1,6 @@
 //! The settings page, laid out like t3code's: a list of pages on the left under small headings
 //! (agentZ: General, Appearance, Notifications; Threads: Threads, Subthreads, Thread titles,
-//! Artifacts; Agents: Agents, Skills, MCP Servers; Machines: Machines, Storage; then one
+//! Artifacts; Agents: Agents, Skills, MCP Servers; Machines: Machines, Sharing, Storage; then one
 //! entry per project) under Zed's search, and the chosen page's rows on the right, under
 //! t3code's header bar with the page's breadcrumb, actions and ×. The shell shows it as a sheet
 //! over the window.
@@ -28,6 +28,7 @@ mod keep_running;
 mod machines_page;
 mod mcp_servers;
 mod nav;
+mod network_access;
 mod notifications;
 mod permissions;
 mod project_page;
@@ -169,6 +170,8 @@ enum Section {
     Skills,
     McpServers,
     Machines,
+    /// A machine's network access (design/network-access topic 4 B).
+    Sharing,
     Storage,
     /// A project's page, showing the copy given: the project combines its checkouts on every
     /// machine, and its page's machine picker moves between them.
@@ -233,6 +236,7 @@ pub struct SettingsPage {
     /// Why the picture picked couldn't be used.
     picture_error: Option<SharedString>,
     storage_page: storage::StoragePage,
+    sharing_page: network_access::SharingPage,
     permissions: permissions::PermissionsState,
     nav_scroll: ScrollHandle,
     /// The open section's rows, a list as Zed's settings pages are: laying out a page whole
@@ -288,6 +292,7 @@ impl SettingsPage {
                     this.agents_machine = MachineId::Local;
                 }
                 this.sync_storage_watch(cx);
+                this.sync_network_watch(cx);
                 cx.notify();
             }),
             cx.observe(&app_settings, |this, _, cx| {
@@ -314,11 +319,10 @@ impl SettingsPage {
             }),
         ];
         // The server stops measuring once nothing shows its storage.
-        subscriptions.push(
-            cx.on_release(|this: &mut Self, cx| {
-                this.unwatch_storage(this.storage_page.watched, cx)
-            }),
-        );
+        subscriptions.push(cx.on_release(|this: &mut Self, cx| {
+            this.unwatch_storage(this.storage_page.watched, cx);
+            this.unwatch_network(this.sharing_page.watched, cx);
+        }));
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
             cx.subscribe(&agent_search, |this, _, _: &TextInputEvent, cx| {
@@ -352,6 +356,7 @@ impl SettingsPage {
             mcp_servers_page: mcp_servers::McpServersPage::List,
             mcp_server_error: None,
             storage_page: storage::StoragePage::default(),
+            sharing_page: network_access::SharingPage::default(),
             permissions: permissions::PermissionsState::default(),
             nav_scroll: ScrollHandle::new(),
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
@@ -465,6 +470,7 @@ impl SettingsPage {
         self.mcp_servers_page = mcp_servers::McpServersPage::List;
         self.mcp_server_error = None;
         self.storage_page.error = None;
+        self.sharing_page.error = None;
         if section == Section::Permissions {
             self.open_permissions(window, cx);
         }
@@ -472,6 +478,7 @@ impl SettingsPage {
             self.read_keep_running(cx);
         }
         self.sync_storage_watch(cx);
+        self.sync_network_watch(cx);
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));
@@ -559,6 +566,10 @@ impl SettingsPage {
                 self.render_mcp_servers(window, cx),
             ),
             Section::Machines => (self.machines_header(cx), self.render_machines(cx)),
+            Section::Sharing => (
+                self.sharing_header(window, cx),
+                self.render_sharing(window, cx),
+            ),
             Section::Storage => (
                 self.storage_header(window, cx),
                 self.render_storage(window, cx),

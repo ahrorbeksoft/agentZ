@@ -32,6 +32,7 @@ mod message_edits;
 mod message_searches;
 mod model_preferences;
 mod native_subagents;
+mod network_requests;
 mod prompt_requests;
 mod prompt_suggestions;
 mod queue_requests;
@@ -368,6 +369,8 @@ pub(crate) struct Server {
     machine_icon_sent: MachineIcon,
     title_generation_sent: TitleGenerationState,
     storage_sent: Storage,
+    /// The network listener, pairing and devices (Settings › Sharing).
+    network: crate::network::Network,
     registry_changed: bool,
     changed_connections: HashSet<ConnectionId>,
     /// What each thread's session last taught its account it offers

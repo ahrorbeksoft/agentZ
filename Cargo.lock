@@ -199,9 +199,11 @@ dependencies = [
  "parking_lot",
  "projects",
  "registry",
+ "rustls",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -233,6 +235,7 @@ dependencies = [
  "aho-corasick",
  "alacritty_terminal",
  "anyhow",
+ "async-tungstenite",
  "base64 0.22.1",
  "child_process",
  "chrono",
@@ -251,15 +254,19 @@ dependencies = [
  "log",
  "memchr",
  "nix",
+ "parking_lot",
  "paths",
  "polling",
  "projects",
  "pulldown-cmark",
+ "qrcodegen",
  "regex",
  "registry",
  "releases",
  "reqwest_client",
+ "ring",
  "rusqlite",
+ "rustls",
  "search_folding",
  "serde",
  "serde_json",
@@ -268,6 +275,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "toml 0.9.8",
  "url",
  "util",
@@ -459,6 +467,7 @@ dependencies = [
  "paths",
  "percent-encoding",
  "projects",
+ "qrcodegen",
  "regex",
  "releases",
  "reqwest_client",
@@ -792,6 +801,7 @@ dependencies = [
  "futures-util",
  "log",
  "pin-project-lite",
+ "tokio",
  "tungstenite",
 ]
 
@@ -6419,6 +6429,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-error"

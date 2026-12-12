@@ -33,6 +33,7 @@ impl Server {
                 break;
             }
         }
+        self.network.stop();
         // A newer server took the threads, and keeps their transcripts now.
         if !self.handed_off.load(std::sync::atomic::Ordering::Acquire) {
             self.save_transcripts();
@@ -249,6 +250,11 @@ impl Server {
                 self.send(client, ServerMessage::Response { id, result })
             }
             Input::PageAsk(ask) => self.answer_page_ask(ask),
+            Input::Request {
+                client,
+                id,
+                request: Request::Network(request),
+            } => self.network_request(client, id, request),
             Input::Run(then) => then(self),
             Input::Request {
                 client,
@@ -297,6 +303,7 @@ impl Server {
             }
             Input::Disconnected(client) => {
                 self.clients.remove(&client);
+                self.network.client_gone(client);
                 self.relays.client_gone(client);
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
@@ -962,9 +969,9 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Ok)
             }
-            Request::ReplacedEntries { .. } => Err(anyhow!(
-                "replaced entries are read before requests are handled"
-            )),
+            Request::ReplacedEntries { .. } | Request::Network(_) => {
+                Err(anyhow!("this request is handled before the others"))
+            }
         }
     }
 

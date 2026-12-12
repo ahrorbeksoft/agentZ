@@ -86,7 +86,12 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   status` shows whether the server runs, what runs in it, the service and the log, without
   starting anything. Never install the boot service on this Mac or in a machine's real data
   directory to try something, which replaces the user's: try the launcher with `service run`
-  on a scratch `AGENTZ_DATA_DIR`, as `tests/binary.rs` does.
+  on a scratch `AGENTZ_DATA_DIR`, as `tests/binary.rs` does. `agentz-server pair` prints a
+  code, link and QR code for a device to pair with over the network and waits for it;
+  `agentz-server devices` lists the paired devices and `devices revoke <name>` removes one
+  (Network access in `docs/architecture.md`). Don't turn network access on in the user's
+  data directory to try them: use a scratch one, with `{"port": 0}` in its
+  `network/settings.json`, as `tests/binary.rs` does.
 - **The user's own app is `/Applications/agentZ.app`**, and its server is the one your session
   runs on. Update it after each change you ship too: `tooling/bundle-mac.sh` (about a minute
   for a change), then swap the bundle in and relaunch it the same way:

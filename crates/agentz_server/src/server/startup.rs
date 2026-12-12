@@ -56,6 +56,7 @@ impl Server {
         inputs: mpsc::UnboundedSender<Input>,
         next_client_id: Arc<AtomicU64>,
         handed_off: Arc<AtomicBool>,
+        network: crate::network::Network,
     ) -> Result<Self> {
         let data_dir = config.data_dir;
         // Started empty instead, the server would take every thread for deleted, and remove
@@ -226,6 +227,7 @@ impl Server {
             title_generation_sent: title_generation.clone(),
             title_generation,
             storage_sent: Storage::default(),
+            network,
             title_generation_path: config.title_generation_path,
             generated_titles: HashSet::default(),
             auto_archive_days,

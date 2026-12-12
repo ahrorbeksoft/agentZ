@@ -591,6 +591,22 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.render_machine_picker(
+            "agents-machine",
+            "Each machine installs and runs its own agents.",
+            window,
+            cx,
+        )
+    }
+
+    /// The machine a page that's each machine's own shows (`agents_machine`).
+    pub(super) fn render_machine_picker(
+        &self,
+        id: &'static str,
+        tooltip: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let machines: Vec<(MachineId, SharedString)> = self
             .machines
             .read(cx)
@@ -623,11 +639,13 @@ impl SettingsPage {
             .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
             .child(Label::new(label))
             .into_any_element();
-        DropdownMenu::new_with_element("agents-machine", trigger, menu)
-            .settings_select()
-            .trigger_tooltip(Tooltip::text(
-                "Each machine installs and runs its own agents.",
-            ))
+        div()
+            .debug_selector(move || id.to_string())
+            .child(
+                DropdownMenu::new_with_element(id, trigger, menu)
+                    .settings_select()
+                    .trigger_tooltip(Tooltip::text(tooltip)),
+            )
             .into_any_element()
     }
 
@@ -644,6 +662,7 @@ impl SettingsPage {
         self.mcp_server_error = None;
         self.storage_page.error = None;
         self.sync_storage_watch(cx);
+        self.sync_network_watch(cx);
         self.registry(cx)
             .update(cx, |registry, cx| registry.refresh_if_stale(cx));
         cx.notify();

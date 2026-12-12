@@ -5,6 +5,7 @@
 //! to date when it hears back.
 
 pub mod bare;
+pub mod network;
 pub mod ssh;
 
 use std::path::Path;

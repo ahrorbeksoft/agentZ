@@ -1,0 +1,273 @@
+//! Settings › Sharing's tests: watching the machine shown, the switches, Pair a Device's code
+//! and QR code, Revoke, and the machine picker.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use agentz_protocol::network::{Device, DeviceId, DeviceRoute, PairingOffer};
+use agentz_protocol::spaces::SpacesSnapshot;
+use agentz_protocol::{Request, Response};
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::super::Section;
+use super::*;
+
+fn device() -> Device {
+    Device {
+        id: DeviceId("d1".into()),
+        name: "Safari on iPhone".into(),
+        kind: DeviceKind::Browser,
+        route: Some(DeviceRoute::Tailscale),
+        paired_at: 1,
+        last_seen: 1,
+        connected: true,
+    }
+}
+
+fn status(this_network: bool, port: Option<u16>) -> NetworkStatus {
+    NetworkStatus {
+        settings: NetworkSettings {
+            this_network,
+            browsers: false,
+        },
+        port,
+        addresses: vec!["192.168.1.40".into()],
+        error: None,
+        fingerprint: "ab".repeat(32),
+        devices: vec![device()],
+    }
+}
+
+fn offer() -> PairingOffer {
+    PairingOffer {
+        id: 3,
+        code: "482913".into(),
+        secret: "secret".into(),
+        address: "192.168.1.40:7400".into(),
+        link: "https://agent.1lc.uz/pair#192.168.1.40:7400/secret".into(),
+        expires_at: 0,
+    }
+}
+
+type Requests = Rc<RefCell<Vec<NetworkRequest>>>;
+
+/// A machine whose server answers Sharing's requests, noting them; Wait For Pairing waits.
+fn sharing_client(
+    machine: MachineId,
+    label: &str,
+    requests: &Requests,
+    paired: Option<Device>,
+    cx: &mut App,
+) -> Entity<ServerClient> {
+    let client = ServerClient::new_for_test(
+        machine,
+        label.to_string().into(),
+        SpacesSnapshot::default(),
+        cx,
+    );
+    let requests = requests.clone();
+    client.update(cx, |client, cx| {
+        client.set_online_for_test(cx);
+        client.hold_unanswered_for_test();
+        client.answer_for_test(move |request| {
+            let Request::Network(request) = request else {
+                return None;
+            };
+            requests.borrow_mut().push(request.clone());
+            match request {
+                NetworkRequest::CreatePairing => {
+                    Some(Response::Network(NetworkResponse::Pairing(offer())))
+                }
+                NetworkRequest::WaitForPairing(_) => paired
+                    .clone()
+                    .map(|device| Response::Network(NetworkResponse::Paired(device))),
+                NetworkRequest::Set(_) => Some(Response::Network(NetworkResponse::Status(
+                    NetworkStatus::default(),
+                ))),
+                _ => Some(Response::Ok),
+            }
+        });
+    });
+    client
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
+    let requests: Requests = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = sharing_client(MachineId::Local, "This Mac", &requests, None, cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Sharing, window, cx)
+    });
+    cx.run_until_parked();
+    // The page has the server send its status while it shows it.
+    assert_eq!(requests.borrow().as_slice(), [NetworkRequest::Watch(true)]);
+    assert!(cx.debug_bounds("sharing-unavailable").is_some());
+
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(status(false, None), cx)
+    });
+    cx.run_until_parked();
+    let top = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+            .top()
+    };
+    for pair in [
+        "sharing-this-network",
+        "sharing-browsers",
+        "sharing-pair",
+        "sharing-device-0",
+    ]
+    .windows(2)
+    {
+        assert!(top(pair[0], cx) < top(pair[1], cx), "{pair:?}");
+    }
+
+    // Nothing listens, so there's nothing to pair with yet.
+    click("sharing-pair", cx);
+    assert!(!requests.borrow().contains(&NetworkRequest::CreatePairing));
+
+    click("sharing-this-network", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&NetworkRequest::Set(NetworkSettings {
+            this_network: true,
+            browsers: false,
+        }))
+    );
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(status(true, Some(7400)), cx)
+    });
+    cx.run_until_parked();
+
+    // Pair a Device shows the code, the link and its QR code until a device uses it.
+    click("sharing-pair", cx);
+    assert!(requests.borrow().contains(&NetworkRequest::CreatePairing));
+    assert!(
+        requests
+            .borrow()
+            .contains(&NetworkRequest::WaitForPairing(3))
+    );
+    assert!(cx.debug_bounds("sharing-offer").is_some());
+    let qr = cx.debug_bounds("sharing-qr").expect("the QR code");
+    assert_eq!(qr.size.width, QR_SIZE);
+
+    click("sharing-revoke-0", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&NetworkRequest::Revoke(DeviceId("d1".into())))
+    );
+
+    // Leaving the page withdraws the code and stops the status.
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::General, window, cx)
+    });
+    cx.run_until_parked();
+    let sent = requests.borrow();
+    let last = &sent[sent.len() - 2..];
+    assert!(last.contains(&NetworkRequest::Watch(false)), "{last:?}");
+    assert!(last.contains(&NetworkRequest::CancelPairing(3)), "{last:?}");
+}
+
+#[gpui::test]
+fn sharing_says_which_device_paired(cx: &mut TestAppContext) {
+    let requests: Requests = Rc::default();
+    let paired = Device {
+        name: "Studio".into(),
+        kind: DeviceKind::App,
+        ..device()
+    };
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = sharing_client(MachineId::Local, "This Mac", &requests, Some(paired), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Sharing, window, cx)
+    });
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(status(true, Some(7400)), cx)
+    });
+    cx.run_until_parked();
+    click("sharing-pair", cx);
+    assert!(cx.debug_bounds("sharing-offer").is_none());
+    page.read_with(cx, |page, _| {
+        assert_eq!(
+            page.sharing_page.paired,
+            Some((MachineId::Local, "Studio".into()))
+        );
+    });
+}
+
+#[gpui::test]
+fn sharing_shows_the_machine_picked(cx: &mut TestAppContext) {
+    let local_requests: Requests = Rc::default();
+    let remote_requests: Requests = Rc::default();
+    let remote = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let local = sharing_client(MachineId::Local, "This Mac", &local_requests, None, cx);
+        let remote = sharing_client(MachineId::Remote(1), "devbox1", &remote_requests, None, cx);
+        crate::machines::init_for_test(vec![local, remote.clone()], cx);
+        remote
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Sharing, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sharing-machine").is_some());
+
+    page.update(cx, |page, cx| {
+        page.set_agents_machine(MachineId::Remote(1), cx)
+    });
+    remote.update(cx, |client, cx| {
+        client.set_network_for_test(status(false, None), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        local_requests.borrow().as_slice(),
+        [NetworkRequest::Watch(true), NetworkRequest::Watch(false)]
+    );
+    assert_eq!(
+        remote_requests.borrow().as_slice(),
+        [NetworkRequest::Watch(true)]
+    );
+    assert!(cx.debug_bounds("sharing-device-0").is_some());
+}
+
+#[test]
+fn device_lines() {
+    let now = UNIX_EPOCH + Duration::from_secs(10 * 3600);
+    let seen = |hours_ago: u64| Device {
+        connected: false,
+        last_seen: (10 - hours_ago) * 3_600_000,
+        ..device()
+    };
+    assert_eq!(device_line(&device(), now), "Browser · Tailscale · now");
+    assert_eq!(device_line(&seen(2), now), "Browser · Tailscale · 2h ago");
+    let over_ssh = Device {
+        kind: DeviceKind::App,
+        route: None,
+        ..seen(0)
+    };
+    assert_eq!(device_line(&over_ssh, now), "App · SSH · now");
+}
