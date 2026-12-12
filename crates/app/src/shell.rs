@@ -59,6 +59,7 @@ mod switching_tests;
 #[cfg(test)]
 mod tests;
 mod title_bar;
+mod updates;
 #[cfg(test)]
 mod waiting_list_tests;
 
@@ -153,6 +154,8 @@ enum OverlayKind {
     ProjectIconFile,
     /// Custom… in a snooze menu, which asks for how long.
     CustomSnooze,
+    /// The title bar's Update, listing what it reaches.
+    UpdateDialog,
 }
 
 struct Overlay {
@@ -169,6 +172,7 @@ pub struct Shell {
     view: MainView,
     sidebar: Entity<Sidebar>,
     spaces_view: Entity<SpacesView>,
+    update_button: Entity<crate::updates::UpdateButton>,
     /// A draft New Thread is making, so another press doesn't make a second.
     _starting_draft: Option<Task<()>>,
     switcher_handle: PopoverMenuHandle<ProjectSwitcher>,
@@ -424,6 +428,8 @@ impl Shell {
             cx.activate(true);
         });
         subscriptions.push(Self::clear_card_selection_on_escape(window, cx));
+        let update_button = cx.new(crate::updates::UpdateButton::new);
+        subscriptions.extend(Self::follow_updates(&update_button, window, cx));
         // Machines give it to each server as it connects, and the observers above as it
         // changes.
         artifact_pages::push_page_theme(&machines, cx);
@@ -433,6 +439,7 @@ impl Shell {
             view: MainView::Agents,
             sidebar,
             spaces_view,
+            update_button,
             _starting_draft: None,
             switcher_handle: PopoverMenuHandle::default(),
             artifacts_handle: PopoverMenuHandle::default(),
@@ -558,7 +565,10 @@ impl Render for Shell {
             || matches!(
                 self.overlay_kind(),
                 Some(
-                    OverlayKind::SaveLayout | OverlayKind::ProjectIcon | OverlayKind::CustomSnooze
+                    OverlayKind::SaveLayout
+                        | OverlayKind::ProjectIcon
+                        | OverlayKind::CustomSnooze
+                        | OverlayKind::UpdateDialog
                 )
             );
         // Beside the thread, or filling its area when full screen.
@@ -856,6 +866,8 @@ impl Render for Shell {
                     )
                 },
             )
+            // After restarting into an update, for a while (`design/updates/` topic 6 C).
+            .children(crate::updates::render_updated_notice(cx))
             // Over everything, just under the title bar, for a moment after a change.
             .children(text_size::render_pill(
                 title_bar::TITLE_BAR_HEIGHT + px(14.),

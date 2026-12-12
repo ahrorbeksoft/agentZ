@@ -266,6 +266,55 @@ server's designated requirement, so it survives updates as the app's does.
   `.tar.gz`, which it still installs. On Linux, in a desktop session (or with `AGENTZ_APP=1`), it puts the app in
   `~/.local/agentz.app` as Zed's script puts Zed: `agentz` linked from `~/.local/bin`, and its
   desktop entry in `~/.local/share/applications` pointing there.
+- **The app's own update** (`updates.rs` with `updates/install.rs`; `design/updates/` topics 1
+  A, 4 A, 5 D and 6 C, Zed's `auto_update`, t3code's timing): the app reads the latest release
+  15 seconds after it starts, every hour and 15 seconds after the Mac wakes (Settings ›
+  General › Updates › Download updates automatically, on by default; off, it checks only when
+  asked). A newer one (semver, `releases::is_newer`) is downloaded into `updates/<version>/`
+  (the DMG for the Mac's chip, `sysctl hw.optional.arm64`, so an Intel build under Rosetta
+  moves to the Apple one; Linux's tar.xz), checked against `SHA256SUMS`
+  (`releases::download_asset`), unpacked as `install.sh` does (`hdiutil attach -nobrowse`
+  and `ditto`; `tar -xJf`) and put in place of the installed app by renames: in beside it as
+  `.agentZ.app.new`, the installed one aside as `.agentZ.app.previous` (removed by the next
+  launch), the new one to its name (copied over when it's on another volume; put back when
+  the last rename fails). The running app goes on from its renamed copy; only then does
+  anything show: Update in the title bar. Restart relaunches (`open -n` on a Mac, a process
+  group of its own on Linux, without an agent session's `CLAUDE*`, `FACTORY_*`, `AI_AGENT`
+  and `AGENTZ_*` variables but `AGENTZ_DATA_DIR`) and quits. Only a published build (built
+  with `AGENTZ_RELEASE_TAG`) where `install.sh` puts it (`/Applications/agentZ.app`,
+  `~/Applications/agentZ.app`, `~/.local/agentz.app`), in a folder the user can write,
+  installs itself; a development build (`target/debug`) or a copy elsewhere checks and shows
+  the release ("agentZ 0.5.1 is out. Runs from target/debug, so it doesn't update itself."),
+  nothing more. A check that fails only logs, unless it was asked for. Settings › General ›
+  Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2 minutes ago",
+  "Downloading agentZ 0.5.1… 42%") and Check Now; the agentZ menu has Check for Updates…,
+  which answers in the title bar as Zed's does ("Checking for agentZ Updates…", the download's
+  progress, or "Up to Date" for 4 seconds). The first launch of the version an update
+  installed (`updates/updated-to`) shows "Updated to agentZ 0.5.1" in the corner with
+  Release Notes (the GitHub release), for 12 seconds (`updates/notice.rs`).
+- **One Update for the app and its servers** (`updates/plan.rs`, `run.rs`, `button.rs`,
+  `dialog.rs`; topics 2 C, 3 A and 10 D, t3code's UpdateEverythingDialog and capsule):
+  one Update in the title bar covers the app's installed update and every outdated or
+  too-old server, which lose their own machine marks (offline and attention marks stay).
+  Hovering it lists what it reaches ("This app 0.5.0 → 0.5.1", "This Mac … Its server, with
+  the app", "devbox1 0.4.9 → 0.5.1"); clicking opens "Update 3 machines?" with each one's
+  versions, the app "restarts last", the turns running on each, the machines skipped with why
+  (switched off, offline, connecting, this app when it doesn't update itself), and "Nothing
+  stops: running turns and terminals carry over to the new servers." Servers move to the
+  app's update, or without one to the binary installed beside them: other machines first,
+  each downloading the version itself (`BareRequest::UpdateTo` over a bare connection, so a
+  server too old to connect to takes it too), the app's copy sent over the same connection
+  only when it can't reach the release (the update's own server for a machine like this
+  one, else that release's from `remote-servers/`); without an update, Update Server's
+  hand-off. This Mac's goes last, handing off to the update's server in the app's place (as
+  the app returns, it's already new). Turns that can't be handed over ask as Update Server
+  does. A server is done once it's back on another process or version, within 2 minutes
+  (t3code's `HANDOFF_TIMEOUT_MS`); then the app restarts. While it runs the button says
+  "Updating…" and the list each one's step ("downloading 42%", "handing off", "done").
+  Download, checksum, install and not-back failures, the app's own download included, turn
+  it red ("devbox1 failed", "2 failed") with each reason in the list and Retry, which runs
+  the Update again for what's still out of date; the app waits ("ready, restarts last"). A
+  failed hand-off still asks at once in today's dialog (`restart_after_failed_handoff`).
 - **Website** (`site/`, `.github/workflows/pages.yml`): the landing page on GitHub Pages,
   published when `site/` changes: the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out
@@ -324,6 +373,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `viewed.json` | app | Completions this client has displayed |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
 | `remote-servers/<tag>/agentz-server-<rust target>` | app | Servers for other kinds of machine that a published app downloaded from its release |
+| `updates/<version>/`, `updates/updated-to` | app | The app's update while it downloads and unpacks (removed once installed), and the version it installed, which that version's first launch reads to say so |
 
 Both sides replace a file as herdr saves its state (`projects::write_durably`): written beside
 it, synced to disk, renamed into place, then the folder synced, so a crash or power loss leaves
@@ -3986,8 +4036,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   as Zed downloads its remote server, checked against the release's `SHA256SUMS` and kept
   unpacked in `remote-servers/<tag>/` in the data directory, older releases' removed.
 - **Updates**: an older server keeps running beside the new binary (over SSH told by the
-  installed SHA-256, on this Mac by the binary's modification time); the title bar shows it and
-  Settings › Machines offers Update Server (Restart Server… for servers without the
+  installed SHA-256, on this Mac by the binary's modification time); the title bar's Update
+  covers it (Releases and installing) and Settings › Machines offers Update Server (Restart Server… for servers without the
   `hand_off` capability). When handing off fails, the old server keeps running its terminals
   and agents (herdr's failed live handoff), and the app asks at once in its confirm dialog
   (`ConfirmRequest::restart_after_failed_handoff`, `handoff_failed_message`; herdr's "stop the

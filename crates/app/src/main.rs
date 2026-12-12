@@ -62,6 +62,7 @@ mod thread_find;
 mod thread_inspector;
 mod thread_markdown;
 mod tool_calls;
+mod updates;
 mod usage_limits;
 mod usage_stats;
 mod usage_timeline;
@@ -201,6 +202,7 @@ fn init_for_test(cx: &mut App) {
     diff_panel::init(cx);
     sheet_header::init(cx);
     stats_view::init(cx);
+    updates::init_for_test(cx);
     bind_keys(cx);
 }
 
@@ -254,6 +256,8 @@ fn init_actions(cx: &mut App) {
     bind_keys(cx);
     cx.set_menus([
         Menu::new("agentZ").items([
+            MenuItem::action("Check for Updates…", updates::CheckForUpdates),
+            MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::action("Quit agentZ", Quit),
@@ -293,8 +297,8 @@ fn main() {
 
     gpui_platform::application()
         .with_assets(Assets)
-        .with_http_client(http_client)
-        .run(|cx: &mut App| {
+        .with_http_client(http_client.clone())
+        .run(move |cx: &mut App| {
             if let Err(error) = Assets.load_fonts(cx) {
                 log::error!("failed to load fonts: {error:#}");
             }
@@ -332,6 +336,7 @@ fn main() {
             stats_view::init(cx);
             agent_icons::init(cx);
             machines::init(cx);
+            updates::init(http_client, cx);
             init_actions(cx);
 
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);

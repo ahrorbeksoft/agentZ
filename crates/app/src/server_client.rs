@@ -44,9 +44,10 @@ mod machine_load;
 mod server_binary;
 mod session_state;
 
+pub use bare_update::ServerFallback;
 use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
-pub(crate) use server_binary::server_binary;
+pub(crate) use server_binary::{release_server_binary, server_binary};
 use session_state::panes;
 
 const MIN_RETRY_DELAY: Duration = Duration::from_millis(250);
@@ -71,7 +72,7 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The release this app was published as (`v0.4.0`), set by `.github/workflows/release.yml`.
 /// Other machines' servers are downloaded from it. A development build has none, and carries
 /// the servers it was built with instead.
-const RELEASE_TAG: Option<&str> = option_env!("AGENTZ_RELEASE_TAG");
+pub(crate) const RELEASE_TAG: Option<&str> = option_env!("AGENTZ_RELEASE_TAG");
 
 /// How the server is reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -543,13 +544,24 @@ impl ServerClient {
     /// turn that's running stops only with `stop_running_turns`. A server too old to connect
     /// to is asked over a bare connection of its own.
     pub fn update_server(&self, stop_running_turns: bool, cx: &App) -> Task<Result<ServerUpdate>> {
+        self.update_server_to(None, stop_running_turns, cx)
+    }
+
+    /// [`Self::update_server`], this Mac's server handing off to `executable` in place of the
+    /// app's own: the server of an update installed in the app's place.
+    pub fn update_server_to(
+        &self,
+        executable: Option<std::path::PathBuf>,
+        stop_running_turns: bool,
+        cx: &App,
+    ) -> Task<Result<ServerUpdate>> {
         if matches!(self.status, MachineStatus::NeedsUpdate { .. }) {
             let transport = self.transport.clone();
             return cx.background_spawn(bare_update::hand_off(transport, stop_running_turns));
         }
         // This Mac's server goes over to the app's binary, wherever it runs from now.
         let executable = match self.transport {
-            Transport::Local => server_binary().log_err(),
+            Transport::Local => executable.or_else(|| server_binary().log_err()),
             Transport::Ssh(_) => None,
         };
         let response = self.request(Request::HandOff {
@@ -563,6 +575,38 @@ impl ServerClient {
                 response => Err(anyhow!("unexpected response: {response:?}")),
             }
         })
+    }
+
+    /// Has the server download `version` itself and hand off to it, over a bare connection
+    /// of its own, so a server too old to connect to takes it too (`design/updates/` topic 7
+    /// A); `fallback` gives the app's copy when it can't reach the release. Steps go to
+    /// `steps`.
+    pub fn update_server_from_release(
+        &self,
+        version: String,
+        stop_running_turns: bool,
+        fallback: ServerFallback,
+        steps: mpsc::UnboundedSender<agentz_protocol::bare::UpdateStep>,
+        cx: &App,
+    ) -> Task<Result<agentz_client::bare::BareResult>> {
+        let transport = self.transport.clone();
+        cx.background_spawn(bare_update::update_to(
+            transport,
+            version,
+            stop_running_turns,
+            fallback,
+            steps,
+        ))
+    }
+
+    /// Which server is running: its process and version. It changes once a hand-off is done.
+    pub fn running_server(&self) -> (Option<u32>, Option<String>) {
+        (
+            self.connection
+                .as_ref()
+                .map(|connection| connection.welcome().pid),
+            self.server_version().map(str::to_string),
+        )
     }
 
     /// Tries again now instead of waiting out the backoff, as after fixing what needed
@@ -823,6 +867,13 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_server_version_for_test(&mut self, version: &str) {
         self.server_version_for_test = Some(version.to_string());
+    }
+
+    /// Reads as older than the server installed there, as a connection would tell.
+    #[cfg(test)]
+    pub fn set_outdated_for_test(&mut self, cx: &mut Context<Self>) {
+        self.is_outdated = true;
+        cx.notify();
     }
 
     #[cfg(test)]

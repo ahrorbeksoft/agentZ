@@ -6880,6 +6880,7 @@ dependencies = [
  "http_client",
  "log",
  "reqwest_client",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

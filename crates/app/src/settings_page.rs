@@ -38,6 +38,7 @@ mod skills;
 mod storage;
 mod subthread_open;
 mod thread_titles;
+mod updates;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -75,6 +76,7 @@ pub(crate) use agents_list::counts_as_installed;
 use custom_agent::CustomAgentForm;
 use header::PageHeader;
 pub(crate) use header::{render_crumb_separator, render_first_crumb, render_header_bar};
+pub(crate) use machines_page::handoff_failed_message;
 use project_page::next_copy;
 pub(crate) use project_page::remove_workspace;
 use rows::{
@@ -292,6 +294,7 @@ impl SettingsPage {
                 this.search.pages_changed();
                 cx.notify();
             }),
+            cx.observe(&crate::updates::Updates::global(cx), |_, _, cx| cx.notify()),
             cx.subscribe(&name_input, |this, input, _: &TextInputEvent, cx| {
                 let Section::Project(key) = this.section else {
                     return;

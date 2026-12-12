@@ -100,7 +100,9 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   python3 -c '…same as above…' # with "/Applications/agentZ.app/Contents/MacOS/agentz"
   ```
   Its running server keeps the old binary until it hands off, and handing off keeps every
-  turn in progress, this session's too. If `update` fails, the old server keeps running: tell
+  turn in progress, this session's too. A published app there also updates itself from
+  GitHub's releases (Releases and installing in `docs/architecture.md`); a development build
+  (`target/debug`) only checks and shows a release, so it never replaces a checkout. If `update` fails, the old server keeps running: tell
   the user why, and leave a restart (`agentz-server stop`, which ends every turn) to them.
 - **Check:**
   ```sh
@@ -398,6 +400,12 @@ From Zed's guidelines, which this code follows:
   (`claude_steering`, the real CLI in `AGENTZ_CLAUDE_CLI`) and sends Claude Code's
   `background_tasks` as a message arrives. Never steer by `session/cancel` or `send_now`:
   both end the command. The mock's `running` backgrounding stands for that proxy.
+- **An app's own path moves when its update is swapped in.** On Linux `current_exe` follows
+  the running file to `.agentz.app.previous`, so the app's server binary there is the old
+  one; an Update hands This Mac's server off to the server in the installed app by its path
+  (`updates/plan.rs`), not to `server_binary()`. Tests never make a bare connection
+  (`server_client/bare_update.rs` refuses under `cfg(test)`): a test client's socket would
+  be the user's own server's.
 - **A copied settings file can carry a login.** Claude Code's `settings.json` can log it in by
   itself (`apiKeyHelper`, `env.ANTHROPIC_BASE_URL` for a gateway, other clouds' switches), and
   the server's environment had the same gateway from a Claude session that relaunched the

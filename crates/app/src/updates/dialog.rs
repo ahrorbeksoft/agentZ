@@ -1,0 +1,288 @@
+//! The Update dialog (topic 3 A, t3code's UpdateEverythingDialog): "Update 4 machines?", the
+//! app marked "restarts last" and each server with its versions, the machines skipped with
+//! why, and what t3code can't say: nothing stops.
+
+use gpui::{
+    App, BoxShadow, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyBinding, Window,
+};
+use ui::prelude::*;
+
+use super::Updates;
+use super::plan::{AppPlan, UpdatePlan};
+use crate::controls::{ActionButton, ActionStyle};
+use crate::server_client::VERSION;
+use crate::theme_colors::dialog_footer_fill;
+
+const KEY_CONTEXT: &str = "UpdateDialog";
+const MACHINE_COLUMN: Pixels = px(130.);
+const VERSION_COLUMN: Pixels = px(130.);
+
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+    ]);
+}
+
+/// A row of the dialog's table.
+struct Row {
+    label: SharedString,
+    from: Option<String>,
+    to: String,
+    note: Option<String>,
+}
+
+pub(crate) struct UpdateDialog {
+    focus_handle: FocusHandle,
+    plan: UpdatePlan,
+    shows_skipped: bool,
+}
+
+impl EventEmitter<DismissEvent> for UpdateDialog {}
+
+impl Focusable for UpdateDialog {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl UpdateDialog {
+    /// Lists what Update reaches now.
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        let plan = UpdatePlan::new(Updates::global(cx).read(cx), cx);
+        Self {
+            focus_handle,
+            plan,
+            shows_skipped: false,
+        }
+    }
+
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.plan.can_update() {
+            return;
+        }
+        let plan = self.plan.clone();
+        let handle = window.window_handle();
+        Updates::global(cx).update(cx, |updates, cx| updates.start_update(plan, handle, cx));
+        cx.emit(DismissEvent);
+    }
+
+    fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(DismissEvent);
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        if let Some(AppPlan::Restarts { to }) = &self.plan.app {
+            rows.push(Row {
+                label: "This app".into(),
+                from: Some(VERSION.to_string()),
+                to: to.clone(),
+                note: Some("restarts last".into()),
+            });
+        }
+        rows.extend(self.plan.servers.iter().map(|server| Row {
+            label: server.label.clone(),
+            from: server.from.clone(),
+            to: server.to.clone(),
+            note: server.note.clone(),
+        }));
+        rows
+    }
+
+    fn title(&self) -> String {
+        match self.plan.row_count() {
+            1 => "Update 1 machine?".to_string(),
+            count => format!("Update {count} machines?"),
+        }
+    }
+}
+
+fn render_versions(from: Option<&str>, to: &str, cx: &App) -> impl IntoElement {
+    h_flex()
+        .gap_1()
+        .child(
+            Label::new(from.unwrap_or("?").to_string())
+                .size(LabelSize::Small)
+                .buffer_font(cx),
+        )
+        .child(
+            Label::new("→")
+                .size(LabelSize::Small)
+                .color(Color::Placeholder),
+        )
+        .child(
+            Label::new(to.to_string())
+                .size(LabelSize::Small)
+                .buffer_font(cx),
+        )
+}
+
+impl Render for UpdateDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let border = colors.border;
+        let header = h_flex()
+            .pb_1p5()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div().w(MACHINE_COLUMN).child(
+                    Label::new("Machine")
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                ),
+            )
+            .child(
+                div().w(VERSION_COLUMN).child(
+                    Label::new("agentZ")
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                ),
+            );
+        let rows =
+            self.rows().into_iter().map(|row| {
+                h_flex()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .w(MACHINE_COLUMN)
+                            .child(Label::new(row.label).size(LabelSize::Small).truncate()),
+                    )
+                    .child(div().w(VERSION_COLUMN).child(render_versions(
+                        row.from.as_deref(),
+                        &row.to,
+                        cx,
+                    )))
+                    .child(h_flex().flex_1().justify_end().children(
+                        row.note.map(|note| {
+                            Label::new(note).size(LabelSize::Small).color(Color::Muted)
+                        }),
+                    ))
+            });
+        let skipped_count = self.plan.skipped.len();
+        let skipped = (skipped_count > 0).then(|| {
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .id("update-dialog-skipped")
+                        .debug_selector(|| "update-dialog-skipped".into())
+                        .gap_1()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shows_skipped = !this.shows_skipped;
+                            cx.notify();
+                        }))
+                        .child(
+                            Icon::new(if self.shows_skipped {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new(format!("{skipped_count} skipped"))
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted),
+                        ),
+                )
+                .when(self.shows_skipped, |list| {
+                    list.children(self.plan.skipped.iter().map(|skipped| {
+                        h_flex()
+                            .pl_4()
+                            .gap_3()
+                            .child(
+                                Label::new(skipped.label.clone())
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                            .child(
+                                Label::new(skipped.reason.clone())
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
+                            )
+                    }))
+                })
+        });
+        let can_update = self.plan.can_update();
+        v_flex()
+            .debug_selector(|| "update-dialog".into())
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::cancel))
+            .w(px(520.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(border)
+            .bg(colors.elevated_surface_background)
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.45)).blur_radius(px(64.)),
+            ])
+            .overflow_hidden()
+            .child(
+                v_flex()
+                    .p_5()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title()))
+                            .child(
+                                Label::new(format!("agentZ {}", self.plan.version))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .buffer_font(cx),
+                            ),
+                    )
+                    .child(v_flex().child(header).children(rows))
+                    .children(skipped),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .px_5()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(border)
+                    .bg(dialog_footer_fill(cx))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Label::new(
+                                "Nothing stops: running turns and terminals carry over to the \
+                                 new servers.",
+                            )
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                        ),
+                    )
+                    .child(
+                        ActionButton::new("update-dialog-cancel", "Cancel")
+                            .style(ActionStyle::Ghost)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.cancel(&menu::Cancel, window, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "update-dialog-update".into())
+                            .child(
+                                ActionButton::new("update-dialog-update", "Update")
+                                    .style(ActionStyle::Primary)
+                                    .disabled(!can_update)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm(&menu::Confirm, window, cx)
+                                    })),
+                            ),
+                    ),
+            )
+    }
+}

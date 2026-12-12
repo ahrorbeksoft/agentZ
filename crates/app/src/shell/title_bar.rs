@@ -1,6 +1,6 @@
 //! The title bar agentZ draws itself: the traffic lights' room, the Agents and Workspaces
-//! tabs, the project switcher, the Artifacts button, waiting threads and each machine's
-//! connection.
+//! tabs, the project switcher, the Artifacts button, waiting threads, Update and each
+//! machine's connection.
 
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
 use ui::{
@@ -384,6 +384,7 @@ impl Shell {
             .when(waiting_count > 0, |title_bar| {
                 title_bar.child(self.render_waiting_button(waiting_count, cx))
             })
+            .child(self.update_button.clone())
             .children(self.render_connection_status(cx))
             .child(
                 // Keeps a press on the tabs from starting a window drag. Outlined in the
@@ -398,13 +399,12 @@ impl Shell {
             .children(right_controls)
     }
 
-    /// Each machine that can't be reached or runs an older server, by its own icon with a dot
-    /// for what it needs: accent for an update, warning for attention, dim while it
-    /// reconnects. A click opens Settings › Machines.
+    /// Each machine that can't be reached, by its own icon with a dot for what it needs:
+    /// warning for attention, dim while it reconnects. A click opens Settings › Machines. An
+    /// outdated server has none: the Update button covers it (`design/updates/` topic 2 C).
     fn render_connection_status(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let colors = cx.theme().colors();
         let title_bar_background = colors.title_bar_background;
-        let accent = colors.text_accent;
         let disabled = colors.icon_disabled;
         let warning = cx.theme().status().warning;
         let machines = self.machines.read(cx);
@@ -413,14 +413,9 @@ impl Shell {
             let client = client.read(cx);
             let label = client.label().clone();
             let (summary, detail, dot, icon_color) = match client.status() {
-                MachineStatus::Connecting => continue,
-                MachineStatus::Online if client.is_outdated() => (
-                    "Update available",
-                    "Runs an older agentz-server".to_string(),
-                    accent,
-                    Color::Muted,
-                ),
-                MachineStatus::Online => continue,
+                MachineStatus::Connecting
+                | MachineStatus::Online
+                | MachineStatus::NeedsUpdate { .. } => continue,
                 MachineStatus::Reconnecting(error) => (
                     "Reconnecting…",
                     format!("Disconnected: {error}"),
@@ -431,12 +426,6 @@ impl Shell {
                     "Needs attention",
                     format!("Disconnected: {error}"),
                     warning,
-                    Color::Muted,
-                ),
-                MachineStatus::NeedsUpdate { server_version } => (
-                    "Needs an update to connect",
-                    format!("Runs agentZ {server_version}, too old for this app"),
-                    accent,
                     Color::Muted,
                 ),
             };

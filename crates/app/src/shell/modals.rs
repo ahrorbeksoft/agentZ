@@ -1,6 +1,6 @@
 //! The modals and overlays over the shell (New Thread, Add Project, machines, confirmations,
-//! accounts, worktrees, the shortcut sheet, command palette, Go To, Save Layout, custom snooze),
-//! and giving focus back when they close.
+//! accounts, worktrees, the shortcut sheet, command palette, Go To, Save Layout, custom snooze,
+//! Update), and giving focus back when they close.
 
 use std::path::PathBuf;
 
@@ -23,6 +23,7 @@ use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
 use crate::settings_page::AccountDialog;
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
+use crate::updates::UpdateDialog;
 use crate::worktree_modal::{WorktreeModal, WorktreeModalEvent, WorktreeModalMode};
 use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
@@ -126,6 +127,22 @@ impl Shell {
             .as_ref()
             .map(|(page, _)| page.focus_handle(cx));
         self.open_overlay(kind, view, previous_focus, window, cx);
+    }
+
+    /// The title bar's Update: what it reaches, before it starts (`design/updates/` topic 3 A).
+    pub(super) fn open_update_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.make_room_for(OverlayKind::UpdateDialog, window, cx) {
+            return;
+        }
+        let previous_focus = window.focused(cx);
+        let dialog = cx.new(|cx| UpdateDialog::new(window, cx));
+        self.open_overlay(
+            OverlayKind::UpdateDialog,
+            dialog,
+            previous_focus,
+            window,
+            cx,
+        );
     }
 
     pub(super) fn overlay_kind(&self) -> Option<OverlayKind> {

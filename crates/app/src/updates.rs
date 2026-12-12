@@ -1,0 +1,515 @@
+//! The app's own updates and one Update for the app and its servers (`design/updates/`,
+//! steps 3 and 4 of its plan). The app reads GitHub's latest release 15 seconds after it
+//! starts, every hour and 15 seconds after the Mac wakes (topic 1 A, t3code's timing); a newer
+//! one is downloaded, checked and installed in place of the app in the background (topic 4
+//! A), and only then shows, as Update in the title bar (topic 2 C), which also covers every
+//! outdated server. Update lists what it reaches in a dialog first (topic 3 A); servers move
+//! to the app's new version, then the app restarts. A development build, or a copy where
+//! `install.sh` doesn't put it, only checks and shows. Settings › General › Updates and the
+//! agentZ menu's Check for Updates… check on demand (topic 5 D), and the first launch of a new
+//! version says so (topic 6 C).
+//!
+//! `install.rs` downloads and swaps the app, `plan.rs` lists what an Update reaches, `run.rs`
+//! runs it, `button.rs` is the title bar's Update and its list, `dialog.rs` the dialog, and
+//! `notice.rs` the notice after restarting.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use futures::StreamExt as _;
+use futures::channel::mpsc;
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, actions,
+};
+use http_client::HttpClient;
+use releases::{DownloadStep, Release};
+use util::ResultExt as _;
+
+use crate::app_settings::AppSettingsStore;
+use crate::confirm_dialog::ConfirmRequest;
+use crate::server_client::VERSION;
+
+mod button;
+mod dialog;
+mod install;
+mod notice;
+mod plan;
+mod run;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use button::{UpdateButton, UpdateButtonEvent};
+pub(crate) use dialog::UpdateDialog;
+pub(crate) use notice::render_updated_notice;
+
+actions!(
+    agentz,
+    [
+        /// Looks for a new release of agentZ now, and downloads it.
+        CheckForUpdates
+    ]
+);
+
+/// t3code's `AUTO_UPDATE_STARTUP_DELAY`: the first check, once the app has settled.
+const STARTUP_DELAY: Duration = Duration::from_secs(15);
+/// After the Mac wakes, once the network is back.
+const WAKE_DELAY: Duration = Duration::from_secs(15);
+/// t3code's and Zed's poll interval.
+const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// Zed's `UP_TO_DATE_DISPLAY_DURATION`, for a check asked for from the menu.
+const UP_TO_DATE_DURATION: Duration = Duration::from_secs(4);
+/// How long "Updated to agentZ …" stays in the corner.
+const NOTICE_DURATION: Duration = Duration::from_secs(12);
+
+/// Where the app's own update is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AppUpdate {
+    /// Not checked yet, or nothing newer than this app.
+    None,
+    Downloading {
+        version: String,
+        percent: Option<u8>,
+    },
+    Installing {
+        version: String,
+    },
+    /// Installed in place of this app: Update restarts into it.
+    Ready {
+        version: String,
+    },
+    /// Newer than this app, which doesn't update itself, for `reason`.
+    Available {
+        version: String,
+        reason: String,
+    },
+    /// Checking (when asked for), downloading or installing failed.
+    Failed {
+        error: String,
+    },
+}
+
+pub(crate) enum UpdatesEvent {
+    /// A server couldn't hand over to its new binary and keeps running the old one: the
+    /// window asks at once whether to restart it (topic 10 D).
+    HandOffFailed(ConfirmRequest),
+}
+
+pub(crate) struct Updates {
+    http_client: Arc<dyn HttpClient>,
+    app: AppUpdate,
+    /// The app may replace itself here; otherwise why not.
+    installed_app: Result<PathBuf, String>,
+    /// A check is reading the release.
+    checking: bool,
+    /// The check now, or the last one, was asked for, so its steps show in the title bar, as
+    /// Zed shows them only for a manual check.
+    manual: bool,
+    checked_at: Option<SystemTime>,
+    /// Check for Updates… found nothing: "Up to Date" shows for a moment.
+    showing_up_to_date: bool,
+    run: Option<run::UpdateRun>,
+    /// The version this launch is the first of, after an update installed it.
+    updated_notice: Option<String>,
+    check_task: Option<Task<()>>,
+    next_check: Option<Task<()>>,
+    up_to_date_timer: Option<Task<()>>,
+    notice_timer: Option<Task<()>>,
+    /// Restart to Update was asked for, in a test, where nothing relaunches.
+    #[cfg(test)]
+    restarted_for_test: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<UpdatesEvent> for Updates {}
+
+struct GlobalUpdates(Entity<Updates>);
+
+impl Global for GlobalUpdates {}
+
+pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
+    dialog::init(cx);
+    let updates = cx.new(|cx| {
+        let installed_app = install::installed_app();
+        let mut this = Updates::new(http_client, installed_app.clone(), cx);
+        let weak = cx.weak_entity();
+        this._subscriptions.push(cx.on_system_wake(move |cx| {
+            weak.update(cx, |this, cx| this.schedule_check(WAKE_DELAY, cx))
+                .ok();
+        }));
+        let settings = AppSettingsStore::global(cx);
+        this._subscriptions
+            .push(cx.observe(&settings, |this, _, cx| {
+                if !automatic_updates(cx) {
+                    this.next_check = None;
+                } else if this.next_check.is_none() && this.check_task.is_none() {
+                    this.schedule_check(STARTUP_DELAY, cx);
+                }
+            }));
+        this.schedule_check(STARTUP_DELAY, cx);
+        // The first launch of a version an update installed says so, and the app it replaced
+        // goes.
+        this.updated_notice = install::take_updated_to(&install::updates_dir(), VERSION);
+        if this.updated_notice.is_some() {
+            this.notice_timer = Some(this.dismiss_notice_after(NOTICE_DURATION, cx));
+        }
+        if let Ok(app) = installed_app {
+            reqwest_client::runtime().spawn(async move {
+                install::remove_previous(&app).await.log_err();
+            });
+        }
+        this
+    });
+    cx.set_global(GlobalUpdates(updates));
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        Updates::global(cx).update(cx, |updates, cx| updates.check(true, cx))
+    });
+}
+
+/// Updates for the views' tests: nothing checks by itself, and `installed_app` says where the
+/// app would install.
+#[cfg(test)]
+pub(crate) fn init_for_test(cx: &mut App) {
+    dialog::init(cx);
+    let updates = cx.new(|cx| {
+        Updates::new(
+            http_client::FakeHttpClient::with_404_response(),
+            Err("Runs from target/debug, so it doesn't update itself.".into()),
+            cx,
+        )
+    });
+    cx.set_global(GlobalUpdates(updates));
+}
+
+/// Settings › General › Updates › Download updates automatically.
+fn automatic_updates(cx: &App) -> bool {
+    AppSettingsStore::global(cx)
+        .read(cx)
+        .settings()
+        .download_updates
+}
+
+impl Updates {
+    fn new(
+        http_client: Arc<dyn HttpClient>,
+        installed_app: Result<PathBuf, String>,
+        _: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            http_client,
+            app: AppUpdate::None,
+            installed_app,
+            checking: false,
+            manual: false,
+            checked_at: None,
+            showing_up_to_date: false,
+            run: None,
+            updated_notice: None,
+            check_task: None,
+            next_check: None,
+            up_to_date_timer: None,
+            notice_timer: None,
+            #[cfg(test)]
+            restarted_for_test: false,
+            _subscriptions: Vec::new(),
+        }
+    }
+
+    pub(crate) fn global(cx: &App) -> Entity<Self> {
+        cx.global::<GlobalUpdates>().0.clone()
+    }
+
+    pub(crate) fn app(&self) -> &AppUpdate {
+        &self.app
+    }
+
+    pub(crate) fn is_checking(&self) -> bool {
+        self.checking
+    }
+
+    pub(crate) fn is_manual(&self) -> bool {
+        self.manual
+    }
+
+    pub(crate) fn checked_at(&self) -> Option<SystemTime> {
+        self.checked_at
+    }
+
+    pub(crate) fn showing_up_to_date(&self) -> bool {
+        self.showing_up_to_date
+    }
+
+    /// Why this app doesn't update itself, when it doesn't.
+    pub(crate) fn not_installable(&self) -> Option<&str> {
+        self.installed_app.as_ref().err().map(String::as_str)
+    }
+
+    /// The version installed in place of this app, which Update restarts into.
+    pub(crate) fn ready_version(&self) -> Option<&str> {
+        match &self.app {
+            AppUpdate::Ready { version } => Some(version),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn updated_notice(&self) -> Option<&str> {
+        self.updated_notice.as_deref()
+    }
+
+    pub(crate) fn dismiss_updated_notice(&mut self, cx: &mut Context<Self>) {
+        self.updated_notice = None;
+        self.notice_timer = None;
+        cx.notify();
+    }
+
+    fn dismiss_notice_after(&self, delay: Duration, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| this.dismiss_updated_notice(cx))
+                .ok();
+        })
+    }
+
+    /// The next automatic check, `delay` from now, in place of the one waiting.
+    fn schedule_check(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if !automatic_updates(cx) {
+            self.next_check = None;
+            return;
+        }
+        self.next_check = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                this.next_check = None;
+                this.check(false, cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the latest release and, when it's newer than this app (or than the update
+    /// already installed), downloads and installs it. `manual` when asked for, so its steps
+    /// and its failure show; an automatic check that fails only logs, and the next one tries
+    /// again.
+    pub(crate) fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if manual {
+            self.manual = true;
+            self.showing_up_to_date = false;
+            self.up_to_date_timer = None;
+            if matches!(self.app, AppUpdate::Failed { .. }) {
+                self.app = AppUpdate::None;
+            }
+            cx.notify();
+        }
+        let busy = self.checking
+            || matches!(
+                self.app,
+                AppUpdate::Downloading { .. } | AppUpdate::Installing { .. }
+            );
+        if busy {
+            return;
+        }
+        self.manual = manual;
+        self.checking = true;
+        cx.notify();
+        let http_client = self.http_client.clone();
+        let current = self.ready_version().unwrap_or(VERSION).to_string();
+        let releases_url = releases::releases_url();
+        self.check_task = Some(cx.spawn(async move |this, cx| {
+            let read = cx.background_spawn(async move {
+                releases::read_release(http_client.as_ref(), &releases_url, None).await
+            });
+            let release = read.await;
+            let release = this
+                .update(cx, |this, cx| {
+                    this.checking = false;
+                    this.check_task = None;
+                    this.schedule_check(CHECK_INTERVAL, cx);
+                    cx.notify();
+                    this.found(release, &current, manual, cx)
+                })
+                .ok()
+                .flatten();
+            if let Some(release) = release {
+                Self::download(this, release, cx).await;
+            }
+        }));
+    }
+
+    /// What a check found: nothing newer, or the release to download, when this app updates
+    /// itself.
+    fn found(
+        &mut self,
+        release: anyhow::Result<Release>,
+        current: &str,
+        manual: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Release> {
+        let release = match release {
+            Ok(release) => release,
+            Err(error) => {
+                log::warn!("checking for updates failed: {error:#}");
+                if manual {
+                    self.app = AppUpdate::Failed {
+                        error: format!("Couldn't check for updates: {error:#}"),
+                    };
+                }
+                return None;
+            }
+        };
+        self.checked_at = Some(SystemTime::now());
+        if !releases::is_newer(release.version(), current) {
+            if manual && self.ready_version().is_none() {
+                self.show_up_to_date(cx);
+            }
+            if !matches!(self.app, AppUpdate::Ready { .. }) {
+                self.app = AppUpdate::None;
+            }
+            return None;
+        }
+        match &self.installed_app {
+            Err(reason) => {
+                self.app = AppUpdate::Available {
+                    version: release.version().to_string(),
+                    reason: reason.clone(),
+                };
+                None
+            }
+            Ok(_) => Some(release),
+        }
+    }
+
+    fn show_up_to_date(&mut self, cx: &mut Context<Self>) {
+        self.showing_up_to_date = true;
+        self.up_to_date_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UP_TO_DATE_DURATION).await;
+            this.update(cx, |this, cx| {
+                this.showing_up_to_date = false;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Downloads, checks and installs the release in place of the app, its steps shown as
+    /// they come.
+    async fn download(this: gpui::WeakEntity<Self>, release: Release, cx: &mut gpui::AsyncApp) {
+        let version = release.version().to_string();
+        let Ok((http_client, Ok(app))) = this.update(cx, |this, cx| {
+            this.app = AppUpdate::Downloading {
+                version: version.clone(),
+                percent: None,
+            };
+            cx.notify();
+            (this.http_client.clone(), this.installed_app.clone())
+        }) else {
+            return;
+        };
+        let (sender, mut steps) = mpsc::unbounded();
+        let install = reqwest_client::runtime().spawn(async move {
+            let asset = install::asset_name()
+                .await
+                .ok_or_else(|| anyhow::anyhow!("agentZ isn't released for this computer"))?;
+            install::download_and_install(
+                http_client.as_ref(),
+                &release,
+                &asset,
+                &app,
+                &install::updates_dir(),
+                &|step| {
+                    sender.unbounded_send(step).ok();
+                },
+            )
+            .await
+            .map_err(anyhow::Error::from)
+        });
+        while let Some(step) = steps.next().await {
+            this.update(cx, |this, cx| {
+                this.app = match step {
+                    DownloadStep::Downloading { received, total } => AppUpdate::Downloading {
+                        version: version.clone(),
+                        percent: total
+                            .filter(|total| *total > 0)
+                            .map(|total| (received.saturating_mul(100) / total).min(100) as u8),
+                    },
+                    DownloadStep::Verifying | DownloadStep::Installing => AppUpdate::Installing {
+                        version: version.clone(),
+                    },
+                };
+                cx.notify();
+            })
+            .ok();
+        }
+        let result = match install.await {
+            Ok(result) => result,
+            Err(error) => Err(anyhow::anyhow!("the update stopped: {error}")),
+        };
+        this.update(cx, |this, cx| {
+            this.app = match result {
+                Ok(()) => {
+                    log::info!("installed agentZ {version}; it opens on Restart to Update");
+                    AppUpdate::Ready { version }
+                }
+                Err(error) => {
+                    log::error!("updating agentZ failed: {error:#}");
+                    AppUpdate::Failed {
+                        error: format!("{error:#}"),
+                    }
+                }
+            };
+            cx.notify();
+        })
+        .ok();
+    }
+
+    /// Opens the installed update and quits (topic 4 A). The app is only a window onto its
+    /// servers, so this stops nothing.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        let Ok(app) = self.installed_app.clone() else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            drop(app);
+            self.restarted_for_test = true;
+        }
+        #[cfg(not(test))]
+        cx.spawn(async move |this, cx| {
+            let relaunch = reqwest_client::runtime()
+                .spawn(async move { install::relaunch(&app).await })
+                .await;
+            let relaunch = match relaunch {
+                Ok(result) => result,
+                Err(error) => Err(anyhow::anyhow!("the restart stopped: {error}")),
+            };
+            match relaunch {
+                Ok(()) => cx.update(|cx| cx.quit()),
+                Err(error) => {
+                    log::error!("restarting into the update failed: {error:#}");
+                    this.update(cx, |this, cx| {
+                        this.app = AppUpdate::Failed {
+                            error: format!("Couldn't restart: {error:#}"),
+                        };
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_app_for_test(&mut self, app: AppUpdate, cx: &mut Context<Self>) {
+        self.app = app;
+        if matches!(self.app, AppUpdate::Ready { .. }) {
+            self.installed_app = Ok(PathBuf::from("/Applications/agentZ.app"));
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restarted_for_test(&self) -> bool {
+        self.restarted_for_test
+    }
+}

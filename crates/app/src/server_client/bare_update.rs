@@ -1,14 +1,44 @@
-//! Updating a server too old to connect to (round topic 9 A in `design/updates/`): over a
-//! connection of its own that speaks only the bare protocol, which every server takes, it's
-//! asked to hand off to the binary installed at its path. Over SSH that's the one connecting
-//! installed; on this Mac, the app bundle's.
+//! Updating a server over a connection of its own that speaks only the bare protocol, which
+//! every server takes (round topic 9 A in `design/updates/`): a server too old to connect to
+//! is asked to hand off to the binary installed at its path (over SSH the one connecting
+//! installed; on this Mac, the app bundle's), and the app's Update has a server download the
+//! app's new version itself, sending the app's copy when it can't (topic 7 A).
 
-use agentz_client::ssh::Ssh;
+use std::path::PathBuf;
+
+use agentz_client::bare::{BareConnection, BareResult};
+use agentz_client::ssh::{RemotePlatform, Ssh};
 use agentz_protocol::ClientKind;
-use agentz_protocol::bare::BareResponse;
+use agentz_protocol::bare::{BareResponse, UpdateStage, UpdateStep};
 use anyhow::{Context as _, Result, anyhow};
+use futures::channel::mpsc;
+use futures::future::BoxFuture;
 
 use super::{ServerUpdate, Transport, VERSION};
+
+/// The app's copy of a server for the machine's platform (when its welcome names one), sent
+/// when the server can't reach the release.
+pub type ServerFallback =
+    Box<dyn FnOnce(Option<RemotePlatform>) -> BoxFuture<'static, Result<PathBuf>> + Send>;
+
+async fn connect(transport: &Transport) -> Result<BareConnection> {
+    // A test client stands for a machine; the socket here is the user's own server's.
+    if cfg!(test) {
+        anyhow::bail!("tests don't connect to {transport:?}");
+    }
+    Ok(match transport {
+        Transport::Local => agentz_client::bare::connect_local(
+            &paths::server_socket(),
+            ClientKind::App,
+            VERSION.to_string(),
+        )
+        .await?
+        .context("agentz-server isn't running")?,
+        Transport::Ssh(target) => {
+            agentz_client::ssh::connect_bare(&Ssh::new(target)?, VERSION, ClientKind::App).await?
+        }
+    })
+}
 
 pub(super) async fn hand_off(
     transport: Transport,
@@ -17,25 +47,69 @@ pub(super) async fn hand_off(
     let runtime = reqwest_client::runtime().handle().clone();
     runtime
         .spawn(async move {
-            let mut connection = match &transport {
-                Transport::Local => agentz_client::bare::connect_local(
-                    &paths::server_socket(),
-                    ClientKind::App,
-                    VERSION.to_string(),
-                )
-                .await?
-                .context("agentz-server isn't running")?,
-                Transport::Ssh(target) => {
-                    agentz_client::ssh::connect_bare(&Ssh::new(target)?, VERSION, ClientKind::App)
-                        .await?
-                }
-            };
+            let mut connection = connect(&transport).await?;
             match connection.hand_off(stop_running_turns).await? {
                 Ok(BareResponse::HandedOff) => Ok(ServerUpdate::Started),
                 Ok(BareResponse::TurnsRunning(threads)) => Ok(ServerUpdate::TurnsRunning(threads)),
                 Ok(response) => Err(anyhow!("unexpected response: {response:?}")),
                 Err(failure) => Err(failure.into()),
             }
+        })
+        .await
+        .context("the update task ended")?
+}
+
+/// Has the server download `version` itself, check it and hand off to it. Only when it can't
+/// reach the release is `fallback`'s binary sent over the same connection and handed off to.
+/// Its steps go to `steps`, the upload's as the download's.
+pub(super) async fn update_to(
+    transport: Transport,
+    version: String,
+    stop_running_turns: bool,
+    fallback: ServerFallback,
+    steps: mpsc::UnboundedSender<UpdateStep>,
+) -> Result<BareResult> {
+    let runtime = reqwest_client::runtime().handle().clone();
+    runtime
+        .spawn(async move {
+            let mut connection = connect(&transport).await?;
+            let mut on_step = |step| {
+                steps.unbounded_send(step).ok();
+            };
+            let result = connection
+                .update_to(Some(version), stop_running_turns, &mut on_step)
+                .await?;
+            match &result {
+                Err(failure) if failure.stage == UpdateStage::Download => {
+                    log::info!("the server couldn't download its update ({failure}); sending it");
+                }
+                _ => return Ok(result),
+            }
+            let machine = &connection.welcome().machine;
+            let os = match machine.os.as_str() {
+                "macos" => "Darwin",
+                "linux" => "Linux",
+                other => other,
+            };
+            let platform = RemotePlatform::from_uname(os, &machine.arch).ok();
+            let binary = fallback(platform).await?;
+            let binary = tokio::fs::read(&binary)
+                .await
+                .with_context(|| format!("reading {}", binary.display()))?;
+            let total = binary.len() as u64;
+            let uploaded = connection
+                .upload_server(&binary, &mut |received| {
+                    on_step(UpdateStep::Downloading {
+                        received,
+                        total: Some(total),
+                    })
+                })
+                .await?;
+            if uploaded.is_err() {
+                return Ok(uploaded);
+            }
+            on_step(UpdateStep::HandingOff);
+            connection.hand_off(stop_running_turns).await
         })
         .await
         .context("the update task ended")?

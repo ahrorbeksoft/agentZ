@@ -459,7 +459,7 @@ impl SettingsPage {
 
 /// What the dialog says when Update Server couldn't hand over (`design/planned-ui`, topic 15
 /// A): the old server still runs, and what restarting it would start and stop.
-pub(super) fn handoff_failed_message(
+pub(crate) fn handoff_failed_message(
     machine: &str,
     running_version: Option<&str>,
     turns: usize,

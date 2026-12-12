@@ -193,7 +193,10 @@ async fn downloads_a_checked_asset_as_it_is() -> Result<()> {
         .expect_err("doesn't match");
     assert_eq!(error.step, FailedStep::Checksum);
     assert!(!mismatched.exists());
-    assert_eq!(std::fs::read_dir(directory.path().join("other"))?.count(), 0);
+    assert_eq!(
+        std::fs::read_dir(directory.path().join("other"))?.count(),
+        0
+    );
     Ok(())
 }
 

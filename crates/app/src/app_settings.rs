@@ -335,6 +335,9 @@ pub struct AppSettings {
     /// Threads a restart of the server cut short go on by themselves once it's back, on every
     /// machine (t3code's "Continue threads after restarts", on by default).
     pub continue_after_restarts: bool,
+    /// The app checks GitHub for a new release hourly and downloads it, ready for Update
+    /// (`design/updates/` topics 1 A and 5 D). Off, it checks only when asked.
+    pub download_updates: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves
     /// (t3code's `nativeSubagents`, on by default); off, every subagent is a subthread. A
     /// subthread the user asks for is always one. Given to every machine's server; set in
@@ -425,6 +428,7 @@ impl Default for AppSettings {
             acp_v2: false,
             prompt_suggestions: false,
             continue_after_restarts: true,
+            download_updates: true,
             native_subagents: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),

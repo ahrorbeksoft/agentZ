@@ -1,6 +1,6 @@
-//! Settings › General, Threads and Subthreads: what's about agentZ itself (combining projects,
-//! the server, what's experimental) and the threads' own settings, each a row that every machine
-//! gets.
+//! Settings › General, Threads and Subthreads: what's about agentZ itself (its updates,
+//! combining projects, the server, what's experimental) and the threads' own settings, each a
+//! row that every machine gets.
 
 use gpui::{AnyElement, App, Context, Window};
 use projects::ThreadOrder;
@@ -17,14 +17,15 @@ use crate::machines::{Machines, ProjectGroupingMode};
 use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
-    /// General keeps what's about agentZ itself: combining projects, the server and what's
-    /// experimental.
+    /// General keeps what's about agentZ itself: its updates, combining projects, the server
+    /// and what's experimental.
     pub(super) fn render_general(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         vec![
+            self.render_updates(cx),
             render_section("Projects", self.render_grouping_rows(window, cx), cx),
             render_section(
                 "Server",

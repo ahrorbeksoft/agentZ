@@ -80,6 +80,23 @@ pub(super) async fn remote_server_binary(
     }
 }
 
+/// The server of release `version` for a machine of `platform`, downloaded from that release
+/// as [`download_remote_server`] does: the app's copy for a server moving to its update.
+pub(crate) async fn release_server_binary(
+    http_client: Arc<dyn HttpClient>,
+    version: &str,
+    platform: RemotePlatform,
+) -> Result<PathBuf> {
+    download_remote_server(
+        http_client.as_ref(),
+        &paths::remote_servers_dir(),
+        &releases::releases_url(),
+        &releases::tag(version),
+        platform,
+    )
+    .await
+}
+
 /// `agentz-server-<rust target>.gz` from the release, checked against its `SHA256SUMS` and
 /// kept in `<tag>/` in `directory`. Older releases' servers are removed once it's there.
 pub(super) async fn download_remote_server(
