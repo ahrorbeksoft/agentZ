@@ -1,8 +1,11 @@
-//! Right docked column and side flyout of the 3-column model picker (`design/model-picker-5`):
-//! - Aligned 44 px header: `"Thinking"` (or `"Effort"`) + active model name.
-//! - Vertical Effort radio list, or quiet `"No effort levels"` when the model has none (topic 3 A).
-//! - Hairline + single canonical `Mode / <current> ›` row (topic 2 A, fixing t3code's duplicate
-//!   access bug), `Speed / <Standard|Fast> ›` row, and inline `Ultracode` / boolean switch rows.
+//! Right docked column and side flyout of the 3-column model picker (`design/model-picker-5`,
+//! sized by `design/model-picker-6`):
+//! - Aligned 36 px header: `"Thinking"` (or `"Effort"`) + active model name.
+//! - Vertical 28 px Effort radio list, or quiet `"No effort levels"` when the model has none
+//!   (topic 3 A).
+//! - Hairline + single canonical `Mode ……… <current> ›` row (topic 2 A, fixing t3code's
+//!   duplicate access bug), `Speed ……… <Standard|Fast> ›` row, and inline `Ultracode` / boolean
+//!   switch rows, each on one 28 px line as tall as the Effort rows (round 6, topic 3 B).
 //! - Side flyout menu floating beside the clicked Mode / Speed / Select option row.
 
 use agent_client_protocol::v1::schema as acp;
@@ -11,12 +14,19 @@ use ui::{Tooltip, prelude::*};
 
 use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
 use super::super::{FlyoutKey, ModelPicker};
-use super::{HEADER_HEIGHT, RIGHT_COL_WIDTH, record_bounds};
+use super::{
+    CARD_RADIUS, CARD_WIDTH, HEADER_HEIGHT, HEADER_PADDING, LIST_GAP, LIST_PADDING,
+    RIGHT_COL_WIDTH, ROW_HEIGHT, ROW_PADDING, ROW_RADIUS, accent_check, record_bounds,
+    secondary_size, sized,
+};
 
-const FLYOUT_WIDTH: Pixels = px(204.);
+const FLYOUT_WIDTH: f32 = 188.;
+/// How far the flyout sits right of its row, and above its top.
+const FLYOUT_GAP: f32 = 14.;
+const FLYOUT_RISE: f32 = 6.;
 
 impl ModelPicker {
-    /// Fixed 192 px right column, always bound to `options_target` so Favorites and Search
+    /// Fixed 176 px right column, always bound to `options_target` so Favorites and Search
     /// keep the active model's Effort & Mode editable without resizing the card.
     pub(super) fn render_right_column(&self, cx: &mut Context<Self>) -> AnyElement {
         let border = cx.theme().colors().border;
@@ -37,9 +47,9 @@ impl ModelPicker {
             .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())));
 
         let header = h_flex()
-            .h(HEADER_HEIGHT)
+            .h(sized(HEADER_HEIGHT))
             .flex_none()
-            .px(px(12.))
+            .px(sized(HEADER_PADDING))
             .items_center()
             .child(
                 h_flex()
@@ -60,7 +70,7 @@ impl ModelPicker {
                         row.child(
                             div().min_w_0().child(
                                 Label::new(name)
-                                    .size(LabelSize::XSmall)
+                                    .size(secondary_size())
                                     .color(Color::Muted)
                                     .truncate(),
                             ),
@@ -77,8 +87,8 @@ impl ModelPicker {
                 body_items.push(
                     h_flex()
                         .debug_selector(|| "picker-no-effort".into())
-                        .h(px(32.))
-                        .px(px(9.))
+                        .h(sized(ROW_HEIGHT + 2.))
+                        .px(sized(ROW_PADDING))
                         .items_center()
                         .child(
                             Label::new("No effort levels")
@@ -94,8 +104,8 @@ impl ModelPicker {
                 body_items.push(
                     div()
                         .h_px()
-                        .mx(px(4.))
-                        .my(px(5.))
+                        .mx(sized(4.))
+                        .my(sized(5.))
                         .bg(border)
                         .into_any_element(),
                 );
@@ -111,7 +121,7 @@ impl ModelPicker {
 
         v_flex()
             .debug_selector(|| "model-picker-right-col".into())
-            .w(RIGHT_COL_WIDTH)
+            .w(sized(RIGHT_COL_WIDTH))
             .h_full()
             .flex_none()
             .bg(surface_bg)
@@ -125,8 +135,8 @@ impl ModelPicker {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.options_scroll)
-                    .p(px(8.))
-                    .gap(px(2.))
+                    .p(sized(LIST_PADDING))
+                    .gap(sized(LIST_GAP))
                     .children(body_items),
             )
             .into_any_element()
@@ -157,9 +167,9 @@ impl ModelPicker {
             h_flex()
                 .id(("picker-effort-choice", index))
                 .debug_selector(move || choice_selector)
-                .h(px(30.))
-                .px(px(9.))
-                .rounded(px(7.))
+                .h(sized(ROW_HEIGHT))
+                .px(sized(ROW_PADDING))
+                .rounded(sized(ROW_RADIUS))
                 .cursor_pointer()
                 .justify_between()
                 .items_center()
@@ -185,13 +195,7 @@ impl ModelPicker {
                             .truncate(),
                     ),
                 )
-                .when(is_active, |row| {
-                    row.child(
-                        Icon::new(IconName::Check)
-                            .size(IconSize::Small)
-                            .color(Color::Default),
-                    )
-                })
+                .when(is_active, |row| row.child(accent_check()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.open_flyout = None;
                     this.set_target_setting(
@@ -206,7 +210,7 @@ impl ModelPicker {
         Some(
             v_flex()
                 .debug_selector(move || track_selector)
-                .gap(px(2.))
+                .gap(sized(LIST_GAP))
                 .children(rows)
                 .into_any_element(),
         )
@@ -303,10 +307,10 @@ impl ModelPicker {
             .id(element_id)
             .relative()
             .debug_selector(move || selector)
-            .px(px(9.))
-            .py(px(6.))
-            .rounded(px(7.))
-            .gap_2()
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .rounded(sized(ROW_RADIUS))
+            .gap(sized(6.))
             .items_center()
             .cursor_pointer()
             .when(is_open, |row| row.bg(colors.element_selected))
@@ -317,21 +321,20 @@ impl ModelPicker {
                 row.tooltip(Tooltip::text(description))
             })
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        Label::new(label)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(value)
-                            .size(LabelSize::Small)
-                            .color(Color::Default)
-                            .truncate(),
-                    ),
+                div().flex_1().min_w_0().child(
+                    Label::new(label)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate(),
+                ),
+            )
+            .child(
+                div().min_w_0().child(
+                    Label::new(value)
+                        .size(LabelSize::Small)
+                        .color(Color::Default)
+                        .truncate(),
+                ),
             )
             .child(
                 Icon::new(IconName::ChevronRight)
@@ -372,10 +375,10 @@ impl ModelPicker {
                 id.0
             )))
             .debug_selector(move || selector)
-            .px(px(9.))
-            .py(px(6.))
-            .rounded(px(7.))
-            .gap_2()
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .rounded(sized(ROW_RADIUS))
+            .gap(sized(6.))
             .items_center()
             .cursor_pointer()
             .hover(|style| style.bg(colors.element_hover))
@@ -383,33 +386,24 @@ impl ModelPicker {
                 row.tooltip(Tooltip::text(description))
             })
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(
-                        Label::new(setting.name.clone())
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted)
-                            .truncate(),
-                    )
-                    .child(
-                        Label::new(if is_on { "On" } else { "Off" })
-                            .size(LabelSize::Small)
-                            .color(Color::Default),
-                    ),
+                div().flex_1().min_w_0().child(
+                    Label::new(setting.name.clone())
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate(),
+                ),
             )
             .child(
                 h_flex()
                     .flex_none()
-                    .w(px(28.))
-                    .h(px(16.))
-                    .p(px(2.))
+                    .w(sized(28.))
+                    .h(sized(16.))
+                    .p(sized(2.))
                     .rounded_full()
                     .bg(track_bg)
                     .when(is_on, |track| track.justify_end())
                     .when(!is_on, |track| track.justify_start())
-                    .child(div().size(px(12.)).rounded_full().bg(gpui::white())),
+                    .child(div().size(sized(12.)).rounded_full().bg(gpui::white())),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_flyout = None;
@@ -505,15 +499,15 @@ impl ModelPicker {
             .id("model-picker-flyout")
             .relative()
             .debug_selector(|| "picker-flyout".into())
-            .w(FLYOUT_WIDTH)
+            .w(sized(FLYOUT_WIDTH))
             .elevation_3(cx)
-            .rounded(px(11.))
-            .p(px(5.))
-            .gap(px(2.))
+            .rounded(sized(CARD_RADIUS))
+            .p(sized(5.))
+            .gap(sized(2.))
             .child(
-                div().px(px(8.)).pt(px(4.)).pb(px(3.)).child(
+                div().px(sized(8.)).pt(sized(4.)).pb(sized(3.)).child(
                     Label::new(title)
-                        .size(LabelSize::XSmall)
+                        .size(secondary_size())
                         .weight(FontWeight::SEMIBOLD)
                         .color(Color::Muted),
                 ),
@@ -525,29 +519,31 @@ impl ModelPicker {
 
         let attach = self.row_bounds.borrow().get(&key).copied();
         let viewport = window.viewport_size();
+        let pixels = |size: f32| sized(size).to_pixels(window.rem_size());
+        let (gap, rise, margin) = (pixels(FLYOUT_GAP), pixels(FLYOUT_RISE), pixels(8.));
         let positioned = if let Some(row) = attach {
-            let fits_right = row.right() + px(14.) + FLYOUT_WIDTH <= viewport.width - px(8.);
+            let fits_right = row.right() + gap + pixels(FLYOUT_WIDTH) <= viewport.width - margin;
             if fits_right {
                 anchored()
                     .anchor(Anchor::TopLeft)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(margin)
                     .attach(row, Anchor::TopRight)
-                    .offset(point(px(14.), px(-6.)))
+                    .offset(point(gap, -rise))
                     .child(flyout_card)
             } else {
                 anchored()
                     .anchor(Anchor::TopRight)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(margin)
                     .attach(row, Anchor::TopLeft)
-                    .offset(point(px(-14.), px(-6.)))
+                    .offset(point(-gap, -rise))
                     .child(flyout_card)
             }
         } else {
             anchored()
                 .anchor(Anchor::TopLeft)
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(margin)
                 .position_mode(gpui::AnchoredPositionMode::Local)
-                .position(point(super::CARD_WIDTH + px(8.), px(160.)))
+                .position(point(pixels(CARD_WIDTH) + margin, pixels(160.)))
                 .child(flyout_card)
         };
 
@@ -655,10 +651,10 @@ impl ModelPicker {
         h_flex()
             .id(element_id)
             .debug_selector(move || selector)
-            .px(px(8.))
-            .py(px(6.))
-            .gap_2()
-            .rounded(px(7.))
+            .px(sized(8.))
+            .py(sized(6.))
+            .gap(sized(8.))
+            .rounded(sized(ROW_RADIUS))
             .items_center()
             .cursor_pointer()
             .when(is_selected, |row| row.bg(colors.element_selected))
@@ -669,7 +665,7 @@ impl ModelPicker {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(1.))
+                    .gap(sized(1.))
                     .child(
                         Label::new(name)
                             .size(LabelSize::Small)
@@ -682,16 +678,10 @@ impl ModelPicker {
                             .truncate(),
                     )
                     .when_some(description, |col, desc| {
-                        col.child(Label::new(desc).size(LabelSize::XSmall).color(Color::Muted))
+                        col.child(Label::new(desc).size(secondary_size()).color(Color::Muted))
                     }),
             )
-            .when(is_selected, |row| {
-                row.child(
-                    Icon::new(IconName::Check)
-                        .size(IconSize::Small)
-                        .color(Color::Accent),
-                )
-            })
+            .when(is_selected, |row| row.child(accent_check()))
             .on_click(on_click)
             .into_any_element()
     }

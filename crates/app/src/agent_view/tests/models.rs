@@ -224,10 +224,11 @@ fn effort_keys_step_through_the_agents_levels(cx: &mut TestAppContext) {
     assert_eq!(last_set(cx).as_deref(), Some("high"));
 }
 
-/// Opening the picker shows one fixed-size 560 × 356 px 3-column card (`design/model-picker-5`):
-/// left 44 px icon rail with Favorites + targets + bottom ⚙ Manage button, middle search &
-/// scrollable models, and right 192 px docked column with Thinking/Effort radios, single
-/// canonical Mode row + side flyout, Speed row + side flyout, and inline Ultracode switch.
+/// Opening the picker shows one fixed-size 496 × 316 px 3-column card (`design/model-picker-5`,
+/// sized by `design/model-picker-6`): left 40 px icon rail with Favorites + targets + bottom ⚙
+/// Manage button, middle search & scrollable models, and right 176 px docked column with
+/// Thinking/Effort radios, single canonical Mode row + side flyout, Speed row + side flyout,
+/// and inline Ultracode switch, each on one 28 px line.
 #[gpui::test]
 fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     cx: &mut TestAppContext,
@@ -238,13 +239,15 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
 
     click_on("who-answers", cx);
     let card = cx.debug_bounds("model-picker").expect("the 3-column card");
-    assert_eq!(card.size.width, px(560.));
-    assert_eq!(card.size.height, px(356.));
+    assert_eq!(card.size.width, px(496.));
+    assert_eq!(card.size.height, px(316.));
 
     let rail = cx.debug_bounds("model-picker-rail").expect("the left rail");
+    assert_eq!(rail.size.width, px(40.));
     let right_col = cx
         .debug_bounds("model-picker-right-col")
         .expect("the docked right column");
+    assert_eq!(right_col.size.width, px(176.));
     assert!(cx.debug_bounds("picker-tab-favorites").is_some());
     assert!(cx.debug_bounds("picker-target-mock-1").is_some());
     assert!(cx.debug_bounds("picker-target-codex-1").is_some());
@@ -283,6 +286,14 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     assert!(effort.bottom() <= mode.top() + px(1.));
     assert!(mode.bottom() <= speed.top() + px(1.));
     assert!(speed.bottom() <= ultracode.top() + px(1.));
+    // Mode, Speed and switch rows are one line, as tall as the Effort and model rows.
+    let effort_row = cx
+        .debug_bounds("picker-setting-choice-0")
+        .expect("an Effort row");
+    let model_row = cx.debug_bounds("picker-model-0-opus").expect("a model row");
+    for row in [effort_row, mode, speed, ultracode, model_row] {
+        assert_eq!(row.size.height, px(28.), "{row:?}");
+    }
 
     // One click on an Effort radio row switches effort immediately without closing the picker.
     assert!(cx.debug_bounds("picker-setting-choice-0").is_some());
@@ -314,7 +325,7 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     )));
 
     // Hovering another rail tab never steals the active tab; clicking switches tabs and keeps
-    // the exact 560 × 356 px card size.
+    // the exact 496 × 316 px card size.
     hover("picker-target-codex-1", cx);
     assert!(cx.debug_bounds("picker-models-0").is_some());
     assert!(cx.debug_bounds("picker-models-1").is_none());
@@ -324,10 +335,10 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     assert!(cx.debug_bounds("picker-models-0").is_none());
     assert_eq!(
         cx.debug_bounds("model-picker").expect("card").size,
-        gpui::size(px(560.), px(356.))
+        gpui::size(px(496.), px(316.))
     );
 
-    // Favorites keeps the exact 560 × 356 px card size and keeps the active model's right column.
+    // Favorites keeps the exact 496 × 316 px card size and keeps the active model's right column.
     set_global_favorites(
         vec![agentz_protocol::models::FavoriteModel::new(
             AgentId::new("mock"),
@@ -343,12 +354,12 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     assert!(cx.debug_bounds("picker-mode-0").is_some());
     assert_eq!(
         cx.debug_bounds("model-picker").expect("card").size,
-        gpui::size(px(560.), px(356.))
+        gpui::size(px(496.), px(316.))
     );
 }
 
 /// Models without Effort levels show a calm "No effort levels" row above Mode while keeping
-/// the exact 560 × 356 px card dimensions (`design/model-picker-5`, topic 3 A).
+/// the exact 496 × 316 px card dimensions (`design/model-picker-5`, topic 3 A).
 #[gpui::test]
 fn non_effort_model_shows_no_effort_levels_and_keeps_fixed_card_size(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -367,13 +378,52 @@ fn non_effort_model_shows_no_effort_levels_and_keeps_fixed_card_size(cx: &mut Te
     click_on("who-answers", cx);
     assert_eq!(
         cx.debug_bounds("model-picker").expect("card").size,
-        gpui::size(px(560.), px(356.))
+        gpui::size(px(496.), px(316.))
     );
     let no_effort = cx
         .debug_bounds("picker-no-effort")
         .expect("No effort levels row");
     let mode = cx.debug_bounds("picker-mode-0").expect("Mode row");
     assert!(no_effort.bottom() <= mode.top() + px(1.));
+}
+
+/// The whole card scales with the app's text size (`design/model-picker-6`, topic 6 B): every
+/// size is in rems, so at 16 px text it's 567 × 361 px and at 12 px 425 × 271 px, in the same
+/// proportion as at 14 px, its rows included.
+#[gpui::test]
+fn the_picker_scales_with_the_text_size(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", true), cx);
+    click_on("who-answers", cx);
+
+    // The window's rem follows the text size (`text_size::apply`).
+    for (text_size, width, height) in [(16., 567., 361.), (12., 425., 271.), (14., 496., 316.)] {
+        cx.update(|window, _| {
+            window.set_rem_size(px(16. * text_size / 14.));
+            window.refresh();
+        });
+        cx.run_until_parked();
+        let scale = text_size / 14.;
+        let card = cx.debug_bounds("model-picker").expect("the card");
+        assert!(
+            (f32::from(card.size.width) - width).abs() < 1.
+                && (f32::from(card.size.height) - height).abs() < 1.,
+            "{text_size} px text: {:?}",
+            card.size
+        );
+        for row in [
+            "picker-model-0-opus",
+            "picker-setting-choice-0",
+            "picker-mode-0",
+        ] {
+            let bounds = cx.debug_bounds(row).expect("the row");
+            assert!(
+                (f32::from(bounds.size.height) - 28. * scale).abs() < 0.5,
+                "{text_size} px text, {row}: {bounds:?}"
+            );
+        }
+    }
 }
 
 /// The picker reads every target's models once as it opens, and again only when the

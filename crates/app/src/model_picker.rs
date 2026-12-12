@@ -1,10 +1,11 @@
-//! Every agent's models in one fixed-size 3-column popover (`design/model-picker-5`):
-//! - Left 44 px icon rail: Favorites star + every agent/account with colored square tiles for
+//! Every agent's models in one fixed-size 3-column popover (`design/model-picker-5`), 496 × 316
+//! at the default text size and in rems, so it scales with the text (`design/model-picker-6`):
+//! - Left 40 px icon rail: Favorites star + every agent/account with colored square tiles for
 //!   multi-account agents, right-edge accent active bar, and quiet ⚙ Manage Models at bottom.
-//! - Middle column: accent-underlined cross-agent search and scrollable models (zero usage).
-//! - Right 192 px docked column: Thinking/Effort vertical radio levels (or quiet "No effort
+//! - Middle column: cross-agent search over a hairline and scrollable models (zero usage).
+//! - Right 176 px docked column: Thinking/Effort vertical radio levels (or quiet "No effort
 //!   levels"), hairline, single canonical Mode row opening a side flyout, Speed row, and inline
-//!   switches (such as Ultracode).
+//!   switches (such as Ultracode), all on one 28 px line each.
 //!
 //! `data` resolves targets, favorites, cross-agent search, effort, mode and settings once, into
 //! a cache rebuilt only when the thread's options/modes, accounts or app settings change;
