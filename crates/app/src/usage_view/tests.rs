@@ -392,9 +392,9 @@ fn the_status_line_names_a_machine_still_connecting(cx: &mut TestAppContext) {
     });
 
     cx.update(|_, cx| {
-        let mut machines = UsageView::filters(cx).machines;
+        let mut machines = machine_filter(cx);
         machines.set_shown(&MachineId::Remote(2), false);
-        UsageView::set_machine_filter(machines, cx);
+        sheet_header::set_machine_filter(machines, cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("usage-status").is_none());
@@ -413,9 +413,9 @@ fn the_machine_filter_is_kept_in_the_app_settings(cx: &mut TestAppContext) {
     cx.simulate_click(devbox.center(), Modifiers::none());
     cx.run_until_parked();
 
-    let filters = cx.update(|_, cx| UsageView::filters(cx));
-    assert!(!filters.machines.shows(&MachineId::Remote(1)));
-    assert!(filters.machines.shows(&MachineId::Local));
+    let machines = cx.update(|_, cx| machine_filter(cx));
+    assert!(!machines.shows(&MachineId::Remote(1)));
+    assert!(machines.shows(&MachineId::Local));
     // The menu stays open for the next tick; Escape closes it.
     assert!(cx.debug_bounds("usage-machines-all").is_some());
     cx.simulate_keystrokes("escape");
@@ -434,7 +434,7 @@ fn the_machine_filter_is_kept_in_the_app_settings(cx: &mut TestAppContext) {
     let settings = cx.update(|_, cx| AppSettingsStore::global(cx).read(cx).settings().clone());
     let written = serde_json::to_value(&settings).expect("settings serialize");
     let read: AppSettings = serde_json::from_value(written).expect("settings deserialize");
-    assert_eq!(read.usage_filters, filters);
+    assert_eq!(read.usage_filters.machines, machines);
 }
 
 /// Each row adapts its grid to its window count: 1 window takes full width, 2 or 4 windows lay
@@ -493,5 +493,117 @@ fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
             assert!(left.right() <= window.right(), "{row} {index}: {left:?}");
             assert!(note.right() <= window.right(), "{row} {index}: {note:?}");
         }
+    }
+}
+
+/// Rows the size of Settings' (`design/usage-3` topic 2 B): 16 px in, a 24 px avatar, 6 px
+/// bars, the timeline's lanes 44 px; and each agent's ↻ is a 22 px button (topic 3 B), last
+/// in its card's header.
+#[gpui::test]
+fn rows_lanes_and_the_refresh_are_settings_sized(cx: &mut TestAppContext) {
+    let (_, cx) = usage_sheet(cx);
+    let card = bounds(cx, "usage-mock");
+    let dana = bounds(cx, "usage-mock-local-1");
+    let avatar = bounds(cx, "usage-mock-local-1-avatar");
+    assert_eq!(avatar.size, gpui::size(px(24.), px(24.)));
+    assert_eq!(avatar.left() - dana.left(), px(16.));
+    assert_eq!(
+        bounds(cx, "limit-usage-mock-local-1-bar-0").size.height,
+        px(6.)
+    );
+    let refresh = bounds(cx, "usage-refresh-mock");
+    assert_eq!(refresh.size, gpui::size(px(22.), px(22.)));
+    // 16 px from the card's right edge, inside its 1 px border.
+    assert_eq!(card.right() - refresh.right(), px(17.));
+    assert!(refresh.left() >= bounds(cx, "usage-tile-mock-0").right());
+    // A 44 px lane under its 1 px line.
+    assert_eq!(bounds(cx, "timeline-mock-local-1").size.height, px(45.));
+}
+
+/// Three windows side by side, the first running out: at the sheet's narrowest and widest its
+/// "Runs out in …" is whole, with the reset beside it or wrapped under it, never cut off.
+#[gpui::test]
+fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
+    let hour = Duration::from_secs(3600);
+    let mut sam = account(
+        2,
+        Some("Side"),
+        "sam@example.com",
+        5.,
+        Duration::from_secs(600),
+    );
+    let window =
+        |label: &str, used_percent: f64, resets_in: Duration, length: Duration| LimitWindow {
+            label: label.into(),
+            used_percent,
+            resets_at: Some(SystemTime::now() + resets_in),
+            length: Some(length),
+        };
+    sam.status.as_mut().expect("a read").status.windows = vec![
+        window("Session", 70., 2 * hour, 5 * hour),
+        window("Weekly", 72., 51 * hour, 168 * hour),
+        window("Fable", 7., 51 * hour, 168 * hour),
+    ];
+    let (_, cx) = usage_sheet_with(sam, cx);
+    let row = "usage-mock-local-2";
+    for width in [px(860.), px(1020.)] {
+        cx.simulate_resize(gpui::size(width, px(2000.)));
+        cx.run_until_parked();
+        let window = bounds(cx, "usage-mock-local-2-window-0");
+        let third = bounds(cx, "usage-mock-local-2-window-2");
+        assert_eq!(window.top(), third.top(), "three across at {width:?}");
+        let pace = bounds(cx, "limit-usage-mock-local-2-pace-0");
+        let note = bounds(cx, "usage-mock-local-2-window-0-note");
+        let text = cx.update(|window, cx| {
+            let pace = crate::usage_limits::pace(
+                &LimitWindow {
+                    label: "Session".into(),
+                    used_percent: 70.,
+                    resets_at: Some(SystemTime::now() + 2 * hour),
+                    length: Some(5 * hour),
+                },
+                SystemTime::now(),
+            );
+            let Some(crate::usage_limits::Pace::RunsOut {
+                runs_out_in: Some(runs_out_in),
+                ..
+            }) = pace
+            else {
+                panic!("the session runs out: {pace:?}");
+            };
+            let text = format!(
+                "Runs out in {}",
+                crate::usage_limits::format_countdown(runs_out_in)
+            );
+            let font_size = ui::TextSize::Small.rems(cx).to_pixels(window.rem_size());
+            let font = gpui::Font {
+                weight: gpui::FontWeight::SEMIBOLD,
+                ..window.text_style().font()
+            };
+            window
+                .text_system()
+                .shape_line(
+                    text.clone().into(),
+                    font_size,
+                    &[gpui::TextRun {
+                        len: text.len(),
+                        font,
+                        color: gpui::black(),
+                        ..gpui::TextRun::default()
+                    }],
+                    None,
+                )
+                .width
+        });
+        assert!(
+            pace.size.width >= text - px(0.5),
+            "{row} at {width:?}: {pace:?} holds {text:?}"
+        );
+        assert!(pace.right() <= window.right(), "{pace:?} in {window:?}");
+        assert!(note.right() <= window.right(), "{note:?} in {window:?}");
+        assert!(
+            note.left() >= pace.right() || note.top() >= pace.bottom(),
+            "{note:?} clear of {pace:?}"
+        );
     }
 }

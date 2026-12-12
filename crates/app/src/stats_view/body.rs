@@ -3,7 +3,8 @@
 //! the whole width with the agents as its legend (`chart.rs`), the cost or tokens by type, the
 //! Breakdown (`breakdown.rs`), and the note at the foot. It asks [`UsageStatsStore`] as the
 //! sheet opens, as the range or "Include work outside agentZ" change, and on ↻, and adds up
-//! its answers as the header's menus pick.
+//! its answers as the header's machines and the toolbar's agents pick. Its boxes, text and
+//! insets are the Limits tab's (`design/usage-3` topics 1 A, 2 B, 4 A).
 
 use std::collections::BTreeSet;
 use std::time::SystemTime;
@@ -23,7 +24,7 @@ use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
 use crate::machines::MachineId;
 use crate::settings_page::render_row_description;
-use crate::sheet_header::join_names;
+use crate::sheet_header::{join_names, machine_filter};
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
 pub(crate) struct StatsBody {
@@ -68,19 +69,20 @@ impl StatsBody {
             .update(cx, |store, cx| store.ask(range, external, true, cx));
     }
 
-    /// Whether any shown machine is still scanning, which spins the header's Refresh icon.
-    pub(crate) fn is_refreshing(&self, filters: &StatsFilters, cx: &App) -> bool {
-        self.pending(filters, cx)
+    /// Whether any shown machine is still scanning, which spins the toolbar's Refresh icon.
+    pub(crate) fn is_refreshing(&self, cx: &App) -> bool {
+        self.pending(cx)
     }
 
     /// The menus' picks as the merge takes them: the machines and agents left in.
     fn stats_filter(&self, filters: &StatsFilters, cx: &App) -> StatsFilter {
         let store = self.store.read(cx);
+        let shown_machines = machine_filter(cx);
         let machines: BTreeSet<MachineId> = store
             .machines()
             .iter()
             .map(|stats| stats.machine)
-            .filter(|machine| filters.machines.shows(machine))
+            .filter(|machine| shown_machines.shows(machine))
             .collect();
         let mut agents: BTreeSet<AgentId> = StatsView::agent_items(cx)
             .into_iter()
@@ -110,11 +112,12 @@ impl StatsBody {
     }
 
     /// The machines shown whose figures are still coming.
-    fn pending(&self, filters: &StatsFilters, cx: &App) -> bool {
+    fn pending(&self, cx: &App) -> bool {
+        let shown_machines = machine_filter(cx);
         self.store
             .read(cx)
             .partial()
-            .any(|stats| filters.machines.shows(&stats.machine) && still_coming(&stats.state))
+            .any(|stats| shown_machines.shows(&stats.machine) && still_coming(&stats.state))
     }
 
     /// The note at the foot (topic 16 C), with the prices' date and the agents whose
@@ -158,7 +161,7 @@ impl StatsBody {
         cx: &mut Context<StatsView>,
     ) -> AnyElement {
         let names = Names::new(merged, cx);
-        let pending = self.pending(filters, cx);
+        let pending = self.pending(cx);
         let metric = filters.metric;
         let empty = (!pending && merged.total.agentz.is_empty())
             .then(|| format!("No usage in the {}.", filters.range.label().to_lowercase()));
@@ -180,8 +183,8 @@ impl StatsBody {
         let page = v_flex()
             .id("stats-body")
             .size_full()
-            .px(px(26.))
-            .py(px(22.))
+            .px(px(24.))
+            .py(px(20.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(
@@ -189,7 +192,7 @@ impl StatsBody {
                     .w_full()
                     .max_w(px(960.))
                     .mx_auto()
-                    .gap(px(20.))
+                    .gap(px(16.))
                     .child(div().flex_none().child(toolbar))
                     .child(dim(div(), 0.55).child(render_tiles(&merged.total.agentz, metric, cx)))
                     .child(dim(div(), 0.7).child(render_chart(

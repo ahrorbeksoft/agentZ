@@ -1,8 +1,10 @@
 //! The figures at the top of the Stats sheet (`design/usage-stats-2` topics 5 A, 7 A): an
 //! accented Hero primary card for the active metric (`Cost` or `Tokens`) beside four elevated
-//! stat cards, and the 4-color `Tokens by type` / `Cost by type` breakdown card with a 14 px
-//! segmented bar and 4 stat blocks with percentages. Labels are set as Settings' and figures on
-//! the app's headline scale; the types take the theme's named hues.
+//! stat cards, and the 4-color `Tokens by type` / `Cost by type` breakdown card with a 6 px
+//! segmented bar and 4 stat blocks with percentages. Sized and set as the Limits tab's
+//! (`design/usage-3` topics 1 A, 2 B): the tiles' figures as its pooled ones (16 semibold),
+//! the hero's a step over them, the blocks as its window cards (12 medium names, 14 semibold
+//! figures), labels as Settings'; the types take the theme's named hues.
 
 use gpui::{AnyElement, App, FontWeight, Hsla, relative};
 use ui::{Tooltip, prelude::*};
@@ -10,7 +12,7 @@ use ui::{Tooltip, prelude::*};
 use super::filters::StatsMetric;
 use super::format;
 use crate::controls::render_figure_text;
-use crate::settings_page::{render_row_description, render_section_title};
+use crate::settings_page::{SETTINGS_CORNER_RADIUS, render_row_description, render_section_title};
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_stats::Figures;
 
@@ -91,10 +93,10 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
         .flex_grow(1.5)
         .flex_shrink_0()
         .min_w(HERO_MIN_WIDTH)
-        .px(px(18.))
-        .py(px(16.))
+        .px(px(16.))
+        .py_3()
         .gap_1()
-        .rounded(px(14.))
+        .rounded(SETTINGS_CORNER_RADIUS)
         // As Settings' groups of rows.
         .bg(colors.panel_background)
         .border_1()
@@ -112,7 +114,7 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
         )
         .child(render_figure_text(
             hero_value,
-            HeadlineSize::XLarge,
+            HeadlineSize::Medium,
             Color::Default,
             cx,
         ))
@@ -163,23 +165,24 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
                         .debug_selector(move || selector.to_string())
                         .flex_1()
                         .min_w(TILE_MIN_WIDTH)
-                        .px(px(14.))
-                        .py(px(16.))
+                        .px(px(16.))
+                        .py_3()
                         .gap_1()
-                        .rounded(px(14.))
+                        .rounded(SETTINGS_CORNER_RADIUS)
                         .bg(colors.panel_background)
                         .border_1()
                         .border_color(colors.border)
                         .shadow(soft_card_shadow(cx))
                         .child(
                             Label::new(label)
+                                .size(LabelSize::Small)
                                 .weight(FontWeight::MEDIUM)
                                 .color(Color::Muted)
                                 .single_line(),
                         )
                         .child(render_figure_text(
                             value,
-                            HeadlineSize::Large,
+                            HeadlineSize::Small,
                             value_color,
                             cx,
                         ))
@@ -259,7 +262,7 @@ pub(super) fn type_segments(metric: StatsMetric, figures: &Figures, cx: &App) ->
     }
 }
 
-/// Elevated 4-color token/cost mix card (`design/usage-stats-2` topic 7 A): a 14 px rounded
+/// Elevated 4-color token/cost mix card (`design/usage-stats-2` topic 7 A): a 6 px rounded
 /// segmented bar over 4 recessed stat blocks showing value and percentage share.
 pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
@@ -269,9 +272,9 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
         .collect();
     let total: f64 = segments.iter().map(|segment| segment.value).sum();
     v_flex()
-        .p(px(20.))
+        .p(px(16.))
         .gap(px(14.))
-        .rounded(px(14.))
+        .rounded(SETTINGS_CORNER_RADIUS)
         .bg(colors.panel_background)
         .border_1()
         .border_color(colors.border)
@@ -279,7 +282,7 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
         .child(render_section_title(label.to_string()))
         .child(
             h_flex()
-                .h(px(14.))
+                .h(px(6.))
                 .w_full()
                 .gap(px(3.))
                 .rounded_full()
@@ -302,7 +305,7 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
         )
         .child(
             h_flex()
-                .gap_3()
+                .gap_2()
                 .flex_wrap()
                 .children(segments.iter().map(|segment| {
                     let pct = if total > 0. {
@@ -318,10 +321,10 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                     v_flex()
                         .flex_1()
                         .min_w(px(160.))
-                        .px(px(14.))
-                        .py(px(12.))
-                        .gap_1()
-                        .rounded(px(11.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .gap(px(6.))
+                        .rounded(px(8.))
                         .bg(colors.editor_background)
                         .border_1()
                         .border_color(colors.border)
@@ -335,11 +338,16 @@ pub(super) fn render_share(label: &str, segments: Vec<Segment>, cx: &App) -> Any
                                         .flex_none()
                                         .bg(segment.color),
                                 )
-                                .child(Label::new(segment.name).color(Color::Muted)),
+                                .child(
+                                    Label::new(segment.name)
+                                        .size(LabelSize::Small)
+                                        .weight(FontWeight::MEDIUM)
+                                        .color(Color::Muted),
+                                ),
                         )
                         .child(render_figure_text(
                             segment.text.clone(),
-                            HeadlineSize::Medium,
+                            HeadlineSize::XSmall,
                             Color::Default,
                             cx,
                         ))

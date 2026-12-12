@@ -10,12 +10,12 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{LimitResets, LimitWindow};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Weekday};
-use gpui::{AnyElement, App, Hsla, canvas, relative};
+use gpui::{AnyElement, App, FontWeight, Hsla, canvas, relative};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::settings_page::{
-    AccountEntry, render_entry_avatar, render_row_description, render_row_title,
-    render_section_title,
+    AccountEntry, SETTINGS_CORNER_RADIUS, render_entry_avatar, render_row_description,
+    render_row_title, render_section_title,
 };
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_limits::model_limits::{UsageTone, usage_tone};
@@ -23,12 +23,23 @@ use crate::usage_limits::{
     Pace, format_countdown, format_duration, is_resetting, pace, pace_projection,
 };
 
-const HEAD_WIDTH: Pixels = px(244.);
-const LANE_HEIGHT: Pixels = px(56.);
-const AVATAR_SIZE: Pixels = px(20.);
+// Sized as the cards above it (`design/usage-3` topics 2 B and 4 A).
+const HEAD_WIDTH: Pixels = px(220.);
+const LANE_HEIGHT: Pixels = px(44.);
+const AVATAR_SIZE: Pixels = px(18.);
+/// Where everything in the card starts: its title, axis, group rows, lanes and legend.
+const INSET: Pixels = px(16.);
+const BAR_TOP: Pixels = px(11.);
+const BAR_HEIGHT: Pixels = px(22.);
 const HOUR: Duration = Duration::from_secs(3600);
 /// A bar narrower than this has no words of its own.
 const NEXT_LABEL_ROOM: Pixels = px(92.);
+
+/// The axis, "resets …" and the idle lane: 11 px, as the usage popover's small text, where
+/// they were 10 (`design/usage-3` topic 1 A).
+fn small_text() -> LabelSize {
+    LabelSize::Custom(rems_from_px(11_f32))
+}
 
 /// The two views, as CLIProxyAPI's Weekly and 5-hour switch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -379,7 +390,7 @@ impl UsageTimeline<'_> {
         }
         let empty = (!any_lane).then(|| {
             div()
-                .px_3p5()
+                .px(INSET)
                 .py_2p5()
                 .border_t_1()
                 .border_color(colors.border)
@@ -394,7 +405,7 @@ impl UsageTimeline<'_> {
         });
         v_flex()
             .debug_selector(|| "usage-timeline".into())
-            .rounded(px(14.))
+            .rounded(SETTINGS_CORNER_RADIUS)
             // As Settings' groups of rows.
             .bg(colors.panel_background)
             .border_1()
@@ -421,8 +432,8 @@ impl UsageTimeline<'_> {
         let on_weekly = self.on_zoom.clone();
         let on_five_hour = self.on_zoom.clone();
         h_flex()
-            .px(px(20.))
-            .py(px(16.))
+            .px(INSET)
+            .py(px(10.))
             .gap_3()
             .items_center()
             .child(
@@ -467,9 +478,9 @@ impl UsageTimeline<'_> {
             .border_t_1()
             .border_color(colors.border)
             .child(
-                div().w(HEAD_WIDTH).flex_none().px_3().child(
+                div().w(HEAD_WIDTH).flex_none().px(INSET).child(
                     Label::new("Account")
-                        .size(LabelSize::XSmall)
+                        .size(small_text())
                         .color(Color::Placeholder),
                 ),
             )
@@ -493,7 +504,7 @@ impl UsageTimeline<'_> {
                                 div()
                                     .h(px(12.))
                                     .children(cell.weekday.clone().map(|weekday| {
-                                        Label::new(weekday).size(LabelSize::XSmall).color(
+                                        Label::new(weekday).size(small_text()).color(
                                             if cell.today {
                                                 Color::Accent
                                             } else {
@@ -504,7 +515,7 @@ impl UsageTimeline<'_> {
                             )
                             .child(
                                 Label::new(cell.label.clone())
-                                    .size(LabelSize::XSmall)
+                                    .size(small_text())
                                     .color(if cell.today {
                                         Color::Default
                                     } else {
@@ -553,7 +564,7 @@ impl UsageTimeline<'_> {
             .iter()
             .find(|bar| bar.current)
             .is_some_and(|bar| visible_width(bar) < room);
-        let (bar_top, bar_height) = (px(15.), px(26.));
+        let (bar_top, bar_height) = (BAR_TOP, BAR_HEIGHT);
         let mut track = div().relative().flex_1().min_w_0().h(LANE_HEIGHT).child(
             h_flex()
                 .absolute()
@@ -600,7 +611,7 @@ impl UsageTimeline<'_> {
                             100 => "All left · no window counting down".to_string(),
                             left => format!("{left}% left · no window counting down"),
                         })
-                        .size(LabelSize::XSmall)
+                        .size(small_text())
                         .color(Color::Placeholder)
                         .italic(),
                     ),
@@ -642,7 +653,7 @@ impl UsageTimeline<'_> {
                     element
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)
-                        .rounded(px(8.))
+                        .rounded(px(6.))
                         .bg(colors.text.opacity(0.05))
                         .border_color(current_color.opacity(0.7))
                         .when(fill > 0., |bar| {
@@ -653,7 +664,7 @@ impl UsageTimeline<'_> {
                                     .top_0()
                                     .bottom_0()
                                     .w(relative(fill))
-                                    .rounded(px(7.))
+                                    .rounded(px(5.))
                                     .bg(current_color.opacity(0.36)),
                             )
                         })
@@ -662,7 +673,7 @@ impl UsageTimeline<'_> {
                                 div().relative().min_w_0().child(
                                     Label::new(label.clone())
                                         .size(LabelSize::Small)
-                                        .weight(gpui::FontWeight::SEMIBOLD)
+                                        .weight(FontWeight::SEMIBOLD)
                                         .color(label_color)
                                         .truncate(),
                                 ),
@@ -677,7 +688,7 @@ impl UsageTimeline<'_> {
                                             .size(LabelSize::Small)
                                             .color(*color)
                                             .when(index == 0, |label| {
-                                                label.weight(gpui::FontWeight::MEDIUM)
+                                                label.weight(FontWeight::MEDIUM)
                                             })
                                     },
                                 ))
@@ -697,7 +708,7 @@ impl UsageTimeline<'_> {
                             .child(
                                 Label::new(label.clone())
                                     .size(LabelSize::Small)
-                                    .weight(gpui::FontWeight::SEMIBOLD)
+                                    .weight(FontWeight::SEMIBOLD)
                                     .color(label_color)
                                     .single_line(),
                             ),
@@ -716,7 +727,7 @@ impl UsageTimeline<'_> {
                         .children(words.map(|words| {
                             div().min_w_0().child(
                                 Label::new(words)
-                                    .size(LabelSize::XSmall)
+                                    .size(small_text())
                                     .color(Color::Placeholder)
                                     .single_line()
                                     .truncate(),
@@ -783,7 +794,7 @@ impl UsageTimeline<'_> {
                     .w(HEAD_WIDTH)
                     .flex_none()
                     .min_w_0()
-                    .px_3()
+                    .px(INSET)
                     .gap_0p5()
                     .justify_center()
                     .child(
@@ -841,7 +852,7 @@ fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
         None => Icon::new(IconName::Sparkle).color(Color::Muted),
     };
     h_flex()
-        .px_3()
+        .px(INSET)
         .pt(px(7.))
         .pb(px(5.))
         .gap_1p5()
@@ -849,9 +860,11 @@ fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
         .border_color(colors.border)
         .bg(colors.text.opacity(0.02))
         .child(icon.size(IconSize::XSmall))
+        // As the sidebar's shelf headings (`design/usage-3` topic 1 A).
         .child(
             Label::new(agent.name.clone())
                 .size(LabelSize::Small)
+                .weight(FontWeight::MEDIUM)
                 .color(Color::Muted),
         )
         .into_any_element()
@@ -881,7 +894,7 @@ fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
     };
     v_flex()
         .debug_selector(|| "usage-timeline-legend".into())
-        .px_3p5()
+        .px(INSET)
         .pt(px(9.))
         .pb(px(11.))
         .gap_1p5()

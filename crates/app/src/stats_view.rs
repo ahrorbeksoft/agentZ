@@ -1,10 +1,12 @@
 //! The Stats sheet (`design/usage-stats` topics 2 B, 6 A to 10, 15 to 18, and
-//! `design/composer-subthreads` topic 14 A): its header, t3code's Usage page's, with the
-//! name, "All machines ⌄" and "All agents ⌄", "Include work outside agentZ", the range,
-//! Cost | Tokens and ↻, over its body, and a breakdown row's dialog over both. What the
-//! header picks is [`StatsFilters`], kept in the app's settings.
+//! `design/composer-subthreads` topic 14 A), the Usage sheet's Activity & Cost tab: the
+//! Usage sheet's header, the same on both tabs (`design/usage-3` topic 5 A and its comment),
+//! over its body, which opens with t3code's Usage page's toolbar (the range, "All agents ⌄",
+//! "Include work outside agentZ", Cost | Tokens and ↻), and a breakdown row's dialog over
+//! both. What the toolbar picks is [`StatsFilters`], kept in the app's settings; the machines
+//! are the header's, which both tabs share.
 //!
-//! `filters.rs` has the header's state, `external.rs` its switch for work outside agentZ,
+//! `filters.rs` has the toolbar's state, `external.rs` its switch for work outside agentZ,
 //! `body.rs` the page under the header, with `figures.rs`, `chart.rs` and `breakdown.rs` its
 //! parts, `details.rs` the dialog, and `format.rs` how figures are written.
 
@@ -32,8 +34,8 @@ use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed, render_row_description};
 use crate::sheet_header::{
-    self, CloseSheet, Filter, MenuItem, machine_items, machine_state, render_filter_menu,
-    render_refresh_button, render_sheet_header, render_usage_stats_tabs,
+    self, CloseSheet, Filter, MenuItem, MenuPlace, machine_state, render_filter_menu,
+    render_refresh_button, render_sheet_header,
 };
 use body::StatsBody;
 pub use filters::{StatsFilters, StatsMetric, StatsRange};
@@ -132,19 +134,28 @@ impl StatsView {
                 Some((machine, machine_state(machine, cx)?))
             })
             .collect();
-        let machines = render_filter_menu(
-            "stats-machines",
-            "All machines",
-            "machines",
-            machine_items(cx, move |machine, _| states.get(&machine).cloned()),
-            Rc::new(|cx| Self::filters(cx).machines),
-            Rc::new(|machines, cx| Self::update_filters(|filters| filters.machines = machines, cx)),
-            None,
+        render_sheet_header(
+            true,
+            states,
+            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::OpenUsage)),
+            |_, _, _| {},
+            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::Close)),
             window,
             cx,
-        );
+        )
+    }
+
+    /// The range, its span, "All agents ⌄", "Include work outside agentZ", Cost | Tokens and
+    /// ↻: what only this tab has, kept out of the header both tabs share.
+    pub(super) fn render_toolbar(
+        &self,
+        filters: &StatsFilters,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let agents = render_filter_menu(
             "stats-agents",
+            MenuPlace::Toolbar,
             "All agents",
             "agents",
             Self::agent_items(cx),
@@ -156,33 +167,16 @@ impl StatsView {
             window,
             cx,
         );
-        let tabs = render_usage_stats_tabs(
-            true,
-            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::OpenUsage)),
-            |_, _, _| {},
-        );
-        let filters = Self::filters(cx);
         let refresh = render_refresh_button(
             "stats-refresh",
             "Refresh Stats",
-            self.body.is_refreshing(&filters, cx),
+            self.body.is_refreshing(cx),
             cx.listener(|this, _, _, cx| {
                 let filters = Self::filters(cx);
                 this.body.refresh(&filters, cx);
                 cx.notify();
             }),
         );
-        render_sheet_header(
-            "Stats",
-            vec![machines, agents],
-            vec![tabs],
-            Some(refresh),
-            cx.listener(|_, _, _, cx| cx.emit(StatsViewEvent::Close)),
-            cx,
-        )
-    }
-
-    pub(super) fn render_toolbar(&self, filters: &StatsFilters, cx: &App) -> AnyElement {
         let span =
             render_row_description(filters.range.span_label(Local::now())).into_any_element();
         let ranges = StatsRange::ALL.map(|range| {
@@ -205,6 +199,7 @@ impl StatsView {
             .position(|metric| *metric == filters.metric)
             .unwrap_or_default();
         h_flex()
+            .debug_selector(|| "stats-toolbar".into())
             .flex_wrap()
             .gap_3()
             .items_center()
@@ -219,6 +214,7 @@ impl StatsView {
             )
             .child(span)
             .child(div().flex_1())
+            .child(agents)
             .child(external::render_external_switch(
                 &self.body.store,
                 filters.include_external,
@@ -233,6 +229,7 @@ impl StatsView {
                         .selected_index(metric_index),
                 ),
             )
+            .child(refresh)
             .into_any_element()
     }
 }
@@ -242,7 +239,7 @@ impl Render for StatsView {
         let colors = cx.theme().colors().clone();
         let filters = Self::filters(cx);
         let header = self.render_header(window, cx);
-        let toolbar = self.render_toolbar(&filters, cx);
+        let toolbar = self.render_toolbar(&filters, window, cx);
         let merged = self.body.merged(&filters, cx);
         let body = self.body.render(&filters, &merged, toolbar, window, cx);
         let details = self

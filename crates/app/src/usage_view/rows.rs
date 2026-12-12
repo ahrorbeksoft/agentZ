@@ -1,9 +1,10 @@
 //! The Usage sheet's unified elevated agent cards (`design/usage-stats-2` topics 1 B, 2 A, 3 A):
-//! each agent is one elevated soft card with its logo, name, account count, and pooled remaining
-//! percentages right in the header; underneath are spacious account rows whose window meter cards
-//! adapt to 1, 2, 3, or 4 windows with 12 px pill bars. Their text is set as Settings' (a
-//! section's title, a row's, its description), their figures on the app's headline scale, and
-//! their bars and pace in the thread panel meters' tiers (`UsageTone`), so the two agree.
+//! each agent is one elevated soft card with its logo, name, account count, pooled remaining
+//! percentages and its ↻ in the header; underneath are account rows whose window meter cards
+//! adapt to 1, 2, 3, or 4 windows. Sized as Settings' rows (`design/usage-3` topic 2 B: 16 /
+//! 12 in, a 24 px avatar, 6 px bars) with Settings' text (topic 1 A: a section's title, a
+//! row's, its description), figures a step under the headline scale's top, and bars and pace
+//! in the thread panel meters' tiers (`UsageTone`), so the two agree.
 
 use std::time::SystemTime;
 
@@ -20,7 +21,8 @@ use crate::agent_icons::agent_logo_or;
 use crate::controls::render_figure_text;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::{
-    render_entry_avatar, render_row_description, render_row_title, render_section_title,
+    SETTINGS_CORNER_RADIUS, read_ago, render_entry_avatar, render_row_description,
+    render_row_title, render_section_title,
 };
 use crate::sheet_header::render_refresh_button;
 use crate::theme_colors::soft_card_shadow;
@@ -33,9 +35,12 @@ use crate::usage_limits::{
 /// reached (topic 17 A of `design/usage-stats`).
 const DIMMED_OPACITY: f32 = 0.5;
 /// The avatar, name, plan and machines, before the windows.
-const ACCOUNT_WIDTH: Pixels = px(242.);
-const METER_GAP: Pixels = px(12.);
-const METER_HEIGHT: Pixels = px(12.);
+const ACCOUNT_WIDTH: Pixels = px(220.);
+const AVATAR_SIZE: Pixels = px(24.);
+/// Where everything in a card starts, as Settings' rows (topic 4 A).
+pub(super) const CARD_INSET: Pixels = px(16.);
+const METER_GAP: Pixels = px(8.);
+const METER_HEIGHT: Pixels = px(6.);
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
@@ -94,15 +99,29 @@ impl UsageView {
         let count = agent.accounts.len();
         let pools = pooled_windows(agent, now);
         let selector = format!("usage-{}", agent.id.0);
+        // When its accounts were read, the least recent of them.
+        let read_at = agent
+            .accounts
+            .iter()
+            .map(|account| account.newest_copy().read.read_at)
+            .min();
+        let refresh_tooltip = match read_at {
+            Some(read_at) => format!(
+                "Refresh {}'s usage · {}",
+                agent.name,
+                read_ago(read_at, now)
+            ),
+            None => format!("Refresh {}'s usage", agent.name),
+        };
         let header = h_flex()
-            .px(px(20.))
-            .py(px(16.))
-            .gap_3()
+            .px(CARD_INSET)
+            .py(px(10.))
+            .gap_2p5()
             .bg(colors.text.opacity(0.018))
             .child(
                 div()
-                    .size(px(28.))
-                    .rounded(px(8.))
+                    .size(px(22.))
+                    .rounded(px(6.))
                     .bg(colors.surface_background)
                     .border_1()
                     .border_color(colors.border)
@@ -125,7 +144,7 @@ impl UsageView {
             )
             .child(div().flex_1())
             .child(
-                h_flex().gap(px(22.)).flex_wrap().justify_end().children(
+                h_flex().gap(px(16.)).flex_wrap().justify_end().children(
                     pools
                         .iter()
                         .enumerate()
@@ -134,7 +153,7 @@ impl UsageView {
             )
             .child(render_refresh_button(
                 format!("usage-refresh-{}", agent.id.0),
-                "Refresh Usage",
+                refresh_tooltip,
                 self.is_refreshing(&agent.id),
                 cx.listener({
                     let agent_id = agent.id.clone();
@@ -143,7 +162,7 @@ impl UsageView {
             ));
         v_flex()
             .debug_selector(move || selector)
-            .rounded(px(14.))
+            .rounded(SETTINGS_CORNER_RADIUS)
             // As Settings' groups of rows.
             .bg(colors.panel_background)
             .border_1()
@@ -190,9 +209,9 @@ impl UsageView {
         h_flex()
             .id(SharedString::from(key.clone()))
             .debug_selector(move || selector)
-            .px(px(20.))
-            .py(px(16.))
-            .gap(px(18.))
+            .px(CARD_INSET)
+            .py_3()
+            .gap_4()
             .items_center()
             .border_t_1()
             .border_color(colors.border)
@@ -206,8 +225,16 @@ impl UsageView {
                 h_flex()
                     .w(ACCOUNT_WIDTH)
                     .flex_none()
-                    .gap(px(11.))
-                    .child(render_entry_avatar(entry, px(32.), cx))
+                    .gap_2()
+                    .child(
+                        div()
+                            .debug_selector({
+                                let key = key.clone();
+                                move || format!("{key}-avatar")
+                            })
+                            .flex_none()
+                            .child(render_entry_avatar(entry, AVATAR_SIZE, cx)),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -244,7 +271,9 @@ impl UsageView {
                     .gap_y(METER_GAP)
                     .when(is_dimmed, |windows| windows.opacity(DIMMED_OPACITY))
                     .children(windows.iter().enumerate().map(|(index, window)| {
+                        // A row's cards share its height when one's reset wraps.
                         div()
+                            .flex()
                             .w(relative(1. / columns))
                             .pr(METER_GAP)
                             .child(render_window_card(&key, index, window, now, cx))
@@ -263,7 +292,7 @@ fn render_pooled_badge(agent: &str, index: usize, pool: &PooledWindow, cx: &App)
         .items_end()
         .child(render_figure_text(
             format!("{}%", pool.left_percent),
-            HeadlineSize::Large,
+            HeadlineSize::Small,
             color,
             cx,
         ))
@@ -271,8 +300,10 @@ fn render_pooled_badge(agent: &str, index: usize, pool: &PooledWindow, cx: &App)
         .into_any_element()
 }
 
-/// Recessed meter card with 12 px 3-tier pill bar, bold %, clear pace status and reset countdown
-/// (`design/usage-stats-2` topic 3 A).
+/// Recessed meter card with a 6 px 3-tier pill bar, bold %, clear pace status and reset countdown
+/// (`design/usage-stats-2` topic 3 A, sized by `design/usage-3` topics 1 A and 2 B). The pace and
+/// reset share a line while they fit, and the reset wraps under the pace when they don't, so
+/// neither is cut off in three-across cards.
 fn render_window_card(
     key: &str,
     index: usize,
@@ -307,7 +338,7 @@ fn render_window_card(
         Color::Muted
     };
     let left_status = if resetting {
-        render_figure_text("Resetting", HeadlineSize::Small, Color::Muted, cx).into_any_element()
+        render_figure_text("Resetting", HeadlineSize::XSmall, Color::Muted, cx).into_any_element()
     } else if left == 0 {
         div()
             .px(px(9.))
@@ -324,7 +355,7 @@ fn render_window_card(
     } else {
         render_figure_text(
             format!("{left}% left"),
-            HeadlineSize::Small,
+            HeadlineSize::XSmall,
             tone.text_color(Color::Default),
             cx,
         )
@@ -350,10 +381,10 @@ fn render_window_card(
     v_flex()
         .debug_selector(move || selector)
         .w_full()
-        .px(px(14.))
-        .py(px(12.))
-        .gap(px(9.))
-        .rounded(px(11.))
+        .px(px(10.))
+        .py(px(8.))
+        .gap(px(6.))
+        .rounded(px(8.))
         .bg(colors.editor_background)
         .border_1()
         .border_color(colors.border)
@@ -368,6 +399,7 @@ fn render_window_card(
                         .min_w_0()
                         .child(
                             Label::new(window.label.clone())
+                                .size(LabelSize::Small)
                                 .weight(FontWeight::MEDIUM)
                                 .color(Color::Muted)
                                 .truncate(),
@@ -402,7 +434,8 @@ fn render_window_card(
         )
         .child(
             h_flex()
-                .gap_2()
+                .flex_wrap()
+                .gap_x_2()
                 .justify_between()
                 .child(
                     div()

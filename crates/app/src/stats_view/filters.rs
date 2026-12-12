@@ -1,13 +1,14 @@
-//! What the Stats sheet's header picks (topics 6 A, 8 A, 15 A, 18 D): the range, Cost or
-//! Tokens, the machines and agents shown, whether work outside agentZ counts, and the
-//! breakdown, kept in the app's settings so the sheet opens as it was left. One small struct,
-//! for the body to read what to show from.
+//! What the Stats sheet's toolbar picks (topics 6 A, 8 A, 15 A, 18 D): the range, Cost or
+//! Tokens, the agents shown, whether work outside agentZ counts, and the breakdown, kept in
+//! the app's settings so the sheet opens as it was left. One small struct, for the body to
+//! read what to show from. The machines are the sheet header's
+//! (`sheet_header::machine_filter`), which the Limits tab shares.
 
 use agentz_protocol::agents::AgentId;
 use chrono::{DateTime, Days, Local};
 use serde::{Deserialize, Serialize};
 
-use crate::sheet_header::{Filter, MachineFilter};
+use crate::sheet_header::Filter;
 
 /// t3code's periods: the past day by the hour, or days.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,14 +127,13 @@ impl StatsBreakdown {
     }
 }
 
-/// The Stats header's state, and the breakdown picked under it.
+/// The Stats toolbar's state, and the breakdown picked under it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatsFilters {
     pub range: StatsRange,
     pub metric: StatsMetric,
     pub breakdown: StatsBreakdown,
-    pub(crate) machines: MachineFilter,
     pub(crate) agents: Filter<AgentId>,
     /// "Include work outside agentZ" (`design/composer-subthreads` topic 14 A): the agents'
     /// own homes are read on every machine, their use outside agentZ and agentZ's threads

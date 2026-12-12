@@ -73,6 +73,7 @@ use agent_panel::{AccountView, AgentPanel, AgentTab};
 pub(crate) use agents_list::counts_as_installed;
 use custom_agent::CustomAgentForm;
 use header::PageHeader;
+pub(crate) use header::{render_crumb_separator, render_first_crumb, render_header_bar};
 use project_page::next_copy;
 pub(crate) use project_page::remove_workspace;
 use rows::{
