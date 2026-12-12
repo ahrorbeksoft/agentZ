@@ -687,3 +687,165 @@ fn a_single_step_image_read_shows_its_viewed_image(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-image-1-0").is_some());
     assert!(cx.debug_bounds("viewed-image-1-0").is_none());
 }
+
+/// Work-group file thumbnails downscale to bounded thumbnails and stay cached across
+/// virtualized list unmounts/remounts and cache cap pressure without reverting to dark loading
+/// slots or refetching from the server.
+#[gpui::test]
+fn viewed_work_images_stay_cached_across_scroll_and_cap_pressure(cx: &mut TestAppContext) {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    use base64::Engine as _;
+
+    // A 1200 × 800 PNG (3.84 MiB uncompressed original; 640 × 427 ≈ 1.09 MiB thumbnail).
+    let mut wide_png = Vec::new();
+    image::RgbaImage::from_pixel(1200, 800, image::Rgba([20, 90, 180, 255]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut wide_png),
+            image::ImageFormat::Png,
+        )
+        .expect("encoded wide png");
+    let wide_png_b64: std::sync::Arc<str> = base64::engine::general_purpose::STANDARD
+        .encode(&wide_png)
+        .into();
+
+    let (view, cx) = open(2, false, cx);
+    // Cap is smaller than 6 full-resolution originals (~23 MiB) but comfortably fits 6
+    // thumbnails (~6.5 MiB).
+    cx.update(|_, cx| crate::image_assets::set_image_asset_cap_for_test(10 * 1024 * 1024, cx));
+
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let fetches: Rc<RefCell<Vec<String>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let fetches = fetches.clone();
+        let wide_png_b64 = wide_png_b64.clone();
+        client.answer_for_test(move |request| match request {
+            Request::ImageFile { path, .. } => {
+                fetches.borrow_mut().push(path.clone());
+                Some(Response::AttachmentData(
+                    agentz_protocol::attachments::AttachmentData {
+                        mime_type: "image/png".into(),
+                        data: wide_png_b64.to_string(),
+                    },
+                ))
+            }
+            _ => None,
+        })
+    });
+
+    // One work group reading 6 distinct screenshots, followed by enough messages to scroll the
+    // work group well past ListState's 2048 px overdraw so the row unmounts and remounts.
+    let mut entries = vec![Entry::UserMessage("Inspect all 6 screenshots".into())];
+    for index in 0..6 {
+        entries.push(viewed_tool_call(
+            &format!("read-{index}"),
+            Read,
+            Completed,
+            &[&format!("shots/shot-{index}.png")],
+            Vec::new(),
+        ));
+    }
+    entries.push(Entry::AgentMessage("All 6 screenshots inspected.".into()));
+    let filler = "Filler paragraph line.\n\n".repeat(12);
+    for turn in 0..30 {
+        entries.push(Entry::UserMessage(format!("Follow-up {turn}")));
+        entries.push(Entry::AgentMessage(filler.clone()));
+    }
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.run_until_parked();
+
+    // Scroll to the top and open the first turn's work group.
+    view.update(cx, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on("turn-head-1", cx);
+
+    const SELECTORS: [&str; 6] = [
+        "viewed-image-1-0",
+        "viewed-image-1-1",
+        "viewed-image-1-2",
+        "viewed-image-1-3",
+        "viewed-image-1-4",
+        "viewed-image-1-5",
+    ];
+
+    // Every thumbnail loads once at its 3:2 fitted width (240 px + 2 px border), not the
+    // 16:9 loading slot (284 px + 2 px border).
+    let expected_width = px(160. * 1.5) + px(2.);
+    for selector in SELECTORS {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} rendered"));
+        assert!(
+            (bounds.size.width - expected_width).abs() <= px(2.),
+            "expected fitted 3:2 thumbnail (~{expected_width:?}), got {bounds:?}"
+        );
+    }
+    assert_eq!(fetches.borrow().len(), 6, "each file fetched exactly once");
+
+    // Scroll all the way to the bottom so the work group unmounts from ListState.
+    view.update(cx, |view, cx| {
+        let last = view.rows.len().saturating_sub(1);
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: last,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("viewed-image-1-0").is_none(),
+        "work group unmounted while scrolled to the bottom"
+    );
+
+    // Scroll back to the work group: all 6 thumbnails remain cached with zero refetches.
+    view.update(cx, |view, cx| {
+        view.list_state.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for selector in SELECTORS {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} remounted"));
+        assert!(
+            (bounds.size.width - expected_width).abs() <= px(2.),
+            "remounted thumbnail should not revert to loading slot: {bounds:?}"
+        );
+    }
+    assert_eq!(
+        fetches.borrow().len(),
+        6,
+        "scrolling back did not refetch any thumbnail"
+    );
+
+    // Even when the cache cap is tighter than the 6 active thumbnails combined, re-rendering
+    // the visible work group never evicts its own thumbnails or starts reloading.
+    cx.update(|_, cx| crate::image_assets::set_image_asset_cap_for_test(2 * 1024 * 1024, cx));
+    for _ in 0..3 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    for selector in SELECTORS {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} stayed visible"));
+        assert!(
+            (bounds.size.width - expected_width).abs() <= px(2.),
+            "active thumbnails must not thrash back into loading slots: {bounds:?}"
+        );
+    }
+    assert_eq!(
+        fetches.borrow().len(),
+        6,
+        "tight cap did not thrash active visible thumbnails"
+    );
+}

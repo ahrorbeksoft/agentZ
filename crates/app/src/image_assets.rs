@@ -22,10 +22,19 @@ pub(crate) enum ImageAssetKey {
     Favicon(RemoteFavicon),
 }
 
+struct TrackedEntry {
+    bytes: usize,
+    last_used_generation: u64,
+}
+
 struct TrackedImages {
-    entries: LruCache<ImageAssetKey, usize>,
+    entries: LruCache<ImageAssetKey, TrackedEntry>,
     bytes: usize,
     capacity: usize,
+    /// Advances at the end of each cycle that adds or prunes images, so images drawn in the
+    /// current frame are never evicted out from under each other.
+    generation: u64,
+    prune_scheduled: bool,
 }
 
 impl Default for TrackedImages {
@@ -34,6 +43,8 @@ impl Default for TrackedImages {
             entries: LruCache::unbounded(),
             bytes: 0,
             capacity: IMAGE_ASSET_CAP,
+            generation: 0,
+            prune_scheduled: false,
         }
     }
 }
@@ -41,31 +52,77 @@ impl Default for TrackedImages {
 impl Global for TrackedImages {}
 
 impl TrackedImages {
-    fn track(&mut self, key: ImageAssetKey, image: &Arc<RenderImage>) -> Vec<ImageAssetKey> {
+    /// Records a use of `key` in the current generation. Returns `true` when `key` was newly
+    /// inserted, so the caller schedules an end-of-cycle prune.
+    fn record(&mut self, key: ImageAssetKey, image: &Arc<RenderImage>) -> bool {
         // A source's decoded image doesn't change; using it only makes it recent again.
-        if self.entries.get_mut(&key).is_some() {
-            return Vec::new();
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_used_generation = self.generation;
+            return false;
         }
         let bytes = image_bytes(image);
-        self.entries.put(key, bytes);
+        self.entries.put(
+            key,
+            TrackedEntry {
+                bytes,
+                last_used_generation: self.generation,
+            },
+        );
         self.bytes = self.bytes.saturating_add(bytes);
+        true
+    }
+
+    /// Evicts the least recently used inactive entries above `capacity` and starts the next
+    /// generation. Entries touched during `current` stay cached so a single frame whose visible
+    /// images exceed `capacity` never thrashes by evicting itself.
+    fn finish_frame(&mut self) -> Vec<ImageAssetKey> {
+        let current = self.generation;
+        self.generation = self.generation.wrapping_add(1);
+        self.prune_scheduled = false;
         let mut evictions = Vec::new();
         while self.bytes > self.capacity && self.entries.len() > 1 {
-            let Some((evicted, bytes)) = self.entries.pop_lru() else {
+            let Some((_, entry)) = self.entries.peek_lru() else {
                 break;
             };
-            self.bytes = self.bytes.saturating_sub(bytes);
+            // `LruCache` moves every touch to the MRU end, so `last_used_generation` is
+            // non-decreasing from the LRU tail.
+            if entry.last_used_generation == current {
+                break;
+            }
+            let Some((evicted, entry)) = self.entries.pop_lru() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(entry.bytes);
             evictions.push(evicted);
         }
         evictions
     }
 }
 
-/// Remembers a loaded image and evicts the least recently used assets over the cap. The image
-/// just used is kept even when it alone is larger than the cap: evicting what is on screen
-/// would decode it again on the next frame, and the next image evicts it.
+/// Remembers a loaded image and schedules eviction of least recently used inactive assets over
+/// the cap at the end of the current effect cycle. Deferring eviction until the frame finishes
+/// keeps all images drawn in the same frame from evicting and reloading each other.
 pub(crate) fn note_image_asset(key: ImageAssetKey, image: &Arc<RenderImage>, cx: &mut App) {
-    let evictions = cx.default_global::<TrackedImages>().track(key, image);
+    let tracked = cx.default_global::<TrackedImages>();
+    let inserted = tracked.record(key, image);
+    if inserted && !tracked.prune_scheduled {
+        tracked.prune_scheduled = true;
+        cx.defer(finish_image_frame);
+    }
+}
+
+/// Schedules a deferred eviction pass when cached image bytes exceed the cap, such as when a
+/// thread view closes and its images are no longer drawn.
+pub(crate) fn prune_image_assets(cx: &mut App) {
+    let tracked = cx.default_global::<TrackedImages>();
+    if tracked.bytes > tracked.capacity && !tracked.prune_scheduled {
+        tracked.prune_scheduled = true;
+        cx.defer(finish_image_frame);
+    }
+}
+
+fn finish_image_frame(cx: &mut App) {
+    let evictions = cx.default_global::<TrackedImages>().finish_frame();
     for evicted in evictions {
         match evicted {
             ImageAssetKey::Attachment(request) => cx.remove_asset::<AttachmentLoader>(&request),
@@ -73,6 +130,11 @@ pub(crate) fn note_image_asset(key: ImageAssetKey, image: &Arc<RenderImage>, cx:
             ImageAssetKey::Favicon(request) => cx.remove_asset::<RemoteFaviconLoader>(&request),
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn set_image_asset_cap_for_test(capacity: usize, cx: &mut App) {
+    cx.default_global::<TrackedImages>().capacity = capacity;
 }
 
 fn image_bytes(image: &RenderImage) -> usize {
@@ -102,8 +164,8 @@ mod tests {
         )]))
     }
 
-    /// The cache counts decoded bytes, evicts the least recently used image, and keeps the
-    /// image just used even when it is over the cap by itself.
+    /// The cache counts decoded bytes, evicts the least recently used inactive images at frame
+    /// end, and never evicts images that were used in the current frame.
     #[test]
     fn images_over_the_cap_evict_the_least_recently_used() {
         let mut images = TrackedImages {
@@ -113,22 +175,43 @@ mod tests {
         let tiny = image(1, 1);
         assert_eq!(image_bytes(&tiny), 4);
 
-        assert!(images.track(key(0), &tiny).is_empty());
-        assert!(images.track(key(1), &tiny).is_empty());
-        assert_eq!(images.track(key(2), &tiny), [key(0)]);
+        assert!(images.record(key(0), &tiny));
+        assert!(images.finish_frame().is_empty());
+        assert!(images.record(key(1), &tiny));
+        assert!(images.finish_frame().is_empty());
+        assert!(images.record(key(2), &tiny));
+        assert_eq!(images.finish_frame(), [key(0)]);
         assert_eq!(images.bytes, 8);
 
-        // Using key 1 again makes key 2 the one to go.
-        assert!(images.track(key(1), &tiny).is_empty());
-        assert_eq!(images.track(key(0), &tiny), [key(2)]);
+        // Using key 1 again in this frame makes key 2 the inactive entry to go.
+        assert!(!images.record(key(1), &tiny));
+        assert!(images.record(key(0), &tiny));
+        assert_eq!(images.finish_frame(), [key(2)]);
+
+        // Multiple images used in the same frame stay cached even when together they exceed
+        // the cap, so a single frame never thrashes by evicting its own visible images.
+        assert!(!images.record(key(0), &tiny));
+        assert!(!images.record(key(1), &tiny));
+        assert!(images.record(key(3), &tiny));
+        assert!(images.record(key(4), &tiny));
+        assert!(images.finish_frame().is_empty());
+        assert_eq!(images.bytes, 16);
+
+        // Once the older ones stop being drawn, the next frame evicts them down to the cap.
+        assert!(!images.record(key(4), &tiny));
+        assert!(images.record(key(5), &tiny));
+        assert_eq!(images.finish_frame(), [key(0), key(1), key(3)]);
+        assert_eq!(images.bytes, 8);
 
         let mut one = TrackedImages {
             capacity: 1,
             ..Default::default()
         };
-        assert!(one.track(key(3), &tiny).is_empty());
+        assert!(one.record(key(3), &tiny));
+        assert!(one.finish_frame().is_empty());
         assert_eq!(one.bytes, 4);
-        assert_eq!(one.track(key(4), &tiny), [key(3)]);
+        assert!(one.record(key(4), &tiny));
+        assert_eq!(one.finish_frame(), [key(3)]);
         assert_eq!(one.bytes, 4);
     }
 
@@ -170,5 +253,57 @@ mod tests {
         assert!(!cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[0])));
         assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[1])));
         assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[2])));
+    }
+
+    /// Images drawn in the same frame stay cached even when their combined size exceeds the
+    /// cap, and are reclaimed once a later frame no longer uses them.
+    #[gpui::test]
+    fn active_frame_images_are_not_evicted_mid_frame(cx: &mut TestAppContext) {
+        let temporary = tempfile::tempdir().expect("a temporary folder");
+        let resources: Vec<Resource> = (0..4)
+            .map(|index| png(&temporary.path().join(format!("{index}.png")), index as u8))
+            .collect();
+        cx.update(|cx| {
+            cx.default_global::<TrackedImages>().capacity = 8;
+        });
+
+        let mut loaded = Vec::new();
+        for resource in &resources {
+            assert!(
+                cx.update(|cx| cx.fetch_asset::<ImgResourceLoader>(resource))
+                    .is_none()
+            );
+            cx.run_until_parked();
+            let Some(Ok(image)) = cx.update(|cx| cx.fetch_asset::<ImgResourceLoader>(resource))
+            else {
+                panic!("the test image loaded");
+            };
+            loaded.push(image);
+        }
+
+        // Frame 1: draw resources 0, 1, and 2 together (12 bytes > 8 byte cap).
+        cx.update(|cx| {
+            for index in 0..3 {
+                note_image_asset(
+                    ImageAssetKey::Web(resources[index].clone()),
+                    &loaded[index],
+                    cx,
+                );
+            }
+        });
+        cx.run_until_parked();
+        for resource in &resources[..3] {
+            assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(resource)));
+        }
+
+        // Frame 2: only resource 3 is drawn, so inactive resources 0 and 1 are evicted.
+        cx.update(|cx| {
+            note_image_asset(ImageAssetKey::Web(resources[3].clone()), &loaded[3], cx);
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[0])));
+        assert!(!cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[1])));
+        assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[2])));
+        assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[3])));
     }
 }

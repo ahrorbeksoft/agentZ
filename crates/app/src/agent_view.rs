@@ -720,6 +720,7 @@ impl AgentView {
             let kept = this.is_kept;
             this.thread
                 .update(cx, |thread, cx| thread.remove_view(kept, cx));
+            crate::image_assets::prune_image_assets(cx);
         })
         .detach();
         thread.update(cx, |thread, cx| thread.add_view(false, cx));

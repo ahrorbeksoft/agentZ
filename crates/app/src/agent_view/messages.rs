@@ -319,7 +319,7 @@ impl AgentView {
                             let shown = shown_images..shown_images + group.len();
                             shown_images = shown.end;
                             content.push(
-                                self.render_message_images(index, &images, shown, cx)
+                                self.render_message_images(index, &images, shown, window, cx)
                                     .into_any_element(),
                             );
                         }
