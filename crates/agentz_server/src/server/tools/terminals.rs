@@ -324,7 +324,7 @@ impl Server {
             .thread_id("threadId")?
             .or(caller.thread_id)
             .ok_or_else(|| invalid("threadId is required outside a thread."))?;
-        let thread_id = self.target(caller, Some(thread_id))?;
+        let thread_id = self.project_target(caller, Some(thread_id))?;
         if caller.is_chat()
             && !self
                 .projects

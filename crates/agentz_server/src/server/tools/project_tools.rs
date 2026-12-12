@@ -1,3 +1,8 @@
+//! The machine's projects. `agentz_project_list` lists them, and the thread tools in
+//! [`PROJECT_TOOLS`] take `project` (an id, name or path) to list and start another project's
+//! threads; a thread id alone already reaches its thread in any project. Chats and threads
+//! started in Workspaces panes belong to no project, and stay out of reach.
+//!
 //! Adding a project, as the app's Add Project does: with `machine`, an agent that cloned a
 //! repository on another machine adds the clone there, and once the app combines it with the
 //! caller's project, the other tools reach that checkout. Any thread may add one, since it
@@ -7,14 +12,141 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use futures::FutureExt as _;
+use projects::ProjectId;
 use serde_json::{Value, json};
 
-use super::{Arguments, Continuation, Outcome, Server, Step, failure, invalid};
+use super::{Arguments, Caller, Continuation, Failure, Outcome, Server, Step, failure, invalid};
 use crate::repositories;
 
 const MAX_PATH_CHARS: usize = 4_096;
 
+/// The tools that take `project`, to work on another project's threads. With `machine`, it
+/// names a project here, and the call goes to the checkout the app combines with it there.
+pub(super) const PROJECT_TOOLS: [&str; 12] = [
+    "agentz_thread_list",
+    "agentz_thread_read",
+    "agentz_thread_launch",
+    "create_threads",
+    "agentz_thread_send",
+    "agentz_thread_wait",
+    "agentz_thread_interrupt",
+    "agentz_thread_update",
+    "agentz_thread_organize",
+    "agentz_thread_diff",
+    "agentz_workspace_list",
+    "agentz_pending_request",
+];
+
 impl Server {
+    /// `agentz_project_list`: the projects here, with the other machines where the app
+    /// combines a checkout with each, for `machine`.
+    pub(super) fn project_list(&self, caller: Caller) -> Outcome {
+        let projects: Vec<Value> = self
+            .projects
+            .projects()
+            .iter()
+            .map(|project| {
+                json!({
+                    "projectId": project.id.0,
+                    "name": project.name().to_string(),
+                    "path": project.path,
+                    "repository": project
+                        .repository
+                        .as_ref()
+                        .map(|repository| repository.canonical_key.clone()),
+                    "isCaller": caller.project_id == Some(project.id),
+                    "machines": self.relays.checkout_machines(Some(project.id)),
+                })
+            })
+            .collect();
+        Ok(Step::Done(json!({ "projects": projects })))
+    }
+
+    /// The project the call names with `project`: its id, its path, or its name when only one
+    /// project has it.
+    pub(super) fn project_argument(
+        &self,
+        arguments: &Arguments,
+    ) -> Result<Option<ProjectId>, Failure> {
+        let requested = match arguments.0.get("project") {
+            // Ids are numbers, but agents often quote them.
+            Some(Value::Number(number)) => number.to_string(),
+            _ => match arguments.string("project", MAX_PATH_CHARS)? {
+                Some(requested) => requested.to_string(),
+                None => return Ok(None),
+            },
+        };
+        let projects = self.projects.projects();
+        if let Ok(id) = requested.parse()
+            && let Some(project) = self.projects.project(ProjectId(id))
+        {
+            return Ok(Some(project.id));
+        }
+        let path: PathBuf = crate::directories::expand_home(Path::new(&requested))
+            .components()
+            .collect();
+        if path.is_absolute() {
+            let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if let Some(project) = projects
+                .iter()
+                .find(|project| project.path == path || project.path == canonical)
+            {
+                return Ok(Some(project.id));
+            }
+        }
+        let named: Vec<ProjectId> = projects
+            .iter()
+            .filter(|project| project.name().eq_ignore_ascii_case(&requested))
+            .map(|project| project.id)
+            .collect();
+        match named.as_slice() {
+            [project_id] => Ok(Some(*project_id)),
+            [] => Err(failure(
+                "project_not_found",
+                format!(
+                    "There is no project {requested} on this machine. agentz_project_list lists \
+                     them."
+                ),
+            )),
+            _ => {
+                let ids: Vec<String> = named.iter().map(|id| id.0.to_string()).collect();
+                Err(invalid(format!(
+                    "Several projects are named {requested} (ids {}). Pass its id or path.",
+                    ids.join(", ")
+                )))
+            }
+        }
+    }
+
+    /// The caller of a thread tool, for the project it names: listing and starting threads
+    /// there, and finding a thread id only there. A chat names projects only to read them.
+    pub(super) fn scoped_to_project(
+        &self,
+        caller: Caller,
+        name: &str,
+        arguments: &Arguments,
+    ) -> Result<Caller, Failure> {
+        if caller.is_chat() || !PROJECT_TOOLS.contains(&name) {
+            return Ok(caller);
+        }
+        let Some(project_id) = self.project_argument(arguments)? else {
+            return Ok(caller);
+        };
+        // A call relayed from another machine came for the checkout it names, and stays there:
+        // the relaying server resolved `project` to it already.
+        if caller.relayed && caller.project_id != Some(project_id) {
+            return Err(failure(
+                "capability_denied",
+                "A call from another machine reaches only the project it was sent for.",
+            ));
+        }
+        Ok(Caller {
+            project_id: Some(project_id),
+            named_project: true,
+            ..caller
+        })
+    }
+
     pub(super) fn project_add(&mut self, arguments: &Arguments) -> Outcome {
         let path = arguments
             .string("path", MAX_PATH_CHARS)?
@@ -83,19 +215,28 @@ impl Server {
 }
 
 pub(super) fn definitions() -> Vec<Value> {
-    vec![json!({
-        "name": "agentz_project_add",
-        "title": "Add an agentZ project",
-        "description": "Add a folder as a project in agentZ, as the user's Add Project does, or find the project it already is. Use it after cloning a repository on another machine (in a Workspaces terminal from agentz_terminal_start), with machine: once the app combines the clone with this project, which it does for the same repository unless the user's project grouping keeps them apart, the tools that take machine work in it. There, combinedWithThisProject says whether it did. repository is the repository's remote as host/owner/name, or null outside git or without a remote.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_CHARS, "description": "The folder, an absolute path or one starting with ~ on the machine."},
-                "clientRequestId": {"type": "string", "maxLength": 256, "description": "Stable idempotency key to reuse when retrying this mutation."},
+    vec![
+        json!({
+            "name": "agentz_project_add",
+            "title": "Add an agentZ project",
+            "description": "Add a folder as a project in agentZ, as the user's Add Project does, or find the project it already is. Use it after cloning a repository on another machine (in a Workspaces terminal from agentz_terminal_start), with machine: once the app combines the clone with this project, which it does for the same repository unless the user's project grouping keeps them apart, the tools that take machine work in it. There, combinedWithThisProject says whether it did. repository is the repository's remote as host/owner/name, or null outside git or without a remote.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "maxLength": MAX_PATH_CHARS, "description": "The folder, an absolute path or one starting with ~ on the machine."},
+                    "clientRequestId": {"type": "string", "maxLength": 256, "description": "Stable idempotency key to reuse when retrying this mutation."},
+                },
+                "required": ["path"],
+                "additionalProperties": false,
             },
-            "required": ["path"],
-            "additionalProperties": false,
-        },
-        "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
-    })]
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
+        }),
+        json!({
+            "name": "agentz_project_list",
+            "title": "List agentZ projects",
+            "description": "List the agentZ projects on this machine: projectId, name, path, repository (the remote as host/owner/name, or null outside git or without a remote), isCaller for this thread's project, and machines, the other machines where agentZ combines a checkout with it. Pass a project's id, name or path as project to the thread tools to list and start threads there; a threadId alone reaches its thread in any project.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
+        }),
+    ]
 }

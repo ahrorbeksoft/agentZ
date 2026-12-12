@@ -62,6 +62,7 @@ mod mid_turn;
 mod orchestration_instructions;
 mod pasture_cleanup;
 mod project_details;
+mod project_tools;
 mod queued_messages;
 mod restarts;
 mod server;

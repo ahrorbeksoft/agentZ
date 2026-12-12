@@ -122,7 +122,7 @@ impl Server {
             json!({
                 "note": "This thread is a chat, outside every project, working in a folder of \
                          its own. It can list and read the threads, diffs and workspaces of \
-                         every project (pass projectId to agentz_thread_list and \
+                         every project (pass project to agentz_thread_list and \
                          agentz_workspace_list; pass machine for another machine's), delegate \
                          tasks, and run terminals and commands in its folder. It can't start, \
                          message or change other threads.",

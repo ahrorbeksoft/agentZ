@@ -76,7 +76,9 @@ enum Command {
     /// Calls an agent-control tool and prints its JSON result, for agents without MCP and for
     /// scripts. The tools manage the threads of the caller's project: the thread in
     /// `AGENTZ_THREAD_ID` (set for agentZ's agents), or else the project containing the current
-    /// directory.
+    /// directory. A thread id reaches its thread in any project, and the thread tools take
+    /// `project` (an id, name or path from `agentz_project_list`) to list or start threads in
+    /// another.
     Call {
         /// A tool name from `tools`, such as `agentz_thread_list`.
         tool: String,

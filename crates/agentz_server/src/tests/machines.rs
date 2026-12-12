@@ -139,6 +139,23 @@ async fn agents_work_on_other_machines_through_the_app() {
             {"machine": "devbox", "nextCursor": null},
         ])
     );
+    // A project named here goes to the checkout combined with it there, which
+    // agentz_project_list names.
+    let projects = caller
+        .tool(orchestrator, "agentz_project_list", json!({}))
+        .await;
+    assert_eq!(projects["projects"][0]["machines"], json!(["devbox"]));
+    let list = caller
+        .tool(
+            orchestrator,
+            "agentz_thread_list",
+            json!({"machine": "devbox", "project": here.project_dir.path()}),
+        )
+        .await;
+    assert_eq!(
+        thread_ids(&list),
+        vec![remote_thread.as_u64().expect("a thread id")]
+    );
     // And so does the other machine's, though each lists the other: a relayed list isn't
     // relayed back.
     let mut caller_there = there.connect().await;

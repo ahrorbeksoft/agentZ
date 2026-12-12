@@ -11,7 +11,7 @@ pub const AGENTZ_SERVER_NAME: &str = "agentz";
 
 /// The tools of the `agentz` server, by name, with their titles, so clients can name them
 /// without asking the server. The server's tests keep it in step with its definitions.
-pub const AGENTZ_TOOLS: [(&str, &str); 35] = [
+pub const AGENTZ_TOOLS: [(&str, &str); 36] = [
     (
         "orchestrator_capabilities",
         "Get orchestration capabilities",
@@ -54,6 +54,7 @@ pub const AGENTZ_TOOLS: [(&str, &str); 35] = [
     ("agentz_command_run", "Run a command"),
     ("agentz_background_wait", "Wait on background work"),
     ("agentz_project_add", "Add an agentZ project"),
+    ("agentz_project_list", "List agentZ projects"),
     ("agentz_document_publish", "Publish a document"),
     ("agentz_design_publish", "Publish a design"),
     ("agentz_artifact_list", "List artifacts"),

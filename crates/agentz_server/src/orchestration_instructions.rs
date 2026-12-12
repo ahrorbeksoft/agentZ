@@ -80,9 +80,11 @@ servers or work you leave running.
 pub fn mcp_instructions(native_subagents: bool) -> String {
     let subagents = subagent_rule(native_subagents);
     format!(
-        "Tools for managing the threads of this agentZ project: list and read threads, start new \
-ones, message, wait for, interrupt, rename and archive them, read the changes each thread made \
-(agentz_thread_diff), work in git worktrees and copy-on-write pastures (agentz_workspace_*, and \
+        "Tools for managing the threads of this agentZ project, and of the machine's other \
+projects: list and read threads, start new ones, message, wait for, interrupt, rename and archive \
+them (a threadId reaches its thread in any project; agentz_project_list lists the projects, and \
+the thread tools take project to list or start threads in another one), read the changes each \
+thread made (agentz_thread_diff), work in git worktrees and copy-on-write pastures (agentz_workspace_*, and \
 workspaceStrategy when launching or delegating), and delegate tasks to child agents. A \
 delegated task is child work owned by this thread, a subthread: use delegate_task, or \
 delegate_tasks for several at once (see orchestrator_capabilities for agents and models), keep \
