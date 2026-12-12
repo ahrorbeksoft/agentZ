@@ -1,18 +1,18 @@
 //! The thread's panel (`design/thread-panel`): its toolbar buttons, the blocks it shows (where
 //! the thread works, its git, servers, lineage, context and account's usage), and the agent's
-//! options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides them.
+//! options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides them;
+//! `usage` draws the account's usage at the foot.
 
 mod arrange;
 pub(crate) mod blocks;
 mod machine_load;
+pub(super) mod usage;
 
 use std::time::Duration;
 
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{Request, Response};
-use gpui::{
-    Anchor, Animation, AnimationExt as _, AnyElement, App, Context, Pixels, pulsating_between,
-};
+use gpui::{Animation, AnimationExt as _, AnyElement, App, Context, Pixels, pulsating_between};
 use projects::ThreadId;
 use ui::{
     ButtonLike, ContextMenu, LOOPING_ANIMATION_FPS, PopoverMenu, ScrollAxes, Tooltip, prelude::*,
@@ -20,10 +20,7 @@ use ui::{
 
 use crate::controls::AgentIcon;
 use crate::server_client::ServerClient;
-use crate::thread_inspector::{
-    INSPECTOR_GAP, METER_ROW_HEIGHT, ThreadInspector, inspector_width, rows,
-};
-use crate::usage_limits::{LOW_PERCENT, UsagePopover};
+use crate::thread_inspector::{INSPECTOR_GAP, inspector_width, rows};
 use crate::{ToggleDiff, ToggleTerminalDrawer, open_in_editor};
 
 use super::agent_picker::with_agent_options;
@@ -385,74 +382,6 @@ impl AgentView {
             window,
             cx,
         ))
-    }
-
-    /// The thread's account's usage in the panel's foot, above Context
-    /// (`design/thread-panel-2`, topic 4 A): the window the usage setting picks as a bar of
-    /// what's left; a click opens the account's windows.
-    fn render_panel_usage(&self, rem_size: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let window = self.gauged_window(cx)?;
-        let agent_id = self.agent_id.clone()?;
-        let account = self.store.read(cx).thread(self.thread_id)?.account;
-        let left = window.left_percent();
-        let status = cx.theme().status();
-        let fill = if left == 0 {
-            status.error
-        } else if left <= LOW_PERCENT {
-            status.warning
-        } else {
-            status.success
-        };
-        let remaining = (left as f32 / 100.).clamp(0., 1.);
-        let usage_page = self
-            .registry
-            .read(cx)
-            .agent(&agent_id)
-            .and_then(|agent| agent.accounts.as_ref())
-            .and_then(|support| support.usage_page.clone());
-        let client = self.client.clone();
-        let limit_reset = self.limit_reset_action(agent_id.clone(), account, cx);
-        let meter = ThreadInspector::render_meter(
-            "panel-usage",
-            window.label.clone().into(),
-            remaining,
-            fill,
-            format!("{left}% left").into(),
-            rem_size,
-            cx,
-        );
-        Some(
-            div()
-                .debug_selector(|| "panel-usage".into())
-                .child(
-                    PopoverMenu::new("panel-usage-menu")
-                        .full_width(true)
-                        .trigger_with_tooltip(
-                            ButtonLike::new("panel-usage")
-                                .style(ButtonStyle::Subtle)
-                                .height(METER_ROW_HEIGHT.into())
-                                .full_width()
-                                .child(meter),
-                            Tooltip::text(format!("{}: {left}% left", window.label)),
-                        )
-                        .menu(move |window, cx| {
-                            Some(cx.new(|cx| {
-                                UsagePopover::new(
-                                    client.clone(),
-                                    agent_id.clone(),
-                                    account,
-                                    usage_page.clone(),
-                                    limit_reset.clone(),
-                                    window,
-                                    cx,
-                                )
-                            }))
-                        })
-                        .anchor(Anchor::BottomRight)
-                        .offset(gpui::point(px(0.), px(-4.))),
-                )
-                .into_any_element(),
-        )
     }
 
     /// A new thread's pickers for where it will work (`design/thread-panel`, topic 4 A), drawn

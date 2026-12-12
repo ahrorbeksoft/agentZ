@@ -16,56 +16,55 @@ use crate::controls::{AgentIcon, account_fill_color};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
-use crate::{OpenSettings, OpenStats, OpenUsage};
+use crate::{OpenSettings, OpenUsage};
 
-/// The sidebar's foot (`design/usage-stats` topic 1 A, t3code's `SidebarUtilityItem`s): Settings,
-/// Usage and Stats as 28 px icon buttons at the left of a row as tall as one, each named by its
-/// tooltip. `id` tells the Agents and Workspaces sidebars' apart.
+/// The sidebar's foot (`design/usage-panel` topic 8 A, t3code's `SidebarUtilityItem`s with
+/// labels): a 44 px row with Settings and Usage as 32 px buttons, each with its icon and name.
+/// Usage opens the sheet whose "Limits | Activity & Cost" switch has Stats. `id` tells the
+/// Agents and Workspaces sidebars' apart.
 pub fn render_sidebar_foot(id: &'static str, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
     let hover = colors.ghost_element_hover;
-    let button = |name: &'static str, icon: IconName, action: Box<dyn Action>| {
-        let element_id = format!("{id}-{name}");
-        let selector = element_id.clone();
-        let tooltip_action = action.boxed_clone();
-        let title = match name {
-            "settings" => "Settings",
-            "usage" => "Usage",
-            _ => "Stats",
+    let button =
+        |name: &'static str, title: &'static str, icon: IconName, action: Box<dyn Action>| {
+            let element_id = format!("{id}-{name}");
+            let selector = element_id.clone();
+            let tooltip_action = action.boxed_clone();
+            h_flex()
+                .id(SharedString::from(element_id))
+                .debug_selector(move || selector)
+                .h(px(32.))
+                .px(px(10.))
+                .gap_2()
+                .flex_none()
+                .rounded(px(7.))
+                .cursor_pointer()
+                .hover(move |button| button.bg(hover))
+                .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                .child(Label::new(title).color(Color::Muted).single_line())
+                .tooltip(move |_, cx| Tooltip::for_action(title, tooltip_action.as_ref(), cx))
+                .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         };
-        h_flex()
-            .id(SharedString::from(element_id))
-            .debug_selector(move || selector)
-            .size(px(28.))
-            .flex_none()
-            .justify_center()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(move |button| button.bg(hover))
-            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-            .tooltip(move |_, cx| Tooltip::for_action(title, tooltip_action.as_ref(), cx))
-            .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-    };
-    div()
+    h_flex()
+        .debug_selector(move || id.to_string())
         .flex_none()
-        .p_1()
+        .h(px(44.))
+        .px(px(6.))
+        .gap_1()
         .border_t_1()
         .border_color(colors.border)
-        .child(
-            h_flex()
-                .gap(px(2.))
-                .child(button(
-                    "settings",
-                    IconName::Settings,
-                    Box::new(OpenSettings),
-                ))
-                .child(button("usage", IconName::Gauge, Box::new(OpenUsage)))
-                .child(button(
-                    "stats",
-                    IconName::ChartNoAxesColumn,
-                    Box::new(OpenStats),
-                )),
-        )
+        .child(button(
+            "settings",
+            "Settings",
+            IconName::Settings,
+            Box::new(OpenSettings),
+        ))
+        .child(button(
+            "usage",
+            "Usage",
+            IconName::Gauge,
+            Box::new(OpenUsage),
+        ))
         .into_any_element()
 }
 

@@ -205,6 +205,8 @@ pub(crate) struct PickerModel {
     pub name: SharedString,
     /// Hidden from the pickers, and listed only because it's the one in use.
     pub is_hidden: bool,
+    /// The window named for it, as Claude's "Weekly · Fable", shown at the end of its row.
+    pub own_window: Option<agentz_protocol::accounts::LimitWindow>,
 }
 
 /// The models a target's tab lists, in the user's order inside the agent's groups. Hidden
@@ -226,6 +228,7 @@ pub(crate) fn picker_models(
                 value,
                 name,
                 is_hidden,
+                own_window: None,
             })
         })
         .collect();

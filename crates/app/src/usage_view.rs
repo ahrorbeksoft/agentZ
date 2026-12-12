@@ -100,6 +100,8 @@ pub struct UsageView {
     /// Accounts whose Use Reset is on its way.
     using_resets: HashSet<CopyKey>,
     scroll: ScrollHandle,
+    /// The agent whose limits the sheet scrolls to as it's next drawn.
+    scroll_to_agent: Option<AgentId>,
     _subscriptions: Vec<Subscription>,
     _tick: Task<()>,
 }
@@ -139,9 +141,16 @@ impl UsageView {
             refresh: None,
             using_resets: HashSet::new(),
             scroll: ScrollHandle::new(),
+            scroll_to_agent: None,
             _subscriptions: subscriptions,
             _tick: tick,
         }
+    }
+
+    /// Scrolls to the agent's limits (`design/usage-panel`, topic 4 A).
+    pub fn show_agent(&mut self, agent_id: AgentId, cx: &mut Context<Self>) {
+        self.scroll_to_agent = Some(agent_id);
+        cx.notify();
     }
 
     fn filters(cx: &App) -> UsageFilters {
@@ -619,6 +628,11 @@ impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
         let agents = self.usage_agents(cx);
+        if let Some(agent_id) = self.scroll_to_agent.take()
+            && let Some(index) = agents.iter().position(|agent| agent.id == agent_id)
+        {
+            self.scroll.scroll_to_top_of_item(index);
+        }
         let header = self.render_header(window, cx);
         let status = self.render_status_line(cx);
         let body = self.render_body(&agents, cx);
@@ -645,21 +659,20 @@ impl Render for UsageView {
                             .size_full()
                             .px(px(26.))
                             .py(px(24.))
+                            .gap(px(20.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .child(
+                            // Each its own height, not shrunk to fit the sheet: the body
+                            // scrolls. Each a child of the scrolling body, so it can scroll to
+                            // an agent's.
+                            .children(body.into_iter().map(|section| {
                                 v_flex()
+                                    .flex_none()
                                     .w_full()
                                     .max_w(px(960.))
                                     .mx_auto()
-                                    .gap(px(20.))
-                                    // Each its own height, not shrunk to fit the sheet: the body
-                                    // scrolls.
-                                    .children(
-                                        body.into_iter()
-                                            .map(|section| v_flex().flex_none().child(section)),
-                                    ),
-                            ),
+                                    .child(section)
+                            })),
                     )
                     .vertical_scrollbar_for(&self.scroll, window, cx),
             )

@@ -49,20 +49,30 @@ fn shown_sheet(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'st
     })
 }
 
-/// The sidebar ends in Settings, Usage and Stats, 28 px icon buttons in a row at its left.
-/// Usage opens its own sheet the size of Settings', almost the whole window, Escape closes it, and Stats opens its sheet
-/// the same way, over an empty body, which a click on the dimmed app closes.
+/// The sidebar ends in a 44 px foot with two labelled 32 px buttons, Settings and Usage
+/// (`design/usage-panel` topic 8 A); Stats has no button of its own, being the Usage sheet's
+/// "Activity & Cost". Usage opens its own sheet the size of Settings', almost the whole window,
+/// whose switch goes to Stats and back, Escape closes it, and a click on the dimmed app closes
+/// Stats.
 #[gpui::test]
 fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     let (shell, cx) = shell_with_a_terminal(cx);
+    let foot = bounds(cx, "sidebar-foot");
     let settings = bounds(cx, "sidebar-foot-settings");
     let usage = bounds(cx, "sidebar-foot-usage");
-    let stats = bounds(cx, "sidebar-foot-stats");
-    for button in [settings, usage, stats] {
-        assert_eq!((button.size.width, button.size.height), (px(28.), px(28.)));
-        assert_eq!(button.top(), settings.top());
+    assert!(cx.debug_bounds("sidebar-foot-stats").is_none());
+    assert_eq!(foot.size.height, px(44.));
+    for button in [settings, usage] {
+        assert_eq!(button.size.height, px(32.));
+        // Wide enough for its icon and its name.
+        assert!(button.size.width > px(56.), "{button:?}");
+        // Centered under the foot's 1 px top border.
+        assert!(
+            (button.center().y - foot.center().y).abs() <= px(1.),
+            "{button:?} in {foot:?}"
+        );
     }
-    assert!(settings.right() <= usage.left() && usage.right() <= stats.left());
+    assert!(settings.right() <= usage.left());
 
     cx.simulate_click(usage.center(), Modifiers::none());
     cx.run_until_parked();
@@ -91,7 +101,13 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown_sheet(&shell, cx), None);
 
-    cx.simulate_click(stats.center(), Modifiers::none());
+    cx.simulate_click(usage.center(), Modifiers::none());
+    cx.run_until_parked();
+    let tabs = bounds(cx, "usage-sheet-tabs");
+    cx.simulate_click(
+        point(tabs.left() + tabs.size.width * 0.75, tabs.center().y),
+        Modifiers::none(),
+    );
     cx.run_until_parked();
     assert_eq!(shown_sheet(&shell, cx), Some("stats"));
     let sheet = bounds(cx, "stats-sheet");

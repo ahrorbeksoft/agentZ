@@ -2,7 +2,10 @@
 //! and what's left, a bar of what's left with a hairline where even spending would be, and when
 //! it resets. The bar is colored by pace, as OpenUsage's meters are: whether the window lasts
 //! until its reset at the rate it's been used. Also the cell tables show a window in, and the
-//! popover of the composer's usage gauge.
+//! popover of the composer's usage gauge. `model_limits` says which of an account's limits a
+//! model spends.
+
+pub(crate) mod model_limits;
 
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -674,10 +677,7 @@ pub(crate) fn limit_color(left: u8, cx: &App) -> Hsla {
 /// The window closest to running out. One past its reset is left out, its last read being out
 /// of date.
 fn tightest_window(windows: &[LimitWindow], now: SystemTime) -> Option<&LimitWindow> {
-    windows
-        .iter()
-        .filter(|window| !is_resetting(window, now))
-        .min_by_key(|window| window.left_percent())
+    model_limits::tightest(windows, now)
 }
 
 /// The window the gauge and the pickers show, as the setting says. The current session is the
@@ -756,7 +756,7 @@ pub(crate) fn format_short_resets_in(window: &LimitWindow, now: SystemTime) -> O
 }
 
 /// The reset's local time: the clock today, the weekday within a week, else the date.
-fn reset_time(at: SystemTime, now: SystemTime) -> String {
+pub(crate) fn reset_time(at: SystemTime, now: SystemTime) -> String {
     let at = chrono::DateTime::<chrono::Local>::from(at);
     let now = chrono::DateTime::<chrono::Local>::from(now);
     let days_ahead = (at.date_naive() - now.date_naive()).num_days();

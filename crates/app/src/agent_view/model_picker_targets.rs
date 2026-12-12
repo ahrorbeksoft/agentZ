@@ -2,8 +2,6 @@
 //! composer: a draft is made again with it; a sent thread goes on with that agent and account,
 //! carrying the model and effort into its next session.
 
-use std::time::SystemTime;
-
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountChoice, AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, InstallState};
@@ -14,7 +12,6 @@ use crate::model_picker::{
     FavoriteEntry, ModelChoices, PickerTarget, TargetData, has_value, resolve_favorite_entries,
 };
 use crate::settings_page::{account_entries, account_entry};
-use crate::usage_limits::shown_window;
 
 use super::agent_picker::PickerFor;
 use super::subthreads::working_threads;
@@ -60,11 +57,6 @@ impl AgentView {
             .agent_id
             .clone()
             .map(|agent_id| (agent_id, session_account));
-        let which = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .usage_window;
-        let now = SystemTime::now();
         let offers_all = picker == PickerFor::NewThread || self.offers_agent_switch(cx);
         let client = self.client.read(cx);
         let no_accounts = AgentAccounts::default();
@@ -101,10 +93,7 @@ impl AgentView {
                     account,
                     agent_name: agent_name.clone(),
                     account_name: multi_account.then(|| entry.name.clone()),
-                    color: entry.color.clone(),
-                    usage: (!entry.is_logged_out)
-                        .then(|| shown_window(&entry.windows, which, now).cloned())
-                        .flatten(),
+                    color: entry.color,
                     working,
                     is_current: shown.as_ref() == Some(&(agent_id.clone(), account)),
                     has_session: picker == PickerFor::SentThread

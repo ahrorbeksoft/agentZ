@@ -15,7 +15,7 @@ use super::title_bar::TITLE_BAR_HEIGHT;
 use crate::settings_page::SETTINGS_CORNER_RADIUS;
 use crate::stats_view::{StatsView, StatsViewEvent};
 use crate::usage_view::{UsageView, UsageViewEvent};
-use crate::{OpenStats, OpenUsage};
+use crate::{OpenStats, OpenUsage, OpenUsageAt};
 
 /// The least a sheet keeps from the window's edges (and from the title bar).
 pub(super) const SHEET_INSET: Pixels = px(24.);
@@ -177,6 +177,20 @@ impl Shell {
                 }
             });
         self.show_usage_sheet(UsageSheet::Usage(view), subscription, window, cx);
+    }
+
+    /// Usage, scrolled to an agent's limits.
+    pub(super) fn open_usage_at(
+        &mut self,
+        action: &OpenUsageAt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_usage(&OpenUsage, window, cx);
+        if let Some((UsageSheet::Usage(view), _)) = &self.usage_sheet {
+            let agent_id = action.agent_id.clone();
+            view.update(cx, |view, cx| view.show_agent(agent_id, cx));
+        }
     }
 
     pub(super) fn open_stats(

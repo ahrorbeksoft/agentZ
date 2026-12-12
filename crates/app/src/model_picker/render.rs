@@ -11,6 +11,10 @@ use crate::agent_view::subthreads::{render_working_dot, working_tooltip};
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
 
+use agentz_protocol::accounts::LimitWindow;
+
+use crate::usage_limits::model_limits::{UsageTone, usage_tone, window_short_label};
+
 use super::data::{FavoriteEntry, SearchMatch};
 use super::*;
 
@@ -89,9 +93,9 @@ impl ModelPicker {
         }
     }
 
-    /// Exact remaining usage (`100%`, `15%`, `4%` red under 10%, or `Dec 13` muted when 0%).
-    fn usage_label(&self, target: &PickerTarget) -> Option<Label> {
-        let window = target.usage.as_ref()?;
+    /// What's left of the tab's tightest window (`design/usage-panel`, topic 7 A): `100%`,
+    /// `15%` in the panel's tiers, or the reset day (`Dec 13`) when it's used up.
+    fn usage_label(&self, window: &LimitWindow) -> Label {
         let left = window.left_percent();
         if left == 0 {
             let text = window
@@ -102,17 +106,11 @@ impl ModelPicker {
                         .to_string()
                 })
                 .unwrap_or_else(|| "0%".to_string());
-            return Some(Label::new(text).size(LabelSize::XSmall).color(Color::Muted));
+            return Label::new(text).size(LabelSize::XSmall).color(Color::Muted);
         }
-        Some(
-            Label::new(format!("{left}%"))
-                .size(LabelSize::XSmall)
-                .color(if left < 10 {
-                    Color::Error
-                } else {
-                    Color::Muted
-                }),
-        )
+        Label::new(format!("{left}%"))
+            .size(LabelSize::XSmall)
+            .color(percent_color(window))
     }
 
     fn star_button(
@@ -265,8 +263,8 @@ impl ModelPicker {
             "picker-target-working-{}-{account_selector}",
             target.agent_id.0
         );
-        let used_up = target
-            .usage
+        let usage = self.target_data(index).usage.clone();
+        let used_up = usage
             .as_ref()
             .is_some_and(|window| window.left_percent() == 0);
         let working = target.working;
@@ -280,7 +278,7 @@ impl ModelPicker {
 
         // Topic 2 C: icon + exact % pill right beside it when usage is available; fallback to
         // truncated short name when the agent doesn't report usage.
-        let right_label = match self.usage_label(&target) {
+        let right_label = match usage.as_ref().map(|window| self.usage_label(window)) {
             Some(usage) => div()
                 .debug_selector(move || usage_selector)
                 .min_w_0()
@@ -491,7 +489,22 @@ impl ModelPicker {
                         row.child(Chip::new("Hidden").label_color(Color::Muted))
                     }),
             )
-            .end_slot(star)
+            .end_slot(
+                h_flex()
+                    .gap_1()
+                    .children(model.own_window.as_ref().map(|window| {
+                        let selector = format!("picker-model-usage-{target}-{}", value.0);
+                        div()
+                            .debug_selector(move || selector)
+                            .child(
+                                Label::new(format!("{}%", window.left_percent()))
+                                    .size(LabelSize::XSmall)
+                                    .color(percent_color(window)),
+                            )
+                            .into_any_element()
+                    }))
+                    .child(star),
+            )
             .tooltip(Tooltip::text(tooltip_name))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.choose_model(target, value.clone(), window, cx)
@@ -658,10 +671,11 @@ impl ModelPicker {
                         for (index, model) in models.iter().enumerate() {
                             if model.group.is_some() && heading.as_ref() != Some(&model.group) {
                                 heading = Some(model.group.clone());
-                                list_rows.push(
-                                    menu_heading(model.group.clone().unwrap_or_default())
-                                        .into_any_element(),
-                                );
+                                list_rows.push(self.render_group_heading(
+                                    target,
+                                    model.group.clone().unwrap_or_default(),
+                                    cx,
+                                ));
                             }
                             let is_current = current == Some(&model.value);
                             list_rows.push(self.render_model_row(
@@ -712,6 +726,66 @@ impl ModelPicker {
             .children(effort_bar)
             .children(footer_bar)
             .into_any_element()
+    }
+}
+
+impl ModelPicker {
+    /// A group's heading; a pool's has its windows' % at its right (`design/usage-panel`,
+    /// topic 6 A): "Gemini Models  5h 78% · Wk 34%".
+    fn render_group_heading(&self, target: usize, label: SharedString, cx: &App) -> AnyElement {
+        let Some(pool) = self
+            .target_data(target)
+            .pool_headings
+            .iter()
+            .find(|pool| pool.label == label)
+        else {
+            return menu_heading(label).into_any_element();
+        };
+        let separator = Color::Custom(cx.theme().colors().text_disabled.opacity(0.6));
+        let mut summary = h_flex().gap_1();
+        for (index, window) in pool.windows.iter().enumerate() {
+            if index > 0 {
+                summary = summary.child(Label::new("·").size(LabelSize::XSmall).color(separator));
+            }
+            summary = summary
+                .child(
+                    Label::new(window_short_label(&window.label))
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+                .child(
+                    Label::new(format!("{}%", window.left_percent()))
+                        .size(LabelSize::XSmall)
+                        .color(percent_color(window)),
+                );
+        }
+        let selector = format!("picker-pool-heading-{target}-{label}");
+        h_flex()
+            .debug_selector(move || selector)
+            .px_2()
+            .pt_1()
+            .h(rems(LABEL_HEIGHT))
+            .gap_2()
+            .child(
+                div().flex_1().min_w_0().child(
+                    Label::new(label)
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted)
+                        .truncate(),
+                ),
+            )
+            .child(summary)
+            .into_any_element()
+    }
+}
+
+/// A % in the panel's tiers: muted while healthy, yellow when low or spending ahead of its
+/// pace, red when critically low.
+fn percent_color(window: &LimitWindow) -> Color {
+    match usage_tone(window, std::time::SystemTime::now()) {
+        UsageTone::Healthy => Color::Muted,
+        UsageTone::Low => Color::Warning,
+        UsageTone::Critical => Color::Error,
     }
 }
 
