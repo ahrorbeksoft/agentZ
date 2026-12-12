@@ -78,7 +78,13 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   at its own path now, and exits. It prints the outcome; when handing off fails, the old server
   keeps running and it exits with the reason (`--stop-running-turns` stops turns that can't be
   handed over, which it names). `agentz-server stop` ends the server, its terminals and every
-  turn in progress; use it only when a full stop is really wanted.
+  turn in progress; use it only when a full stop is really wanted. With the boot service
+  installed (Settings › General › Keep running, or `agentz-server service install`), `start`
+  and `stop` go through it, and its launcher follows `update`'s handoff. `agentz-server
+  status` shows whether the server runs, what runs in it, the service and the log, without
+  starting anything. Never install the boot service on this Mac or in a machine's real data
+  directory to try something, which replaces the user's: try the launcher with `service run`
+  on a scratch `AGENTZ_DATA_DIR`, as `tests/binary.rs` does.
 - **The user's own app is `/Applications/agentZ.app`**, and its server is the one your session
   runs on. Update it after each change you ship too: `tooling/bundle-mac.sh` (about a minute
   for a change), then swap the bundle in and relaunch it the same way:
