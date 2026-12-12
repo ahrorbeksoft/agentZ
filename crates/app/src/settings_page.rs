@@ -1,8 +1,9 @@
 //! The settings page, laid out like t3code's: a list of pages on the left under small headings
 //! (agentZ: General, Appearance, Notifications; Threads: Threads, Subthreads, Thread titles,
 //! Artifacts; Agents: Agents, Skills, MCP Servers; Machines: Machines, Storage; then one
-//! entry per project) under Zed's search, and the chosen page's rows on the right. The shell
-//! shows it as a sheet over the window.
+//! entry per project) under Zed's search, and the chosen page's rows on the right, under
+//! t3code's header bar with the page's breadcrumb, actions and ×. The shell shows it as a sheet
+//! over the window.
 
 mod account_card;
 mod account_dialog;
@@ -22,6 +23,7 @@ mod artifacts;
 mod custom_agent;
 mod defaults;
 mod general;
+mod header;
 mod machines_page;
 mod mcp_servers;
 mod nav;
@@ -47,7 +49,7 @@ use gpui::{
     UniformListScrollHandle, Window, actions, list,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{ScrollableHandle as _, Tooltip, WithScrollbar as _, prelude::*};
+use ui::{ScrollableHandle as _, WithScrollbar as _, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::confirm_dialog::ConfirmRequest;
@@ -70,6 +72,7 @@ use agent_env::{EnvRow, new_text_input, new_variable_row};
 use agent_panel::{AccountView, AgentPanel, AgentTab};
 pub(crate) use agents_list::counts_as_installed;
 use custom_agent::CustomAgentForm;
+use header::PageHeader;
 use project_page::next_copy;
 pub(crate) use project_page::remove_workspace;
 use rows::{
@@ -493,7 +496,7 @@ impl SettingsPage {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Vec<ContentRow>) {
+    ) -> (PageHeader, Vec<ContentRow>) {
         self.begin_search_scope(cx);
         let (header, mut rows) = self.render_page(window, cx);
         rows.retain_mut(|row| row.is_kept(cx));
@@ -505,61 +508,56 @@ impl SettingsPage {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Vec<ContentRow>) {
-        let headline = |title: SharedString| {
-            Headline::new(title)
-                .size(HeadlineSize::Small)
-                .into_any_element()
-        };
+    ) -> (PageHeader, Vec<ContentRow>) {
         let (header, sections) = match self.section {
-            Section::General => (headline("General".into()), self.render_general(window, cx)),
+            Section::General => (PageHeader::new("General"), self.render_general(window, cx)),
             Section::Appearance => (
-                headline("Appearance".into()),
+                PageHeader::new("Appearance"),
                 self.render_appearance(window, cx),
             ),
             Section::Notifications => (
-                headline("Notifications".into()),
+                PageHeader::new("Notifications"),
                 self.render_notifications(window, cx),
             ),
-            Section::Permissions => (headline("Permissions".into()), self.render_permissions(cx)),
-            Section::Threads => (headline("Threads".into()), self.render_threads(window, cx)),
+            Section::Permissions => (PageHeader::new("Permissions"), self.render_permissions(cx)),
+            Section::Threads => (PageHeader::new("Threads"), self.render_threads(window, cx)),
             Section::Subthreads => (
-                headline("Subthreads".into()),
+                PageHeader::new("Subthreads"),
                 self.render_subthreads(window, cx),
             ),
             Section::ThreadTitles => (
-                self.render_thread_titles_header(window, cx),
+                self.thread_titles_header(window, cx),
                 self.render_thread_titles(window, cx),
             ),
             Section::Artifacts => (
-                headline("Artifacts".into()),
+                PageHeader::new("Artifacts"),
                 self.render_artifacts(window, cx),
             ),
             Section::Agents => {
                 return (
-                    self.render_agents_header(window, cx),
+                    self.agents_header(window, cx),
                     self.render_agents(window, cx),
                 );
             }
             Section::Skills => (
-                self.render_skills_header(window, cx),
+                self.skills_header(window, cx),
                 self.render_skills(window, cx),
             ),
             Section::McpServers => (
-                self.render_mcp_servers_header(window, cx),
+                self.mcp_servers_header(window, cx),
                 self.render_mcp_servers(window, cx),
             ),
-            Section::Machines => (headline("Machines".into()), self.render_machines(cx)),
+            Section::Machines => (self.machines_header(cx), self.render_machines(cx)),
             Section::Storage => (
-                self.render_storage_header(window, cx),
+                self.storage_header(window, cx),
                 self.render_storage(window, cx),
             ),
             Section::Project(key) => match self.project(key, cx) {
                 Some(project) => (
-                    self.render_project_header(key, window, cx),
+                    self.project_header(key, window, cx),
                     self.render_project(key, project, window, cx),
                 ),
-                None => (headline("General".into()), self.render_general(window, cx)),
+                None => (PageHeader::new("General"), self.render_general(window, cx)),
             },
         };
         (
@@ -572,12 +570,11 @@ impl SettingsPage {
     /// in view, each on its own.
     fn render_content_list(
         &mut self,
-        header: AnyElement,
         rows: Vec<ContentRow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let items = content_list_items(header, rows);
+        let items = content_list_items(rows);
         let count = items.len();
         let listed = self.content_list.item_count();
         if count != listed {
@@ -610,8 +607,8 @@ impl SettingsPage {
             let mut items = items.borrow_mut();
             // The list can lay out a row more than once in a frame, after it was taken.
             if items.get(index).is_none_or(Option::is_none) {
-                let (header, rows) = this.render_content(window, cx);
-                *items = content_list_items(header, rows);
+                let (_, rows) = this.render_content(window, cx);
+                *items = content_list_items(rows);
             }
             items
                 .get_mut(index)
@@ -621,8 +618,8 @@ impl SettingsPage {
         div()
             .id("settings-content-scroll")
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .child(list(self.content_list.clone(), render_item).size_full())
             .vertical_scrollbar_for(&self.content_list, window, cx)
             .into_any_element()
@@ -657,15 +654,19 @@ impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
         self.update_search(window, cx);
-        let content = if self.shows_no_results() {
-            self.render_no_results()
+        let (header, content) = if self.shows_no_results() {
+            // No page shows, so the bar names none, as t3code's breadcrumb off a section.
+            (PageHeader::default(), self.render_no_results())
         } else {
             let (header, rows) = self.render_content(window, cx);
-            if self.section == Section::Agents && matches!(self.agents_page, AgentsPage::Registry) {
-                self.render_registry(header, window, cx)
+            let content = if self.section == Section::Agents
+                && matches!(self.agents_page, AgentsPage::Registry)
+            {
+                self.render_registry(window, cx)
             } else {
-                self.render_content_list(header, rows, window, cx)
-            }
+                self.render_content_list(rows, window, cx)
+            };
+            (header, content)
         };
         h_flex()
             .key_context(KEY_CONTEXT)
@@ -677,28 +678,19 @@ impl Render for SettingsPage {
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
-            .relative()
             .size_full()
             .rounded(SETTINGS_CORNER_RADIUS)
             .border_1()
             .border_color(colors.border)
             .bg(colors.editor_background)
             .child(self.render_nav(window, cx))
-            .child(content)
             .child(
-                div()
-                    .debug_selector(|| "close-settings".into())
-                    .absolute()
-                    .top_2p5()
-                    .right_2p5()
-                    .child(
-                        IconButton::new("close-settings", IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(|_, cx| {
-                                Tooltip::for_action("Close Settings", &CloseSettings, cx)
-                            })
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsPageEvent::Close))),
-                    ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.render_header(header, cx))
+                    .child(content),
             )
     }
 }

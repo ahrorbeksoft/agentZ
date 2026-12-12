@@ -730,7 +730,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `SHEET_INSET` from its edges), which it dims at 45%; the sidebar, the thread and its Changes
   panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
-  project's Project Settings, Install an Agent…). × at its top right (`close-settings`),
+  project's Project Settings, Install an Agent…). × at the right of the page's header
+  (`close-settings`),
   Escape (`CloseSettings` in the page's key context, the search box included) and a press on
   the dimmed app close it; a press on the title bar doesn't, so its tabs and status still
   work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
@@ -818,14 +819,25 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   defaults) and of Thread order (`ThreadOrder::default()`, on the server); Start at login, the
   picture, Thread titles, Storage's rules, a project's own design defaults and the pages built
   from data show none.
-- **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/rows.rs`, a module per
-  page beside them, t3code's layout; `design/settings-2` topic 1 A): the sections list (226 px,
-  as Zed's) has Settings and the search at its top, then the
-  pages under small muted headings (`render_nav_heading`), in the sidebar's
-  muted text, the open one (and the hovered one) in full text, as t3code's
-  `SettingsSidebarNav`. Text keeps t3code's three levels (`settingsLayout.tsx`, PR #24865):
-  a section's title 16 px semibold (`render_section_title`), a row's title 14 px medium
-  (`render_row_title`), descriptions 12 px muted (`render_row_description`); t3code's
+- **Settings** (`settings_page.rs`, `settings_page/nav.rs`, `settings_page/header.rs`,
+  `settings_page/rows.rs`, a module per page beside them, t3code's layout; `design/settings-2`
+  topic 1 A, `design/settings-3` topics 1 A, 2 A and 3 A): the sections list (226 px, as Zed's)
+  has the search at its top, in a 48 px band whose line meets the header's, then the pages
+  under small muted headings (`render_nav_heading`, 12 px medium as the sidebar's shelves), as
+  t3code's `SettingsSidebarNav` and `SidebarMenuButton`: 32 px rows 10 px in with 8 px
+  corners, 4 px apart, 16 px icons and 14 px medium labels in the muted color, the open one
+  with the selected fill and in full text, the hovered one with the hover fill and full text.
+  Over the page is t3code's header bar (`PageHeader`, `render_header`; `_chat.settings.tsx`,
+  `SettingsBreadcrumb`): 48 px with a line under it, holding the breadcrumb "Settings ›
+  General" (14 px medium, all but the open page muted), the page's actions at the right (the
+  machine or Shared picker, Add Agent, Add Skill, Add Server, Update All and Add Machine, a
+  project's copy picker), then ×. It stays put while the page scrolls, and the page has no
+  title of its own. A sub-page adds its crumb (Settings › Agents › Claude Agent, Settings ›
+  Skills › Create Skill), each crumb before the open one a link back to its page
+  (`settings-crumb-agents`, …); "Settings" itself isn't one, as there's no page for it. Text is
+  on the app's scale, a step per level (`design/settings-3` topic 1 A): a section's title 14 px
+  semibold (`render_section_title`), a row's title 14 px regular as the sidebar's card titles
+  at rest (`render_row_title`), descriptions 12 px muted (`render_row_description`); t3code's
   `text-pretty` wrapping has no GPUI equivalent, so descriptions wrap greedily. Every select
   and picker, the machine and Shared pickers among them, is framed in the theme's line color
   with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
@@ -838,7 +850,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Subthreads at once, see Subthreads),
   Thread titles (its machine picker in the header, with Shared, below) and Artifacts.
   Agents: Agents, Usage, Skills, MCP Servers. Machines: Machines,
-  Storage. Then Projects, a page per project (below). As in Zed's settings, a page is a `list` of its header and sections
+  Storage. Then Projects, a page per project (below). As in Zed's settings, a page is a `list` of its sections
   (`SettingsPage::render_content_list`, `ContentRow`), and an agent's account cards and lines
   are rows of their own: a frame lays out only the rows in view, each on its own. Laid out whole, a page of
   nested flex columns took taffy a measure of each label twice per column around it, and an
@@ -869,12 +881,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Shared lost goes, and the accounts a server is kept off stay the machine's. What each machine
   was given is noted (`MachineSharing::{skills_given, mcp_servers_given}`), and on it those rows
   are tagged Shared, with no Delete, Configure or switch. Agents and Usage stay each machine's.
-- **Project settings** (`SettingsPage::{render_project_header, render_project}`, the user's
+- **Project settings** (`SettingsPage::{project_header, render_project}`, the user's
   picks in `design/settings-projects/`): the settings sidebar lists each project once, as
   combined by Merged projects (`Machines::project_groups`), by its name; one only on another
   machine adds " · Devbox 1". Its page shows one copy (`Section::Project` holds its
   `ProjectKey`): the one a thread's Project Settings came from, else the group's first (This
-  Mac's). With more than one copy, a machine dropdown sits beside the title,
+  Mac's). With more than one copy, a machine dropdown sits in the page's header,
   listing each copy's machine with its icon and a check on the one shown, two copies on one
   machine told apart by folder ("This Mac · ~/projects/agentZ-2", `copy_label`). Project
   (Name and Project Icon, from the group's first copy) and Repository apply to every copy;
@@ -974,8 +986,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   menu: Install from Registry, Add Custom Agent, and the ACP docs. The ACP Registry
   page has search, an All / Installed / Not Installed filter, and a card for each registry agent.
   As in Zed, the cards are a `uniform_list` below a pinned search bar: scrolling re-renders the
-  page every frame, and laying out every card held it to about 6 fps. A sub-page has Zed's back button and breadcrumb. With more than one machine, a machine
-  picker sits in the header. Registry icons are single-color (`currentColor`), so they are
+  page every frame, and laying out every card held it to about 6 fps. A sub-page (an agent's,
+  the registry, the custom agent form) adds its crumb to the header's breadcrumb, Agents a
+  link back. With more than one machine, a machine picker sits in the header, beside Add Agent. Registry icons are single-color (`currentColor`), so they are
   drawn in the text color on a neutral tile.
 - **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
   usage round topic 1): one window of an account in the Account tab and (as a cell) the
@@ -3917,7 +3930,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   version; then icon buttons for Update Server, Retry Now (while offline), Restart Server… (this
   Mac), Edit… and Remove…, and another machine's switch (connect or not). The icon opens a grid
   of the machine kinds' icons, named in tooltips (t3code's `EnvironmentIconMenu`). A switched-off row dims. The
-  section header has Update All and Add Machine, which opens the Add/Edit dialog. Servers aren't stopped from the app.
+  page's header has Update All and Add Machine, which opens the Add/Edit dialog. Servers aren't stopped from the app.
 - **Server handoff** (`handoff.rs`, `server/hand_off.rs`, `terminals.rs`, `terminals/pty.rs`,
   `terminals/replay.rs`, herdr's live
   handoff): `Request::HandOff` starts the installed binary as `run --handoff` with a socket pair

@@ -163,7 +163,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
         page.open_mcp_server_form(false, None, window, cx)
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("mcp-servers-back").is_some());
+    assert!(cx.debug_bounds("settings-crumb-mcp-servers").is_some());
     click("mcp-server-save", cx);
     assert_eq!(
         form(cx).and_then(|(_, error)| error).as_deref(),

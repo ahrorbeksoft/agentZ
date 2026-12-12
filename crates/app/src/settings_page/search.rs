@@ -380,7 +380,7 @@ impl SettingsPage {
         let has_query = !self.search_input.read(cx).text().is_empty();
         h_flex()
             .debug_selector(|| "settings-search".into())
-            .m_2()
+            .w_full()
             .h(px(28.))
             .pl_2()
             .pr_0p5()

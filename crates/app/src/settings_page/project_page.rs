@@ -13,6 +13,7 @@ use text_input::TextInput;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
+use super::header::PageHeader;
 use super::rows::{on_page, render_row, render_section, render_section_with_note};
 use super::search::wrap_section;
 use super::{Section, SettingsPage, SettingsPageEvent};
@@ -402,12 +403,12 @@ impl SettingsPage {
 
     /// The project's name, and the machine picker while it has more than one copy (the
     /// Agents and Usage pages' dropdown, with New Thread's labels).
-    pub(super) fn render_project_header(
+    pub(super) fn project_header(
         &self,
         key: ProjectKey,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> PageHeader {
         let copies = self.group_members(key, cx);
         let name = self.project_name(key, cx);
         let picker = (copies.len() > 1).then(|| {
@@ -465,13 +466,7 @@ impl SettingsPage {
                 DropdownMenu::new_with_element("project-copy", trigger, menu).settings_select(),
             )
         });
-        h_flex()
-            .h(px(28.))
-            .gap_4()
-            .justify_between()
-            .child(Headline::new(name).size(HeadlineSize::Small))
-            .children(picker)
-            .into_any_element()
+        PageHeader::new(name).actions(picker.map(IntoElement::into_any_element))
     }
 
     /// The project's own sections, from the copy that stands for it, then the chosen copy's:

@@ -9,36 +9,31 @@ use agentz_protocol::title_generation::{
 use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, Switch, prelude::*};
 
+use super::header::PageHeader;
 use super::rows::{render_row_with_note, render_section_with_note};
 use super::{SettingsPage, sharing};
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::shared_settings::SharedSection;
 
 impl SettingsPage {
-    /// The page's title, and the machine whose titles it shows, as on the Agents page.
-    pub(super) fn render_thread_titles_header(
+    /// The page's header, with the machine whose titles it shows, as on the Agents page.
+    pub(super) fn thread_titles_header(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        h_flex()
-            .h(px(28.))
-            .gap_4()
-            .justify_between()
-            .child(Headline::new("Thread titles").size(HeadlineSize::Small))
-            .when(self.machines.read(cx).has_remotes(), |header| {
-                header.child(self.render_scope_picker(
-                    "titles-machine",
-                    self.titles_view(cx),
-                    |this, scope, cx| {
-                        this.titles_scope = scope;
-                        cx.notify();
-                    },
-                    window,
-                    cx,
-                ))
-            })
-            .into_any_element()
+    ) -> PageHeader {
+        PageHeader::new("Thread titles").actions(self.machines.read(cx).has_remotes().then(|| {
+            self.render_scope_picker(
+                "titles-machine",
+                self.titles_view(cx),
+                |this, scope, cx| {
+                    this.titles_scope = scope;
+                    cx.notify();
+                },
+                window,
+                cx,
+            )
+        }))
     }
 
     /// Shared's way of titling threads, or a machine's: on one machine, with "Use shared

@@ -1,11 +1,14 @@
-//! The settings page's list of pages on the left, under Settings and its search and t3code's
-//! small headings, with an entry per project after them; a search leaves the pages that match.
-//! Pages are in the sidebar's muted text, the open one in full text, as t3code's settings nav.
+//! The settings page's list of pages on the left, under its search and t3code's small headings,
+//! with an entry per project after them; a search leaves the pages that match. As t3code's
+//! settings nav (`design/settings-3` topic 2 A): 32 px rows with 16 px icons and medium labels
+//! in the muted color, the open one filled and in full text. The search sits in a band as tall
+//! as the page's header, so their lines meet.
 
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, App, Context, FontWeight, Window};
 use projects::Project;
 use ui::{WithScrollbar as _, prelude::*};
 
+use super::header::HEADER_HEIGHT;
 use super::{NAV_WIDTH, SETTINGS_CORNER_RADIUS, Section, SettingsPage};
 use crate::machines::{MachineId, ProjectKey};
 use crate::project_info::render_project_icon;
@@ -152,7 +155,7 @@ impl SettingsPage {
             items.push(render_nav_heading("Projects"));
         }
         for page in projects {
-            let icon = render_project_icon(page.machine, &page.project, px(14.), cx);
+            let icon = render_project_icon(page.machine, &page.project, px(16.), cx);
             items.push(self.render_nav_item(page.title, None, Some(icon), page.section, cx));
         }
         v_flex()
@@ -164,13 +167,16 @@ impl SettingsPage {
             .border_color(colors.border)
             .bg(colors.panel_background)
             .child(
-                div()
-                    .px_3()
-                    .pt_3()
+                v_flex()
+                    .debug_selector(|| "settings-nav-top".into())
+                    .justify_center()
+                    .h(HEADER_HEIGHT)
                     .flex_none()
-                    .child(Label::new("Settings").weight(gpui::FontWeight::SEMIBOLD)),
+                    .px_2()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(self.render_search_box(cx)),
             )
-            .child(self.render_search_box(cx))
             .child(
                 // The scrollbar belongs to this non-scrolling wrapper, as in Zed, so it stays put
                 // while the list moves.
@@ -184,9 +190,9 @@ impl SettingsPage {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.nav_scroll)
-                            .px_1()
-                            .pb_1()
-                            .gap_px()
+                            .px_1p5()
+                            .py_1()
+                            .gap_1()
                             .children(items),
                     )
                     .vertical_scrollbar_for(&self.nav_scroll, window, cx),
@@ -225,7 +231,8 @@ impl SettingsPage {
             .into(),
         };
         // t3code's settings nav (`SettingsSidebarNav`, `sidebarMenuButtonVariants`): pages in
-        // the sidebar's muted text, the open one and the hovered one in full text.
+        // the sidebar's muted text, the open one and the hovered one in full text, 10 px in, with
+        // t3code's control radius.
         let (text, icon_color) = if is_selected {
             (colors.text, Color::Default)
         } else {
@@ -240,16 +247,16 @@ impl SettingsPage {
                 let id = id.clone();
                 move || id.to_string()
             })
-            .h(px(28.))
-            .px_2()
+            .h(px(32.))
+            .px_2p5()
             .gap_2()
-            .rounded_md()
+            .rounded_lg()
             .cursor_pointer()
             .when(is_selected, |item| item.bg(colors.ghost_element_selected))
             .hover(|item| item.bg(colors.ghost_element_hover))
             .children(icon.map(|icon| {
                 Icon::new(icon)
-                    .size(IconSize::Small)
+                    .size(IconSize::Medium)
                     .color(icon_color)
                     .into_any_element()
             }))
@@ -263,6 +270,7 @@ impl SettingsPage {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_ui(cx)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(text)
                     .group_hover(id, move |style| style.text_color(full_text))
                     .child(label),
@@ -272,12 +280,18 @@ impl SettingsPage {
     }
 }
 
-/// A small muted heading over a group of the settings sidebar's pages.
+/// A small muted heading over a group of the settings sidebar's pages, 12 px medium as the
+/// sidebar's shelves.
 fn render_nav_heading(title: &'static str) -> AnyElement {
     div()
         .px_2()
         .pt_3()
         .pb_1()
-        .child(Label::new(title).size(LabelSize::Small).color(Color::Muted))
+        .child(
+            Label::new(title)
+                .size(LabelSize::Small)
+                .weight(FontWeight::MEDIUM)
+                .color(Color::Muted),
+        )
         .into_any_element()
 }
