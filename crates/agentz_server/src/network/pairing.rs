@@ -233,14 +233,16 @@ impl Offers {
     /// all; the ids withdrawn are in the error's second half.
     pub(crate) fn redeem(&mut self, given: &str, now: u64) -> Result<u64, (Refusal, Vec<u64>)> {
         self.expire(now);
-        let given: String = given
+        // A code may be typed spaced or dashed ("482 913", "482-913"); a link's secret is
+        // URL-safe base64, which has dashes of its own, so it's compared as given.
+        let secret = given.trim();
+        let code: String = given
             .chars()
             .filter(|character| !character.is_whitespace() && *character != '-')
             .collect();
         let found = self.offers.iter().position(|offer| {
-            !given.is_empty()
-                && (constant_time_eq(&offer.code, &given)
-                    || constant_time_eq(&offer.secret, &given))
+            (!code.is_empty() && constant_time_eq(&offer.code, &code))
+                || (!secret.is_empty() && constant_time_eq(&offer.secret, secret))
         });
         match found {
             Some(index) => {
@@ -342,6 +344,16 @@ mod tests {
     fn a_link_secret_works_as_the_code() {
         let mut offers = Offers::default();
         let offer = offers.create("devbox1:7400", NOW).expect("offer");
+        assert_eq!(offers.redeem(&offer.secret, NOW), Ok(offer.id));
+    }
+
+    #[test]
+    fn a_secret_with_dashes_works() {
+        let mut offers = Offers::default();
+        let mut offer = offers.create("devbox1:7400", NOW).expect("offer");
+        // URL-safe base64 has dashes, which a typed code's are taken out of.
+        offer.secret = "ab-cd_ef-gh".to_string();
+        offers.offers[0].secret = offer.secret.clone();
         assert_eq!(offers.redeem(&offer.secret, NOW), Ok(offer.id));
     }
 
