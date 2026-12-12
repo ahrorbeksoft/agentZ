@@ -16,10 +16,11 @@ use agentz_protocol::accounts::{
     AccountStatus, ExtraUsage, LimitResets, LimitWindow, used_up_window,
 };
 pub(crate) use agentz_protocol::accounts::{Pace, pace};
-use gpui::{AnyElement, App, ClickEvent, FontWeight, Hsla, relative};
+use gpui::{AnyElement, App, ClickEvent, FontWeight, relative};
 use ui::{Tooltip, prelude::*};
 
 use crate::app_settings::UsageWindow;
+use model_limits::usage_tone;
 
 /// At or under this much left, a bar turns red (critically low).
 pub(crate) const CRITICAL_PERCENT: u8 = 10;
@@ -64,23 +65,6 @@ pub(crate) fn pace_projection(pace: Pace) -> String {
 /// Past its reset, until the next read: what the last read says is out of date.
 pub(crate) fn is_resetting(window: &LimitWindow, now: SystemTime) -> bool {
     window.resets_at.is_some_and(|resets_at| resets_at <= now)
-}
-
-/// 3-tier bar fill (`design/usage-stats-2` topic 3 A):
-/// - Red (`error`) strictly for critically low (`<= 10%`) or `Used up` (`0%`).
-/// - Amber (`warning`) for fast pace (`RunsOut` / `Close`) while quota is still above 10%.
-/// - Accent (`text_accent`) when healthy and on course.
-pub(crate) fn fill_color(window: &LimitWindow, now: SystemTime, cx: &App) -> Hsla {
-    let status = cx.theme().status();
-    let left = window.left_percent();
-    if left <= CRITICAL_PERCENT {
-        return status.error;
-    }
-    match pace(window, now) {
-        Some(Pace::OnCourse { .. }) => cx.theme().colors().text_accent,
-        Some(Pace::Close { .. } | Pace::RunsOut { .. }) => status.warning,
-        None => limit_color(left, cx),
-    }
 }
 
 /// An account's windows flattened for a view with no pool tabs: each window's label names
@@ -371,8 +355,9 @@ pub(crate) fn render_bar(
     let resetting = is_resetting(window, now);
     let left = if resetting { 0 } else { window.left_percent() };
     let time_left = window.time_left(now).filter(|_| !resetting);
-    let fill = fill_color(window, now, cx);
-    let track = colors.text.opacity(0.09);
+    // The panel's meters' colors and track, so a bar reads the same everywhere.
+    let fill = usage_tone(window, now).hsla(cx);
+    let track = colors.element_background;
     let summary = if resetting {
         "Resetting".to_string()
     } else {
@@ -470,15 +455,6 @@ pub(super) fn capitalize(text: &str) -> String {
     match characters.next() {
         Some(first) => first.to_uppercase().chain(characters).collect(),
         None => String::new(),
-    }
-}
-
-/// What's left's color: the accent, or yellow once it's low.
-pub(crate) fn limit_color(left: u8, cx: &App) -> Hsla {
-    if left <= LOW_PERCENT {
-        cx.theme().status().warning
-    } else {
-        cx.theme().colors().text_accent
     }
 }
 
