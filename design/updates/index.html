@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Updates Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="updates" data-title="Updates">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Updates <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You asked for <b>the app and every machine’s server updated from within the app</b>, for the next big release. Today the app never updates itself (you run <code>site/install.sh</code> again), and servers update from Settings › Machines (Update Server, Update All) over SSH, with the title bar marking an outdated one.</p>
+<p><b>What makes it easy here:</b> a server hands its running turns, terminals and agents to the new binary (the live hand-off), and the app is only a window onto its servers. So restarting the app or updating a server <b>stops no work</b>. t3code has to warn that tasks will be interrupted and counts down before restarting; these options say “nothing stops” instead, and drop what only protected running work.</p>
+<p><b>How it works underneath</b> (the plan is in <code>design/updates/plan.md</code>): releases are read from GitHub (<code>releases/latest</code>), whose assets and <code>SHA256SUMS</code> <code>release.yml</code> already publishes. The app downloads the DMG for this Mac’s chip (or the Linux tar.xz), checks it, puts it in place of <code>/Applications/agentZ.app</code> and relaunches, as <code>install.sh</code> does. A server can download its own release the same way, rename it over itself and hand off, so machines reached only over the network (<code>design/network-access</code>) update too. The handshake and the update request stay fixed across versions, so the app can update a server too old to talk to otherwise. No release channels: there is one stream of GitHub releases. Windows installing is the Windows round’s.</p>
+<p><b>Models:</b> Zed’s <code>auto_update</code> (downloads in the background, “Restart to Update” in the title bar, “Updated to …” with release notes), t3code’s update UI (sidebar capsule with a hover list, “update everything” with skipped machines and why, the protocol gate that still lets a client update an outdated host), and herdr’s <code>herdr update</code> (download beside the binary, verify, rename, live hand-off). Options marked <b>new</b> come from none of them.</p>
+<p>The mocks: agentZ <b>0.5.0</b> everywhere and <b>0.5.1</b> just released. <b>This Mac</b>, whose server comes with the app; <b>devbox1</b>, over SSH; <b>proton</b>, a VPS reached only over Tailscale; <b>studio</b>, a Mac mini on this network, switched off. Today’s images are reused from the Network access and Settings rounds of December 10–12.</p>`;
+</script>
+<script src="../network-access/mock-network.js"></script>
+<script src="mock-updates.js"></script>
+<script src="topics-app.js"></script>
+<script src="topics-servers.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
