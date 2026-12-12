@@ -191,6 +191,11 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new(
+            "escape",
+            menu::Cancel,
+            Some(thread_panel::BLOCKS_MENU_KEY_CONTEXT),
+        ),
         // Only acted on while the slash-command menu is open.
         KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
         KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),

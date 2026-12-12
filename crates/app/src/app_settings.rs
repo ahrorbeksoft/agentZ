@@ -100,6 +100,15 @@ impl ArtifactAutoOpen {
     }
 }
 
+/// Where in the thread panel a block the user placed sits: its top part, or pinned to its
+/// foot. Lineage and Chats always take the room between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadPanelPart {
+    Top,
+    Bottom,
+}
+
 /// Which of an account's usage windows the composer's gauge and the agent pickers show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -365,6 +374,10 @@ pub struct AppSettings {
     /// `threadDetailsItems`).
     #[serde(default)]
     pub thread_panel_items: std::collections::BTreeMap<String, bool>,
+    /// The thread panel's blocks in Top or Bottom unlike their default, by id
+    /// (`design/thread-panel-3`, topic 3 A).
+    #[serde(default)]
+    pub thread_panel_parts: std::collections::BTreeMap<String, ThreadPanelPart>,
     /// The machines the Usage sheet shows (`design/usage-stats` topic 18 D).
     pub usage_filters: UsageFilters,
     /// The Stats sheet's range, Cost or Tokens, and the machines and agents it shows.
@@ -423,6 +436,7 @@ impl Default for AppSettings {
             shared: SharedMachineSettings::default(),
             thread_panel_order: Vec::new(),
             thread_panel_items: Default::default(),
+            thread_panel_parts: Default::default(),
             usage_filters: UsageFilters::default(),
             stats_filters: StatsFilters::default(),
         }

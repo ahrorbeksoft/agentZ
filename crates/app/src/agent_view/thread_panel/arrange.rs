@@ -1,20 +1,30 @@
-//! The panel's blocks laid out, as t3code's `ThreadDetailsBlocks.tsx`: in the saved order,
-//! neighbors of one group in one section, a faint line between sections, each block with a
-//! grip in its section's left gutter on hover that drags it to another place (an accent line
-//! marks where it lands), as does the icon its first row leads with, and "Choose what to show" (`ThreadDetailsItemsMenu.tsx`) on a right-click
-//! or, with every block hidden, as the panel's only row.
+//! The panel's blocks laid out, as t3code's `ThreadDetailsBlocks.tsx`, in their three parts
+//! (`design/thread-panel-3`): Top, then Lineage and Chats taking the room left, then Bottom
+//! pinned to the foot, each in the saved order; neighbors of one group in one section, a
+//! faint line between sections. Each block has a grip in its section's left gutter on hover
+//! that drags it to another place, into the part of the block it's dropped on (an accent line
+//! marks where it lands), as does the icon its first row leads with. A right-click, or with
+//! every block hidden the panel's only row, opens the menu that arranges them (`menu`).
+
+mod menu;
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, DragMoveEvent, Entity, Focusable as _, MouseDownEvent,
-    Pixels, Point, Render, Subscription, Window, anchored, deferred, px,
+    AnyElement, App, Bounds, Context, DismissEvent, DragMoveEvent, Entity, Focusable as _,
+    MouseDownEvent, Pixels, Point, Render, Subscription, Window, anchored, canvas, deferred, point,
+    px,
 };
-use ui::{ContextMenu, ContextMenuEntry, ScrollAxes, prelude::*};
+use ui::{ScrollAxes, prelude::*};
 
-use super::blocks::{self, BlockGroup, BlockInputs, PANEL_BLOCKS, PanelBlock};
+use super::blocks::{self, BlockGroup, BlockInputs, PANEL_BLOCKS, PanelBlock, Part, Place};
 use crate::agent_view::{AgentView, with_scrollbar};
 use crate::app_settings::AppSettingsStore;
 use crate::theme_colors::action_colors;
 use crate::thread_inspector::rows;
+use menu::BlocksMenu;
+pub(crate) use menu::MENU_KEY_CONTEXT;
 
 /// A section's left gutter, where its blocks' grips sit clear of their rows (t3code's
 /// sections' `px-2`, with its grip's `w-2.5`, which our 12 px grip needs whole).
@@ -24,14 +34,23 @@ const GUTTER: Pixels = px(10.);
 const ICON_HANDLE_WIDTH: Pixels = px(31.);
 /// The meters' rows, where a grip centers on a meter's first.
 const METER_ROW_HEIGHT: Pixels = px(28.);
+/// Between the menu and the panel's left edge, beside which it opens.
+const MENU_GAP: Pixels = px(4.);
 
 /// The panel's drag in progress and its menu, kept by the thread's view.
 #[derive(Default)]
 pub(crate) struct PanelBlocksState {
-    /// The block being dragged and the one it's over.
+    /// The block being dragged, and where it would land.
     drop: Option<PanelDrop>,
-    /// "Choose what to show", where it was opened.
-    menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
+    /// The menu that arranges the blocks, where it opened and the corner it opened by.
+    menu: Option<(
+        Entity<BlocksMenu>,
+        Point<Pixels>,
+        gpui::Anchor,
+        Subscription,
+    )>,
+    /// The panel's bounds as last drawn, so the menu opens beside it rather than over it.
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 #[cfg(test)]
@@ -44,7 +63,9 @@ impl PanelBlocksState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PanelDrop {
     dragged: &'static str,
-    over: &'static str,
+    /// The block it's over and where beside it it would land; nothing while it's over a block
+    /// it can't go beside.
+    over: Option<(&'static str, Place)>,
 }
 
 /// What a block's grip drags.
@@ -77,14 +98,6 @@ impl Render for DraggedBlockView {
     }
 }
 
-/// How the blocks shown sit in the panel.
-enum Unit {
-    /// One block, or neighbors of a group, in a section.
-    Section(Option<BlockGroup>, Vec<AnyElement>),
-    /// Blocks that take the room left, scrolling together.
-    Fills(Vec<AnyElement>),
-}
-
 /// The panel's blocks, drawn: those above, those at its foot, and whether any takes the room
 /// left.
 pub(super) struct ArrangedBlocks {
@@ -94,7 +107,7 @@ pub(super) struct ArrangedBlocks {
 }
 
 impl AgentView {
-    /// Draws the blocks the user shows, in their order.
+    /// Draws the blocks the user shows, in their parts and order.
     pub(super) fn arrange_panel_blocks(
         &self,
         inputs: &BlockInputs,
@@ -104,91 +117,85 @@ impl AgentView {
         let settings = AppSettingsStore::global(cx).read(cx).settings();
         let order = blocks::resolve_order(&settings.thread_panel_order);
         let choices = settings.thread_panel_items.clone();
-        let mut drawn: Vec<(&'static PanelBlock, AnyElement)> = Vec::new();
+        let parts = settings.thread_panel_parts.clone();
+        let (mut top, mut fills, mut bottom) = (Vec::new(), Vec::new(), Vec::new());
         for block in order.iter().copied() {
             if !blocks::is_shown(block, &choices) {
                 continue;
             }
-            if let Some(content) = (block.render)(self, inputs, window, cx) {
-                drawn.push((block, content));
+            let Some(content) = (block.render)(self, inputs, window, cx) else {
+                continue;
+            };
+            let framed = (block, self.render_block_frame(block, content, cx));
+            match blocks::part_of(block, &parts) {
+                Part::Top => top.push(framed),
+                Part::Fills => fills.push(framed.1),
+                Part::Bottom => bottom.push(framed),
             }
         }
-        if drawn.is_empty() {
+        if top.is_empty() && fills.is_empty() && bottom.is_empty() {
             return ArrangedBlocks {
                 body: vec![self.render_choose_what_to_show(cx)],
                 foot: Vec::new(),
                 fills: false,
             };
         }
-        // The meters that end the order sit at the foot, as the panel has had them.
-        let foot_start = drawn
-            .iter()
-            .rposition(|(block, _)| !block.at_foot)
-            .map_or(0, |last| last + 1);
-        let foot = drawn.split_off(foot_start);
-        let position = |id: &str| order.iter().position(|block| block.id == id);
-        let frame = |this: &Self,
-                     (block, content): (&'static PanelBlock, AnyElement),
-                     cx: &mut Context<Self>| {
-            this.render_block_frame(block, content, &position, cx)
-        };
-        let units = group_units(
-            drawn
-                .into_iter()
-                .map(|drawn| (drawn.0, frame(self, drawn, cx)))
-                .collect(),
-        );
-        let fills = units.iter().any(|unit| matches!(unit, Unit::Fills(_)));
         let hairline = rows::hairline(cx);
-        let body = units
+        let mut body: Vec<AnyElement> = group_sections(top)
             .into_iter()
             .enumerate()
-            .map(|(index, unit)| match unit {
-                Unit::Section(_, blocks) => section(blocks, index > 0, hairline).into_any_element(),
-                Unit::Fills(blocks) => {
-                    let sections = blocks
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, block)| section(vec![block], index > 0, hairline));
-                    with_scrollbar(
-                        v_flex()
-                            .id(("thread-panel-lineage", index))
-                            .debug_selector(|| "thread-panel-lineage".into())
-                            .flex_auto()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .children(sections),
-                        // As its content high while it fits; floating, the card's height is
-                        // its content's, so a basis of nothing would leave none.
-                        v_flex()
-                            .flex_auto()
-                            .min_h_0()
-                            .when(index > 0, |this| this.border_t_1().border_color(hairline)),
-                        format!("thread-panel-lineage-{}-{index}", self.thread_id.0),
-                        ScrollAxes::Vertical,
-                        window,
-                        cx,
-                    )
-                    .into_any_element()
-                }
-            })
+            .map(|(index, blocks)| section(blocks, index > 0, hairline).into_any_element())
             .collect();
-        // The foot's meters part by group too: the thread's Context and usage, then the
-        // machine's load, a line between them (t3code's ungrouped blocks are a section each).
-        let foot = group_units(
-            foot.into_iter()
-                .map(|drawn| (drawn.0, frame(self, drawn, cx)))
-                .collect(),
-        )
-        .into_iter()
-        .enumerate()
-        .map(|(index, unit)| match unit {
-            Unit::Section(_, blocks) | Unit::Fills(blocks) => {
-                section(blocks, index > 0, hairline).into_any_element()
-            }
-        })
-        .collect();
-        ArrangedBlocks { body, foot, fills }
+        let has_fills = !fills.is_empty();
+        if has_fills {
+            let has_line = !body.is_empty();
+            let sections = fills
+                .into_iter()
+                .enumerate()
+                .map(|(index, block)| section(vec![block], index > 0, hairline));
+            body.push(
+                with_scrollbar(
+                    v_flex()
+                        .id("thread-panel-lineage")
+                        .debug_selector(|| "thread-panel-lineage".into())
+                        .flex_auto()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(sections),
+                    // As its content high while it fits; floating, the card's height is its
+                    // content's, so a basis of nothing would leave none.
+                    v_flex()
+                        .flex_auto()
+                        .min_h_0()
+                        .when(has_line, |this| this.border_t_1().border_color(hairline)),
+                    format!("thread-panel-lineage-{}", self.thread_id.0),
+                    ScrollAxes::Vertical,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        // Bottom's blocks part by group too: the account's usage, then the machine's load, a
+        // line between them (t3code's ungrouped blocks are a section each).
+        let foot = group_sections(bottom)
+            .into_iter()
+            .enumerate()
+            .map(|(index, blocks)| section(blocks, index > 0, hairline).into_any_element())
+            .collect();
+        ArrangedBlocks {
+            body,
+            foot,
+            fills: has_fills,
+        }
+    }
+
+    /// Keeps the panel's bounds as it's drawn, for the menu to open beside it.
+    pub(super) fn measure_panel(&self) -> impl IntoElement {
+        let bounds = self.panel_blocks.bounds.clone();
+        canvas(move |frame, _, _| bounds.set(Some(frame)), |_, _, _, _| {})
+            .absolute()
+            .size_full()
     }
 
     /// A block with its grip in the left gutter, which shows on hover and drags it, and the
@@ -197,17 +204,16 @@ impl AgentView {
         &self,
         block: &'static PanelBlock,
         content: AnyElement,
-        position: &dyn Fn(&str) -> Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = block.id;
         let group: SharedString = format!("panel-block-{id}").into();
         let drop = self.panel_blocks.drop.filter(|_| cx.has_active_drag());
         let is_dragged = drop.is_some_and(|drop| drop.dragged == id);
-        // A block moved down lands below its target, and one moved up above it.
         let line = drop
-            .filter(|drop| drop.over == id && drop.dragged != id)
-            .map(|drop| position(drop.dragged) < position(id));
+            .and_then(|drop| drop.over)
+            .filter(|(over, _)| *over == id)
+            .map(|(_, place)| place);
         let dragged = DraggedBlock {
             id,
             label: block.label,
@@ -218,7 +224,7 @@ impl AgentView {
             .absolute()
             .top_0()
             .left(-GUTTER)
-            .h(if block.at_foot {
+            .h(if block.is_meter {
                 METER_ROW_HEIGHT
             } else {
                 rows::ROW_HEIGHT
@@ -258,7 +264,6 @@ impl AgentView {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(dragged, drag_view)
         });
-        let accent = action_colors(cx).background;
         div()
             .id(("panel-block", id_index(id)))
             .debug_selector(move || format!("panel-block-{id}"))
@@ -270,9 +275,13 @@ impl AgentView {
                     if !event.bounds.contains(&event.event.position) {
                         return;
                     }
+                    let dragged = event.drag(cx).id;
+                    let over_lower_half = event.event.position.y > event.bounds.center().y;
+                    let settings = AppSettingsStore::global(cx).read(cx).settings();
+                    let place = blocks::drop_place(settings, dragged, id, over_lower_half);
                     let drop = PanelDrop {
-                        dragged: event.drag(cx).id,
-                        over: id,
+                        dragged,
+                        over: place.map(|place| (id, place)),
                     };
                     if this.panel_blocks.drop != Some(drop) {
                         this.panel_blocks.drop = Some(drop);
@@ -280,42 +289,29 @@ impl AgentView {
                     }
                 }),
             )
-            .on_drop(cx.listener(move |this, dragged: &DraggedBlock, _, cx| {
-                this.drop_panel_block(dragged.id, id, cx)
-            }))
+            .on_drop(
+                cx.listener(move |this, _: &DraggedBlock, _, cx| this.drop_panel_block(id, cx)),
+            )
             .child(content)
             .children(icon_handle)
             .child(grip)
-            .children(line.map(|below| {
-                div()
-                    .debug_selector(|| "panel-block-drop-line".into())
-                    .absolute()
-                    .left(px(8.))
-                    .right(px(8.))
-                    .h(px(2.))
-                    .rounded_full()
-                    .bg(accent)
-                    .map(|line| {
-                        if below {
-                            line.bottom(-px(1.))
-                        } else {
-                            line.top(-px(1.))
-                        }
-                    })
-            }))
+            .children(line.map(|place| drop_line(place, cx)))
             .into_any_element()
     }
 
-    /// Moves the dragged block to where it was dropped, and keeps the order.
-    fn drop_panel_block(&mut self, dragged: &str, target: &str, cx: &mut Context<Self>) {
-        self.panel_blocks.drop = None;
-        if dragged != target {
+    /// Moves the dragged block where its line showed on `target`, into the target's part: the
+    /// same settings the menu changes.
+    fn drop_panel_block(&mut self, target: &str, cx: &mut Context<Self>) {
+        let drop = self.panel_blocks.drop.take();
+        if let Some(PanelDrop {
+            dragged,
+            over: Some((over, place)),
+        }) = drop
+            && over == target
+        {
             AppSettingsStore::global(cx).update(cx, |store, cx| {
                 store.update(
-                    |settings| {
-                        let order = blocks::resolve_order(&settings.thread_panel_order);
-                        settings.thread_panel_order = blocks::move_block(&order, dragged, target);
-                    },
+                    |settings| blocks::drop_block(settings, dragged, target, place),
                     cx,
                 )
             });
@@ -343,7 +339,7 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// A right-click in the panel opens "Choose what to show" where it was.
+    /// A right-click in the panel opens the menu that arranges its blocks.
     pub(super) fn on_panel_right_click(
         &mut self,
         event: &MouseDownEvent,
@@ -354,35 +350,16 @@ impl AgentView {
         cx.stop_propagation();
     }
 
-    /// "Choose what to show" (t3code's `ThreadDetailsItemsMenuItems`): a check for each block,
-    /// and Reset to default.
+    /// Opens the menu at the pointer's height beside the panel's left edge, so the panel
+    /// stays in view and redraws as the blocks are arranged (`design/thread-panel-3`, topic 6
+    /// B). It stays open until Escape or a click outside it.
     fn deploy_panel_menu(
         &mut self,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let menu = ContextMenu::build(window, cx, |mut menu, _, cx| {
-            let settings = AppSettingsStore::global(cx).read(cx).settings();
-            let choices = settings.thread_panel_items.clone();
-            let is_default = blocks::is_default(&settings.thread_panel_order, &choices);
-            menu = menu.header("Show in thread details");
-            for block in PANEL_BLOCKS {
-                let shown = blocks::is_shown(block, &choices);
-                menu = menu.toggleable_entry(
-                    block.label,
-                    shown,
-                    IconPosition::Start,
-                    None,
-                    move |_, cx| set_block_shown(block, !shown, cx),
-                );
-            }
-            menu.separator().item(
-                ContextMenuEntry::new("Reset to default")
-                    .disabled(is_default)
-                    .handler(|_, cx| reset_blocks(cx)),
-            )
-        });
+        let menu = cx.new(BlocksMenu::new);
         window.focus(&menu.focus_handle(cx), cx);
         let subscription =
             cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
@@ -391,18 +368,25 @@ impl AgentView {
                 window.focus(&this.focus_handle(cx), cx);
                 cx.notify();
             });
-        self.panel_blocks.menu = Some((menu, position, subscription));
+        let (position, anchor) = match self.panel_blocks.bounds.get() {
+            Some(panel) => (
+                point(panel.left() - MENU_GAP, position.y),
+                gpui::Anchor::TopRight,
+            ),
+            None => (position, gpui::Anchor::TopLeft),
+        };
+        self.panel_blocks.menu = Some((menu, position, anchor, subscription));
         cx.notify();
     }
 
-    /// The open menu, where it was opened.
+    /// The open menu, where it opened.
     pub(super) fn render_panel_menu(&self) -> Option<AnyElement> {
-        let (menu, position, _) = self.panel_blocks.menu.as_ref()?;
+        let (menu, position, anchor, _) = self.panel_blocks.menu.as_ref()?;
         Some(
             deferred(
                 anchored()
                     .position(*position)
-                    .anchor(gpui::Anchor::TopLeft)
+                    .anchor(*anchor)
                     .snap_to_window_with_margin(px(8.))
                     .child(menu.clone()),
             )
@@ -412,20 +396,16 @@ impl AgentView {
     }
 }
 
-/// Neighbors of one group in a section, and blocks that take the room left together.
-fn group_units(framed: Vec<(&'static PanelBlock, AnyElement)>) -> Vec<Unit> {
-    let mut units: Vec<Unit> = Vec::new();
+/// Neighbors of one group in a section.
+fn group_sections(framed: Vec<(&'static PanelBlock, AnyElement)>) -> Vec<Vec<AnyElement>> {
+    let mut sections: Vec<(Option<BlockGroup>, Vec<AnyElement>)> = Vec::new();
     for (block, framed) in framed {
-        match units.last_mut() {
-            Some(Unit::Fills(blocks)) if block.fills => blocks.push(framed),
-            Some(Unit::Section(Some(group), blocks)) if block.group == Some(*group) => {
-                blocks.push(framed)
-            }
-            _ if block.fills => units.push(Unit::Fills(vec![framed])),
-            _ => units.push(Unit::Section(block.group, vec![framed])),
+        match sections.last_mut() {
+            Some((Some(group), blocks)) if block.group == Some(*group) => blocks.push(framed),
+            _ => sections.push((block.group, vec![framed])),
         }
     }
-    units
+    sections.into_iter().map(|(_, blocks)| blocks).collect()
 }
 
 fn drag_view(
@@ -436,6 +416,23 @@ fn drag_view(
 ) -> Entity<DraggedBlockView> {
     let label = dragged.label;
     cx.new(|_| DraggedBlockView { label })
+}
+
+/// The accent line where a dragged block lands, above or below the row it's over, in the
+/// panel and in its menu.
+fn drop_line(place: Place, cx: &App) -> Div {
+    div()
+        .debug_selector(|| "panel-block-drop-line".into())
+        .absolute()
+        .left(px(8.))
+        .right(px(8.))
+        .h(px(2.))
+        .rounded_full()
+        .bg(action_colors(cx).background)
+        .map(|line| match place {
+            Place::Below => line.bottom(-px(1.)),
+            Place::Above => line.top(-px(1.)),
+        })
 }
 
 /// A section of the panel, with a faint line above it after the first, and a gutter at its
@@ -457,25 +454,4 @@ fn id_index(id: &str) -> usize {
         .iter()
         .position(|block| block.id == id)
         .unwrap_or(PANEL_BLOCKS.len())
-}
-
-fn set_block_shown(block: &'static PanelBlock, shown: bool, cx: &mut App) {
-    AppSettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(
-            |settings| blocks::set_shown(&mut settings.thread_panel_items, block, shown),
-            cx,
-        )
-    });
-}
-
-fn reset_blocks(cx: &mut App) {
-    AppSettingsStore::global(cx).update(cx, |store, cx| {
-        store.update(
-            |settings| {
-                settings.thread_panel_items.clear();
-                settings.thread_panel_order.clear();
-            },
-            cx,
-        )
-    });
 }

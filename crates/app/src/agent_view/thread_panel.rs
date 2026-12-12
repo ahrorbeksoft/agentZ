@@ -29,6 +29,7 @@ use super::format::{diff_stat, indicator_dot};
 use super::panes::open_with;
 use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
 use arrange::ArrangedBlocks;
+pub(super) use arrange::MENU_KEY_CONTEXT as BLOCKS_MENU_KEY_CONTEXT;
 pub(crate) use arrange::PanelBlocksState;
 use blocks::BlockInputs;
 
@@ -136,6 +137,7 @@ impl AgentView {
                 gpui::MouseButton::Right,
                 cx.listener(Self::on_panel_right_click),
             )
+            .child(self.measure_panel())
             .child(
                 v_flex()
                     .id("thread-panel")
