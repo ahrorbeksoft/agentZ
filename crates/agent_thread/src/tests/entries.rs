@@ -263,3 +263,368 @@ async fn shows_the_agents_notices_and_compactions() {
         "The user wants a checkout page. The cart summary is done."
     );
 }
+
+/// Antigravity's `update_steps` tool calls become the thread's plan and never show up as raw
+/// tool call rows, including across updates, completion events, and streaming `ToolCallUpdate`s.
+#[test]
+fn update_steps_tool_calls_feed_the_plan_and_are_suppressed() {
+    let mut thread = AgentThread::failed("Antigravity".into(), "not started");
+    let chunk =
+        |text: &str| acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text)));
+
+    thread.apply_update(acp::SessionUpdate::AgentMessageChunk(chunk("Starting.")));
+    // Initial `tool_call` with steps, followed by a `tool_call_update` carrying only completion.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("steps-1", "Run update_steps")
+            .kind(acp::ToolKind::Other)
+            .status(acp::ToolCallStatus::InProgress)
+            .raw_input(serde_json::json!({
+                "steps": [
+                    { "title": "Fix Stats layout", "status": "in_progress" },
+                    { "title": "Move context ring", "status": "pending" },
+                ]
+            })),
+    ));
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "steps-1",
+            acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Completed),
+        ),
+    ));
+    // Even a trailing update after completion stays suppressed.
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "steps-1",
+            acp::ToolCallUpdateFields::new().content(vec![acp::ToolCallContent::from("Updated")]),
+        ),
+    ));
+
+    assert_eq!(
+        thread.entries(),
+        [Entry::AgentMessage("Starting.".into()), Entry::Plan]
+    );
+    assert_eq!(
+        thread.plan(),
+        [
+            PlanItem {
+                content: "Fix Stats layout".into(),
+                status: acp::PlanEntryStatus::InProgress,
+            },
+            PlanItem {
+                content: "Move context ring".into(),
+                status: acp::PlanEntryStatus::Pending,
+            },
+        ]
+    );
+
+    // A second call replaces the plan in place without duplicating `Entry::Plan`, and maps
+    // every Antigravity status variant cleanly.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("steps-2", "Running update_steps")
+            .kind(acp::ToolKind::Other)
+            .status(acp::ToolCallStatus::InProgress)
+            .raw_input(serde_json::json!({
+                "steps": [
+                    { "title": "Step done", "status": "done" },
+                    { "title": "Step completed", "status": "COMPLETED" },
+                    { "title": "Step skipped", "status": " skipped " },
+                    { "title": "Step running", "status": "IN_PROGRESS" },
+                    { "title": "Step failed", "status": "failed" },
+                    { "title": "Step pending", "status": "pending" },
+                    { "title": "Step missing status" },
+                ]
+            })),
+    ));
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "steps-2",
+            acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Completed),
+        ),
+    ));
+
+    assert_eq!(
+        thread.entries(),
+        [Entry::AgentMessage("Starting.".into()), Entry::Plan]
+    );
+    assert_eq!(
+        thread.plan(),
+        [
+            PlanItem {
+                content: "Step done".into(),
+                status: acp::PlanEntryStatus::Completed,
+            },
+            PlanItem {
+                content: "Step completed".into(),
+                status: acp::PlanEntryStatus::Completed,
+            },
+            PlanItem {
+                content: "Step skipped".into(),
+                status: acp::PlanEntryStatus::Completed,
+            },
+            PlanItem {
+                content: "Step running".into(),
+                status: acp::PlanEntryStatus::InProgress,
+            },
+            PlanItem {
+                content: "Step failed".into(),
+                status: acp::PlanEntryStatus::Pending,
+            },
+            PlanItem {
+                content: "Step pending".into(),
+                status: acp::PlanEntryStatus::Pending,
+            },
+            PlanItem {
+                content: "Step missing status".into(),
+                status: acp::PlanEntryStatus::Pending,
+            },
+        ]
+    );
+
+    // Streaming: `ToolCall` starts without `rawInput`, then a `ToolCallUpdate` carries steps.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("steps-3", "update_steps")
+            .kind(acp::ToolKind::Think)
+            .status(acp::ToolCallStatus::Pending),
+    ));
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "steps-3",
+            acp::ToolCallUpdateFields::new()
+                .status(acp::ToolCallStatus::InProgress)
+                .raw_input(serde_json::json!({
+                    "steps": [{ "title": "Streamed step", "status": "done" }]
+                })),
+        ),
+    ));
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "steps-3",
+            acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Completed),
+        ),
+    ));
+    assert_eq!(
+        thread.plan(),
+        [PlanItem {
+            content: "Streamed step".into(),
+            status: acp::PlanEntryStatus::Completed,
+        }]
+    );
+    assert_eq!(
+        thread.entries(),
+        [Entry::AgentMessage("Starting.".into()), Entry::Plan]
+    );
+}
+
+/// Malformed `update_steps` payloads never panic and don't wipe out an existing plan, while
+/// shell commands or unrelated tool calls stay normal entries.
+#[test]
+fn update_steps_handles_malformed_payloads_and_ignores_unrelated_calls() {
+    let mut thread = AgentThread::failed("Antigravity".into(), "not started");
+
+    // Empty steps before any plan exists doesn't push a spurious `Entry::Plan`.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("empty-0", "Run update_steps")
+            .kind(acp::ToolKind::Other)
+            .raw_input(serde_json::json!({ "steps": [] })),
+    ));
+    assert!(thread.entries().is_empty());
+    assert!(thread.plan().is_empty());
+
+    // Set a real plan via stringified JSON input.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("steps-1", "Run update_steps?")
+            .kind(acp::ToolKind::Other)
+            .raw_input(serde_json::json!(
+                r#"{"steps":[{"title":"Keep this","status":"in-progress"}]}"#
+            )),
+    ));
+    assert_eq!(thread.entries(), [Entry::Plan]);
+    assert_eq!(
+        thread.plan(),
+        [PlanItem {
+            content: "Keep this".into(),
+            status: acp::PlanEntryStatus::InProgress,
+        }]
+    );
+
+    // Malformed payloads don't panic or clear the plan.
+    for (index, raw_input) in [
+        serde_json::Value::Null,
+        serde_json::json!({}),
+        serde_json::json!({ "other": 123 }),
+        serde_json::json!({ "steps": "not an array" }),
+        serde_json::json!({ "steps": [123, { "status": "done" }, { "title": "   " }] }),
+        serde_json::json!("not json"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        thread.apply_update(acp::SessionUpdate::ToolCall(
+            acp::ToolCall::new(format!("bad-{index}"), "Run update_steps")
+                .kind(acp::ToolKind::Other)
+                .raw_input(raw_input),
+        ));
+    }
+    assert_eq!(thread.entries(), [Entry::Plan]);
+    assert_eq!(thread.plan().len(), 1);
+    assert_eq!(thread.plan()[0].content, "Keep this");
+
+    // Explicit empty steps clears an existing plan.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("clear-1", "Run update_steps")
+            .kind(acp::ToolKind::Other)
+            .raw_input(serde_json::json!({ "steps": [] })),
+    ));
+    assert!(thread.plan().is_empty());
+
+    // An `Execute` tool call literally named "Run update_steps" is a real command, not a plan.
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("exec-1", "Run update_steps")
+            .kind(acp::ToolKind::Execute)
+            .status(acp::ToolCallStatus::Completed),
+    ));
+    assert!(matches!(
+        thread.entries(),
+        [Entry::Plan, Entry::ToolCall(call)] if call.id == acp::ToolCallId::new("exec-1")
+    ));
+}
+
+/// Live `update_steps` calls and replayed `session/load` histories both populate the thread's
+/// plan without emitting raw `Run update_steps` tool call entries.
+#[tokio::test(flavor = "multi_thread")]
+async fn update_steps_works_live_and_across_history_replay() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+
+    // Live turn via mock_agent's `tool-call` prompt.
+    let mut live = start(command.clone(), None);
+    live.wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    let prompt = format!(
+        "tool-call {}",
+        serde_json::json!([
+            {
+                "title": "Run update_steps",
+                "kind": "other",
+                "rawInput": {
+                    "steps": [
+                        { "title": "Inspect protocol", "status": "done" },
+                        { "title": "Write tests", "status": "in_progress" }
+                    ]
+                }
+            },
+            {
+                "title": "Read crates/agent_thread/src/tool_calls.rs",
+                "kind": "read"
+            }
+        ])
+    );
+    live.update(|thread| thread.send(prompt));
+    live.wait_until(|thread| !thread.is_working()).await;
+    assert_eq!(
+        live.thread.plan(),
+        [
+            PlanItem {
+                content: "Inspect protocol".into(),
+                status: acp::PlanEntryStatus::Completed,
+            },
+            PlanItem {
+                content: "Write tests".into(),
+                status: acp::PlanEntryStatus::InProgress,
+            },
+        ]
+    );
+    let tool_titles: Vec<&str> = live
+        .thread
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolCall(call) => Some(call.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tool_titles, ["Read crates/agent_thread/src/tool_calls.rs"]);
+    assert!(live.thread.entries().contains(&Entry::Plan));
+
+    // History replay via `session/load` (`MOCK_SESSIONS_FILE`).
+    let dir = tempfile::tempdir().expect("temp dir");
+    let sessions_file = dir.path().join("sessions.json");
+    let sessions = serde_json::json!([{
+        "sessionId": "agy-steps-replay",
+        "cwd": "/tmp",
+        "title": "Antigravity steps",
+        "history": [
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "replay-steps-1",
+                "title": "Run update_steps",
+                "kind": "other",
+                "status": "in_progress",
+                "rawInput": {
+                    "steps": [
+                        { "title": "Step one", "status": "in_progress" },
+                        { "title": "Step two", "status": "pending" }
+                    ]
+                }
+            },
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "replay-steps-1",
+                "status": "completed"
+            },
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "replay-steps-2",
+                "title": "Run update_steps",
+                "kind": "other",
+                "status": "in_progress",
+                "rawInput": {
+                    "steps": [
+                        { "title": "Step one", "status": "done" },
+                        { "title": "Step two", "status": "skipped" }
+                    ]
+                }
+            },
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "replay-steps-2",
+                "status": "completed"
+            },
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "All done." }
+            }
+        ]
+    }]);
+    std::fs::write(
+        &sessions_file,
+        serde_json::to_vec(&sessions).expect("serialize sessions"),
+    )
+    .expect("write sessions file");
+    command.env.insert(
+        "MOCK_SESSIONS_FILE".into(),
+        sessions_file.to_string_lossy().into_owned(),
+    );
+    let mut replayed = start(command, Some(acp::SessionId::new("agy-steps-replay")));
+    replayed
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert_eq!(
+        replayed.thread.entries(),
+        [Entry::Plan, Entry::AgentMessage("All done.".into())]
+    );
+    assert_eq!(
+        replayed.thread.plan(),
+        [
+            PlanItem {
+                content: "Step one".into(),
+                status: acp::PlanEntryStatus::Completed,
+            },
+            PlanItem {
+                content: "Step two".into(),
+                status: acp::PlanEntryStatus::Completed,
+            },
+        ]
+    );
+}

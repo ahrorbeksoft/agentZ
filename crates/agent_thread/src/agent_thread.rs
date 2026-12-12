@@ -527,6 +527,9 @@ pub struct AgentThread {
     /// The tool calls whose background work the agent said it waits for
     /// (`agentz_background_wait`), which hold its turn until they end.
     awaited_tool_calls: HashSet<acp::ToolCallId>,
+    /// Tool calls recognized as Antigravity's `update_steps` checklist, whose updates feed
+    /// the thread's plan and are dropped instead of appearing as tool calls.
+    step_plan_tool_calls: HashSet<acp::ToolCallId>,
     /// Background work the agent waited for ended while it was idle, and it's expected to go
     /// on with the result for up to [`BACKGROUND_RESULT_GRACE`].
     background_result_due: bool,
@@ -658,6 +661,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::awaited_tool_calls`].
     #[serde(default)]
     awaited_tool_calls: HashSet<acp::ToolCallId>,
+    /// [`AgentThread::step_plan_tool_calls`].
+    #[serde(default)]
+    step_plan_tool_calls: HashSet<acp::ToolCallId>,
     /// [`AgentThread::steers_with_prompts`].
     #[serde(default)]
     steers_with_prompts: bool,
@@ -785,6 +791,7 @@ impl AgentThread {
             runs_in_parent: false,
             agent_state: None,
             awaited_tool_calls: HashSet::new(),
+            step_plan_tool_calls: HashSet::new(),
             background_result_due: false,
             background_endings: 0,
             unprompted_work_at: None,

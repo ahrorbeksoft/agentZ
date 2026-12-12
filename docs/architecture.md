@@ -2715,6 +2715,10 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   without a new session, YOLO stays shown through its reports of `default`, and agentZ allows
   each permission request once, but not Antigravity's own questions (tool call ids starting
   `interaction_`). A mode `agy acp` switches to on its own, or one the user picks, ends it.
+  `agy acp` reports its `update_steps` checklist as tool calls (`Run update_steps`) rather than
+  ACP `plan` updates; `AgentThread::handle_update_steps` (`agent_thread/src/tool_calls.rs`,
+  t3code's `makeAntigravityUpdateStepsPlans`) turns those calls into the thread's plan
+  (`Entry::Plan`) and drops their raw tool call rows, live and during history replay.
   Qoder's description (`accounts/qoder.rs`) moves its home, login (`.auth/`) included, with
   `QODER_CONFIG_DIR`. Its login check is a session, and it has no reader: its quota is only in
   its terminal UI, and its `status` renews an expired login itself, in a home a session may
