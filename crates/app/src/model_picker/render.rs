@@ -516,7 +516,11 @@ impl ModelPicker {
                     )
                     .when(is_current, |row| row.child(accent_check()))
                     .when(model.is_hidden, |row| {
-                        row.child(Chip::new("Hidden").label_color(Color::Muted))
+                        row.child(
+                            Chip::new("Hidden")
+                                .label_size(secondary_size())
+                                .label_color(Color::Muted),
+                        )
                     }),
             )
             .child(div().flex_1())
@@ -588,7 +592,11 @@ impl ModelPicker {
                     .child(div().min_w_0().child(name_label))
                     .when(is_current, |row| row.child(accent_check()))
                     .when(model.is_hidden, |row| {
-                        row.child(Chip::new("Hidden").label_color(Color::Muted))
+                        row.child(
+                            Chip::new("Hidden")
+                                .label_size(secondary_size())
+                                .label_color(Color::Muted),
+                        )
                     }),
             )
             .child(div().flex_1())
@@ -752,7 +760,8 @@ pub(super) fn record_bounds(on_bounds: impl Fn(Bounds<Pixels>) + 'static) -> gpu
 impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         *self.flyout_bounds.borrow_mut() = None;
-        self.row_bounds.borrow_mut().clear();
+        // `row_bounds` keeps the rows' bounds from the last frame: they're painted after this
+        // render, and the open flyout reads its row's here to sit beside it.
 
         let mut context = KeyContext::new_with_defaults(cx.platform_info().os);
         context.add(KEY_CONTEXT);

@@ -303,7 +303,7 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
 
     // Clicking Mode opens the side flyout; choosing Plan sets mode and closes only the flyout.
     click_selector("picker-mode-0", cx);
-    assert!(cx.debug_bounds("picker-flyout").is_some());
+    let mode_flyout = cx.debug_bounds("picker-flyout").expect("the Mode flyout");
     click_selector("picker-mode-choice-1", cx);
     assert!(cx.debug_bounds("picker-flyout").is_none());
     assert!(cx.debug_bounds("model-picker").is_some());
@@ -311,7 +311,15 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
 
     // Clicking Speed opens its flyout; choosing Fast turns Fast mode on without closing picker.
     click_selector("picker-setting-0-fast", cx);
-    assert!(cx.debug_bounds("picker-flyout").is_some());
+    let speed_flyout = cx.debug_bounds("picker-flyout").expect("the Speed flyout");
+    // Each flyout sits beside the row it came from, its top a few pixels over the row's.
+    for (flyout, row) in [(mode_flyout, mode), (speed_flyout, speed)] {
+        assert!(flyout.left() >= row.right(), "{flyout:?} beside {row:?}");
+        assert!(
+            (flyout.top() - row.top()).abs() <= px(8.),
+            "{flyout:?} beside {row:?}"
+        );
+    }
     click_selector("picker-fast-on", cx);
     assert!(cx.debug_bounds("picker-flyout").is_none());
     assert!(cx.debug_bounds("model-picker").is_some());
