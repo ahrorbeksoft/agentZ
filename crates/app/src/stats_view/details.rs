@@ -7,8 +7,7 @@
 
 use agentz_protocol::usage_stats::ModelPrice;
 use gpui::{
-    AnyElement, BoxShadow, Context, Entity, FocusHandle, Focusable as _, KeyBinding, MouseButton,
-    Task, Window,
+    AnyElement, Context, Entity, FocusHandle, Focusable as _, KeyBinding, MouseButton, Task, Window,
 };
 use text_input::TextInput;
 use ui::{ContextMenu, DropdownMenu, DropdownStyle, Tooltip, prelude::*};
@@ -19,7 +18,9 @@ use super::breakdown::{Line, line_share, lines};
 use super::figures::{render_figure, render_share, type_segments};
 use super::filters::{StatsFilters, StatsMetric};
 use super::format::{self, Names};
+use crate::controls::dialog_frame;
 use crate::machines::Machines;
+use crate::settings_page::{render_row_description, render_section_title};
 use crate::usage_stats::MergedStats;
 
 const KEY_CONTEXT: &str = "StatsDetails";
@@ -244,7 +245,6 @@ impl StatsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors().clone();
         let metric = filters.metric;
         // The row as the latest answers have it, after Set price or a scan.
         let names = Names::new(merged, cx);
@@ -285,7 +285,8 @@ impl StatsView {
             ),
             None => None,
         };
-        let card = v_flex()
+        // The app's dialog frame, as Add Account's.
+        let card = dialog_frame(cx)
             .debug_selector(|| "stats-details".into())
             .key_context(KEY_CONTEXT)
             .track_focus(&details.focus_handle)
@@ -297,13 +298,6 @@ impl StatsView {
             .max_w_full()
             .p_4()
             .gap_4()
-            .rounded_lg()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.elevated_surface_background)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.55)).blur_radius(px(64.)),
-            ])
             .child(
                 v_flex()
                     .gap_0p5()
@@ -311,7 +305,7 @@ impl StatsView {
                         h_flex()
                             .gap_2()
                             .children(line.icon.clone().map(|icon| icon.size(IconSize::Medium)))
-                            .child(Label::new(line.name.clone()).size(LabelSize::Large))
+                            .child(render_section_title(line.name.clone()))
                             .child(div().flex_1())
                             .child(
                                 IconButton::new("stats-details-close", IconName::Close)
@@ -322,11 +316,7 @@ impl StatsView {
                                     })),
                             ),
                     )
-                    .child(
-                        Label::new(share)
-                            .size(LabelSize::XSmall)
-                            .color(Color::Placeholder),
-                    ),
+                    .child(render_row_description(share)),
             )
             .child(
                 h_flex()
@@ -338,37 +328,42 @@ impl StatsView {
                         } else {
                             format::money(figures.cost_usd)
                         },
-                        px(18.),
+                        HeadlineSize::Medium,
                         cx,
                     ))
                     .child(render_figure(
                         "Tokens",
                         format::tokens(figures.tokens.total()),
-                        px(18.),
+                        HeadlineSize::Medium,
                         cx,
                     ))
                     .children(figures.cost_per_million_tokens().map(|per_million| {
-                        render_figure("Per 1M tokens", format::money(per_million), px(18.), cx)
+                        render_figure(
+                            "Per 1M tokens",
+                            format::money(per_million),
+                            HeadlineSize::Medium,
+                            cx,
+                        )
                     }))
                     .child(render_figure(
                         "Cache hit",
                         figures
                             .cache_hit_rate()
                             .map_or("—".to_string(), format::percent),
-                        px(18.),
+                        HeadlineSize::Medium,
                         cx,
                     )),
             )
             .when(figures.cost_usd > 0., |card| {
                 card.child(render_share(
                     "Cost by type",
-                    type_segments(StatsMetric::Cost, figures),
+                    type_segments(StatsMetric::Cost, figures, cx),
                     cx,
                 ))
             })
             .child(render_share(
                 "Tokens by type",
-                type_segments(StatsMetric::Tokens, figures),
+                type_segments(StatsMetric::Tokens, figures, cx),
                 cx,
             ))
             .children(price);
@@ -383,7 +378,8 @@ impl StatsView {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(gpui::black().opacity(0.35))
+            // As the shell's modal backdrop.
+            .bg(gpui::black().opacity(0.25))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -435,11 +431,7 @@ impl StatsView {
             v_flex()
                 .flex_1()
                 .gap_1()
-                .child(
-                    Label::new(label)
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
-                )
+                .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
                 .child(
                     div()
                         .h(px(28.))

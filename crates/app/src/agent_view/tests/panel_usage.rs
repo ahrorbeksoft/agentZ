@@ -179,9 +179,9 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
 }
 
 /// A used-up window says so with Use Reset, which asks first, and Switch Account, which opens
-/// the picker of agents and accounts. Another account is named in one quiet line.
+/// the picker of agents and accounts. Nothing lists the other accounts.
 #[gpui::test]
-fn a_used_up_window_offers_a_reset_and_another_account(cx: &mut TestAppContext) {
+fn a_used_up_window_offers_a_reset_and_a_switch(cx: &mut TestAppContext) {
     let now = SystemTime::now();
     let status = AccountStatus {
         windows: vec![window("5-hour", 30., now), window("Weekly", 100., now)],
@@ -217,7 +217,7 @@ fn a_used_up_window_offers_a_reset_and_another_account(cx: &mut TestAppContext) 
     });
     assert_left(1, 0., cx);
     assert!(cx.debug_bounds("panel-usage-used-up").is_some());
-    assert!(cx.debug_bounds("panel-usage-others").is_some());
+    assert!(cx.debug_bounds("panel-usage-others").is_none());
 
     click_on("panel-usage-use-reset", cx);
     assert_eq!(*confirms.borrow(), 1);

@@ -2,31 +2,28 @@
 //! topics 1 to 5 A): a heading naming the thread's account, with a chip naming its pool when
 //! it has several, then a 28 px meter for each window that limits the composer's model, with a
 //! tick where even spending would be and its reset on hover; a click on one opens the account's
-//! windows. Under them, a line for the agent's other accounts, which opens the Usage sheet at
-//! the agent, and when a window is used up, Use Reset and Switch Account. With no windows to
-//! show, it says why.
+//! windows. Under them, when a window is used up, its reset with Use Reset and Switch Account;
+//! the section ends there. With no windows to show, it says why.
 
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
-use agentz_protocol::accounts::{AccountId, AgentAccounts, LimitWindow, used_up_window};
+use agentz_protocol::accounts::{AccountId, LimitWindow, used_up_window};
 use agentz_protocol::agents::AgentId;
-use gpui::{Anchor, AnyElement, App, Context, Pixels, Task, Window};
+use gpui::{Anchor, AnyElement, App, Context, Pixels, Task};
 use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::OpenUsageAt;
 use crate::agent_icons::agent_logo_or;
 use crate::model_picker::{current_choice_name, model_and_effort, session_start_options};
 use crate::settings_page::{AccountEntry, account_entry, render_entry_avatar};
 use crate::sidebar::format_relative_time;
 use crate::thread_inspector::{
-    METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_VALUE_WIDTH, foot_column_width, rows,
+    METER_LABEL_WIDTH, METER_ROW_HEIGHT, USAGE_VALUE_WIDTH, foot_column_width, rows,
 };
 use crate::usage_limits::model_limits::{
-    ModelLimits, ModelRef, UsageTone, model_limits, pool_index, pool_short_name, pools, tightest,
-    usage_tone,
+    ModelLimits, ModelRef, model_limits, pool_index, pool_short_name, pools, usage_tone,
 };
 use crate::usage_limits::{
     UsagePopover, format_resets_in, is_resetting, pace, pace_note, pace_projection, reset_time,
@@ -224,17 +221,12 @@ impl AgentView {
                 }
             }
         }
-        if multi_account {
-            section = section.child(render_other_accounts(
-                &agent_id, &accounts, account, model, now, cx,
-            ));
-        }
         Some(section.into_any_element())
     }
 
-    /// The windows as the machine's load draws its rows, so their bars line up: a column of
-    /// labels, of bars and of values, under a row per window that shows its reset on hover and
-    /// opens the account's windows.
+    /// The windows as the machine's load draws its rows, their bars starting where the load's
+    /// do: a column of labels, of bars and of values just wide enough for "100%", under a row
+    /// per window that shows its reset on hover and opens the account's windows.
     #[allow(clippy::too_many_arguments)]
     fn render_meters(
         &self,
@@ -248,7 +240,6 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let status = cx.theme().status();
         let cell = || h_flex().h(METER_ROW_HEIGHT).flex_none();
         let ids: Vec<String> = (0..windows.len())
             .map(|index| format!("panel-usage-{index}"))
@@ -273,11 +264,7 @@ impl AgentView {
             .children(windows.iter().zip(&ids).map(|(window, id)| {
                 let resetting = is_resetting(window, now);
                 let left = if resetting { 0 } else { window.left_percent() };
-                let fill = match usage_tone(window, now) {
-                    UsageTone::Healthy => status.success,
-                    UsageTone::Low => status.warning,
-                    UsageTone::Critical => status.error,
-                };
+                let fill = usage_tone(window, now).hsla(cx);
                 let (track, fill_selector, tick_selector) = (
                     format!("{id}-track"),
                     format!("{id}-fill"),
@@ -320,7 +307,7 @@ impl AgentView {
             }));
         let values = v_flex()
             .flex_none()
-            .min_w(foot_column_width(METER_VALUE_WIDTH, rem_size))
+            .min_w(foot_column_width(USAGE_VALUE_WIDTH, rem_size))
             .items_end()
             .children(windows.iter().zip(&ids).map(|(window, id)| {
                 let selector = format!("{id}-value");
@@ -610,87 +597,6 @@ fn render_pool_chip(pool: &str, others: &[(String, Vec<LimitWindow>)], cx: &App)
         )
         .when(!tooltip.is_empty(), |chip| {
             chip.tooltip(Tooltip::text(tooltip))
-        })
-        .into_any_element()
-}
-
-/// One quiet line for the agent's other accounts, naming the one with the most room for the
-/// same model: "2 other accounts · ci-bot 61%". It opens the Usage sheet at the agent.
-fn render_other_accounts(
-    agent_id: &AgentId,
-    accounts: &AgentAccounts,
-    account: Option<AccountId>,
-    model: Option<ModelRef>,
-    now: SystemTime,
-    cx: &App,
-) -> AnyElement {
-    let others: Vec<Option<AccountId>> = accounts
-        .listed()
-        .into_iter()
-        .filter(|other| *other != account)
-        .collect();
-    let best = others
-        .iter()
-        .filter(|other| accounts.logged_in(**other) != Some(false))
-        .filter_map(|other| {
-            let status = &accounts.status(*other)?.status;
-            let limits = model_limits(status, model);
-            let left = tightest(&limits.windows, now)?.left_percent();
-            Some((*other, left))
-        })
-        .max_by_key(|(_, left)| *left);
-    let count = others.len();
-    let label = if count == 1 {
-        "1 other account".to_string()
-    } else {
-        format!("{count} other accounts")
-    };
-    let hover = rows::row_hover(cx);
-    let agent_id = agent_id.clone();
-    h_flex()
-        .id("panel-usage-others")
-        .debug_selector(|| "panel-usage-others".into())
-        .h(px(24.))
-        .mx(DynamicSpacing::Base04.rems(cx))
-        .px(rows::ROW_PADDING - DynamicSpacing::Base04.px(cx))
-        .gap_1p5()
-        .rounded_lg()
-        .cursor_pointer()
-        .hover(move |row| row.bg(hover))
-        .child(
-            div().flex_1().min_w_0().child(
-                Label::new(label)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Placeholder)
-                    .truncate(),
-            ),
-        )
-        .children(best.map(|(other, left)| {
-            let entry = account_entry(accounts, other);
-            h_flex()
-                .flex_none()
-                .gap_1()
-                .child(render_entry_avatar(&entry, px(12.), cx))
-                .child(
-                    Label::new(format!("{} {left}%", entry.name))
-                        .size(LabelSize::XSmall)
-                        .color(Color::Placeholder)
-                        .single_line(),
-                )
-        }))
-        .child(
-            Icon::new(IconName::ChevronRight)
-                .size(IconSize::XSmall)
-                .color(Color::Placeholder),
-        )
-        .tooltip(Tooltip::text("Open Usage"))
-        .on_click(move |_, window: &mut Window, cx| {
-            window.dispatch_action(
-                Box::new(OpenUsageAt {
-                    agent_id: agent_id.clone(),
-                }),
-                cx,
-            )
         })
         .into_any_element()
 }

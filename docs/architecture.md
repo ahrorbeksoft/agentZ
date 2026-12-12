@@ -741,8 +741,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Usage sheet's "Activity & Cost" (topic 9, "one sheet already").
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
-  open_usage_at, open_stats, close_usage_sheet}`; `OpenUsageAt` opens Usage scrolled to an
-  agent's card, `UsageView::show_agent`; `design/app-redesign` topic 6 B): both open in a focused
+  open_stats, close_usage_sheet}`; `design/app-redesign` topic 6 B): both open in a focused
   centered modal sheet capped at `1020 × 820` (`SHEET_MIN = 860 × 580`, `SHEET_MAX = 1020 × 820`;
   the same `render_sheet`: dimmed window, a press outside, × or Escape closes it, focus given
   back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
@@ -751,15 +750,21 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   the tab switch, ↻ (spinning while it works) and ×.
 - **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card}.rs`,
   `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A): centered in a `960 px`
-  reading column of elevated soft cards (`theme_colors::{soft_card_bg, soft_card_shadow}`).
+  reading column of cards filled as Settings' groups of rows (`panel_background`, with
+  `theme_colors::soft_card_shadow`). Its text is Settings' for the same roles (an agent's name
+  as a section's title, an account's as a row's, details as descriptions:
+  `settings_page::{render_section_title, render_row_title, render_row_description}`) and
+  its figures on the app's headline scale (`controls::render_figure_text`), so they grow with
+  the text size; the Stats sheet's are set the same way.
   Each agent is one unified elevated card (`rows.rs`): its header holds the agent icon, name,
   account count, and pooled remaining percentages (pooled with full pool qualifiers via
   `pool.rs` and `windows_with_pool_labels`). Underneath sit spacious account rows (one row per
   merged login across machines) whose recessed window meter cards adapt cleanly to the account's
   window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 12 px rounded
-  3-tier bars (`usage_limits::fill_color`: Accent when on pace, Warning amber when burning ahead
-  of pace above 10%, Error red at `<= 10%` or `Used up` as a red pill over a neutral empty
-  track) and always-visible pace + reset footers. Underneath the cards sits the Limit windows
+  bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
+  `UsageTone::hsla`, shared with the panel: green, amber at 15% or less or ahead of pace, red
+  at 10% or less; `Used up` a red pill), percentages and pace words in the same tier's color,
+  and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
   timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
   total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
   filled consistently with `% left` inside the visible bar, with a 244 px account column and
@@ -771,7 +776,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   outside agentZ" switch, `Cost | Tokens`), followed by an accented Hero primary card for the
   active metric beside 4 elevated stat cards (`figures.rs`), a framed 250 px rounded stacked
   bar chart with clean 3-step round Y-axis gridlines, 4-hour X-axis ticks on 24 h, and agent
-  totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (`14 px` bar + 4 stat
+  totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (the theme's blue, cyan, yellow and magenta; `14 px` bar + 4 stat
   blocks with percentages), and a framed `Breakdown` table with a dedicated tracked `Share` bar
   column and 52 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`).
   unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
@@ -1448,14 +1453,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   minutes old, and a chip naming its pool ("Claude & GPT") when it has several, whose tooltip
   has the other pools' numbers; then a 28 px meter per window that limits the composer's model
   (the session's, or the one the account would start on), laid out in columns as Machine load's
-  so the bars line up: the window's name, a bar of what's left with a tick where even spending
-  would be, and "63%" or "Used up" in red, in three tiers (`model_limits::usage_tone`: red at
+  so the bars start at one place: the window's name, a bar of what's left with a tick where even
+  spending would be, and "63%" or "Used up" in red, in a value column just wide enough for
+  "100%" (`USAGE_VALUE_WIDTH`, so the bar runs on where the load's wider values begin), in three tiers (`model_limits::usage_tone`: red at
   10% or less, amber at 15% or less or ahead of pace, green). Hovering a row shows its reset and
   pace; a click opens the account's windows (`UsagePopover`). A used-up window has its reset
   under it and the limit notice's ways on: Use Reset (when the account has one) and Switch
-  Account (with other accounts, opening the model picker). With other accounts, one quiet line
-  says "2 other accounts" and names the one with most room for the same model ("ci-bot 61%"),
-  opening the Usage sheet at the agent (`OpenUsageAt`). With no windows it says why ("Logged
+  Account (with other accounts, opening the model picker). The section ends there: it lists
+  no other accounts (their line was removed on the user's word of December 12, 2026). With
+  no windows it says why ("Logged
   out", "API key · no limits", "Not reported") with Refresh on hover, and "Reading…" (dimmed
   rows) while a read is on its way. The context isn't in the panel: it's the composer's ring
   (the panel's context bar was removed on the user's word of December 12, 2026). Under them, the Machine load block, shown by default (the
@@ -1464,8 +1470,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
   their label width (`METER_LABEL_WIDTH`, 3.5 rem), thin muted bars that turn amber or red only under pressure, values in
   the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
-  the widest and at least the other meters' value width (`METER_VALUE_WIDTH`, 6.25 rem: 100 px
-  at the default text size), so every bar in the foot ends at one place. The foot's rows are
+  the widest and at least `METER_VALUE_WIDTH` (6.25 rem: 100 px at the default text size), so
+  the load's bars end at one place; the usage's start with them and run on to their narrower
+  values. The foot's rows are
   sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut,
   and the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
   t3code's: the CPU count, the memory available, and the disk's free space with its

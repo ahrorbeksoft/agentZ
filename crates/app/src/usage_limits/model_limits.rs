@@ -1,5 +1,6 @@
 //! Which of an account's limits a model spends (`design/usage-panel`, topic 3 A), written once
-//! so the thread panel, the model picker's pool headings and its rail tabs always agree.
+//! so the thread panel, the model picker's pool headings and its rail tabs always agree, and
+//! the tiers' colors, which the panel's meters and the Usage sheet's bars share.
 //!
 //! An account's limits come in pools when its models have separate allowances: Antigravity
 //! reports "Gemini Models" and "Claude and GPT models". A pool is matched by its name: a
@@ -10,6 +11,9 @@
 use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountStatus, LimitWindow, Pace, pace};
+use gpui::{App, Hsla};
+use theme::ActiveTheme as _;
+use ui::Color;
 
 use super::{CRITICAL_PERCENT, LOW_PERCENT, is_resetting};
 
@@ -176,19 +180,47 @@ pub(crate) enum UsageTone {
 }
 
 pub(crate) fn usage_tone(window: &LimitWindow, now: SystemTime) -> UsageTone {
-    let left = window.left_percent();
-    if left <= CRITICAL_PERCENT {
-        return UsageTone::Critical;
-    }
-    if left <= LOW_PERCENT
-        || matches!(
+    tone_of(
+        window.left_percent(),
+        matches!(
             pace(window, now),
             Some(Pace::Close { .. } | Pace::RunsOut { .. })
-        )
-    {
-        return UsageTone::Low;
+        ),
+    )
+}
+
+/// The tier for what's left and whether it's spent ahead of pace, for a figure that isn't
+/// one window, as the Usage sheet's pooled percentages.
+pub(crate) fn tone_of(left: u8, ahead_of_pace: bool) -> UsageTone {
+    if left <= CRITICAL_PERCENT {
+        UsageTone::Critical
+    } else if left <= LOW_PERCENT || ahead_of_pace {
+        UsageTone::Low
+    } else {
+        UsageTone::Healthy
     }
-    UsageTone::Healthy
+}
+
+impl UsageTone {
+    /// The tier in the theme's status colors: the thread panel's meters fill with it, and so
+    /// does every bar of the Usage sheet, so the two never disagree.
+    pub(crate) fn hsla(self, cx: &App) -> Hsla {
+        let status = cx.theme().status();
+        match self {
+            UsageTone::Healthy => status.success,
+            UsageTone::Low => status.warning,
+            UsageTone::Critical => status.error,
+        }
+    }
+
+    /// The tier as text: `healthy` while there's room, so only a warning stands out.
+    pub(crate) fn text_color(self, healthy: Color) -> Color {
+        match self {
+            UsageTone::Healthy => healthy,
+            UsageTone::Low => Color::Warning,
+            UsageTone::Critical => Color::Error,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -294,5 +326,19 @@ mod tests {
     fn short_names() {
         assert_eq!(pool_short_name("Claude and GPT models"), "Claude & GPT");
         assert_eq!(pool_short_name("Gemini Models"), "Gemini");
+    }
+
+    /// The Usage sheet's pooled figures take the panel's tiers.
+    #[test]
+    fn pooled_figures_take_the_panels_tiers() {
+        assert_eq!(tone_of(10, false), UsageTone::Critical);
+        assert_eq!(tone_of(15, false), UsageTone::Low);
+        assert_eq!(tone_of(60, true), UsageTone::Low);
+        assert_eq!(tone_of(60, false), UsageTone::Healthy);
+        assert_eq!(
+            UsageTone::Healthy.text_color(Color::Default),
+            Color::Default
+        );
+        assert_eq!(UsageTone::Low.text_color(Color::Muted), Color::Warning);
     }
 }

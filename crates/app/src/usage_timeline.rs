@@ -13,11 +13,14 @@ use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Weekday};
 use gpui::{AnyElement, App, Hsla, canvas, relative};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
-use crate::settings_page::{AccountEntry, render_entry_avatar};
-use crate::theme_colors::{soft_card_bg, soft_card_shadow};
+use crate::settings_page::{
+    AccountEntry, render_entry_avatar, render_row_description, render_row_title,
+    render_section_title,
+};
+use crate::theme_colors::soft_card_shadow;
+use crate::usage_limits::model_limits::{UsageTone, usage_tone};
 use crate::usage_limits::{
-    CRITICAL_PERCENT, Pace, fill_color, format_countdown, format_duration, is_resetting, pace,
-    pace_projection,
+    Pace, format_countdown, format_duration, is_resetting, pace, pace_projection,
 };
 
 const HEAD_WIDTH: Pixels = px(244.);
@@ -392,12 +395,13 @@ impl UsageTimeline<'_> {
         v_flex()
             .debug_selector(|| "usage-timeline".into())
             .rounded(px(14.))
-            .bg(soft_card_bg(cx))
+            // As Settings' groups of rows.
+            .bg(colors.panel_background)
             .border_1()
             .border_color(colors.border)
             .shadow(soft_card_shadow(cx))
             .overflow_hidden()
-            .child(self.render_head(&span, cx))
+            .child(self.render_head(&span))
             .child(self.render_axis(&cells, cx))
             .children(rows)
             .children(empty)
@@ -407,8 +411,7 @@ impl UsageTimeline<'_> {
             .into_any_element()
     }
 
-    fn render_head(&self, span: &Span, cx: &App) -> AnyElement {
-        let colors = cx.theme().colors();
+    fn render_head(&self, span: &Span) -> AnyElement {
         let range = format!(
             "{} – {} · {}",
             span.first_day.format("%b %-d"),
@@ -427,19 +430,8 @@ impl UsageTimeline<'_> {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(colors.text)
-                            .child("Limit windows"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(colors.text_placeholder)
-                            .child(range),
-                    ),
+                    .child(render_section_title("Limit windows"))
+                    .child(render_row_description(range)),
             )
             .child(
                 div().debug_selector(|| "usage-timeline-zoom".into()).child(
@@ -547,7 +539,9 @@ impl UsageTimeline<'_> {
         let window = lane.window;
         let now = self.now;
         let accent = colors.text_accent;
-        let current_color = fill_color(window, now, cx);
+        // The thread panel meters' color for the window.
+        let tone = usage_tone(window, now);
+        let current_color = tone.hsla(cx);
         let bars = bars(window, span);
         let track_width = self.track_width;
         let visible_width =
@@ -636,10 +630,10 @@ impl UsageTimeline<'_> {
                 // Fill the visible bar proportionally with % left so it matches the meters above
                 // and never clips off-screen (`design/usage-stats-2` topic 4 A).
                 let fill = f32::from(left_pct) / 100.;
-                let label_color = if left_pct <= CRITICAL_PERCENT && !is_resetting(window, now) {
-                    cx.theme().status().error
+                let label_color = if is_resetting(window, now) {
+                    Color::Default
                 } else {
-                    colors.text
+                    tone.text_color(Color::Default)
                 };
                 let tooltip = window_tooltip(window, now);
                 let selector = format!("{key}-current");
@@ -665,16 +659,13 @@ impl UsageTimeline<'_> {
                         })
                         .when(!label_beside, |bar| {
                             bar.child(
-                                div()
-                                    .relative()
-                                    .min_w_0()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(label_color)
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(label.clone()),
+                                div().relative().min_w_0().child(
+                                    Label::new(label.clone())
+                                        .size(LabelSize::Small)
+                                        .weight(gpui::FontWeight::SEMIBOLD)
+                                        .color(label_color)
+                                        .truncate(),
+                                ),
                             )
                         })
                         .tooltip(Tooltip::element(move |_, _| {
@@ -704,12 +695,11 @@ impl UsageTimeline<'_> {
                             .flex()
                             .items_center()
                             .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(label_color)
-                                    .whitespace_nowrap()
-                                    .child(label.clone()),
+                                Label::new(label.clone())
+                                    .size(LabelSize::Small)
+                                    .weight(gpui::FontWeight::SEMIBOLD)
+                                    .color(label_color)
+                                    .single_line(),
                             ),
                     );
                 }
@@ -787,7 +777,7 @@ impl UsageTimeline<'_> {
             .border_t_1()
             .border_color(colors.border)
             .cursor_pointer()
-            .hover(|lane| lane.bg(colors.text.opacity(0.025)))
+            .hover(|lane| lane.bg(colors.ghost_element_hover))
             .child(
                 v_flex()
                     .w(HEAD_WIDTH)
@@ -805,13 +795,7 @@ impl UsageTimeline<'_> {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(13.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(colors.text)
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(entry.name.clone()),
+                                    .child(render_row_title(entry.name.clone()).truncate()),
                             )
                             .child(
                                 div().flex_none().visible_on_hover(group).child(
@@ -825,12 +809,7 @@ impl UsageTimeline<'_> {
                         div()
                             .pl(AVATAR_SIZE + px(8.))
                             .min_w_0()
-                            .text_size(px(12.))
-                            .text_color(colors.text_placeholder)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(detail),
+                            .child(render_row_description(detail).truncate()),
                     ),
             )
             .child(track)
@@ -882,11 +861,13 @@ fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
 fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
     let accent = colors.text_accent;
+    // A healthy window's color: the current bars take their window's, as the panel's meters.
+    let current = UsageTone::Healthy.hsla(cx);
     let swatch = |swatch: Div, text: &'static str| {
         h_flex()
             .gap(px(5.))
             .child(swatch.w(px(16.)).h(px(9.)).rounded_full())
-            .child(Label::new(text).size(LabelSize::XSmall).color(Color::Muted))
+            .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
     };
     let note = match zoom {
         TimelineZoom::Weekly => {
@@ -913,9 +894,9 @@ fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
                 .gap_y_1p5()
                 .child(swatch(
                     div()
-                        .bg(accent.opacity(0.3))
+                        .bg(current.opacity(0.36))
                         .border_1()
-                        .border_color(accent.opacity(0.55)),
+                        .border_color(current.opacity(0.7)),
                     "current window, filled with what’s left",
                 ))
                 .child(swatch(
@@ -938,17 +919,13 @@ fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
                             )
                             .child(
                                 Label::new("a limit reset expires")
-                                    .size(LabelSize::XSmall)
+                                    .size(LabelSize::Small)
                                     .color(Color::Muted),
                             ),
                     )
                 }),
         )
-        .child(
-            Label::new(note)
-                .size(LabelSize::XSmall)
-                .color(Color::Placeholder),
-        )
+        .child(render_row_description(note))
         .into_any_element()
 }
 

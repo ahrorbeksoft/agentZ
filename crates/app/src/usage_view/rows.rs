@@ -1,8 +1,9 @@
 //! The Usage sheet's unified elevated agent cards (`design/usage-stats-2` topics 1 B, 2 A, 3 A):
 //! each agent is one elevated soft card with its logo, name, account count, and pooled remaining
 //! percentages right in the header; underneath are spacious account rows whose window meter cards
-//! adapt to 1, 2, 3, or 4 windows with 12 px 3-tier pill bars (Blue OK · Amber fast pace · Red
-//! critically low or Used up).
+//! adapt to 1, 2, 3, or 4 windows with 12 px pill bars. Their text is set as Settings' (a
+//! section's title, a row's, its description), their figures on the app's headline scale, and
+//! their bars and pace in the thread panel meters' tiers (`UsageTone`), so the two agree.
 
 use std::time::SystemTime;
 
@@ -16,12 +17,15 @@ use super::hover_card::AccountHoverCard;
 use super::pool::{PooledWindow, pooled_windows};
 use super::{UsageView, UsageViewEvent};
 use crate::agent_icons::agent_logo_or;
+use crate::controls::render_figure_text;
 use crate::machines::{MachineId, Machines};
-use crate::settings_page::render_entry_avatar;
-use crate::theme_colors::{soft_card_bg, soft_card_shadow};
+use crate::settings_page::{
+    render_entry_avatar, render_row_description, render_row_title, render_section_title,
+};
+use crate::theme_colors::soft_card_shadow;
+use crate::usage_limits::model_limits::{UsageTone, tone_of, usage_tone};
 use crate::usage_limits::{
-    CRITICAL_PERCENT, Pace, fill_color, format_countdown, format_resets_in, is_resetting, pace,
-    windows_with_pool_labels,
+    Pace, format_countdown, format_resets_in, is_resetting, pace, windows_with_pool_labels,
 };
 
 /// Figures that may still change: a read under way, or one from a machine that can't be
@@ -51,10 +55,9 @@ pub(super) fn machine_tags(machines: impl Iterator<Item = MachineId>, cx: &App) 
                         .color(Color::Muted),
                 )
                 .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(cx.theme().colors().text_placeholder)
-                        .child(all.label(machine, cx)),
+                    Label::new(all.label(machine, cx))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
                 )
                 .into_any_element()
         })
@@ -112,23 +115,12 @@ impl UsageView {
                 v_flex()
                     .min_w_0()
                     .gap_0p5()
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(colors.text)
-                            .child(agent.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(colors.text_placeholder)
-                            .child(if count == 1 {
-                                "1 account".to_string()
-                            } else {
-                                format!("{count} accounts")
-                            }),
-                    ),
+                    .child(render_section_title(agent.name.clone()))
+                    .child(render_row_description(if count == 1 {
+                        "1 account".to_string()
+                    } else {
+                        format!("{count} accounts")
+                    })),
             )
             .child(div().flex_1())
             .child(
@@ -142,7 +134,8 @@ impl UsageView {
         v_flex()
             .debug_selector(move || selector)
             .rounded(px(14.))
-            .bg(soft_card_bg(cx))
+            // As Settings' groups of rows.
+            .bg(colors.panel_background)
             .border_1()
             .border_color(colors.border)
             .shadow(soft_card_shadow(cx))
@@ -219,16 +212,7 @@ impl UsageView {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(
-                                div()
-                                    .text_size(px(14.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(colors.text)
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(entry.name.clone()),
-                            )
+                            .child(render_row_title(entry.name.clone()).truncate())
                             .child(
                                 h_flex()
                                     .min_w_0()
@@ -237,12 +221,7 @@ impl UsageView {
                                         row.child(
                                             div()
                                                 .min_w_0()
-                                                .text_size(px(12.5))
-                                                .text_color(colors.text_placeholder)
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .child(detail),
+                                                .child(render_row_description(detail).truncate()),
                                         )
                                     })
                                     .children(machine_tags(account.machines(), cx)),
@@ -276,33 +255,18 @@ impl UsageView {
 
 /// Pooled percentage in the unified agent card's header (`design/usage-stats-2` topic 2 A).
 fn render_pooled_badge(agent: &str, index: usize, pool: &PooledWindow, cx: &App) -> AnyElement {
-    let status = cx.theme().status();
-    let colors = cx.theme().colors();
-    let color = if pool.left_percent <= CRITICAL_PERCENT {
-        status.error
-    } else if pool.fast_pace {
-        status.warning
-    } else {
-        colors.text
-    };
+    let color = tone_of(pool.left_percent, pool.fast_pace).text_color(Color::Default);
     let selector = format!("usage-tile-{agent}-{index}");
     v_flex()
         .debug_selector(move || selector)
         .items_end()
-        .child(
-            div()
-                .text_size(px(26.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(color)
-                .child(format!("{}%", pool.left_percent)),
-        )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(colors.text_placeholder)
-                .child(pool.label.clone()),
-        )
+        .child(render_figure_text(
+            format!("{}%", pool.left_percent),
+            HeadlineSize::Large,
+            color,
+            cx,
+        ))
+        .child(render_row_description(pool.label.clone()))
         .into_any_element()
 }
 
@@ -319,7 +283,7 @@ fn render_window_card(
     let status = cx.theme().status();
     let resetting = is_resetting(window, now);
     let left = if resetting { 0 } else { window.left_percent() };
-    let bar_fill = fill_color(window, now, cx);
+    let tone = usage_tone(window, now);
     let current_pace = pace(window, now);
     let runs_out = match current_pace {
         Some(Pace::RunsOut { runs_out_in, .. }) if !resetting && left > 0 => {
@@ -334,47 +298,36 @@ fn render_window_card(
         _ => None,
     };
     let has_runs_out = runs_out.is_some();
-    let is_critical = !resetting && left <= CRITICAL_PERCENT;
-    let is_fast = !is_critical && has_runs_out;
-    let value_color = if is_critical {
-        status.error
-    } else if is_fast {
-        status.warning
+    // The pace is said in its tier's color once it's off course, as the panel's bar is.
+    let pace_emphasized = has_runs_out && tone != UsageTone::Healthy;
+    let pace_color = if has_runs_out {
+        tone.text_color(Color::Muted)
     } else {
-        colors.text
-    };
-    let pace_text_color = if is_critical && has_runs_out {
-        status.error
-    } else if is_fast {
-        status.warning
-    } else {
-        colors.text_placeholder
+        Color::Muted
     };
     let left_status = if resetting {
-        div()
-            .text_size(px(14.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(colors.text_muted)
-            .child("Resetting")
-            .into_any_element()
+        render_figure_text("Resetting", HeadlineSize::Small, Color::Muted, cx).into_any_element()
     } else if left == 0 {
         div()
             .px(px(9.))
             .py(px(2.))
             .rounded_full()
-            .bg(status.error.opacity(0.16))
-            .text_size(px(12.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(status.error)
-            .child("Used up")
+            .bg(status.error_background)
+            .child(
+                Label::new("Used up")
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::SEMIBOLD)
+                    .color(Color::Error),
+            )
             .into_any_element()
     } else {
-        div()
-            .text_size(px(15.5))
-            .font_weight(FontWeight::BOLD)
-            .text_color(value_color)
-            .child(format!("{left}% left"))
-            .into_any_element()
+        render_figure_text(
+            format!("{left}% left"),
+            HeadlineSize::Small,
+            tone.text_color(Color::Default),
+            cx,
+        )
+        .into_any_element()
     };
     let pace_summary = if resetting {
         "Waiting for next read".to_string()
@@ -412,13 +365,12 @@ fn render_window_card(
                         .debug_selector(move || label_selector)
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.text_muted)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .child(window.label.clone()),
+                        .child(
+                            Label::new(window.label.clone())
+                                .weight(FontWeight::MEDIUM)
+                                .color(Color::Muted)
+                                .truncate(),
+                        ),
                 )
                 .child(
                     div()
@@ -434,7 +386,8 @@ fn render_window_card(
                 .w_full()
                 .h(METER_HEIGHT)
                 .rounded_full()
-                .bg(colors.text.opacity(0.09))
+                // The thread panel meters' track and fill.
+                .bg(colors.element_background)
                 .overflow_hidden()
                 .when(left > 0, |track| {
                     track.child(
@@ -442,7 +395,7 @@ fn render_window_card(
                             .h_full()
                             .w(relative(f32::from(left) / 100.))
                             .rounded_full()
-                            .bg(bar_fill),
+                            .bg(tone.hsla(cx)),
                     )
                 }),
         )
@@ -460,26 +413,24 @@ fn render_window_card(
                             }
                         })
                         .min_w_0()
-                        .text_size(px(12.5))
-                        .font_weight(if is_fast || (is_critical && has_runs_out) {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(pace_text_color)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .child(pace_summary),
+                        .child(
+                            Label::new(pace_summary)
+                                .size(LabelSize::Small)
+                                .when(pace_emphasized, |label| label.weight(FontWeight::SEMIBOLD))
+                                .color(pace_color)
+                                .truncate(),
+                        ),
                 )
                 .when(!reset_label.is_empty(), |row| {
                     row.child(
                         div()
                             .debug_selector(move || note_selector)
                             .flex_none()
-                            .text_size(px(12.5))
-                            .text_color(colors.text_placeholder)
-                            .child(reset_label),
+                            .child(
+                                Label::new(reset_label)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
                     )
                 }),
         )

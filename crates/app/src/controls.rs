@@ -1,7 +1,7 @@
 //! agentZ's own controls for the login, account and input-request surfaces, where `ui`'s
 //! styles fall short: buttons with a solid accent or red fill, a field frame with a focus
 //! ring, an account avatar, an agent's icon on its account's color, an icon tile, a one-time
-//! code in boxes, and a dialog's frame.
+//! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures.
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
@@ -499,6 +499,23 @@ pub(crate) fn dialog_title(title: impl Into<SharedString>) -> gpui::Div {
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into())
+}
+
+/// A figure the Usage and Stats sheets set large: on the app's headline scale, so it grows
+/// with the text size as the rest of the app does, and semibold as Settings' headings.
+pub(crate) fn render_figure_text(
+    text: impl Into<SharedString>,
+    size: HeadlineSize,
+    color: Color,
+    cx: &App,
+) -> gpui::Div {
+    div()
+        .text_size(size.rems())
+        .line_height(size.line_height())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color.color(cx))
+        .whitespace_nowrap()
+        .child(text.into())
 }
 
 /// A small colored dot, for a status.

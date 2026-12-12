@@ -596,7 +596,6 @@ impl Render for Shell {
             })
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_usage))
-            .on_action(cx.listener(Self::open_usage_at))
             .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
             // The Agents view's title bar and thread, which Workspaces doesn't show, so the

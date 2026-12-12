@@ -54,20 +54,20 @@ pub(super) fn render_status_row(
 }
 
 /// A section's title, as t3code's `SettingsSection` heading (`text-base font-semibold`).
-pub(super) fn render_section_title(title: impl Into<SharedString>) -> Label {
+pub(crate) fn render_section_title(title: impl Into<SharedString>) -> Label {
     Label::new(title)
         .size(LabelSize::Large)
         .weight(FontWeight::SEMIBOLD)
 }
 
 /// A row's title, as t3code's `SettingsRow` heading (`text-sm font-medium`).
-pub(super) fn render_row_title(title: impl Into<SharedString>) -> Label {
+pub(crate) fn render_row_title(title: impl Into<SharedString>) -> Label {
     Label::new(title).weight(FontWeight::MEDIUM)
 }
 
 /// A row's description, as t3code's (`text-xs text-muted-foreground`). t3code wraps it
 /// `text-pretty`, which GPUI's text has no equivalent of, so it wraps greedily.
-pub(super) fn render_row_description(description: impl Into<SharedString>) -> Label {
+pub(crate) fn render_row_description(description: impl Into<SharedString>) -> Label {
     Label::new(description)
         .size(LabelSize::Small)
         .color(Color::Muted)
