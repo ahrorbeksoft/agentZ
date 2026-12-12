@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agentZ: every coding agent, every account, every machine</title>
-<meta name="description" content="A native app for macOS and Linux for coding agents over the Agent Client Protocol: run Claude Agent, Codex, Factory Droid, Gemini CLI, OpenCode and any ACP agent side by side, across your projects and machines, with several accounts each and real terminals beside them.">
+<title>agentZ: your coding agents, working as a team</title>
+<meta name="description" content="A native app for macOS and Linux that runs coding agents as a team: one agent splits the work into subthreads on Claude, Codex, Devin, Antigravity and more, on every account you have, while agentZ tracks every usage limit.">
 <meta property="og:title" content="agentZ">
-<meta property="og:description" content="Every coding agent, every account, every machine.">
+<meta property="og:description" content="Your coding agents, working as a team.">
 <meta property="og:image" content="https://ahrorbeksoft.github.io/agentZ/screenshot-threads.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -176,17 +176,6 @@
     border-radius: 12px;
     box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.9);
   }
-  .browser {
-    overflow: hidden;
-    background: #1c1c20;
-    border: 1px solid var(--border-strong);
-    border-radius: 12px;
-    box-shadow: 0 40px 100px -40px rgba(0, 0, 0, 0.95);
-  }
-  .browser .bar { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-bottom: 1px solid var(--border); }
-  .browser .bar i { width: 11px; height: 11px; border-radius: 50%; background: #3a3a40; }
-  .browser .bar span { margin: 0 auto; padding: 2px 14px; border-radius: 6px; background: #26262b; color: var(--faint); font: 12px var(--mono); }
-  .browser img { display: block; width: 100%; height: auto; }
 
   .section { max-width: 1180px; margin: 160px auto 0; }
   .section-title { max-width: 760px; margin: 0 auto 56px; text-align: center; }
@@ -298,10 +287,11 @@
 <main>
   <div class="grid" aria-hidden="true"></div>
   <section class="hero">
-    <h1>Every coding agent, every account, every machine.</h1>
-    <p class="lead">Run Claude Agent, Codex, Factory Droid, Gemini CLI, OpenCode and any other
-      <a href="https://agentclientprotocol.com">ACP</a> agent side by side, across your projects
-      and machines, with several accounts each and real terminals beside them.</p>
+    <h1>Your coding agents, working as a team.</h1>
+    <p class="lead">Give one agent the goal. It splits the work across Claude, Codex, Devin,
+      Antigravity and more, each on the account with the most usage left and in its own copy of
+      your project, and they run at once. You answer what they ask; agentZ keeps an eye on
+      every limit.</p>
     <div class="install">
       <code>curl -fsSL https://<wbr>ahrorbeksoft.github.io/<wbr>agentZ/<wbr>install.sh | sh</code>
       <button type="button">Copy</button>
@@ -312,221 +302,113 @@
   <ul class="agents" aria-label="Agents">
     <li style="--icon: url(images/agents/claude-acp.svg)">Claude Agent</li>
     <li style="--icon: url(images/agents/codex-acp.svg)">Codex</li>
-    <li style="--icon: url(images/agents/factory-droid.svg)">Factory Droid</li>
-    <li style="--icon: url(images/agents/gemini.svg)">Gemini CLI</li>
-    <li style="--icon: url(images/agents/github-copilot-cli.svg)">Copilot</li>
-    <li style="--icon: url(images/agents/cursor.svg)">Cursor</li>
     <li style="--icon: url(images/agents/devin.svg)">Devin</li>
-    <li style="--icon: url(images/agents/opencode.svg)">OpenCode</li>
-    <li style="--icon: url(images/agents/amp-acp.svg)">Amp</li>
+    <li style="--icon: url(images/agents/antigravity-acp.svg)">Google Antigravity</li>
     <li style="--icon: url(images/agents/grok-build.svg)">Grok Build</li>
-    <li style="--icon: url(images/agents/antigravity-acp.svg)">Antigravity</li>
-    <li style="--icon: url(images/agents/qwen-code.svg)">Qwen Code</li>
-    <li style="--icon: url(images/agents/goose.svg)">goose</li>
-    <li style="--icon: url(images/agents/kimi.svg)">Kimi CLI</li>
-    <li style="--icon: url(images/agents/junie.svg)">Junie</li>
-    <li style="--icon: url(images/agents/cline.svg)">Cline</li>
-    <li class="more">and any ACP agent</li>
+    <li style="--icon: url(images/agents/qoder.svg)">Qoder CLI</li>
   </ul>
 
   <div class="hero-shot">
     <div class="glow"></div>
-    <img class="window" src="images/threads.webp" width="2624" height="1640"
-      alt="agentZ: threads from several projects and machines in the sidebar, agents working and waiting for input">
+    <img class="window" src="images/hero.webp" width="2624" height="1640"
+      alt="agentZ: one thread has started four subthreads on Codex, Devin, Antigravity and Claude, with a subthread's approval waiting in the parent and other threads working in the sidebar">
   </div>
 
   <section class="section" id="features">
     <div class="section-title">
       <h2>What it does</h2>
-      <p>Everything in agentZ, a section at a time.</p>
+      <p>Run many agents at once, on every account you have, and only step in when they need you.</p>
     </div>
     <div class="tour">
       <div class="row">
         <div class="text">
-          <p class="eyebrow" style="--color: #5b9cff">Projects and threads</p>
-          <h2>Every project and every thread, in one sidebar</h2>
-          <p class="body">Threads from all your projects and machines in one list, with their agent,
-            branch, machine and state: working, waiting for approval, waiting for your answer, or
-            done. Each thread works in the project's folder, in a new git worktree, or in a pasture:
-            an instant copy-on-write copy of the project.</p>
+          <p class="eyebrow" style="--color: #5b9cff">Subthreads</p>
+          <h2>One agent runs the rest</h2>
+          <p class="body">Ask for the whole thing. The agent splits it into subthreads on the
+            agents and models best at each part, each in its own worktree, and they work at the
+            same time. Their questions come up in the parent, finished work reports
+            back, and any subthread opens beside its parent so you can follow it or step in.</p>
           <ul class="points">
-            <li>Diffs by turn, from checkpoints that never touch your branches</li>
-            <li>Pin, reorder, archive and search; titles written for you</li>
-            <li>Chats, for questions outside any project</li>
+            <li>Each subthread on its own agent, model and account</li>
+            <li>Message, steer or stop any of them mid-turn</li>
+            <li>Subthreads on your other machines too</li>
           </ul>
         </div>
         <div class="visual">
-          <img class="window" src="images/thread-working.webp" width="2624" height="1640" loading="lazy"
-            alt="A thread at work, with threads from several projects in the sidebar">
+          <img class="window" src="images/subthreads.webp" width="2624" height="1640" loading="lazy"
+            alt="A parent thread with its subthreads' results, and a subthread open beside it asking a question">
+          <div class="pop">
+            <img class="detail" src="images/detail-question.webp" width="715" height="600" loading="lazy"
+              alt="A subthread on Google Antigravity asking which way to go, answered beside its parent">
+          </div>
         </div>
       </div>
 
       <div class="row flip">
         <div class="text">
-          <p class="eyebrow" style="--color: #b48cf2">Agents</p>
-          <h2>Any ACP agent, and everything it does</h2>
-          <p class="body">Install Claude Agent, Codex, Factory Droid, Gemini CLI, Copilot, Cursor,
-            Devin, OpenCode, Amp and 30 more from the ACP Registry, or add your own command. A
-            thread shows the agent's whole turn: its messages, tool calls with their output, edits
-            as diffs, its plan, and the permissions and answers it asks you for.</p>
-          <ul class="points">
-            <li>Mention files, threads and artifacts with @, and paste images</li>
-            <li>Queue messages while it works, or steer the turn</li>
-            <li>Subagents run as subthreads you can open and stop</li>
-            <li>Import an agent's own past sessions</li>
-          </ul>
-        </div>
-        <div class="visual">
-          <img class="window" src="images/question.webp" width="2624" height="1640" loading="lazy"
-            alt="An agent asking a question in the thread, with choices to pick">
-          <div class="pop">
-            <img class="detail" src="images/detail-approval.webp" width="1650" height="480" loading="lazy"
-              alt="An agent asking permission to run a command">
-          </div>
-        </div>
-      </div>
-
-      <div class="row">
-        <div class="text">
           <p class="eyebrow" style="--color: #5fbf6a">Accounts and usage</p>
-          <h2>Several accounts each, and what's left on them</h2>
-          <p class="body">Add more logins to Claude Agent, Codex, Factory Droid, Devin, Grok Build,
-            Antigravity and Qoder CLI. Each account runs as its own process, so threads on different
-            accounts work in parallel. agentZ reads each account's plan and limits, and colors the
-            bars by pace, so you see whether a limit runs out before it resets.</p>
+          <h2>Every account, and what's left on it</h2>
+          <p class="body">Log in to each agent as many times as you have accounts. Every account
+            runs on its own, so threads on different accounts work in parallel, and agents hand
+            work to the one with the most left. agentZ reads each plan's limits and colors every
+            bar by pace, so you see what runs out before it resets.</p>
           <ul class="points">
-            <li>Pick the account for each thread; its color marks the thread</li>
-            <li>At a used-up limit, continue on the account with the most left</li>
-            <li>Or let agentZ continue the thread when the limit resets, even with the app closed</li>
+            <li>Agent, account, model and effort in one picker</li>
+            <li>At a limit, continue on another account, or let agentZ pick the thread up when it resets</li>
+            <li>Every machine's accounts in one sheet</li>
           </ul>
         </div>
         <div class="visual">
           <img class="window" src="images/usage.webp" width="2624" height="1640" loading="lazy"
-            alt="Settings, Usage: every account's limits, with bars colored by pace">
+            alt="The Usage sheet: two Claude Agent accounts and a Codex account, each limit with what's left and its pace">
           <div class="pop">
-            <img class="detail" src="images/detail-accounts.webp" width="1380" height="810" loading="lazy"
-              alt="Claude Agent's three accounts with their session and weekly usage">
-          </div>
-        </div>
-      </div>
-
-      <div class="row flip">
-        <div class="text">
-          <p class="eyebrow" style="--color: #f08a4b">Continue in another agent</p>
-          <h2>Hand a thread to another agent</h2>
-          <p class="body">Continue with Another Agent starts a thread with another agent, or another
-            account of the same one, in the same checkout, and gives it the conversation so far:
-            your messages, its replies, the tools it used and its plan. You see exactly what goes
-            before you send it, and the two threads link to each other.</p>
-          <ul class="points">
-            <li>The same checkout, so the work goes on where it stopped</li>
-            <li>Preview what the next agent gets</li>
-            <li>Continue on another account of the same agent at a limit</li>
-          </ul>
-        </div>
-        <div class="visual">
-          <img class="window" src="images/continue.webp" width="2624" height="1640" loading="lazy"
-            alt="A thread's menu: Continue with Another Agent, listing agents and their accounts">
-          <div class="pop">
-            <img class="detail" src="images/detail-handoff.webp" width="1400" height="510" loading="lazy"
-              alt="The new thread's composer, with the conversation it continues attached">
+            <img class="detail" src="images/detail-picker.webp" width="1113" height="706" loading="lazy"
+              alt="The model picker: every agent and account down the side, their models, and the thinking effort">
           </div>
         </div>
       </div>
 
       <div class="wide">
         <div class="text">
-          <p class="eyebrow" style="--color: #4fc1c9">Workspaces and terminals</p>
-          <h2>Terminals and agent CLIs, in split panes</h2>
-          <p class="body">The Workspaces view holds shells, agent CLIs and agent threads in tabs of
-            split panes, a workspace for each folder. agentZ sees when Claude Code, Codex, Droid,
-            OpenCode or Gemini CLI is working, done or waiting for you, and tells you.</p>
+          <p class="eyebrow" style="--color: #f08a4b">Stats</p>
+          <h2>What your agents get through</h2>
+          <p class="body">Stats adds up the tokens every agent used and what they'd cost at API
+            prices, by day, agent and model, over every account and machine, and how much the
+            cache saved.</p>
           <ul class="points">
-            <li>Save a tab's layout with its commands, and open it in any workspace</li>
-            <li>Worktrees group under their repository</li>
-            <li>Real terminals with scrollback, find and the mouse, in threads too</li>
+            <li>24 hours to 90 days</li>
+            <li>By agent, model or kind of token</li>
+            <li>With work outside agentZ, if you like</li>
           </ul>
         </div>
-        <img class="window" src="images/workspaces.webp" width="2624" height="1640" loading="lazy"
-          alt="The Workspaces view: Claude Code, Codex and a dev server in split panes">
-      </div>
-
-      <div class="row">
-        <div class="text">
-          <p class="eyebrow" style="--color: #e5b94e">Machines</p>
-          <h2>Your servers, beside your Mac</h2>
-          <p class="body">Add a Mac or a Linux machine over SSH, and agentZ installs its server there
-            and keeps it updated. Its projects, threads, terminals and workspaces show beside this
-            computer's. Each machine's server owns its agents, so quitting the app or losing the
-            connection doesn't stop them.</p>
-          <ul class="points">
-            <li>One repository on several machines is one project</li>
-            <li>New Thread shows how each copy stands in git</li>
-            <li>Agents delegate tasks to another machine's copy</li>
-          </ul>
-        </div>
-        <div class="visual">
-          <img class="window" src="images/projects.webp" width="2624" height="1640" loading="lazy"
-            alt="The projects menu: a project on several machines, this Mac's projects and a server's">
-          <div class="pop">
-            <img class="detail" src="images/detail-machines.webp" width="1380" height="580" loading="lazy"
-              alt="Settings, Machines: this Mac and two machines over SSH, connected">
-          </div>
-        </div>
-      </div>
-
-      <div class="row flip">
-        <div class="text">
-          <p class="eyebrow" style="--color: #f06ba8">Artifacts and designs</p>
-          <h2>Documents and designs, in your browser</h2>
-          <p class="body">Agents publish documents and designs from any thread, and agentZ opens them
-            in your browser, in the app's theme. A document is Markdown with files, exported to
-            Markdown or PDF. A design is a few variants of each decision beside what's there today:
-            pick one, take parts of others, comment, and the agent reads your picks.</p>
-          <ul class="points">
-            <li>Each publish is a new version</li>
-            <li>The Artifacts button lists them by thread</li>
-            <li>@ mentions them in any thread</li>
-          </ul>
-        </div>
-        <div class="visual">
-          <div class="browser">
-            <div class="bar"><i></i><i></i><i></i><span>127.0.0.1:52597/a/03bdf351</span></div>
-            <img src="images/design.webp" width="2624" height="1640" loading="lazy"
-              alt="A design in the browser: variants to pick from, beside today's">
-          </div>
-          <div class="pop">
-            <img class="detail" src="images/detail-design-card.webp" width="1690" height="710" loading="lazy"
-              alt="The design's card in the thread that published it">
-          </div>
-        </div>
+        <img class="window" src="images/stats.webp" width="2624" height="1640" loading="lazy"
+          alt="The Stats sheet: a month's estimated cost, tokens, sessions and cache hits, and the daily cost by agent">
       </div>
 
       <div class="row">
         <div class="text">
           <p class="eyebrow" style="--color: #a1a1aa">Agent control</p>
           <h2>Agents that run other agents</h2>
-          <p class="body">Every agent gets agentZ's own MCP server, and scripts and agent CLIs get the
-            <code>agentz-server call</code> command. With them an agent reads other threads, starts
-            threads and sends them messages, delegates tasks to subthreads on this machine or
-            another, opens terminals and runs commands, never with more permission than the thread
-            that calls it.</p>
+          <p class="body">Every agent gets agentZ's own MCP server, and scripts get the
+            <code>agentz-server call</code> command. With them an agent checks every account's
+            usage, delegates tasks to subthreads here or on another machine, reads and messages
+            other threads in any project, runs commands and publishes documents and designs,
+            never with more permission than the thread that calls it.</p>
           <ul class="points">
-            <li>Delegate a task to another agent, here or on another machine</li>
-            <li>Read and message other threads</li>
-            <li>Publish documents and designs</li>
+            <li>Picks agents and accounts by the usage left</li>
+            <li>Reads and messages threads in any project</li>
+            <li>Publishes documents and designs for you to pick from</li>
           </ul>
         </div>
         <div class="visual">
           <div class="tools">
             <div class="head"><b>agentz</b><span>MCP server · every agent, every account</span></div>
-            <div class="tool"><code>agentz_thread_launch</code><span>Start a thread with any agent, in any project</span></div>
-            <div class="tool"><code>agentz_thread_send</code><span>Send a thread a message</span></div>
+            <div class="tool"><code>delegate_tasks</code><span>Start subthreads on any agent, model and account</span></div>
+            <div class="tool"><code>agentz_usage</code><span>What's left on every account</span></div>
+            <div class="tool"><code>task_send</code><span>Give a running subthread more work</span></div>
+            <div class="tool"><code>agentz_thread_launch</code><span>Start a thread in any project</span></div>
             <div class="tool"><code>agentz_thread_read</code><span>Read another thread's conversation</span></div>
-            <div class="tool"><code>delegate_task</code><span>Hand a task to a subthread, here or on another machine</span></div>
-            <div class="tool"><code>agentz_terminal_start</code><span>Open a terminal and send it keys</span></div>
             <div class="tool"><code>agentz_command_run</code><span>Run a command and wait for its output</span></div>
-            <div class="tool"><code>agentz_project_add</code><span>Add a project</span></div>
             <div class="tool"><code>agentz_design_publish</code><span>Publish a design to pick from</span></div>
             <pre><b>$ agentz-server call delegate_task</b> '{
     "machine": "gpu-box", "agentId": "codex-acp",
@@ -541,18 +423,21 @@
   <section class="section">
     <div class="section-title" style="margin-bottom: 40px"><h2>And the rest</h2></div>
     <div class="extras">
+      <div><h3>Only what needs you</h3><p>Working threads fold into their own shelf. One that asks moves up and waits in the Waiting list, with a sound.</p></div>
+      <div><h3>Your machines</h3><p>Add a Mac or Linux box over SSH. Its agents keep working when the app quits or the connection drops.</p></div>
+      <div><h3>Continue in another agent</h3><p>Hand a thread to another agent or account, with the conversation so far.</p></div>
+      <div><h3>Worktrees and pastures</h3><p>Every thread in its own git worktree or instant copy of the project, with diffs by turn.</p></div>
+      <div><h3>Steer and edit</h3><p>Queue messages or steer a turn in progress, and edit an earlier message to take it another way.</p></div>
+      <div><h3>Workspaces and terminals</h3><p>Shells and agent CLIs in split panes, with real terminals in every thread.</p></div>
+      <div><h3>Documents and designs</h3><p>Agents publish them to your browser; you pick, comment, and the agent reads it.</p></div>
       <div><h3>Skills and MCP servers</h3><p>Added once in Settings, they reach every agent and account.</p></div>
-      <div><h3>Notifications</h3><p>A sound and a notification when a thread finishes or waits for you.</p></div>
-      <div><h3>Storage</h3><p>What agentZ keeps on each machine, and a way to delete what you pick.</p></div>
-      <div><h3>The keyboard</h3><p>The command palette, Go To for every thread and pane, and a shortcuts sheet.</p></div>
-      <div><h3>Zed's themes</h3><p>One, Ayu, Gruvbox, JetBrains and Catppuccin, light and dark.</p></div>
-      <div><h3>Free and open source</h3><p>GPL-3.0, native, and built on Zed's GPUI.</p></div>
+      <div><h3>Themes</h3><p>Four dark and two light surfaces, five accent colors, and a picture behind the window if you like.</p></div>
     </div>
   </section>
 
   <section class="cta" id="install">
     <h2>Install agentZ</h2>
-    <p class="body">Free and open source. One command installs it, and runs again to update.</p>
+    <p class="body">Free and open source, native on macOS and Linux. One command installs it, and runs again to update.</p>
     <div class="install">
       <code>curl -fsSL https://<wbr>ahrorbeksoft.github.io/<wbr>agentZ/<wbr>install.sh | sh</code>
       <button type="button">Copy</button>

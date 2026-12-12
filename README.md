@@ -1,15 +1,13 @@
-> [!IMPORTANT]
-> Remove this line to confirm you've reviewed this PR before submitting.
-
 <p align="center"><img src="crates/app/resources/app-icon.png" width="128" alt="agentZ icon"></p>
 
 # agentZ
 
 A native app for macOS and Linux for working with coding agents over the
-[Agent Client Protocol](https://agentclientprotocol.com) (ACP). Run Claude Agent, Codex, Factory
-Droid, Gemini CLI, OpenCode and any other ACP agent side by side, across your projects and
-machines, with several accounts each and real terminals beside them. A background server on each
-machine keeps the agents working while the app is closed. It is built on GPUI,
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP). Run Claude Agent, Codex, Devin,
+Google Antigravity, Grok Build and Qoder CLI side by side, across your projects and machines, with
+several accounts each and real terminals beside them. Give one agent the goal and it hands the
+parts to the others as subthreads, each on the account with the most usage left. A background
+server on each machine keeps the agents working while the app is closed. It is built on GPUI,
 [Zed](https://zed.dev)'s UI framework.
 
 Website: <https://ahrorbeksoft.github.io/agentZ/>
@@ -18,37 +16,48 @@ Website: <https://ahrorbeksoft.github.io/agentZ/>
 
 ## What it does
 
+### Subthreads
+
+- **One agent runs the rest.** Ask for the whole thing, and the agent splits it into subthreads
+  on the agents, models and accounts best at each part, each in its own worktree or pasture,
+  working at the same time. They show in a card in the parent's turn and in the thread panel's
+  lineage, and any of them opens beside its parent.
+- **They come back to the parent.** A subthread's question waits in the parent, and its result
+  reports back as it finishes. Message, steer or stop any of them mid-turn, on this machine or
+  another one.
+- **Agents' own subagents** (Claude Agent's) run as subthreads too.
+
 ### Agents
 
-- **Any ACP agent.** Install and update agents from the
-  [ACP Registry](https://github.com/agentclientprotocol/registry) in Settings › Agents: Claude
-  Agent, Codex, Factory Droid, Gemini CLI, GitHub Copilot, Cursor, Devin, OpenCode, Amp, Grok
-  Build, Google Antigravity, Qwen Code and about 30 more. Or add your own command as a custom
-  agent. Log in the way each agent offers: in the browser, with an API key or a gateway, or in a
-  terminal, on this computer or a remote one.
+- **The agents agentZ keeps accounts for.** Install and update Claude Agent, Codex, Devin, Grok
+  Build, Google Antigravity and Qoder CLI from the
+  [ACP Registry](https://github.com/agentclientprotocol/registry) in Settings › Agents, or add
+  your own command as a custom agent. Log in the way each agent offers: in the browser, with an
+  API key or a gateway, or in a terminal, on this computer or a remote one.
 - **The agent's whole turn.** Messages, tool calls with their output, edits as diffs, the
   agent's plan, permission requests, the questions and forms it asks, images, Mermaid diagrams,
   slash commands, and the agent's models and modes.
 - **A composer that keeps up.** Mention files, folders, other threads and artifacts with @, and
-  paste images. Queue messages while the agent works, or steer the turn in progress. What you
-  type is kept as a draft until you send it.
-- **Subagents** run as subthreads you can open, follow and stop: Claude Agent's own subagents,
-  Droid's tasks, and tasks one agent hands to another through agentZ.
+  paste images. Queue messages while the agent works, or steer the turn in progress. Edit an
+  earlier message to take the thread another way. What you type is kept as a draft until you
+  send it.
 - **Import** an agent's own past sessions as threads.
 
 ### Accounts and usage
 
-- **Several accounts per agent.** Add more logins to Claude Agent, Codex, Factory Droid, Devin,
-  Grok Build, Google Antigravity and Qoder CLI. Each account runs as its own process with its
-  own login, sessions and settings, so threads on different accounts work in parallel. Pick the account for
-  each new thread, or set the one new threads take. Each account's color marks its threads.
+- **Several accounts per agent.** Log in to each agent as many times as you have accounts. Each
+  account runs as its own process with its own login, sessions and settings, so threads on
+  different accounts work in parallel. Pick the account for each new thread, or set the one new
+  threads take. Each account's color marks its threads.
 - **Usage at a glance.** agentZ reads each account's plan and limits and shows what's left: as a
-  gauge in the thread's composer, on each account's card, and for every account in
-  Settings › Usage, with a timeline of the windows to come. The bars are colored by pace, so you
-  see whether a limit runs out before it resets.
+  gauge in the thread's composer and for every account on every machine in the Usage sheet, with a
+  timeline of the windows to come. The bars are colored by pace, so you see whether a limit runs
+  out before it resets.
 - **Keep going at a limit.** When a turn stops at a used-up limit, continue the thread on the
   account with the most left, or let agentZ continue it by itself when the limit resets, even
-  with the app closed. Codex's limit resets and Droid's Droid Core are a click away.
+  with the app closed. Codex's limit resets are a click away.
+- **Stats.** The tokens every agent used and what they'd cost at API prices, by day, agent and
+  model, over every account and machine, and how much the cache saved.
 
 ### Continue in another agent
 
@@ -60,8 +69,9 @@ goes before you send, and the two threads link to each other.
 ### Projects, threads and checkouts
 
 - **Every project in one sidebar.** Threads from all your projects and machines, with their
-  agent, branch, machine and state: working, waiting for approval, waiting for your answer, or
-  done. Pin, drag to reorder, archive and search them; titles can be generated for you.
+  agent, branch, machine and state. Working threads fold into their own shelf, and one that
+  needs you moves up and waits in the Waiting list. Pin, drag to reorder, snooze, archive and
+  search them; titles can be generated for you.
 - **A checkout per thread.** A thread works in the project's folder, in a new git worktree, or in
   a pasture: an instant copy-on-write copy of the project. Pastures sync from the project and
   bring their branch back.
@@ -74,7 +84,7 @@ goes before you send, and the two threads link to each other.
 ### Workspaces and terminals
 
 - **The Workspaces view.** Workspaces rooted at a folder, with tabs of split panes holding
-  shells, agent CLIs (Claude Code, Codex, Droid, OpenCode, Gemini CLI, Cursor and more) and agent
+  shells, agent CLIs (Claude Code, Codex, Devin, Antigravity, OpenCode and more) and agent
   threads. agentZ sees when an agent CLI is working, done or waiting for you, and tells you. Save
   a tab's layout with its commands and open it in any workspace. Worktrees group under their
   repository.
@@ -105,10 +115,10 @@ thread, and @ mentions them in any thread.
 ### Agent control
 
 Every agent gets agentZ's own MCP server, and scripts and agent CLIs get the
-`agentz-server call` command. With them an agent lists and reads other threads, starts threads
-and sends them messages, delegates tasks to subthreads on this machine or another, opens
-terminals, runs commands and adds projects. It never gets more permission than the thread that
-calls it.
+`agentz-server call` command. With them an agent checks every account's usage, delegates tasks
+to subthreads on this machine or another, lists, reads and messages threads in any project,
+opens terminals, runs commands and publishes documents and designs. It never gets more
+permission than the thread that calls it.
 
 ### Everything else
 
@@ -120,7 +130,8 @@ calls it.
 - **The keyboard** reaches everything: the command palette (Cmd-Shift-P), Go To (Cmd-P) for
   every thread, workspace, tab and pane, and the shortcuts sheet (Cmd-/). On Linux, Ctrl stands
   for Cmd.
-- **Zed's themes**: One, Ayu, Gruvbox, JetBrains and Catppuccin, light and dark.
+- **Themes**: four dark and two light surfaces, five accent colors, and a picture behind the
+  window.
 
 ## Install
 

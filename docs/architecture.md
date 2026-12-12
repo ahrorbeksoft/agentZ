@@ -236,8 +236,11 @@ server's designated requirement, so it survives updates as the app's does.
   published when `site/` changes: the hero with the agents' icons from the ACP Registry
   (`site/images/agents/`), then a section per feature, each with a window and a detail cut out
   of one (`site/images/`). Its screenshots show demo data only: custom agents running the mock
-  agent under real agents' names with scripted, real-looking turns, rendered as in Testing in
-  `AGENTS.md`, with macOS's traffic lights and rounded corners drawn on afterwards.
+  agent under real agents' names (so they get the registry's icons) with scripted turns and
+  fictional accounts, in the default theme, rendered as in Testing in `AGENTS.md`, with macOS's
+  traffic lights and rounded corners drawn on afterwards. They show what the page is about:
+  one thread handing a goal to subthreads on several agents and accounts, the Usage and Stats
+  sheets and the model picker, with no permission prompts.
   `site/screenshot-threads.png` is the README's picture and the page's preview image.
 
 ### Data
