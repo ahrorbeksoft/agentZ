@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server without the app Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="standalone-server" data-title="Server without the app">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Server without the app <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You asked for three things: <b><code>agentz-server</code> on a machine with no app at all</b> (installed by itself, started at boot, looked at from a shell); <b>the app using a server that’s already there</b>, on this Mac and on SSH machines, and installing its own only where there’s none; and <b><code>agentz-server status</code></b> to see whether it works.</p>
+<p><b>How it works today</b>: <code>site/install.sh</code> installs only the app. A server reaches another machine only through the app, which uploads it to <code>~/.agentz/server/agentz-server</code> over SSH and runs <code>proxy</code>, which starts it detached if nothing listens. On this Mac the app starts the server next to itself if nothing listens on <code>server.sock</code>, and Settings’ Start at login runs <code>agentz-server start</code> once at login. Update Server hands off live: the old server starts the binary now at its own path, hands it its terminals and agents, and exits. That handoff is what a service manager gets wrong (topic 3): systemd stops the whole service when the process it started exits, and launchd’s KeepAlive starts a second copy.</p>
+<p><b>The models</b>: <b>t3code</b> for installing (<code>scripts/install.sh</code>: one binary, a shim in <code>~/.local/bin</code>), the boot service (<code>serviceLauncher.ts</code>, <code>bootService.ts</code>: a launcher run by a systemd user unit with linger, or a launchd agent), <code>t3 service status</code>’s named problems, and adopting a server it finds over SSH. <b>herdr</b> for <code>herdr status</code> (running, version, protocol, restart needed, binary stale), starting detached with no service manager, and one install path. Options marked <b>new</b> come from neither Zed, t3code, herdr nor cow. Windows (Task Scheduler) is the Windows round’s; it’s named here only where it belongs. Pairing a browser (<code>agentz-server pair</code>) is the network access round’s.</p>
+<p>The plan is in <code>design/standalone-server/plan.md</code>. The mocks use three machines: <b>This Mac</b>, with the app; <b>devbox1</b>, a Linux box at home whose server the app installed over SSH; and <b>proton</b>, a VPS with no app, its server installed by the script and run at boot. Today’s images are earlier rounds’ renders of the app’s own code.</p>`;
+</script>
+<script src="../network-access/mock-network.js"></script>
+<script src="mock-server.js"></script>
+<script src="topics-install.js"></script>
+<script src="topics-cli.js"></script>
+<script src="topics-app.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
