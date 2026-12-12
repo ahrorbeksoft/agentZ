@@ -2,11 +2,13 @@
 //! `design/composer-subthreads` topic 13 C): a strip on top with a tile per agent, what it has
 //! left across all its accounts and which account has most; under it a bordered group per
 //! agent with a row per account and its limit windows side by side. A login on several
-//! machines is one row naming them. Its header's "All machines ⌄" picks the machines, which
-//! the app's settings remember, and ↻ reads every account again; a line under it says while
-//! reads are partial or a machine can't be reached. The limit timeline follows the groups.
-//! The External login, which agentZ never uses, isn't here. Its text sizes and colors are the
-//! Settings page's for the same roles, and its bars the thread panel meters'.
+//! machines is one row naming them. Its header, the same on the Activity & Cost tab
+//! (`sheet_header.rs`), picks the machines, which the app's settings remember, and each
+//! agent's ↻ reads its accounts again; a line under it says while reads are partial or a
+//! machine can't be reached. The limit timeline follows the groups. The External login,
+//! which agentZ never uses, isn't here. Its text sizes, rows and insets are the Settings
+//! page's for the same roles (`design/usage-3` topics 1 A, 2 B, 4 A), and its bars the
+//! thread panel meters'.
 //!
 //! `accounts.rs` merges the machines' accounts, `pool.rs` adds an agent's up, `rows.rs` draws
 //! the groups and rows, and `hover_card.rs` a row's hover card.
@@ -40,8 +42,8 @@ use crate::controls::spinner;
 use crate::machines::{MachineId, Machines};
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
-    self, CloseSheet, MachineFilter, Reach, join_names, machine_items, machine_reach,
-    machine_state, render_filter_menu, render_sheet_header, render_usage_stats_tabs,
+    self, CloseSheet, MachineFilter, Reach, join_names, machine_filter, machine_reach,
+    machine_state, render_sheet_header,
 };
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
 use accounts::{
@@ -54,7 +56,7 @@ const TICK: Duration = Duration::from_secs(30);
 /// mustn't keep it spinning.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// What the Usage sheet shows, kept in the app's settings (topic 18 D).
+/// What the Usage sheet shows on both its tabs, kept in the app's settings (topic 18 D).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UsageFilters {
@@ -145,23 +147,9 @@ impl UsageView {
         }
     }
 
-    fn filters(cx: &App) -> UsageFilters {
-        AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .usage_filters
-            .clone()
-    }
-
-    fn set_machine_filter(machines: MachineFilter, cx: &mut App) {
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.usage_filters.machines = machines, cx)
-        });
-    }
-
     /// The machines the menu ticks, in the machines' order.
     fn shown_machines(&self, cx: &App) -> Vec<MachineId> {
-        let filter = Self::filters(cx).machines;
+        let filter = machine_filter(cx);
         self.machines
             .read(cx)
             .clients()
@@ -428,29 +416,13 @@ impl UsageView {
                 Some((machine, self.machine_state(machine, cx)?))
             })
             .collect();
-        let items = machine_items(cx, move |machine, _| states.get(&machine).cloned());
-        let menu = render_filter_menu(
-            "usage-machines",
-            "All machines",
-            "machines",
-            items,
-            Rc::new(|cx| Self::filters(cx).machines),
-            Rc::new(Self::set_machine_filter),
-            None,
-            window,
-            cx,
-        );
-        let tabs = render_usage_stats_tabs(
+        render_sheet_header(
             false,
+            states,
             |_, _, _| {},
             cx.listener(|_, _, _, cx| cx.emit(UsageViewEvent::OpenStats)),
-        );
-        render_sheet_header(
-            "Usage",
-            vec![menu],
-            vec![tabs],
-            None,
             cx.listener(|_, _, _, cx| cx.emit(UsageViewEvent::Close)),
+            window,
             cx,
         )
     }
@@ -515,7 +487,8 @@ impl UsageView {
             h_flex()
                 .debug_selector(|| "usage-status".into())
                 .flex_none()
-                .px(px(18.))
+                // Where the header's text starts (topic 4 A).
+                .px_5()
                 .py_2()
                 .gap_2()
                 .border_b_1()
@@ -652,9 +625,9 @@ impl Render for UsageView {
                         v_flex()
                             .id("usage-body")
                             .size_full()
-                            .px(px(26.))
-                            .py(px(24.))
-                            .gap(px(20.))
+                            .px(px(24.))
+                            .py(px(20.))
+                            .gap(px(16.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             // Each its own height, not shrunk to fit the sheet: the body

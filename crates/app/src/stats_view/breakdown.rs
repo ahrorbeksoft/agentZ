@@ -14,7 +14,9 @@ use super::StatsView;
 use super::filters::{StatsBreakdown, StatsMetric};
 use super::format::{self, Names};
 use crate::machines::MachineId;
-use crate::settings_page::{render_row_description, render_row_title, render_section_title};
+use crate::settings_page::{
+    SETTINGS_CORNER_RADIUS, render_row_description, render_row_title, render_section_title,
+};
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_stats::{AccountKey, Figures, MergedStats, ModelKey, ProjectKey, Row};
 
@@ -152,6 +154,11 @@ pub(super) fn line_share(line: &Line, merged: &MergedStats, metric: StatsMetric)
     )
 }
 
+/// Where everything in the card starts (`design/usage-3` topic 4 A).
+const CARD_INSET: Pixels = px(16.);
+/// A row the height of the Limits tab's timeline lanes, a Settings row's size (topic 2 B).
+const ROW_HEIGHT: Pixels = px(44.);
+
 pub(super) fn render_breakdown(
     breakdown: StatsBreakdown,
     lines: &[Line],
@@ -195,7 +202,7 @@ pub(super) fn render_breakdown(
     };
     let head = h_flex()
         .h(px(38.))
-        .px(px(20.))
+        .px(CARD_INSET)
         .border_b_1()
         .border_color(colors.border)
         .child(div().w(px(32.)).flex_none().child(column("#")))
@@ -221,8 +228,8 @@ pub(super) fn render_breakdown(
         h_flex()
             .id(("stats-row", index))
             .debug_selector(move || format!("stats-row-{index}"))
-            .h(px(52.))
-            .px(px(20.))
+            .h(ROW_HEIGHT)
+            .px(CARD_INSET)
             .when(index > 0, |row| {
                 row.border_t_1().border_color(colors.border)
             })
@@ -280,7 +287,7 @@ pub(super) fn render_breakdown(
                     .child(
                         div()
                             .flex_1()
-                            .h(px(9.))
+                            .h(px(6.))
                             .rounded_full()
                             // The meters' track, as the thread panel's.
                             .bg(colors.element_background)
@@ -336,7 +343,7 @@ pub(super) fn render_breakdown(
     });
     v_flex()
         .debug_selector(|| "stats-breakdown".into())
-        .rounded(px(14.))
+        .rounded(SETTINGS_CORNER_RADIUS)
         // As Settings' groups of rows.
         .bg(colors.panel_background)
         .border_1()
@@ -345,8 +352,8 @@ pub(super) fn render_breakdown(
         .overflow_hidden()
         .child(
             h_flex()
-                .px(px(20.))
-                .py(px(16.))
+                .px(CARD_INSET)
+                .py(px(10.))
                 .border_b_1()
                 .border_color(colors.border)
                 .child(render_section_title("Breakdown"))

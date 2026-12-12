@@ -482,13 +482,10 @@ fn scanning_keeps_layout_steady_and_waits_for_empty_state(cx: &mut TestAppContex
     assert!(!drawn(cx, "stats-empty"));
 
     cx.update(|_, cx| {
-        StatsView::update_filters(
-            |filters| {
-                filters.machines.set_shown(&DEVBOX, false);
-                filters.machines.set_shown(&PROTON, false);
-            },
-            cx,
-        )
+        let mut machines = crate::sheet_header::machine_filter(cx);
+        machines.set_shown(&DEVBOX, false);
+        machines.set_shown(&PROTON, false);
+        crate::sheet_header::set_machine_filter(machines, cx)
     });
     cx.run_until_parked();
     assert!(!drawn(cx, "stats-partial"));

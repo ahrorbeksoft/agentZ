@@ -114,7 +114,7 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     let sheet = bounds(cx, "stats-sheet");
     assert_fills_the_window(sheet, bounds(cx, "stats-backdrop"));
     for part in [
-        "stats-machines",
+        "usage-machines",
         "stats-agents",
         "stats-range",
         "stats-metric",
@@ -166,7 +166,50 @@ fn a_sheet_opened_over_another_takes_its_place(cx: &mut TestAppContext) {
     assert!(terminal_is_focused(&shell, cx));
 }
 
-/// The Stats header's range and Cost | Tokens are kept in the app's settings, so the sheet
+/// The header is Settings' bar (`design/usage-3` topic 5 A), the same on both tabs: 48 px,
+/// the breadcrumb 20 px in with "Usage › All machines ⌄", the switch and × in the same places.
+/// Stats' agent filter and ↻ sit in its own toolbar, under the header.
+#[gpui::test]
+fn the_header_is_the_same_on_both_tabs(cx: &mut TestAppContext) {
+    let (shell, cx) = shell_with_a_terminal(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_usage(&OpenUsage, window, cx)
+    });
+    cx.run_until_parked();
+    let parts = [
+        "usage-header",
+        "usage-breadcrumb",
+        "usage-machines",
+        "usage-sheet-tabs",
+        "close-usage",
+    ];
+    let usage: Vec<_> = parts.iter().map(|part| bounds(cx, part)).collect();
+    let header = usage[0];
+    assert_eq!(header.size.height, px(48.));
+    let sheet = bounds(cx, "usage-sheet");
+    // Inside the sheet's 1 px border.
+    assert_eq!(header.top() - sheet.top(), px(1.));
+    assert_eq!(usage[1].left() - header.left(), px(20.));
+    assert!(cx.debug_bounds("stats-agents").is_none());
+    assert!(cx.debug_bounds("stats-refresh").is_none());
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_stats(&OpenStats, window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(shown_sheet(&shell, cx), Some("stats"));
+    let stats: Vec<_> = parts.iter().map(|part| bounds(cx, part)).collect();
+    assert_eq!(usage, stats);
+    let toolbar = bounds(cx, "stats-toolbar");
+    assert!(toolbar.top() >= header.bottom());
+    for part in ["stats-agents", "stats-refresh"] {
+        let part = bounds(cx, part);
+        assert!(toolbar.contains(&part.center()), "{part:?} in {toolbar:?}");
+    }
+    assert_eq!(bounds(cx, "stats-refresh").size.height, px(22.));
+}
+
+/// The Stats toolbar's range and Cost | Tokens are kept in the app's settings, so the sheet
 /// opens again as it was left.
 #[gpui::test]
 fn the_stats_header_picks_are_remembered(cx: &mut TestAppContext) {

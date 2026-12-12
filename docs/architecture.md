@@ -749,49 +749,67 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   centered modal sheet capped at `1020 × 820` (`SHEET_MIN = 860 × 580`, `SHEET_MAX = 1020 × 820`;
   the same `render_sheet`: dimmed window, a press outside, × or Escape closes it, focus given
   back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
-  in the 56 px header to jump between them in place. One sheet shows at a time (`replace_sheet`).
-  Both headers are `sheet_header.rs`'s: the view's name, breadcrumb menus of ticks (`render_filter_menu`),
-  the tab switch, Stats' ↻ (spinning while it works; Usage has one per agent instead) and ×.
+  in the header to jump between them in place. One sheet shows at a time (`replace_sheet`).
+  The header is one, the same on both tabs (`sheet_header::render_sheet_header`;
+  `design/usage-3` topic 5 A and the user's comment there): Settings' 48 px bar
+  (`settings_page::render_header_bar`, shared with Settings' header, 20 px in) with the
+  breadcrumb "Usage › All machines ⌄" (14 medium, "Usage" muted as Settings' first crumb), the
+  switch at 12 and ×; switching tabs changes nothing in it. Its machine menu (a menu of ticks,
+  `render_filter_menu`) is one pick for both tabs (`sheet_header::machine_filter`, kept in
+  `usage_filters`). What only one tab has sits in that tab: each Usage agent card's ↻, and
+  Stats' "All agents ⌄" and ↻ in its toolbar.
 - **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card}.rs`,
-  `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A): centered in a `960 px`
-  reading column of cards filled as Settings' groups of rows (`panel_background`, with
-  `theme_colors::soft_card_shadow`). Its text is Settings' for the same roles (an agent's name
-  as a section's title, an account's as a row's, details as descriptions:
-  `settings_page::{render_section_title, render_row_title, render_row_description}`) and
-  its figures on the app's headline scale (`controls::render_figure_text`), so they grow with
-  the text size; the Stats sheet's are set the same way.
+  `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A, sized by
+  `design/usage-3` topics 1 A, 2 B, 3 B, 4 A): centered in a `960 px` reading column (24 / 20
+  in, cards 16 apart) of cards filled as Settings' groups of rows (`panel_background`,
+  rounded 12, with `theme_colors::soft_card_shadow`). Its text is Settings' for the same
+  roles (an agent's name as a section's title, 14 semibold; an account's as a row's, 14;
+  details as descriptions, 12: `settings_page::{render_section_title, render_row_title,
+  render_row_description}`) and its figures on the app's headline scale
+  (`controls::render_figure_text`) a step under its top: pooled figures 16, "38% left" 14,
+  window names 12 medium muted, so they grow with the text size; no text is under 11. Its
+  rows are Settings' size: everything in a card starts 16 in, agent headers 16 / 10 in with a
+  22 px tile, account rows 16 / 12 in with a 24 px avatar, window cards 10 / 8 in, rounded 8,
+  8 apart, with 6 px bars, and the pace and reset share a line while they fit, the reset
+  wrapping under the pace when not, so "Runs out in …" isn't cut off three across. The
+  status line starts where the header's text does (20 in).
   Each agent is one unified elevated card (`rows.rs`): its header holds the agent icon, name,
   account count, pooled remaining percentages (pooled with full pool qualifiers via
-  `pool.rs` and `windows_with_pool_labels`), and the agent's own ↻, which reads its accounts
+  `pool.rs` and `windows_with_pool_labels`), and the agent's own ↻ (a 22 px button with the
+  14 px icon, `sheet_header::render_refresh_button`, its tooltip "Refresh Claude Agent's
+  usage · read 2m ago" with its accounts' least recent read), which reads its accounts
   again on every machine that's in and spins until they come in (`UsageView::refresh`, the
   user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
   spacious account rows (one row per merged login across machines; not links, since a stray
   click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
-  window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 12 px rounded
+  window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
   bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
   `UsageTone::hsla`, shared with the panel: green, amber at 15% or less or ahead of pace, red
   at 10% or less; `Used up` a red pill), percentages and pace words in the same tier's color,
   and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
   timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
   total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
-  filled consistently with `% left` inside the visible bar, with a 244 px account column and
-  labels placed cleanly beside short bars.
+  filled consistently with `% left` inside the visible bar, with a 220 px account column, 44 px
+  lanes with 22 px bars and 18 px avatars, and labels placed cleanly beside short bars.
 - **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
-  breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A): header
-  carries "All machines ⌄", "All agents ⌄", `Limits | Activity & Cost`, ↻ and ×; the centered
-  `960 px` body opens with a clean toolbar (range `24h | 7d | 30d | 90d`, span, "Include work
-  outside agentZ" switch, `Cost | Tokens`), followed by an accented Hero primary card for the
-  active metric beside 4 elevated stat cards (`figures.rs`), a framed 250 px rounded stacked
+  breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A, with
+  `design/usage-3`'s text, rows and insets): the Usage sheet's header (Usage and Stats
+  sheets); the centered `960 px` body (24 / 20 in, cards 16 apart, rounded 12, 16 in) opens
+  with a clean toolbar (`StatsView::render_toolbar`: range `24h | 7d | 30d | 90d`, span, "All
+  agents ⌄" framed at 12, "Include work outside agentZ" switch, `Cost | Tokens` and the 22 px
+  ↻), followed by an accented Hero primary card for the active metric (its figure 18) beside
+  4 elevated stat cards (12 medium labels over 16 figures, as the Limits tab's pooled ones;
+  `figures.rs`), a framed 250 px rounded stacked
   bar chart with clean 3-step round Y-axis gridlines, 4-hour X-axis ticks on 24 h, and agent
-  totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (the theme's blue, cyan, yellow and magenta; `14 px` bar + 4 stat
-  blocks with percentages), and a framed `Breakdown` table with a dedicated tracked `Share` bar
+  totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (the theme's blue, cyan, yellow and magenta; `6 px` bar + 4 stat
+  blocks with percentages, sized as the Limits tab's window cards), and a framed `Breakdown` table with a dedicated tracked 6 px `Share` bar
   column, each bar filling its row's share of the track (`share_bar_width`, a sliver at the
-  least), and 52 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`),
+  least), and 44 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`),
   held to the sheet's height and scrolling, so at a large text size its name and Close stay
   in view. A model with unpriced tokens, or a price set, has Set price (topic 18 C): per million input, output,
   cache read and cache write tokens, or priced as another model, sent to each machine its
   row's figures come from, which are then asked again. Figures still coming are dimmed while
-  the header's Refresh icon spins (no partial banner shifts the layout), an empty range says
+  the toolbar's Refresh icon spins (no partial banner shifts the layout), an empty range says
   "No usage in the past 30 days." in the table, and the foot says the costs are API-equivalent
   estimates with the prices' date (topic 16 C) and which agents' usage isn't counted yet.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
@@ -827,7 +845,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   t3code's `SettingsSidebarNav` and `SidebarMenuButton`: 32 px rows 10 px in with 8 px
   corners, 4 px apart, 16 px icons and 14 px medium labels in the muted color, the open one
   with the selected fill and in full text, the hovered one with the hover fill and full text.
-  Over the page is t3code's header bar (`PageHeader`, `render_header`; `_chat.settings.tsx`,
+  Over the page is t3code's header bar (`PageHeader`, `render_header`, drawn by
+  `render_header_bar`, which the Usage sheet's header shares; `_chat.settings.tsx`,
   `SettingsBreadcrumb`): 48 px with a line under it, holding the breadcrumb "Settings ›
   General" (14 px medium, all but the open page muted), the page's actions at the right (the
   machine or Shared picker, Add Agent, Add Skill, Add Server, Update All and Add Machine, a

@@ -1,24 +1,26 @@
-//! What the Usage and Stats sheets' headers share (`design/usage-stats` topics 15 A, 18 B):
-//! the view's name, then t3code's breadcrumb menus of ticks ("All machines ⌄"), and ↻ and ×
-//! at the right; and the filters those menus keep, which the app's settings remember.
+//! The Usage sheet's header, the same on its Limits and Activity & Cost tabs (`design/usage-3`
+//! topic 5 A and its comment): Settings' header bar with the breadcrumb "Usage › All
+//! machines ⌄", the `Limits | Activity & Cost` switch and ×. Also t3code's breadcrumb menus
+//! of ticks (`design/usage-stats` topics 15 A, 18 B), the filters they keep, which the app's
+//! settings remember, and the ↻ both tabs draw.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, KeyBinding, Window, actions};
+use gpui::{AnyElement, App, FontWeight, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
 use ui::{
     ButtonLike, CommonAnimationExt as _, ContextMenu, DropdownMenu, DropdownStyle,
     ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*,
 };
 
+use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::server_client::MachineStatus;
+use crate::settings_page::{render_crumb_separator, render_first_crumb, render_header_bar};
 
 /// The sheets' key context, where Escape closes them.
 pub(crate) const KEY_CONTEXT: &str = "UsageSheet";
-/// The header's height (`design/app-redesign` topic 6 B: comfortable 56 px sheet header).
-const HEADER_HEIGHT: Pixels = px(56.);
 
 actions!(
     sheet,
@@ -101,6 +103,23 @@ impl<T: Ord + Clone> Filter<T> {
 /// The machines a view shows.
 pub(crate) type MachineFilter = Filter<MachineId>;
 
+/// The machines both tabs show: the header's "All machines ⌄", one pick for both, so switching
+/// tabs changes nothing in the header.
+pub(crate) fn machine_filter(cx: &App) -> MachineFilter {
+    AppSettingsStore::global(cx)
+        .read(cx)
+        .settings()
+        .usage_filters
+        .machines
+        .clone()
+}
+
+pub(crate) fn set_machine_filter(machines: MachineFilter, cx: &mut App) {
+    AppSettingsStore::global(cx).update(cx, |store, cx| {
+        store.update(|settings| settings.usage_filters.machines = machines, cx)
+    });
+}
+
 /// An entry of a breadcrumb menu: what it ticks, its name and icon, and a state after it
 /// ("Connecting…", "Can't be reached").
 pub(crate) struct MenuItem<T> {
@@ -134,12 +153,22 @@ pub(crate) fn machine_items(
 /// Rows a breadcrumb menu adds after its items, as it's rebuilt.
 pub(crate) type MenuRows = Rc<dyn Fn(ContextMenu, &mut App) -> ContextMenu>;
 
+/// Where a menu of ticks sits, which sets how its trigger looks.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum MenuPlace {
+    /// A crumb of the header's breadcrumb, 14 medium as Settings' open page.
+    Crumb,
+    /// In a toolbar, framed at 12 as the switches beside it.
+    Toolbar,
+}
+
 /// A breadcrumb menu of ticks (t3code's `UsageEnvironmentFilter` and `UsageProviderFilter`):
 /// All, a line, then each item, staying open as they're ticked. `filter` reads what's kept
 /// now, as the menu is rebuilt after each tick, and `on_change` keeps a new one. `more` adds
 /// rows after the items (Stats' External switches).
 pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
     id: &'static str,
+    place: MenuPlace,
     all: &'static str,
     noun: &'static str,
     items: Vec<MenuItem<T>>,
@@ -195,12 +224,22 @@ pub(crate) fn render_filter_menu<T: Ord + Clone + 'static>(
             None => menu,
         }
     });
-    let trigger = Label::new(label).color(Color::Muted).into_any_element();
+    let (trigger, style) = match place {
+        MenuPlace::Crumb => (
+            Label::new(label).weight(FontWeight::MEDIUM),
+            DropdownStyle::Ghost,
+        ),
+        MenuPlace::Toolbar => (
+            Label::new(label).size(LabelSize::Small),
+            DropdownStyle::Bordered,
+        ),
+    };
     div()
         .debug_selector(move || id.to_string())
+        .flex_none()
         .child(
-            DropdownMenu::new_with_element(id, trigger, menu)
-                .style(DropdownStyle::Ghost)
+            DropdownMenu::new_with_element(id, trigger.into_any_element(), menu)
+                .style(style)
                 .trigger_icon(IconName::ChevronDown),
         )
         .into_any_element()
@@ -266,60 +305,58 @@ pub(crate) fn render_usage_stats_tabs(
         .into_any_element()
 }
 
-/// The header: the view's name and its breadcrumb menus at the left, `controls` then ↻ and ×
-/// at the right.
+/// The header, the same on both tabs: "Usage › All machines ⌄" (each machine's state in the
+/// menu as `states` gives it), the switch with `is_stats`'s tab picked, and ×.
 pub(crate) fn render_sheet_header(
-    name: &'static str,
-    crumbs: Vec<AnyElement>,
-    controls: Vec<AnyElement>,
-    refresh: Option<AnyElement>,
+    is_stats: bool,
+    states: HashMap<MachineId, (SharedString, Color)>,
+    on_limits: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    on_stats: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
-    let colors = cx.theme().colors();
-    let close_selector = format!("close-{}", name.to_lowercase());
-    h_flex()
-        .h(HEADER_HEIGHT)
-        .flex_none()
-        .pl(px(22.))
-        .pr(px(14.))
-        .gap_1p5()
-        .bg(colors.panel_background)
-        .border_b_1()
-        .border_color(colors.border)
+    let machines = render_filter_menu(
+        "usage-machines",
+        MenuPlace::Crumb,
+        "All machines",
+        "machines",
+        machine_items(cx, move |machine, _| states.get(&machine).cloned()),
+        Rc::new(machine_filter),
+        Rc::new(set_machine_filter),
+        None,
+        window,
+        cx,
+    );
+    let close = div()
+        .debug_selector(|| "close-usage".into())
         .child(
-            div().mr_1().child(
-                Label::new(name)
-                    .size(LabelSize::Large)
-                    .weight(gpui::FontWeight::SEMIBOLD),
-            ),
+            IconButton::new("close-usage", IconName::Close)
+                .icon_size(IconSize::Small)
+                .tooltip(move |_, cx| Tooltip::for_action("Close Usage", &CloseSheet, cx))
+                .on_click(on_close),
         )
-        .children(crumbs.into_iter().flat_map(|crumb| {
-            [
-                Label::new("›").color(Color::Placeholder).into_any_element(),
-                crumb,
-            ]
-        }))
-        .child(div().flex_1())
-        .child(h_flex().gap_2().children(controls))
-        .children(refresh)
-        .child(
-            div().debug_selector(move || close_selector).child(
-                IconButton::new(SharedString::from(format!("close-{name}")), IconName::Close)
-                    .icon_size(IconSize::Small)
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action(format!("Close {name}"), &CloseSheet, cx)
-                    })
-                    .on_click(on_close),
-            ),
-        )
-        .into_any_element()
+        .into_any_element();
+    render_header_bar(
+        "usage",
+        vec![
+            render_first_crumb("Usage"),
+            render_crumb_separator(),
+            machines,
+        ],
+        vec![render_usage_stats_tabs(is_stats, on_limits, on_stats)],
+        close,
+        cx,
+    )
+    .bg(cx.theme().colors().panel_background)
+    .into_any_element()
 }
 
-/// t3code's Refresh: ↻, spinning while what it asked for comes in.
+/// t3code's Refresh: ↻, spinning while what it asked for comes in. A 22 px button, Zed's
+/// default icon button, with the 14 px icon (`design/usage-3` topic 3 B).
 pub(crate) fn render_refresh_button(
     id: impl Into<SharedString>,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     refreshing: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -332,16 +369,18 @@ pub(crate) fn render_refresh_button(
             let id = id.clone();
             move || id.to_string()
         })
+        .flex_none()
         .child(
             ButtonLike::new(id)
-                .size(ButtonSize::Medium)
+                .size(ButtonSize::Default)
+                .width(ButtonSize::Default.rems())
                 .disabled(refreshing)
-                .child(div().p_0p5().child(if refreshing {
+                .child(if refreshing {
                     icon.with_rotate_animation(2).into_any_element()
                 } else {
                     icon.into_any_element()
-                }))
-                .tooltip(Tooltip::text(tooltip))
+                })
+                .tooltip(Tooltip::text(tooltip.into()))
                 .on_click(on_click),
         )
         .into_any_element()

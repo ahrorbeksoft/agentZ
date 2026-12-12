@@ -9,7 +9,7 @@ use ui::prelude::*;
 use super::StatsView;
 use super::filters::{StatsMetric, StatsRange};
 use super::format::{self, Names};
-use crate::settings_page::render_section_title;
+use crate::settings_page::{SETTINGS_CORNER_RADIUS, render_section_title};
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_stats::{ChartBar, MergedStats};
 
@@ -278,9 +278,9 @@ pub(super) fn render_chart(
 
     v_flex()
         .w_full()
-        .p(px(20.))
+        .p(px(16.))
         .gap(px(14.))
-        .rounded(px(14.))
+        .rounded(SETTINGS_CORNER_RADIUS)
         // As Settings' groups of rows.
         .bg(colors.panel_background)
         .border_1()
