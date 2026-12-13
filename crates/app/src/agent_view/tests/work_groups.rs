@@ -684,3 +684,47 @@ fn the_scroll_to_end_pill_takes_its_click(cx: &mut TestAppContext) {
     assert_eq!(opened(&view, cx), before);
     assert!(view.read_with(cx, |view, _| view.list_state.is_following_tail()));
 }
+
+/// Two opened runs in the same thread keep independent scroll positions and don't share a
+/// scrollbar state, and their steps sit cleanly below their header lines.
+#[gpui::test]
+fn two_opened_runs_scroll_independently(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = vec![Entry::UserMessage("Do two phases".into())];
+    let first_start = entries.len();
+    for index in 0..16 {
+        entries.push(work(&format!("a-{index}"), acp::ToolKind::Execute, None));
+    }
+    entries.push(Entry::AgentMessage("Phase one done.".into()));
+    let second_start = entries.len();
+    for index in 0..16 {
+        entries.push(work(&format!("b-{index}"), acp::ToolKind::Execute, None));
+    }
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+
+    click_on(leak(format!("work-group-{first_start}")), cx);
+    click_on(leak(format!("work-live-{second_start}")), cx);
+
+    let first_header = bounds(format!("work-group-{first_start}"), cx);
+    let first_steps = bounds(format!("work-group-steps-{first_start}"), cx);
+    assert!(
+        first_steps.top() > first_header.bottom(),
+        "steps start below the group header"
+    );
+
+    scroll_over(format!("work-group-steps-{first_start}"), -200., cx);
+    let (first_offset, second_offset) = view.read_with(cx, |view, _| {
+        let scrolls = view.group_scrolls.borrow();
+        (
+            scrolls[&first_start].offset().y,
+            scrolls[&second_start].offset().y,
+        )
+    });
+    assert!(first_offset < px(-10.), "first run scrolled down");
+    assert_eq!(second_offset, px(0.), "second run stayed at its top");
+}

@@ -7,8 +7,11 @@ use std::rc::Rc;
 
 use agentz_protocol::thread::Entry;
 use collections::HashMap;
-use gpui::{AnyElement, Context, Pixels, ScrollHandle, Window};
-use ui::{WithScrollbar as _, prelude::*};
+use gpui::{
+    AnyElement, Bounds, Context, ElementId, Pixels, ScrollHandle, Window, canvas, fill,
+    linear_color_stop, linear_gradient, point, size,
+};
+use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
 use super::AgentView;
@@ -24,6 +27,13 @@ pub(super) struct StepsScroll {
     drawn_steps: Rc<Cell<usize>>,
     /// Each step's row as last drawn closed, by its entry.
     closed_heights: Rc<RefCell<HashMap<usize, Pixels>>>,
+}
+
+#[cfg(test)]
+impl StepsScroll {
+    pub(super) fn offset(&self) -> gpui::Point<Pixels> {
+        self.handle.offset()
+    }
 }
 
 impl AgentView {
@@ -99,12 +109,68 @@ impl AgentView {
             .track_scroll(&handle)
             .children(rows)
             .child(div().mt(-overflow));
-        // t3code's steps show their scrollbar; it goes on a wrapper that doesn't scroll.
+        // Subtle top/bottom fades read the scroll handle on each paint, so scrolled rows
+        // don't cut off hard against the group header (t3code's `ExpandedWorkGroupEntries`).
+        let fade_handle = handle.clone();
+        let background = cx.theme().colors().editor_background;
+        let fades = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let max_y = fade_handle.max_offset().y;
+                if max_y <= px(1.) {
+                    return;
+                }
+                let offset_y = fade_handle.offset().y;
+                let fade = px(16.).min(bounds.size.height / 2.);
+                if offset_y < px(-1.) {
+                    let top = Bounds::new(bounds.origin, size(bounds.size.width, fade));
+                    window.paint_quad(fill(
+                        top,
+                        linear_gradient(
+                            180.,
+                            linear_color_stop(background, 0.),
+                            linear_color_stop(background.opacity(0.), 1.),
+                        ),
+                    ));
+                }
+                if offset_y > px(1.) - max_y {
+                    let bottom = Bounds::new(
+                        point(bounds.origin.x, bounds.bottom() - fade),
+                        size(bounds.size.width, fade),
+                    );
+                    window.paint_quad(fill(
+                        bottom,
+                        linear_gradient(
+                            0.,
+                            linear_color_stop(background, 0.),
+                            linear_color_stop(background.opacity(0.), 1.),
+                        ),
+                    ));
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full();
+        // t3code's steps show their scrollbar; it goes on a wrapper that doesn't scroll,
+        // keyed per thread and run so two opened runs don't share one `ScrollbarState`.
+        let scrollbar_id = ElementId::Name(
+            format!("work-group-steps-scrollbar-{}-{start}", self.thread_id.0).into(),
+        );
         div()
             .id(("work-group-steps-scroll", start))
             .w_full()
+            .mt_0p5()
+            .relative()
             .child(steps)
-            .vertical_scrollbar_for(&handle, window, cx)
+            .child(fades)
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id(scrollbar_id)
+                    .tracked_scroll_handle(&handle),
+                window,
+                cx,
+            )
             .into_any_element()
     }
 
