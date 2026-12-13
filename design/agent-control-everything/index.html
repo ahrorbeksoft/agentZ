@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents Controlling agentZ Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../agent-input/mock-agent-input.css">
+</head>
+<body data-area="agent-control-everything" data-title="Agents controlling all of agentZ">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Agents controlling agentZ <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p><b>What you asked for:</b> everything in agentZ controllable by its agents, so you can just ask one: “add this skill”, “install Codex and add an account”, “add my devbox as a machine and update its server”, “sync my Claude account to proton”, “turn on the HTTPS exit on this Mac”, “pair my phone”, “turn on Keep running”, “change thread titles to …”. An agent asked to set something up does it <b>end to end in the thread</b>: when a step needs you (signing in to an MCP server, logging an agent’s account in, a key, or a yes to something that exposes your machine or copies a login), the card for it shows right there, and the agent carries on once you’re done. Where things already exist (an account logged in, a machine added), it just does them.</p>
+<p><b>Today</b> agentZ’s <code>agentz</code> MCP server (and <code>agentz-server call</code> for agents without MCP) has <b>36 tools</b> for threads, subthreads, workspaces, terminals, projects, artifacts and usage, about <b>64,000 characters (~16,000 tokens)</b> of definitions sent to every session. Almost nothing in Settings is reachable: of about 150 settings and actions, the tools cover about 30, all of them threads, terminals, workspaces, projects, artifacts and usage (see <code>inventory.md</code> beside this page). About 35 of the rest live in the app, not on any server. The server never asks you anything on its own; every card in a thread today comes from the agent over ACP.</p>
+<p><b>Rules that hold whatever you pick</b> (AGENTS.md): every login is agentZ’s, and an agent never types or sees a credential: logins run in agentZ’s own login cards, keys go in through the Secrets round’s <code>request_secret</code> card (<code>design/secrets</code>), MCP sign-ins through the MCP sign-in round’s flow (<code>design/mcp-auth</code>). Account sync keeps its hard limits: Claude’s long-lived token, Devin’s file, Codex’s <code>auth.json</code> renewed only on its source, API keys; <b>Antigravity’s login never leaves its machine</b>. The HTTPS exit stays a plain CONNECT tunnel, never a reverse proxy, never a vendor URL pointed at agentZ, never switching accounts on a limit. An agent still can’t delete threads or answer permissions, and gets no more room than its thread has.</p>
+<p><b>Where the options come from.</b> <b>t3code</b>’s orchestrator MCP (whose tools agentZ’s copy) and its deferred tools; <b>Zed</b>’s tool permissions (Allow once, Always allow, Deny) and its cards; <b>herdr</b>’s socket API, which lets any process drive panes with no approvals; Claude Code’s own <b>ToolSearch</b>, which already defers agentZ’s tools in Claude threads. Options marked <b>new</b> come from none of them.</p>
+<p><b>The mocks</b> are threads in the agentZ project in JetBrains Dark, your theme, at the app’s sizes, with Claude Agent; the cards are agentZ’s elicitation card and login card as the Agents’ requests and Login rounds decided them. Your machines from earlier rounds: <b>This Mac</b>, <b>proton</b> (a VPS on your tailnet), <b>devbox1</b> (Linux over SSH). Yellow captions are the board’s, not the app’s. Today’s Settings images are rendered headlessly from the app’s own code; the thread images are the Agents’ requests, Login and agentZ tools rounds’ renders of the same code.</p>`;
+</script>
+<script src="../agent-input/mock-agent-input.js"></script>
+<script src="mock-control.js"></script>
+<script src="topics-setup.js"></script>
+<script src="topics-surface.js"></script>
+<script src="topics-approval.js"></script>
+<script src="topics-safety.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
