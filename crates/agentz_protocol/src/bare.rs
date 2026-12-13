@@ -39,7 +39,7 @@ pub enum BareRequest {
     },
     /// Hands the terminals and agents to the binary installed at the server's path now, and
     /// exits (`Request::HandOff`). A server that can't hand off restarts into it instead
-    /// ([`BareResponse::Restarted`]), only with `stop_running_turns`, since that stops its
+    /// ([`BareResponse::Restarting`]), only with `stop_running_turns`, since that stops its
     /// turns and terminals ([`BareResponse::WouldRestart`]).
     HandOff { stop_running_turns: bool },
 }
@@ -58,9 +58,12 @@ pub enum BareServerMessage {
 pub enum BareResponse {
     /// The new server took over and listens on the socket now; this one exits.
     HandedOff,
-    /// The server can't hand off, so it stopped and started the new binary at its path, which
-    /// listens on the socket now and continues the turns it cut short.
-    Restarted,
+    /// The server can't hand off, so it stopped and starts the new binary at its path once the
+    /// connection is closed (a Windows pipe can't be made again while one is open). The new
+    /// server continues the turns it cut short; the restart notes how it went in the data
+    /// directory (`agentz_server::restart_update::read_outcome`), and a client sees which
+    /// server answers once it's back.
+    Restarting,
     /// Nothing was done: the server can't hand off, so updating restarts it, which stops these
     /// threads' turns (continued once it's back) and this many terminals (agent CLIs come back
     /// with their sessions, shells start fresh). Asked again with `stop_running_turns`, it

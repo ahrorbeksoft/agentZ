@@ -17,7 +17,7 @@ use crate::self_update::UpdateContext;
 use crate::server::{ClientId, Input};
 
 /// Serves the client until either side closes the connection or `until` resolves (a
-/// device revoked).
+/// device revoked, a restart closing every connection).
 pub(crate) async fn serve(
     stream: impl AsyncRead + AsyncWrite + Send + 'static,
     client: ClientId,
@@ -28,7 +28,13 @@ pub(crate) async fn serve(
 ) -> Result<()> {
     let mut until = std::pin::pin!(until);
     let (mut reader, mut writer) = tokio::io::split(stream);
-    let Some(hello) = read_message::<ClientHello>(&mut reader).await? else {
+    // A client that never says hello still goes when `until` resolves: a restart closes
+    // every connection before it starts the new server.
+    let hello = tokio::select! {
+        hello = read_message::<ClientHello>(&mut reader) => hello?,
+        () = &mut until => return Ok(()),
+    };
+    let Some(hello) = hello else {
         return Ok(());
     };
     // A client of another protocol can still update the server (round topic 9 A), and

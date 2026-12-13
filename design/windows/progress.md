@@ -139,8 +139,9 @@ Built on macOS, on branch `agentz/3d0c408b`, as the path for any server without
   `agentz-server update`, `update --latest`, Update Server, Update All and the title bar's
   Update) restarts such a server: without `stop_running_turns` it answers what would stop
   (`WouldRestart`: running turns and terminals); with it, the server stops as a restart does,
-  its binary lets go of the socket, starts the new binary at the same path and answers once
-  that listens (`Restarted`). Cut-short turns continue with "Continue where you left off",
+  its binary lets go of the socket, answers `Restarting`, closes every local connection,
+  starts the new binary at the same path and records how it went in `server/restart.json`,
+  which `agentz-server update` reads. Cut-short turns continue with "Continue where you left off",
   agent CLIs in terminals resume, plain shells start fresh.
 - A new server that exits or doesn't listen within 30 seconds is killed, the binary before is
   put back and started, and the update fails with `UpdateStage::Restart` and the reason.
@@ -159,7 +160,34 @@ aside is gone; a turn in progress (the mock's `running`, which stays open until 
 ends within a second) continues after the restart; a new binary that exits is replaced by the
 one before, which runs; the boot service's launcher follows the restarted server.
 
-Left for Windows to verify (only compiled for it via cfg, not built or run there):
+Verified on Windows Server 2022 (December 13, 2026, from b5838aa7 with the fixes below), with
+scratch data in `C:\azt\u1` and the binary in `C:\azt\ubin`, installed by renaming the
+running `.exe` aside and copying a new one in:
+
+- The first try failed twice: the new server got "Access is denied" binding the pipe, since
+  the old server still held the `update` client's connection, an instance of it, to answer
+  once the new one listened; and putting the binary before back over the failed one was
+  denied too, so no server ran. Now the old server answers `Restarting` and closes every
+  local connection before it starts the new binary (`local_connections.rs`); the new one,
+  run with `--restarted`, retries the bind for 15 seconds; putting back renames the failed
+  binary aside rather than overwriting it, each rename retried for 20 seconds.
+- Success: `update --stop-running-turns` exits 0 in about 5 seconds ("pid 10672 restarted as
+  pid 4752 (0.5.0)"), one server runs the new binary, `.previous` is deleted once the old
+  process is gone, and `status` shows it. A client that kept its end of the pipe 4 seconds
+  after the server closed it didn't hold the new server back (a client's end alone doesn't
+  block the pipe being made again).
+- Failure: with a new `.exe` that isn't a program (os error 216), and with one that starts
+  and exits 1 (a copy of `where.exe`), `update` exits 1 naming why, the binary before is back
+  at its path (same hash) and runs, nothing is left beside it, and `status` shows it.
+- Not run there: a turn in progress through the update (the Unix test covers it; the
+  Windows copy of it didn't get past reading the pipe's name from the log before the box's
+  SSH connection closed), and `update --latest` (no Windows release asset yet).
+- Seen there, apart from the restart (it happens with no update): a script that runs
+  `agentz-server start` over SSH doesn't return while the server it started runs. Not yet
+  checked against main without these changes.
+
+Left for Windows to verify before that (only compiled for it via cfg, not built or run
+there):
 
 - Renaming the running `agentz-server.exe` aside and the new one in, and the copy aside being
   deleted once the old process exits (the retries in `previous_binary::remove_when_unused`).

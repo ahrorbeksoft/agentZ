@@ -8,7 +8,7 @@ use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 use std::ptr::null_mut;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use interprocess::ConnectWaitMode;
 use interprocess::os::windows::named_pipe::{PipeListenerOptions, pipe_mode, tokio as tokio_pipe};
@@ -34,6 +34,30 @@ impl LocalListener {
             .security_descriptor(Some(descriptor))
             .create_tokio_duplex::<pipe_mode::Bytes>()?;
         Ok(Self { listener })
+    }
+
+    /// Binds the pipe in place of a server that just stopped to restart into this one. It
+    /// closes its instances of the pipe first, but one it took longer to let go of (a
+    /// connection it had to end by force) would have Windows refuse to make the pipe again
+    /// ("Access is denied"), so this tries again for a while.
+    pub(crate) async fn bind_after_restart(path: &Path) -> io::Result<Self> {
+        let deadline = Instant::now() + crate::BIND_RETRY_TIMEOUT;
+        let mut logged = false;
+        loop {
+            match Self::bind(path) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::PermissionDenied
+                        && Instant::now() < deadline =>
+                {
+                    if !logged {
+                        log::info!("waiting for the server before to let go of the pipe: {error}");
+                        logged = true;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                result => return result,
+            }
+        }
     }
 
     pub(crate) async fn accept(&self) -> io::Result<PipeStream> {
