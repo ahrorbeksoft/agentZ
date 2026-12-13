@@ -109,3 +109,42 @@ ubuntu`). With lingering on, `status` says "lingering (runs from boot)".
 login session ("Could not enable linger: No such device or address"); that's logind's policy,
 and the problem it reports says what to run. A reboot wasn't tried (it would end this
 session), so starting at boot is shown only by the unit and lingering being on.
+
+## 3. Server installer and `update --latest`
+
+```sh
+H=$(mktemp -d /tmp/az-home.XXXX)
+env -u DISPLAY -u WAYLAND_DISPLAY HOME=$H AGENTZ_DATA_DIR=$H/data PATH=/usr/bin:/bin \
+  sh site/install.sh --server                      # nothing running
+HOME=$H AGENTZ_DATA_DIR=$H/data $H/.local/bin/agentz-server start
+env … sh site/install.sh --server                  # again, with the server running
+# A fake release: a few lines of Python answering /releases/latest, /releases/tags/v…
+# and /download/… as releases::test_support::FakeRelease does, serving v0.5.1 with
+# agentz-server-x86_64-unknown-linux-musl.gz (this branch's build) and its SHA256SUMS.
+export AGENTZ_RELEASES_URL=http://127.0.0.1:18731
+agentz-server start && agentz-server update --latest
+# Then v0.5.2 with a wrong SHA256SUMS:
+agentz-server update --latest
+```
+
+**Passes:**
+
+- The first run downloads 0.5.0 (the latest release), checks it against `SHA256SUMS`, puts
+  the static musl server in `$H/.agentz/server/agentz-server` with its `.sha256`, links
+  `$H/.local/bin/agentz-server`, says `~/.local/bin` isn't on `PATH`, and with nothing
+  running reports "No server is running" and exits 0.
+- The second run, with the server running, replaces the binary and hands off: "Updated the
+  server: pid 88566 handed its terminals and agents to pid 88659".
+- `update --latest` against the fake release reads `/releases/latest`, downloads
+  `SHA256SUMS` and the server, shows progress, checks it, installs it over the binary,
+  records its SHA-256 in `agentz-server.sha256` (matches the file) and hands off to it.
+- With a wrong checksum it fails with expected and actual hashes, deletes the download,
+  leaves the binary as it was, keeps the old server running and exits 1.
+
+**Fixed:** nothing needed fixing.
+
+**Notes:** `AGENTZ_RELEASES_URL` has to be in the running server's environment, not only the
+CLI's: the server downloads. Run without it, `update --latest` read GitHub and said the server
+already runs 0.5.0. And this branch's CLI can't talk to a 0.5.0 server (protocol 1 against
+2), so `update` and `update --latest` from it fail with "closed the connection before it
+answered" until that server is stopped (`stop` then sends it SIGTERM). Both are as designed.
