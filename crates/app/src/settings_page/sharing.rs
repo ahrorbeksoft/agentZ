@@ -94,7 +94,11 @@ impl SettingsPage {
             || match section {
                 SharedSection::Skills => !shared.skills.is_empty(),
                 SharedSection::McpServers => !shared.mcp_servers.is_empty(),
-                SharedSection::ThreadTitles | SharedSection::CleanupRules => false,
+                // Instructions offer Shared as titles do: only where another machine
+                // follows it, never a surprise flip to it on this Mac's first edit.
+                SharedSection::ThreadTitles
+                | SharedSection::CleanupRules
+                | SharedSection::Instructions => false,
             }
     }
 
@@ -228,6 +232,7 @@ impl SettingsPage {
             SharedSection::CleanupRules => "use-shared-cleanup",
             SharedSection::Skills => "use-shared-skills",
             SharedSection::McpServers => "use-shared-mcp-servers",
+            SharedSection::Instructions => "use-shared-instructions",
         };
         let page = cx.weak_entity();
         render_row(
@@ -397,6 +402,10 @@ fn overrides(
         SharedSection::CleanupRules => {
             let default = CleanupRules::default();
             client.storage().cleanup.rules != *shared.cleanup_rules.as_ref().unwrap_or(&default)
+        }
+        SharedSection::Instructions => {
+            let default = agentz_protocol::instructions::Instructions::default();
+            client.instructions() != shared.instructions.as_ref().unwrap_or(&default)
         }
         SharedSection::Skills | SharedSection::McpServers => true,
     }

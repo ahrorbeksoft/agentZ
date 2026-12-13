@@ -21,6 +21,11 @@ pub struct TerminalCommand {
     /// shell itself.
     #[serde(default)]
     pub command: Option<String>,
+    /// `(agent_id, account)`: the terminal is the agent's CLI on that account, with the
+    /// account's environment and home (design/skills-sharing topic 4 A). The server builds
+    /// the command; `command` stays unused then.
+    #[serde(default)]
+    pub cli_account: Option<(String, crate::AccountId)>,
 }
 
 impl TerminalCommand {

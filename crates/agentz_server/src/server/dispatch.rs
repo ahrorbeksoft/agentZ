@@ -379,6 +379,8 @@ impl Server {
                     agent_settings: self.agent_settings.all().clone(),
                     accounts: self.accounts.all().clone(),
                     skills: self.skills.clone(),
+                    instructions: self.instructions.clone(),
+                    instructions_warnings: self.instructions_warnings.clone(),
                     mcp_servers: self.mcp_servers.clone(),
                     spaces: self.spaces.snapshot(),
                     machine_icon: self.machine_icon.clone(),
@@ -819,6 +821,13 @@ impl Server {
             | Request::FindSkills
             | Request::AdoptSkill { .. }
             | Request::DismissSkill { .. }) => self.skill_request(request),
+            request @ (Request::ProjectSkills(_)
+            | Request::SetProjectSkills { .. }
+            | Request::SetProjectSkillKeptOff { .. }) => self.project_skill_request(request),
+            Request::SetInstructions(settings) => {
+                self.set_instructions(settings)?;
+                Ok(Response::Ok)
+            }
             request @ (Request::SaveMcpServer { .. }
             | Request::DeleteMcpServer(_)
             | Request::SetMcpServerEnabled { .. }

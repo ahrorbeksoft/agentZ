@@ -15,7 +15,7 @@ use gpui::{Anchor, AnyElement, FontWeight, Window, anchored, deferred, point};
 use ui::{Tooltip, prelude::*};
 
 use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
-use super::super::{FlyoutKey, ModelPicker};
+use super::super::{FlyoutKey, ModelPicker, PickerTab};
 use super::{
     CARD_RADIUS, CARD_WIDTH, HEADER_HEIGHT, HEADER_PADDING, LIST_GAP, LIST_PADDING,
     RIGHT_COL_WIDTH, ROW_HEIGHT, ROW_PADDING, ROW_RADIUS, accent_check, menu_heading,
@@ -37,6 +37,7 @@ impl ModelPicker {
         let surface_bg = cx.theme().colors().surface_background.opacity(0.45);
         let target = self.options_target(cx);
         let data = target.map(|target| self.target_data(target));
+        let is_terminal = matches!(self.active_tab, PickerTab::Terminal(_));
         let has_effort = data.is_some_and(|data| {
             data.effort
                 .as_ref()
@@ -45,7 +46,13 @@ impl ModelPicker {
                     SettingKind::Switch { .. } => false,
                 })
         });
-        let heading = if has_effort { "Thinking" } else { "Effort" };
+        let heading = if is_terminal {
+            "Terminal"
+        } else if has_effort {
+            "Thinking"
+        } else {
+            "Effort"
+        };
         let model_name = data
             .and_then(|data| data.current_model_name.clone())
             .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())));
@@ -83,7 +90,19 @@ impl ModelPicker {
             );
 
         let mut body_items: Vec<AnyElement> = Vec::new();
-        if let Some(target) = target {
+        if is_terminal {
+            body_items.push(
+                div()
+                    .px(sized(ROW_PADDING))
+                    .py_2()
+                    .child(
+                        Label::new("Runs in the project's folder, not as an agent thread.")
+                            .size(secondary_size())
+                            .color(Color::Muted),
+                    )
+                    .into_any_element(),
+            );
+        } else if let Some(target) = target {
             let data = self.target_data(target);
             if let Some(effort_list) = self.render_effort_radios(target, data.effort.as_ref(), cx) {
                 body_items.push(effort_list);

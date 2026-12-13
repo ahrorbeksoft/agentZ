@@ -38,9 +38,11 @@ mod accounts;
 mod agents;
 mod general;
 mod header;
+mod instructions;
 mod network_exit;
 mod permissions;
 mod project_page;
+mod project_skills;
 mod search;
 mod server_update;
 mod synced_exits;
@@ -211,6 +213,8 @@ fn login_session(logged_in: bool) -> ThreadView {
 
 fn checkout(id: u64, path: &str) -> Project {
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         id: ProjectId(id),
         path: path.into(),
         custom_name: None,
@@ -230,6 +234,8 @@ fn checkout(id: u64, path: &str) -> Project {
 
 fn folder(id: u64, path: &str) -> Project {
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         repository: None,
         ..checkout(id, path)
     }

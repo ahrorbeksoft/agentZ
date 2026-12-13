@@ -10,9 +10,10 @@ use web_time::Instant;
 use agentz_client::Connection;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
-use agentz_protocol::accounts::AgentAccounts;
+use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
 use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings, PageTheme};
+use agentz_protocol::instructions::Instructions;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
@@ -181,6 +182,10 @@ pub struct ServerClient {
     settings_revision: u64,
     /// agentZ's skills on this machine.
     skills: Vec<Skill>,
+    /// The machine's instructions (Settings › Instructions), and the accounts whose own
+    /// instructions file isn't the server's to write.
+    instructions: Instructions,
+    instructions_warnings: Vec<AgentAccount>,
     /// agentZ's MCP servers on this machine.
     mcp_servers: Vec<McpServer>,
     /// The Workspaces view's spaces on this machine.
@@ -243,6 +248,9 @@ pub struct ServerClient {
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
     shared_cleanup_sent: Option<CleanupRules>,
+    /// Shared's instructions as last given, this connection, while the machine follows
+    /// Shared for them.
+    shared_instructions_sent: Option<Instructions>,
     /// The theme the server's pages were last given, this connection.
     page_theme_sent: Option<PageTheme>,
     /// Settings › Storage shows this machine, so its server measures what agentZ keeps.
@@ -297,6 +305,8 @@ impl ServerClient {
                 accounts: BTreeMap::new(),
                 settings_revision: 0,
                 skills: Vec::new(),
+                instructions: Instructions::default(),
+                instructions_warnings: Vec::new(),
                 mcp_servers: Vec::new(),
                 spaces: SpacesSnapshot::default(),
                 unseen_panes: BTreeSet::new(),
@@ -328,6 +338,7 @@ impl ServerClient {
                 native_subagents_sent: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
+                shared_instructions_sent: None,
                 page_theme_sent: None,
                 watches_storage: false,
                 watches_storage_sent: false,

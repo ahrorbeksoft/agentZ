@@ -15,7 +15,10 @@ async fn terminal_threads_show_where_they_are_and_what_runs() {
     let thread_id = match client
         .ok(Request::CreateTerminalThread {
             project_id,
-            command: TerminalCommand { command: None },
+            command: TerminalCommand {
+                command: None,
+                ..Default::default()
+            },
             workspace: Default::default(),
         })
         .await
@@ -128,6 +131,7 @@ async fn terminal_threads_stream_their_screens_to_watchers() {
             project_id,
             command: TerminalCommand {
                 command: Some("printf 'ready in %s\\n' \"$PWD\"; PS1='$ ' exec /bin/sh".into()),
+                ..Default::default()
             },
             workspace: Default::default(),
         })
@@ -331,6 +335,7 @@ async fn terminal_threads_show_their_agents_state() {
                 // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it, and
                 // the agent must lead the group to be seen.
                 command: Some(format!("exec {}", codex.display())),
+                ..Default::default()
             },
             workspace: Default::default(),
         })
@@ -435,6 +440,7 @@ async fn terminal_agents_turns_are_checkpointed() {
                 // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it, and
                 // the agent must lead the group to be seen.
                 command: Some(format!("exec {}", codex.display())),
+                ..Default::default()
             },
             workspace: Default::default(),
         })

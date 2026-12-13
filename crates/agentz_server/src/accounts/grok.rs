@@ -79,6 +79,13 @@ pub(super) fn description() -> AgentDescription {
         ],
         commands_folders: Vec::new(),
         lists_skills_as_commands: false,
+        // Its own folder, and Claude's it reads as it reads it in a home.
+        project_skills_folders: vec![".grok/skills".into(), ".claude/skills".into()],
+        // Both, in a project.
+        project_instructions: vec!["CLAUDE.md".into(), "AGENTS.md".into()],
+        // Its docs name no file an account's $GROK_HOME holds for them.
+        instructions_file: None,
+        cli: Some("grok".into()),
         // Logged out, `session/new` fails with "Authentication required".
         login_check: LoginCheck::Session,
         reader: Some(Reader::GrokExtensions),

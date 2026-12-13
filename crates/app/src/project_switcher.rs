@@ -544,6 +544,8 @@ mod view_tests {
                 store.set_snapshot(
                     ProjectsSnapshot {
                         projects: vec![Project {
+                            share_project_skills: false,
+                            kept_off_skills: Vec::new(),
                             id: ProjectId(1),
                             path: "/work/agentZ".into(),
                             custom_name: None,
@@ -623,6 +625,8 @@ mod view_tests {
                     store.set_snapshot(
                         ProjectsSnapshot {
                             projects: vec![Project {
+                                share_project_skills: false,
+                                kept_off_skills: Vec::new(),
                                 id: ProjectId(1),
                                 path: path.into(),
                                 custom_name: None,

@@ -33,6 +33,8 @@ fn clicking_outside_new_thread_closes_it(cx: &mut TestAppContext) {
             store.set_snapshot(
                 ProjectsSnapshot {
                     projects: vec![Project {
+                        share_project_skills: false,
+                        kept_off_skills: Vec::new(),
                         id: ProjectId(1),
                         path: "/tmp/demo".into(),
                         custom_name: None,
@@ -95,6 +97,8 @@ fn the_artifacts_button_lists_the_picked_projects_artifacts(cx: &mut TestAppCont
             store.set_snapshot(
                 ProjectsSnapshot {
                     projects: vec![Project {
+                        share_project_skills: false,
+                        kept_off_skills: Vec::new(),
                         id: ProjectId(1),
                         path: "/tmp/demo".into(),
                         custom_name: None,
@@ -303,6 +307,8 @@ pub(super) fn init_places(cx: &mut TestAppContext) {
             store.set_snapshot(
                 ProjectsSnapshot {
                     projects: vec![Project {
+                        share_project_skills: false,
+                        kept_off_skills: Vec::new(),
                         id: ProjectId(1),
                         path: "/tmp/demo".into(),
                         custom_name: None,
@@ -537,6 +543,8 @@ fn new_thread_reuses_the_open_draft_until_something_is_typed(cx: &mut TestAppCon
             store.set_snapshot(
                 ProjectsSnapshot {
                     projects: vec![Project {
+                        share_project_skills: false,
+                        kept_off_skills: Vec::new(),
                         id: ProjectId(1),
                         path: "/tmp/demo".into(),
                         custom_name: None,
@@ -912,6 +920,8 @@ fn cmd_d_splits_in_workspaces_and_shows_changes_in_agents(cx: &mut TestAppContex
 
 pub(super) fn demo_project(id: u64, path: &str) -> Project {
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         id: ProjectId(id),
         path: path.into(),
         custom_name: None,

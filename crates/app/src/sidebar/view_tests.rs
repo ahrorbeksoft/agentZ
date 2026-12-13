@@ -58,6 +58,8 @@ pub(super) fn show_snapshot(
             store.set_snapshot(
                 ProjectsSnapshot {
                     projects: vec![Project {
+                        share_project_skills: false,
+                        kept_off_skills: Vec::new(),
                         id: ProjectId(1),
                         path: "/tmp/demo".into(),
                         custom_name: None,

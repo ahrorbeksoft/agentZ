@@ -9,7 +9,8 @@ use gpui::{App, Context, Window};
 
 use crate::app_settings::AppSettingsStore;
 use crate::model_picker::{
-    FavoriteEntry, ModelChoices, PickerTarget, TargetData, has_value, resolve_favorite_entries,
+    FavoriteEntry, ModelChoices, PickerTarget, TargetData, TerminalAccount, TerminalTab, has_value,
+    resolve_favorite_entries,
 };
 use crate::settings_page::{account_entries, account_entry};
 
@@ -105,6 +106,74 @@ impl AgentView {
             }
         }
         targets
+    }
+
+    /// The terminals the cascade's rail offers after the agents (design/skills-sharing
+    /// topic 4 A): the plain terminal and each installed CLI agent's accounts. Only on a
+    /// project draft — a chat's or a workspaces pane's draft, or a sent thread, can't become
+    /// a terminal.
+    pub(super) fn picker_terminals(&self, picker: PickerFor, cx: &App) -> Vec<TerminalTab> {
+        if picker != PickerFor::NewThread || self.in_workspaces(cx) {
+            return Vec::new();
+        }
+        if self
+            .current_project(cx)
+            .is_none_or(|project| project.project == projects::ProjectId::CHATS)
+        {
+            return Vec::new();
+        }
+        let client = self.client.read(cx);
+        let registry = self.registry.read(cx);
+        let mut tabs = vec![TerminalTab {
+            agent_id: None,
+            name: "Terminal".into(),
+            accounts: Vec::new(),
+        }];
+        for agent in registry.agents() {
+            if !agent.supports_current_platform()
+                || !matches!(
+                    registry.install_state(agent.id()),
+                    InstallState::Installed { .. }
+                )
+            {
+                continue;
+            }
+            if agent
+                .accounts
+                .as_ref()
+                .and_then(|support| support.cli.as_ref())
+                .is_none()
+            {
+                continue;
+            }
+            let Some(accounts) = client.agent_accounts(agent.id()) else {
+                continue;
+            };
+            let accounts: Vec<TerminalAccount> = account_entries(accounts)
+                .into_iter()
+                .filter_map(|entry| {
+                    Some(TerminalAccount {
+                        account: entry.account?,
+                        name: entry.name,
+                        color: entry.color,
+                    })
+                })
+                .collect();
+            if accounts.is_empty() {
+                continue;
+            }
+            tabs.push(TerminalTab {
+                agent_id: Some(agent.id().clone()),
+                // Claude's CLI is Claude Code; every other agent's is its own name.
+                name: if agent.id().0 == "claude-acp" {
+                    "Claude Code".into()
+                } else {
+                    agent.name().clone()
+                },
+                accounts,
+            });
+        }
+        tabs
     }
 
     /// The open picker's targets, again: what's picked in it moves the thread to another

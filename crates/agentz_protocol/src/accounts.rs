@@ -341,6 +341,14 @@ pub struct AccountSupport {
     /// Whether its first sync makes a long-lived login on the source (Claude's
     /// `setup-token`).
     pub makes_long_lived_login: bool,
+    /// The CLI a terminal on one of its accounts runs, if it has one
+    /// (design/skills-sharing topic 4 A).
+    #[serde(default)]
+    pub cli: Option<String>,
+    /// Where the account's file for the user's own instructions goes in its home,
+    /// relative to it, as Settings › Instructions shows it (topic 5 C).
+    #[serde(default)]
+    pub instructions_file: Option<String>,
 }
 
 /// One account of an agent, as the accounts menu on agentZ's skills and MCP servers keeps it

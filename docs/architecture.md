@@ -182,7 +182,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 |---|---|
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
 | `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update` (in `update_command.rs`), `mcp-bridge`, `tools`, `call`, and the hidden `open-url`); `self_update.rs` puts a downloaded or uploaded server at its path. `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
-| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
+| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`), the user's instructions (`instructions.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
 | `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` connects over the network, `routes.rs` picks a machine's route, `bonjour.rs` announces and browses `_agentz._tcp`, and `tailscale.rs` runs the `tailscale` CLI. In the web app, `web.rs` reaches one over a browser WebSocket instead, and only `routes.rs`'s types and `web_address.rs` build besides. |
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
@@ -400,6 +400,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models and their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
+| `instructions.md`, `instructions.json` | server | The user's own instructions for every agent and account (Settings › Instructions): the text and the "each agent's own" switch |
 | `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
@@ -1136,7 +1137,30 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   then a section titled with the chosen copy's machine holds its Folder and Grouping, then its
   Checkouts and Danger. A combined project's Danger is "Remove from <machine>", which removes
   only that copy, after which the page shows the next one (`SettingsPage::project_copies`,
-  `next_copy`); a project with one copy keeps "Remove Project".
+  `next_copy`); a project with one copy keeps "Remove Project". After Repository, the copy's Skills section
+  (`settings_page/project_skills.rs`; skills-sharing topics 3 B and 13 B) lists the skills the
+  checkout keeps (`Request::ProjectSkills`, asked of its machine afresh each time the page
+  shows), by folder, name and the agents that read them — a checkout's `.claude/skills` shows
+  for Codex too once linked, a project's folder naming the agents whose
+  `AgentDescription::project_skills_folders` hold it. The "Give every agent this project's
+  skills" switch (`Project::share_project_skills`, `Request::SetProjectSkills`, off by
+  default) links each of them into the folders the other installed agents read, in the
+  checkout and each worktree and pasture of it, relative links that never replace a name
+  already there (`workspaces/project_skills.rs`): a shared `.claude/skills/deploy` shows for
+  Codex as `.agents/skills/deploy`, and the page then names the agents the links reach.
+  `git`'s own `info/exclude` — shared with the worktrees —
+  keeps the links out of `status`, in a `# agentZ project skills` block each checkout owns
+  by a tag hashed from its path (a pasture clones `.git`, so its copied block is re-keyed to
+  it). A block is trusted only whole — a record that isn't what agentZ writes fails the
+  reconcile before it touches anything — and the reconciles run one after the other in
+  request order on the server since the checkouts write the same file, each awaited before
+  a thread's agent starts. The sync runs again as a workspace is made, and taking the
+  switch off removes only the links the block records, only while they still point where
+  they were made to and sit under plain folders — a link the user made or replaced is left
+  alone. A checkout that is, or sits in, a home agentZ only reads — the user's own or an
+  agent's — is never reconciled. A switch per agentZ
+  skill tells it off in the project's threads (`Project::kept_off_skills`,
+  `Request::SetProjectSkillKeptOff`), which the prompt says (Instructions below).
 - **Settings › Agents** (`settings_page/agents_list.rs`, `settings_page/agent_page.rs`, its tabs
   `settings_page/accounts_tab.rs`, `settings_page/agent_defaults.rs` and
   `settings_page/agent_env.rs`, and `settings_page/account_card.rs` and
@@ -1339,6 +1363,34 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   removes a skill's link from the accounts it's kept off, and `start_thread` leaves the
   server out of their sessions (`McpServer::reaches`). Adding, creating or deleting a skill
   forgets its choices.
+- **Settings › Instructions** (`settings_page/instructions.rs`,
+  `agentz_server::server::instructions`; skills-sharing topics 5 C and 6 B): the user's own
+  instructions, which every agent loads in agentZ threads — agentZ's text first, then "Also
+  load each agent's own instructions" for the file the agent reads itself where it does.
+  The multiline editor saves a moment after typing (a machine's as `Request::SetInstructions`,
+  Shared's in the app's settings), the switch at once, and a machine that follows Shared
+  writes Shared's copy too while there's nothing to follow it to. "Where each agent finds
+  them" names the file each installed agent's `instructions_file` gives an account
+  (`AccountSupport::instructions_file`, `.claude/CLAUDE.md` for Claude, `AGENTS.md` for Codex),
+  and a warning row stands for each account whose file isn't the server's to write: the
+  server keeps them in `instructions.md` and `instructions.json`, carries them to every
+  account's file — Claude's by a marked `@` import of the data file, relative to the
+  account's folder since absolute paths carry spaces on every Mac, its own by `~/` at its
+  usual place — every other agent's joined in after the mark — and only to a
+  file it marked (`<!-- agentZ: managed instructions -->`), an unmarked or linked one left
+  alone and warned of; empty instructions remove a file of agentZ's, never the user's
+  (`sync_account_file`). The sync runs as accounts, agents or the settings change and with
+  the skills' (`sync_instructions_changed`, `found::check_directory` gating every path under
+  `accounts/`), and the files themselves are read again on the accounts' sync tick and
+  before an agent starts (`refresh_instruction_files`), so a hand-edited `instructions.md`
+  or agent's own file reaches the next session without a request. A thread's prompt is also told what the files don't cover
+  (`Server::thread_instructions`): after agentZ's tool instructions when the agent has them,
+  "This project's instructions are in CLAUDE.md; read it first." for the one of CLAUDE.md or
+  AGENTS.md its agent doesn't read itself (`AgentDescription::project_instructions`), then
+  "Do not use the <name> skill in this project." per skill the project keeps off — on the
+  first prompt, on a handoff (`give_thread_instructions`), and again on live threads when a
+  project switch or the native-subagents setting changes them
+  (`refresh_thread_instructions`).
 - **Settings › Storage** (`settings_page/storage.rs`, `settings_page/storage/groups.rs`,
   `agentz_server::storage`,
   `server/storage_reads.rs`; `design/storage/`, macOS's Storage settings for the top): what
@@ -1915,7 +1967,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     scrollable agent/account icons using
     agentZ's colored rounded-square tiles for multi-account agents (`AgentIcon`, topic 5 C)
     with a right-edge accent active bar and full agent/account tooltips, and a quiet `⚙` Manage
-    Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`).
+    Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`). On a project draft
+    — not a sent thread, a chat or a workspaces pane — a hairline then a terminal tile for the
+    plain shell and one per installed agent that has a CLI
+    (`agent_view/model_picker_targets.rs::picker_terminals`, `TerminalTab`): its middle column
+    lists the account names, and picking one replaces the draft with a terminal thread on it
+    (`new_thread_choices::replace_new_thread_terminal` → `Request::CreateTerminalThread` with
+    `TerminalCommand::cli_account`, `PickTerminal`), the shell's tile making a plain one.
   - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing searches fuzzily
     and accent-insensitively across every agent and account at once) over a scrollable list of
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
@@ -3141,7 +3199,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   shares with the agent's own home (linked to them), the switches that keep
   its login in a file rather than a shared keychain entry, the files a new account's folder
   starts with (`AgentDescription::start_home`, at `AddAccount`), the variables that log it in, its
-  login check and its reader, and its key login: a method that reads a key from a variable
+  login check and its reader, its CLI program (`cli`) and the file the user's own instructions
+  go to in each account's home (`instructions_file`) — both shown to the app on its listing's
+  `AccountSupport` — the folders a project checkout's skills are found in and linked into
+  (`project_skills_folders`, its first the link's destination) and the project instructions
+  file it reads by itself (`project_instructions`), and its key login: a method that reads a key from a variable
   (Antigravity's "Gemini API key", `GEMINI_API_KEY`). On an agentZ account that method asks for the key
   (`AgentThread::set_key_method` marks it `LoginInput::ApiKey`), and logging in with it, or
   with another method that the key would override, restarts the agent with the key (or
@@ -4185,7 +4247,14 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   the server's request loop, and keeps reading the PTY until its process is gone: a program
   writing as it ends would otherwise fill the PTY and never end. An ended terminal keeps only
   its screen: its event loop, PTY and the loop's poller go as its process ends, because an
-  agent's terminals stay as long as their thread.
+  agent's terminals stay as long as their thread. A terminal thread can run an
+  installed agent's CLI on one of its accounts (`TerminalCommand::cli_account`, from the model
+  picker's terminal tabs, "<Claude Code> on…" for Claude Agent, "<name> on…" for the rest):
+  `terminal_spawn` then runs the description's `cli` program itself
+  — never a shell that would leak the user's variables — with the account's environment and
+  home as `agent_command` gives them (`account_cli_spawn`, the login variables out, and no
+  ACP steering proxy), only for
+  a thread terminal, and a bad agent or account fails rather than falling back to a shell.
 - **App** (`terminal_entity.rs`, `terminal_view.rs` with `terminal_view/input.rs`,
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):

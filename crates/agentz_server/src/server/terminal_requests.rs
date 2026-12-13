@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::{AgentCommand, AgentId};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::{ConnectionId, Event, Request, Response, ServerMessage};
 use alacritty_terminal::event::Event as AlacEvent;
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::mpsc;
-use projects::ThreadId;
+use projects::{AccountId, ThreadId};
 
 use super::{ClientId, Input, Server, send_to};
 use crate::agent_resume::AgentSessions;
@@ -229,15 +230,21 @@ impl Server {
             TerminalKey::Pane(pane) => return self.pane_terminal_spawn(*pane),
         };
         let thread = self.projects.thread(thread_id).context("no such thread")?;
-        let command = match key {
-            TerminalKey::Thread(_) => thread
-                .terminal
-                .as_ref()
-                .context("this thread runs an agent, not a terminal")?
-                .command
-                .clone(),
+        let terminal = match key {
+            TerminalKey::Thread(_) => Some(
+                thread
+                    .terminal
+                    .as_ref()
+                    .context("this thread runs an agent, not a terminal")?,
+            ),
             _ => None,
         };
+        // An agent's CLI on an account of it (design/skills-sharing topic 4 A).
+        if let Some((agent, account)) = terminal.and_then(|terminal| terminal.cli_account.as_ref())
+        {
+            return self.account_cli_spawn(thread_id, &AgentId::new(agent.clone()), *account);
+        }
+        let command = terminal.and_then(|terminal| terminal.command.clone());
         Ok(TerminalSpawn {
             program: self.terminal_program(command),
             cwd: self
@@ -246,6 +253,43 @@ impl Server {
                 .context("no such project")?,
             env: self.terminal_env(Some(thread_id)),
             env_remove: Vec::new(),
+        })
+    }
+
+    /// The agent's CLI on an account of it (design/skills-sharing topic 4 A): the account's
+    /// environment and home as [`Server::agent_command`] makes them, the CLI run directly —
+    /// no shell, so none of the user's login variables reach it. An account that isn't
+    /// there, or an agent with no CLI, is an error, never a plain terminal.
+    fn account_cli_spawn(
+        &self,
+        thread_id: ThreadId,
+        agent_id: &AgentId,
+        account: AccountId,
+    ) -> Result<TerminalSpawn> {
+        let environment = self.account_environment(agent_id, Some(account))?;
+        let Some(cli) = environment.cli() else {
+            return Err(anyhow!(
+                "{} has no CLI agentZ can run",
+                self.agent_name(agent_id)
+            ));
+        };
+        let mut command = AgentCommand {
+            path: PathBuf::from(cli),
+            args: Vec::new(),
+            env: collections::HashMap::default(),
+            env_remove: Vec::new(),
+        };
+        environment.apply(&mut command)?;
+        let mut env = self.terminal_env(Some(thread_id));
+        env.extend(command.env);
+        Ok(TerminalSpawn {
+            program: Some((command.path.to_string_lossy().into_owned(), command.args)),
+            cwd: self
+                .projects
+                .thread_folder(thread_id)
+                .context("no such project")?,
+            env,
+            env_remove: command.env_remove,
         })
     }
 

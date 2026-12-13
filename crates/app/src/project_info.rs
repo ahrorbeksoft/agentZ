@@ -292,6 +292,8 @@ mod tests {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             h_flex().children(self.0.iter().map(|(machine, icon)| {
                 let project = Project {
+                    share_project_skills: false,
+                    kept_off_skills: Vec::new(),
                     id: ProjectId(1),
                     path: "/srv/demo".into(),
                     custom_name: None,
@@ -423,6 +425,8 @@ mod tests {
     /// Project 1 of a repository, with an icon picked or not.
     fn project_of(repository: &str, icon: Option<ProjectIcon>) -> Project {
         Project {
+            share_project_skills: false,
+            kept_off_skills: Vec::new(),
             id: ProjectId(1),
             path: "/srv/demo".into(),
             custom_name: None,

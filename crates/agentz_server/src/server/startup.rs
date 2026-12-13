@@ -36,9 +36,9 @@ use crate::spaces::SpaceStore;
 use crate::transcripts;
 
 use super::{
-    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, local_server_scans,
-    model_preferences, native_subagents, prompt_suggestions, queue_requests, restarts,
-    storage_reads, subthread_limit, terminal_shells, tools, workspace_cleanup,
+    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, instructions,
+    local_server_scans, model_preferences, native_subagents, prompt_suggestions, queue_requests,
+    restarts, storage_reads, subthread_limit, terminal_shells, tools, workspace_cleanup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -110,6 +110,7 @@ impl Server {
             .log_err()
             .unwrap_or(false);
         let native_subagents = native_subagents::load(&data_dir).log_err().unwrap_or(true);
+        let instructions = instructions::load(&data_dir).log_err().unwrap_or_default();
         let model_preferences = model_preferences::load(&data_dir)
             .log_err()
             .unwrap_or_default();
@@ -192,6 +193,8 @@ impl Server {
             agent_settings_revision_sent: agent_settings.revision(),
             accounts_revision_sent: accounts.revision(),
             skills_sent: Vec::new(),
+            instructions_sent: instructions.clone(),
+            instructions_warnings_sent: Vec::new(),
             mcp_servers_sent: mcp_servers.clone(),
             projects,
             repository_checks: RepositoryChecks::default(),
@@ -259,6 +262,10 @@ impl Server {
             acp_v2,
             prompt_suggestions,
             native_subagents,
+            instructions,
+            instructions_warnings: Vec::new(),
+            instructions_synced: false,
+            instructions_accounts_revision: 0,
             reading_task_changes: HashSet::default(),
             told_questions: HashMap::default(),
             left_running_since: HashMap::default(),
@@ -268,6 +275,7 @@ impl Server {
             changed_connections: HashSet::default(),
             taught_offers: HashMap::default(),
             skill_baselines: HashMap::default(),
+            project_skills_tail: None,
             draft_due: HashMap::default(),
             agents_idle_since: HashMap::default(),
             agent_sweep_at: None,

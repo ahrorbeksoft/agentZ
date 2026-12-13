@@ -47,6 +47,29 @@ impl PickerTarget {
     }
 }
 
+/// A tab at the rail's foot that starts a terminal instead of an agent (design/skills-sharing
+/// topic 4 A): the plain terminal, or an agent's CLI, whose middle column picks the account
+/// it runs on. Only where a draft can become a terminal thread.
+#[derive(Clone)]
+pub(crate) struct TerminalTab {
+    /// `None`: the plain terminal, the user's own shell.
+    pub agent_id: Option<AgentId>,
+    /// The tab's name in tooltips and the account menu's heading: "Terminal", or the
+    /// CLI's name ("Claude Code" for Claude).
+    pub name: SharedString,
+    /// The middle column's choices; empty for the plain terminal, which picks `None`.
+    pub accounts: Vec<TerminalAccount>,
+}
+
+/// An account a CLI agent's terminal runs on.
+#[derive(Clone)]
+pub(crate) struct TerminalAccount {
+    pub account: AccountId,
+    pub name: SharedString,
+    /// The account's color, for its tile as on an agent tab.
+    pub color: Option<String>,
+}
+
 /// A global favorite resolved to a target and one of the models it offers.
 #[derive(Clone)]
 pub(crate) struct FavoriteEntry {

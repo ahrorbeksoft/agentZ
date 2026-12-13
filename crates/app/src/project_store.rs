@@ -8,6 +8,8 @@ use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentSession, AgentSessions};
+use agentz_protocol::skills::ProjectSkill;
+use agentz_protocol::terminal::TerminalCommand;
 use agentz_protocol::workspace::{
     ProjectGit, RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval,
 };
@@ -305,6 +307,46 @@ impl ProjectStore {
         self.send(Request::RemoveProject(id), cx)
     }
 
+    /// "Give every agent this project's skills" (design/skills-sharing topic 3 B).
+    pub fn set_project_skills(&mut self, id: ProjectId, on: bool, cx: &mut Context<Self>) {
+        self.send(Request::SetProjectSkills { project_id: id, on }, cx)
+    }
+
+    /// `name` is (not) told off in the project's threads (topic 13 B).
+    pub fn set_project_skill_kept_off(
+        &mut self,
+        id: ProjectId,
+        name: String,
+        off: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.send(
+            Request::SetProjectSkillKeptOff {
+                project_id: id,
+                name,
+                off,
+            },
+            cx,
+        )
+    }
+
+    /// The skills the project's checkout keeps, as its page's Skills section lists them.
+    /// Asked fresh each time it's shown: a checkout's folders change with its work.
+    pub fn project_skills(
+        &mut self,
+        id: ProjectId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Vec<ProjectSkill>>> {
+        self.request(
+            Request::ProjectSkills(id),
+            |response| match response {
+                Response::ProjectSkills(skills) => Some(skills),
+                _ => None,
+            },
+            cx,
+        )
+    }
+
     /// Resolves once the thread is in this copy, after any new workspace is made. The server
     /// starts its agent right away.
     pub fn create_thread(
@@ -336,6 +378,30 @@ impl ProjectStore {
                 workspace,
                 account,
                 config_options,
+            },
+            |response| match response {
+                Response::ThreadCreated(thread_id) => Some(thread_id),
+                _ => None,
+            },
+            cx,
+        )
+    }
+
+    /// A thread that runs a terminal instead of an agent. `command.cli_account` runs an
+    /// agent's CLI on an account of it (design/skills-sharing topic 4 A). Resolves once the
+    /// thread is in this copy.
+    pub fn create_terminal_thread(
+        &mut self,
+        project_id: ProjectId,
+        command: TerminalCommand,
+        workspace: WorkspaceChoice,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<ThreadId>> {
+        self.request(
+            Request::CreateTerminalThread {
+                project_id,
+                command,
+                workspace,
             },
             |response| match response {
                 Response::ThreadCreated(thread_id) => Some(thread_id),

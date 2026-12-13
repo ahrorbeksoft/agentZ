@@ -30,14 +30,18 @@ pub enum SharedSection {
     CleanupRules,
     Skills,
     McpServers,
+    /// Settings › Instructions: the machine's instructions text and the "each agent's own"
+    /// switch (design/skills-sharing topic 5 C).
+    Instructions,
 }
 
 impl SharedSection {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ThreadTitles,
         Self::CleanupRules,
         Self::Skills,
         Self::McpServers,
+        Self::Instructions,
     ];
 
     /// Whether its values replace the machine's: a list's items are added beside its own.
@@ -52,6 +56,8 @@ pub struct SharedMachineSettings {
     /// `None` until the first machine seen gives its own as the start.
     pub title_generation: Option<TitleGeneration>,
     pub cleanup_rules: Option<CleanupRules>,
+    /// Settings › Instructions' text and its "each agent's own" switch.
+    pub instructions: Option<agentz_protocol::instructions::Instructions>,
     /// Their files are in the app's data directory ([`crate::app_settings::AppSettingsStore::shared_skills_folder`]).
     pub skills: Vec<SharedSkill>,
     /// Never agentZ's own server, which each machine lists itself.
@@ -157,7 +163,9 @@ impl SharedMachineSettings {
         match section {
             SharedSection::Skills => sharing.skills_given.clear(),
             SharedSection::McpServers => sharing.mcp_servers_given.clear(),
-            SharedSection::ThreadTitles | SharedSection::CleanupRules => {}
+            SharedSection::ThreadTitles
+            | SharedSection::CleanupRules
+            | SharedSection::Instructions => {}
         }
     }
 }

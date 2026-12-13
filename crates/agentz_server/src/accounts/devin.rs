@@ -70,6 +70,18 @@ pub(super) fn description() -> AgentDescription {
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into(), ".claude/skills".into()],
         commands_folders: Vec::new(),
         lists_skills_as_commands: false,
+        // Every folder it reads in a project; a shared project's skills go into the first.
+        project_skills_folders: vec![
+            ".devin/skills".into(),
+            ".agents/skills".into(),
+            ".claude/skills".into(),
+            ".codex/skills".into(),
+            ".github/skills".into(),
+        ],
+        // Both, in a project.
+        project_instructions: vec!["CLAUDE.md".into(), "AGENTS.md".into()],
+        instructions_file: Some(".config/devin/AGENTS.md".into()),
+        cli: Some("devin".into()),
         // Its sessions open while it's logged out, with no models.
         login_check: LoginCheck::Command(StatusCommand {
             program: None,

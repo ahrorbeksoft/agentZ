@@ -73,6 +73,18 @@ pub enum FoundKind {
     Command,
 }
 
+/// A skill a project keeps in its own checkout, as the project settings' Skills section lists
+/// it (design/skills-sharing topic 3 B): [`crate::Request::ProjectSkills`]'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSkill {
+    /// The skills folder it's in, relative to the checkout (`.claude/skills`).
+    pub folder: PathBuf,
+    pub name: String,
+    pub description: String,
+    /// The installed agents that load it from `folder` by themselves.
+    pub agents: Vec<AgentId>,
+}
+
 /// An account that doesn't load one of agentZ's skills, since its agent has its own skill of
 /// that name.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

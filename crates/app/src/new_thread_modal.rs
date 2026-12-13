@@ -323,6 +323,8 @@ mod tests {
 
     fn project(id: u64, path: &str) -> Project {
         Project {
+            share_project_skills: false,
+            kept_off_skills: Vec::new(),
             id: ProjectId(id),
             path: path.into(),
             custom_name: None,

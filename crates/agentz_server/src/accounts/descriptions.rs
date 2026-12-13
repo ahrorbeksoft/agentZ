@@ -68,6 +68,19 @@ pub struct AgentDescription {
     /// `available_commands_update`), as Claude Agent does, so agentZ can tell which of its
     /// skills it doesn't really load.
     pub lists_skills_as_commands: bool,
+    /// The folders it reads skills from in a project checkout, relative to it
+    /// (design/skills-sharing topic 3 B). The first is where a shared project's skills are
+    /// linked into; a skill already in a folder it reads is never linked for it.
+    pub project_skills_folders: Vec<String>,
+    /// The instructions files it reads in a project checkout (`["CLAUDE.md", "AGENTS.md"]`):
+    /// a checkout's file the agent doesn't read is told to it (topic 6 B).
+    pub project_instructions: Vec<String>,
+    /// Where the account's file for the user's own instructions goes in its home, relative
+    /// to it (topic 5 C). `None` where the agent has no documented one.
+    pub instructions_file: Option<String>,
+    /// The CLI it is run from in a terminal on an account of it (topic 4 A). `None` where
+    /// it can't be, and nothing offers a terminal on its accounts then.
+    pub cli: Option<String>,
     pub login_check: LoginCheck,
     /// How agentZ reads the account's identity and limits, if it can.
     pub reader: Option<Reader>,
@@ -170,6 +183,8 @@ impl AgentDescription {
                 .is_some(),
             login_sync: self.login_sync.support(),
             makes_long_lived_login: self.login_sync.token_login(false).is_some(),
+            cli: self.cli.clone(),
+            instructions_file: self.instructions_file.clone(),
         }
     }
 
@@ -236,6 +251,24 @@ impl AgentDescription {
             folders.push(inside(user_home, path)?);
         }
         Ok(Some((folder, folders)))
+    }
+
+    /// The account's file for the user's own instructions in its `home`
+    /// (design/skills-sharing topic 5 C): `None` where the agent has no documented one.
+    pub(crate) fn account_instructions_file(&self, home: &Path) -> Result<Option<PathBuf>> {
+        self.instructions_file
+            .as_deref()
+            .map(|path| inside(home, path))
+            .transpose()
+    }
+
+    /// The agent's own instructions file in the user's home, which "Also load each agent's
+    /// own instructions" follows agentZ's text with.
+    pub(crate) fn external_instructions_file(&self, user_home: &Path) -> Result<Option<PathBuf>> {
+        self.instructions_file
+            .as_deref()
+            .map(|path| self.external_path(user_home, path))
+            .transpose()
     }
 
     /// Where an account loads slash commands from, `home` being its folder (`None` for the
@@ -548,6 +581,10 @@ mod tests {
             outside_skills_folders: Vec::new(),
             commands_folders: Vec::new(),
             lists_skills_as_commands: false,
+            project_skills_folders: Vec::new(),
+            project_instructions: Vec::new(),
+            instructions_file: None,
+            cli: None,
             login_check: LoginCheck::Session,
             reader: None,
             key_login: Some(KeyLogin {
