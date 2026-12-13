@@ -269,7 +269,7 @@ impl LocalListener {
         }
     }
 
-    async fn accept(&self) -> std::io::Result<agentz_client::BoxedByteStream> {
+    async fn accept(&mut self) -> std::io::Result<agentz_client::BoxedByteStream> {
         #[cfg(unix)]
         match self {
             Self::Unix(listener) => listener
@@ -283,6 +283,16 @@ impl LocalListener {
                 .accept()
                 .await
                 .map(|stream| Box::new(stream) as agentz_client::BoxedByteStream),
+        }
+    }
+
+    /// Stops listening; on Windows every instance of the pipe is closed once it returns.
+    async fn close(self) {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(listener) => drop(listener),
+            #[cfg(windows)]
+            Self::Windows(listener) => listener.close().await,
         }
     }
 }
@@ -345,7 +355,7 @@ async fn serve(
     restarted: bool,
 ) -> Result<()> {
     #[cfg(unix)]
-    let (listener, handed_over, takeover) = match handoff {
+    let (mut listener, handed_over, takeover) = match handoff {
         Some(handoff) => {
             handoff
                 .listener
@@ -376,7 +386,7 @@ async fn serve(
         bail!("Windows servers restart instead of taking over a live handoff");
     }
     #[cfg(windows)]
-    let (listener, _takeover) = {
+    let (mut listener, _takeover) = {
         write_pid_file()?;
         let listener = if restarted {
             local_ipc::LocalListener::bind_after_restart(socket).await
@@ -492,7 +502,7 @@ async fn serve(
     if let Some(mut restart) = server.take_restart() {
         // Every instance of the pipe closed, those waiting for a client and those connected,
         // or Windows refuses to make it again for the new server.
-        drop(listener);
+        listener.close().await;
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
         remove_own_pid_file();

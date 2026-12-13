@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use interprocess::ConnectWaitMode;
 use interprocess::os::windows::named_pipe::{PipeListenerOptions, pipe_mode, tokio as tokio_pipe};
 use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+use tokio::sync::mpsc;
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
@@ -20,8 +21,18 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 pub(crate) type PipeStream = tokio_pipe::DuplexPipeStream<pipe_mode::Bytes>;
 
+type PipeListener = tokio_pipe::PipeListener<pipe_mode::Bytes, pipe_mode::Bytes>;
+
+/// The pipe, accepted on from the moment it's made, not only once the server is ready to
+/// serve. A client connects to the instance waiting for one whether or not anything accepts
+/// it, and until it's accepted, the next client finds the pipe busy. `start`'s probe, which
+/// connects as soon as the pipe is there and hangs up, then left every client after it waiting
+/// for as long as the server took to start (seconds, under load), longer than they wait for a
+/// busy pipe, and they took it for no server at all: `update --latest` installed over a
+/// running server. Connections accepted early wait here until the server serves them.
 pub(crate) struct LocalListener {
-    listener: tokio_pipe::PipeListener<pipe_mode::Bytes, pipe_mode::Bytes>,
+    accepted: mpsc::UnboundedReceiver<io::Result<PipeStream>>,
+    accepting: tokio::task::JoinHandle<()>,
 }
 
 impl LocalListener {
@@ -33,7 +44,28 @@ impl LocalListener {
             .output_buffer_size_hint(64 * 1024)
             .security_descriptor(Some(descriptor))
             .create_tokio_duplex::<pipe_mode::Bytes>()?;
-        Ok(Self { listener })
+        Ok(Self::accepting(listener))
+    }
+
+    fn accepting(listener: PipeListener) -> Self {
+        let (sender, accepted) = mpsc::unbounded_channel();
+        let accepting = tokio::spawn(async move {
+            loop {
+                let connection = listener.accept().await;
+                let failed = connection.is_err();
+                if sender.send(connection).is_err() {
+                    break;
+                }
+                // Not to spin while the pipe can't make instances.
+                if failed {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        });
+        Self {
+            accepted,
+            accepting,
+        }
     }
 
     /// Binds the pipe in place of a server that just stopped to restart into this one. It
@@ -60,8 +92,28 @@ impl LocalListener {
         }
     }
 
-    pub(crate) async fn accept(&self) -> io::Result<PipeStream> {
-        self.listener.accept().await
+    pub(crate) async fn accept(&mut self) -> io::Result<PipeStream> {
+        self.accepted
+            .recv()
+            .await
+            .unwrap_or_else(|| Err(io::Error::other("the pipe stopped accepting")))
+    }
+
+    /// Closes every instance of the pipe, the one waiting for a client included, before it
+    /// returns: Windows refuses to make the pipe again for the next server until then.
+    pub(crate) async fn close(mut self) {
+        self.accepting.abort();
+        if let Err(error) = (&mut self.accepting).await
+            && !error.is_cancelled()
+        {
+            log::error!("accepting on the pipe failed: {error}");
+        }
+    }
+}
+
+impl Drop for LocalListener {
+    fn drop(&mut self) {
+        self.accepting.abort();
     }
 }
 

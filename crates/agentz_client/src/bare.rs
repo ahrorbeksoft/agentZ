@@ -194,14 +194,26 @@ impl BareConnection {
 }
 
 /// Connects to the server listening on `socket` for the bare protocol; `None` when nothing
-/// listens there.
+/// listens there. A server that's there but doesn't take the connection is an error, not
+/// `None`: `update --latest` would otherwise install over the binary it runs from.
 pub async fn connect_local(
     socket: &Path,
     client_kind: ClientKind,
     client_version: String,
 ) -> Result<Option<BareConnection>> {
-    let Ok(stream) = crate::connect_local_stream(socket).await else {
-        return Ok(None);
+    let stream = match crate::connect_local_stream(socket).await {
+        Ok(stream) => stream,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("connecting to {}", socket.display()));
+        }
     };
     BareConnection::new(
         stream,
