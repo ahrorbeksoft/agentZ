@@ -16,7 +16,7 @@ use util::ResultExt as _;
 
 use crate::artifacts_list::thread_group;
 use crate::image_markup::{marked_image, notes, notes_text};
-use crate::machines::{MachineId, Machines};
+use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::mention_menu::{
     Mention, MentionKind, MentionTarget, MentionableArtifact, MentionableProject,
     MentionableThread, artifact_reference, find_mentions, mention_query,
@@ -433,7 +433,13 @@ impl AgentView {
                 if *machine != self.client.read(cx).machine() =>
             {
                 self.mention_query = None;
-                self.mention_remote_thread(*machine, *id, title.clone(), query.at..cursor, cx);
+                self.mention_remote_thread(
+                    *machine,
+                    *id,
+                    title.clone(),
+                    Some(query.at..cursor),
+                    cx,
+                );
                 return;
             }
             MentionTarget::Thread { id, title, .. } => {
@@ -475,6 +481,40 @@ impl AgentView {
         );
     }
 
+    /// A thread dropped on the composer: its mention at the cursor, as picking it from the @
+    /// menu gives. A thread dropped on its own composer mentions nothing.
+    pub(super) fn mention_dropped_thread(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
+        let own_machine = self.client.read(cx).machine();
+        if key.machine == own_machine && key.thread == self.thread_id {
+            return;
+        }
+        let Some(title) = Machines::global(cx)
+            .read(cx)
+            .client(key.machine, cx)
+            .and_then(|client| {
+                let store = client.read(cx).projects().read(cx);
+                store
+                    .thread(key.thread)
+                    .map(|thread| SharedString::from(thread.title.clone()))
+            })
+        else {
+            return;
+        };
+        if key.machine != own_machine {
+            self.mention_remote_thread(key.machine, key.thread, title, None, cx);
+            return;
+        }
+        let preview = ChipPreview::Text(title.clone());
+        self.insert_mention(
+            None,
+            &title,
+            IconName::Thread,
+            preview,
+            Mention::Thread(key.thread),
+            cx,
+        );
+    }
+
     /// Another machine's thread, which this one's server can't read: its chip waits for the
     /// app to read the conversation there, as an upload's does.
     fn mention_remote_thread(
@@ -482,11 +522,11 @@ impl AgentView {
         machine: MachineId,
         thread_id: ThreadId,
         title: SharedString,
-        range: std::ops::Range<usize>,
+        range: Option<std::ops::Range<usize>>,
         cx: &mut Context<Self>,
     ) {
         let preview = ChipPreview::Text(title.clone());
-        let chip = self.insert_pending_chip(Some(range), &title, IconName::Thread, preview, cx);
+        let chip = self.insert_pending_chip(range, &title, IconName::Thread, preview, cx);
         let request = Machines::global(cx)
             .read(cx)
             .client(machine, cx)

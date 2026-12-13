@@ -47,6 +47,8 @@ mod kept_threads_tests;
 #[cfg(test)]
 mod modal_tests;
 mod modals;
+#[cfg(test)]
+mod model_menu_tests;
 mod navigation;
 #[cfg(test)]
 mod settings_sheet_tests;
@@ -57,6 +59,8 @@ mod sheets_tests;
 mod switching_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_drop_tests;
 mod title_bar;
 mod updates;
 #[cfg(test)]

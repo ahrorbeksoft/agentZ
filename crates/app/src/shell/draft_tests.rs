@@ -13,7 +13,12 @@ use super::modal_tests::demo_project;
 use super::*;
 use crate::server_client::ServerClient;
 
-fn demo_thread(id: u64, project: u64, active_at: u64, is_draft: bool) -> projects::Thread {
+pub(super) fn demo_thread(
+    id: u64,
+    project: u64,
+    active_at: u64,
+    is_draft: bool,
+) -> projects::Thread {
     let time = serde_json::json!({ "secs_since_epoch": active_at, "nanos_since_epoch": 0 });
     serde_json::from_value(serde_json::json!({
         "id": id,

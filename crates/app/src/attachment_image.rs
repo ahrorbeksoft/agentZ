@@ -2,6 +2,7 @@
 //! machine, fetched from it to show: a thumbnail on hover, and the original in a viewer over the
 //! whole window, as t3code's expanded image preview.
 
+mod copy_image;
 mod image_viewer;
 
 pub(crate) use image_viewer::{ImageViewer, ViewedImage};
@@ -54,6 +55,8 @@ gpui::actions!(
         UndoMark,
         /// Does again the change to the marks last undone.
         RedoMark,
+        /// Copies the image shown to the clipboard, as an image.
+        CopyImage,
     ]
 );
 
@@ -74,6 +77,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("0", ZoomToFit, not_typing),
         KeyBinding::new(secondary!("z"), UndoMark, not_typing),
         KeyBinding::new(secondary!("shift-z"), RedoMark, not_typing),
+        // While a label is typed, its field copies its text.
+        KeyBinding::new(secondary!("c"), CopyImage, not_typing),
         KeyBinding::new("enter", menu::Confirm, Some(MARKUP_TEXT_KEY_CONTEXT)),
     ]);
 }

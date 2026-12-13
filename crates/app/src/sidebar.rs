@@ -53,7 +53,8 @@ use card_motion::CardMotion;
 pub(crate) use details::{
     ThreadDetails, details_card, details_row, render_card_popover, render_details_popover,
 };
-use drag::{DraggedThread, ThreadDrag};
+pub(crate) use drag::DraggedThread;
+use drag::ThreadDrag;
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, render_chat_icon, render_folder_icon,
     render_sidebar_foot, render_status_dot, render_status_pill, repository_branch,
@@ -345,7 +346,10 @@ impl Render for Sidebar {
             .on_drop(cx.listener(|this, _: &DraggedThread, _, cx| this.drop_thread(cx)))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.drop_thread(cx)),
+                // After the drop's other handlers: a composer it's let go on takes it.
+                cx.listener(|_, _, window, cx| {
+                    cx.defer_in(window, |this, _, cx| this.drop_thread(cx))
+                }),
             )
             .child(self.render_header(window, cx))
             // Chats need no project.

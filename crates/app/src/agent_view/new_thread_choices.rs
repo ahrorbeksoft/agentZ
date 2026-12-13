@@ -339,7 +339,11 @@ impl AgentView {
                             git: this.draft_git.clone().filter(|_| same_project),
                             is_inspector_open: this.is_inspector_open,
                             is_inspector_floating: this.is_inspector_floating,
-                            is_model_menu_open: this.model_menu.is_deployed(),
+                            open_model_menu: this.model_menu.is_deployed().then(|| {
+                                super::drafts::OpenModelMenu {
+                                    trigger_bounds: this.model_menu.trigger_bounds(),
+                                }
+                            }),
                         });
                         cx.emit(AgentViewEvent::Replaced {
                             thread: ThreadKey {

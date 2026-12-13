@@ -759,8 +759,22 @@ pub(super) fn record_bounds(on_bounds: impl Fn(Bounds<Pixels>) + 'static) -> gpu
         .size_full()
 }
 
+#[cfg(test)]
+thread_local! {
+    static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times pickers on this test's thread were drawn: every frame that shows one draws
+/// it again.
+#[cfg(test)]
+pub(crate) fn renders_for_test() -> usize {
+    RENDERS.with(std::cell::Cell::get)
+}
+
 impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        RENDERS.with(|renders| renders.set(renders.get() + 1));
         *self.flyout_bounds.borrow_mut() = None;
         // `row_bounds` keeps the rows' bounds from the last frame: they're painted after this
         // render, and the open flyout reads its row's here to sit beside it.

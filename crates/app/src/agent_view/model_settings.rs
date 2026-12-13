@@ -5,9 +5,7 @@
 use agent_client_protocol::v1::schema as acp;
 use gpui::{AnyElement, App, Context, FontWeight, Hsla, Window};
 use theme::Appearance;
-use ui::{
-    ButtonLike, ContextMenu, IconPosition, PopoverMenu, Switch, ToggleState, Tooltip, prelude::*,
-};
+use ui::{ButtonLike, ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
 use crate::model_picker::{
     current_choice_name, is_fast_mode, is_hidden_option, is_model_setting, model_and_effort,
@@ -274,6 +272,10 @@ impl AgentView {
             {
                 continue;
             }
+            // Switches are in the picker alone, even for an agent without models.
+            if matches!(option.kind, acp::SessionConfigKind::Boolean(_)) {
+                continue;
+            }
             if matches!(
                 option.category,
                 Some(acp::SessionConfigOptionCategory::Mode)
@@ -287,112 +289,74 @@ impl AgentView {
             let element_id = SharedString::from(format!("config-option-{}", option.id.0));
             let tooltip_title: SharedString = option.name.clone().into();
             let tooltip_description = option.description.clone().map(SharedString::from);
-            match &option.kind {
-                acp::SessionConfigKind::Select(select) => {
-                    let current_name = select_choice_name(&select.options, &select.current_value)
-                        .unwrap_or_else(|| select.current_value.0.to_string().into());
-                    let thread = self.thread.clone();
-                    controls.push(
-                        PopoverMenu::new(element_id.clone())
-                            .menu(move |window, cx| {
-                                // Read as the menu opens, not on every frame.
-                                let (choices, current_value) = thread
-                                    .read(cx)
-                                    .config_options()
-                                    .iter()
-                                    .find(|option| option.id == config_id)
-                                    .and_then(|option| match &option.kind {
-                                        acp::SessionConfigKind::Select(select) => Some((
-                                            select_choices(&select.options),
-                                            select.current_value.clone(),
-                                        )),
-                                        _ => None,
-                                    })?;
+            let acp::SessionConfigKind::Select(select) = &option.kind else {
+                continue;
+            };
+            let current_name = select_choice_name(&select.options, &select.current_value)
+                .unwrap_or_else(|| select.current_value.0.to_string().into());
+            let thread = self.thread.clone();
+            controls.push(
+                PopoverMenu::new(element_id.clone())
+                    .menu(move |window, cx| {
+                        // Read as the menu opens, not on every frame.
+                        let (choices, current_value) = thread
+                            .read(cx)
+                            .config_options()
+                            .iter()
+                            .find(|option| option.id == config_id)
+                            .and_then(|option| match &option.kind {
+                                acp::SessionConfigKind::Select(select) => Some((
+                                    select_choices(&select.options),
+                                    select.current_value.clone(),
+                                )),
+                                _ => None,
+                            })?;
+                        let thread = thread.clone();
+                        let config_id = config_id.clone();
+                        Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
+                            let mut current_group: Option<SharedString> = None;
+                            for (group, value, name) in choices {
+                                if group.is_some() && group != current_group {
+                                    if current_group.is_some() {
+                                        menu = menu.separator();
+                                    }
+                                    menu = menu.header(group.clone().unwrap_or_default());
+                                    current_group = group;
+                                }
                                 let thread = thread.clone();
                                 let config_id = config_id.clone();
-                                Some(ContextMenu::build(window, cx, move |mut menu, _, _| {
-                                    let mut current_group: Option<SharedString> = None;
-                                    for (group, value, name) in choices {
-                                        if group.is_some() && group != current_group {
-                                            if current_group.is_some() {
-                                                menu = menu.separator();
-                                            }
-                                            menu = menu.header(group.clone().unwrap_or_default());
-                                            current_group = group;
-                                        }
-                                        let thread = thread.clone();
-                                        let config_id = config_id.clone();
-                                        let is_current = value == current_value;
-                                        menu = menu.toggleable_entry(
-                                            name,
-                                            is_current,
-                                            IconPosition::End,
-                                            None,
-                                            move |_, cx| {
-                                                let value = value.clone();
-                                                thread.update(cx, |thread, cx| {
-                                                    thread.set_config_option(
-                                                        config_id.clone(),
-                                                        acp::SessionConfigOptionValue::value_id(
-                                                            value,
-                                                        ),
-                                                        cx,
-                                                    )
-                                                });
-                                            },
-                                        );
-                                    }
-                                    menu
-                                }))
-                            })
-                            .trigger_with_tooltip(
-                                setting_control(
-                                    SharedString::from(format!("{element_id}-trigger")),
-                                    current_name,
-                                    cx,
-                                ),
-                                setting_tooltip(tooltip_title, tooltip_description),
-                            )
-                            .anchor(gpui::Anchor::BottomLeft)
-                            .into_any_element(),
-                    );
-                }
-                acp::SessionConfigKind::Boolean(boolean) => {
-                    let thread = self.thread.clone();
-                    controls.push(
-                        h_flex()
-                            .id(element_id.clone())
-                            .pr_1()
-                            .tooltip(setting_tooltip(tooltip_title.clone(), tooltip_description))
-                            .child(
-                                Switch::new(
-                                    SharedString::from(format!("{element_id}-switch")),
-                                    if boolean.current_value {
-                                        ToggleState::Selected
-                                    } else {
-                                        ToggleState::Unselected
+                                let is_current = value == current_value;
+                                menu = menu.toggleable_entry(
+                                    name,
+                                    is_current,
+                                    IconPosition::End,
+                                    None,
+                                    move |_, cx| {
+                                        let value = value.clone();
+                                        thread.update(cx, |thread, cx| {
+                                            thread.set_config_option(
+                                                config_id.clone(),
+                                                acp::SessionConfigOptionValue::value_id(value),
+                                                cx,
+                                            )
+                                        });
                                     },
-                                )
-                                .label(tooltip_title)
-                                .label_position(ui::SwitchLabelPosition::Start)
-                                .label_size(LabelSize::Small)
-                                .label_color(Color::Muted)
-                                .on_click(move |state, _, cx| {
-                                    let enabled = matches!(state, ToggleState::Selected);
-                                    thread.update(cx, |thread, cx| {
-                                        thread.set_config_option(
-                                            config_id.clone(),
-                                            acp::SessionConfigOptionValue::boolean(enabled),
-                                            cx,
-                                        )
-                                    });
-                                }),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                _ => {}
-            }
+                                );
+                            }
+                            menu
+                        }))
+                    })
+                    .trigger_with_tooltip(
+                        setting_control(
+                            SharedString::from(format!("{element_id}-trigger")),
+                            current_name,
+                            cx,
+                        ),
+                        setting_tooltip(tooltip_title, tooltip_description),
+                    )
+                    .anchor(gpui::Anchor::BottomLeft)
+                    .into_any_element(),
+            );
         }
         controls
     }

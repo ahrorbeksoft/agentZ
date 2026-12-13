@@ -606,8 +606,6 @@ pub struct AgentView {
     /// agent or account picked in it.
     open_model_picker:
         Rc<RefCell<Option<(agent_picker::PickerFor, gpui::WeakEntity<ModelPicker>)>>>,
-    /// Opens the picker once drawn: this view replaced a draft whose picker was open.
-    pending_model_menu: bool,
     /// The header's title, while it's renamed in place.
     rename_input: Entity<TextInput>,
     renaming: bool,
@@ -891,7 +889,6 @@ impl AgentView {
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
             open_model_picker: Rc::default(),
-            pending_model_menu: false,
             rename_input,
             renaming: false,
             rename_start: None,
