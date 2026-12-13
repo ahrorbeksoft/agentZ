@@ -222,7 +222,8 @@ async fn conversations_outlive_the_server() {
     assert_eq!(client.thread(connection).entries, entries);
 
     client.ok(Request::DeleteThread(thread_id)).await;
-    assert!(!transcript.exists());
+    // Removed on the transcripts' saver thread, which the server's loop doesn't wait for.
+    eventually("the transcript is removed", || !transcript.exists()).await;
 }
 
 /// A thread whose session doesn't load on the account the agent is logged in to now (another
