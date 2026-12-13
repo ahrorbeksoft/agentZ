@@ -488,6 +488,11 @@ impl Shell {
     /// Otherwise a draft is opening, as t3code's index route opens one, so nothing shows
     /// meanwhile; with no agent to start it in, what to do.
     fn render_no_thread(&self, cx: &mut Context<Self>) -> AnyElement {
+        // A browser paired with no machine yet has nothing to wait for: it's welcomed, to add
+        // one.
+        if cfg!(target_family = "wasm") && self.machines.read(cx).clients().is_empty() {
+            return self.render_welcome(cx).into_any_element();
+        }
         let has_session = Machines::local(cx)
             .read(cx)
             .projects()
@@ -510,15 +515,19 @@ impl Shell {
             .clients()
             .iter()
             .any(|client| self.default_agent(client.read(cx).machine(), cx).is_some());
+        // Folders are a machine's, so a browser with none adds one first.
+        let has_machine = !self.machines.read(cx).clients().is_empty();
         let get_started = Section::new("Get Started")
-            .button(SectionButton::for_action(
-                "Open Folder…",
-                IconName::FolderOpen,
-                &OpenFolder,
-                focus,
-                cx,
-            ))
-            .when(!has_agent, |section| {
+            .when(has_machine, |section| {
+                section.button(SectionButton::for_action(
+                    "Open Folder…",
+                    IconName::FolderOpen,
+                    &OpenFolder,
+                    focus,
+                    cx,
+                ))
+            })
+            .when(!has_agent && has_machine, |section| {
                 section.button(SectionButton::new(
                     "Install an Agent…",
                     IconName::Sparkle,
