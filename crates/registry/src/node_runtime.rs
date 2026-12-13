@@ -110,6 +110,15 @@ impl NodeRuntime {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_node_for_test(dir: PathBuf, node: Node) -> Self {
+        Self {
+            dir,
+            http_client: Arc::new(http_client::BlockedHttpClient),
+            found: Arc::new(tokio::sync::Mutex::new(Some(node))),
+        }
+    }
+
     pub(crate) fn dir(&self) -> &Path {
         &self.dir
     }

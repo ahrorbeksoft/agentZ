@@ -7,6 +7,7 @@ use crate::install::{
     RegistryArchiveKind, binary_command_path, bounded_npm_package_spec, read_package_executable,
     registry_archive_kind_for_url, runs_with_node,
 };
+use crate::node_runtime::Node;
 use futures::StreamExt as _;
 
 const SAMPLE_INDEX: &str = r#"{
@@ -195,6 +196,29 @@ async fn builds_launch_commands() {
     assert_eq!(
         read_package_executable(&package_dir).expect("executable"),
         package_dir.join("dist/index.js")
+    );
+    let script = package_dir.join("dist/index.js");
+    std::fs::create_dir_all(script.parent().expect("a folder")).expect("mkdir");
+    std::fs::write(&script, "#!/usr/bin/env node\n").expect("script");
+    assert!(runs_with_node(&script));
+    let node_path = dir
+        .path()
+        .join(if cfg!(windows) { "node.exe" } else { "node" });
+    std::fs::write(&node_path, "").expect("node");
+    let node_runtime = NodeRuntime::with_node_for_test(
+        dir.path().join("node"),
+        Node::System {
+            node: node_path.clone(),
+            npm: dir.path().join("npm"),
+        },
+    );
+    let command = agent_command(&agents[0], "1.2.3", dir.path(), &node_runtime)
+        .await
+        .expect("npm command");
+    assert_eq!(command.path, node_path);
+    assert_eq!(
+        command.args,
+        [script.to_string_lossy().into_owned(), "--acp".into()]
     );
     std::fs::write(package_dir.join("package.json"), r#"{"bin": "cli.js"}"#).expect("write");
     assert_eq!(
