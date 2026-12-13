@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devin Models &amp; Fusion Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="devin-fusion" data-title="Devin Models & Fusion">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Devin Models &amp; Fusion <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>Choosing Devin's models, and above all its <b>fusion</b> pairings, in the who-answers picker, and how orchestrators (<code>orchestrator_capabilities</code>, <code>delegate_task</code>) choose them. The plan is <code>design/devin-fusion/plan.md</code>.</p>
+<p><b>What Devin reports</b> (<code>devin acp</code> 3000.17.16, <code>initialize</code> and <code>session/new</code> on an agentZ account, then model switches on that empty session; no prompt sent, nothing logged in or out, its config untouched): ACP v1, no <code>models</code> field, four config options. <b>Mode</b> (5). <b>Model</b>: 185 values, the same on all three accounts: 67 models and 118 <b>fusion</b> pairings, <code>fusion-&lt;lead&gt;-sidekick-&lt;sidekick&gt;</code> named "Fusion (Claude Opus 5.5 Medium + SWE-2 High)": 11 leads × 11 sidekicks less 3 (a model never sidekicks for itself). <b>Thinking</b> (<code>thought_level</code>) and <b>Speed</b> (<code>speed</code>, category <code>model_config</code>) change with the model: SWE-2 Medium–Max and Standard/Ultrafast, Claude Opus 5.5 Low–Max and Standard/Fast, GLM-5.2 None/High/Max and no Speed, Claude Opus 4.6 neither.</p>
+<p><b>The effort in an id is only where Thinking starts.</b> Picking <code>gpt-6-3-astra-high</code> sets Thinking to High, <code>claude-fable-5-1-low</code> to Low; changing Thinking afterwards keeps the id (<code>swe-2-high</code> stays with Thinking on Max). For a pairing, Thinking offers the <b>lead's</b> efforts and starts at the lead's effort in the id; the sidekick's effort is fixed by the sidekick chosen (SWE-2 Medium and SWE-2 High are two sidekicks). Devin's CLI stores <code>fusion-claude-opus-5-5-high-sidekick-swe-2-high</code> as your preferred fusion, which ACP refuses; its ACP form is <code>…-medium-sidekick-swe-2-high</code> with Thinking on High.</p>
+<p>Mocks are the picker as built (round 6 all B, round 7 1 D and 2 A: 496 × 316, 28 px rows) in Neutral Dark, at real size; click one for 1:1. "Today" pictures are headless renders of the current build given Devin's real <code>session/new</code> answer (<code>session-new.json</code>). The red banner behind the picker is the test client, which never connects.</p>`;
+</script>
+<script src="devin-models.js"></script>
+<script src="mock-model-picker-6.js"></script>
+<script src="mock-model-picker-7.js"></script>
+<script src="mock-devin-fusion.js"></script>
+<script src="topics-picker.js"></script>
+<script src="topics-agents.js"></script>
+<script src="order.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
