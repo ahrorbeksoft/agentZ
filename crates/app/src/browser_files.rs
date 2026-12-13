@@ -137,6 +137,74 @@ pub fn download(name: &str, bytes: &[u8], mime_type: &str) -> Result<()> {
     Ok(())
 }
 
+/// Shows a machine's file in a new tab, as the desktop app opens it in its default app: text,
+/// pictures, PDFs and media as the browser shows them, anything else downloaded. A page or an
+/// SVG shows as its text: a `blob:` URL is the app's own origin, so one run as a page could
+/// read the app's storage, the machines' tokens among it.
+pub fn show(name: &str, bytes: &[u8]) -> Result<()> {
+    let Some(mime_type) = shown_type(name, bytes) else {
+        return download(name, bytes, "application/octet-stream");
+    };
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let properties = web_sys::BlobPropertyBag::new();
+    properties.set_type(mime_type);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &properties)
+        .map_err(js_error)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
+    let window = web_sys::window().context("no window")?;
+    // Browsers open a tab only for what the user just did; the file came back within the
+    // moment that counts as the click.
+    let opened = window
+        .open_with_url_and_target(&url, "_blank")
+        .map_err(js_error)?;
+    if opened.is_none() {
+        web_sys::Url::revoke_object_url(&url).ok();
+        return download(name, bytes, mime_type);
+    }
+    // Kept a while for the tab to load it.
+    let revoke = Closure::once_into_js(move || {
+        web_sys::Url::revoke_object_url(&url).ok();
+    });
+    window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000)
+        .map_err(js_error)?;
+    Ok(())
+}
+
+/// The type a browser shows the file as, or `None` to download it.
+pub(crate) fn shown_type(name: &str, bytes: &[u8]) -> Option<&'static str> {
+    let extension = std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_lowercase)
+        .unwrap_or_default();
+    let by_extension = match extension.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        "pdf" => Some("application/pdf"),
+        "mp4" | "m4v" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mov" => Some("video/quicktime"),
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "ogg" => Some("audio/ogg"),
+        "m4a" => Some("audio/mp4"),
+        "flac" => Some("audio/flac"),
+        _ => None,
+    };
+    if by_extension.is_some() {
+        return by_extension;
+    }
+    // Anything else that's text, pages and SVGs included, shows as text.
+    let is_text = !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok();
+    is_text.then_some("text/plain;charset=utf-8")
+}
+
 fn document() -> Result<web_sys::Document> {
     web_sys::window()
         .context("no window")?
