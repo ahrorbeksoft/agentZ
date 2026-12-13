@@ -31,6 +31,8 @@ use reqwest_client::ReqwestClient;
 use tokio::net::UnixListener;
 use util::ResultExt as _;
 
+#[cfg(target_os = "macos")]
+mod helper_app;
 mod local_connections;
 #[cfg(windows)]
 mod local_ipc;
@@ -62,6 +64,10 @@ const BIND_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
 struct Arguments {
     #[command(subcommand)]
     command: Option<Command>,
+    /// Run in the app's helper by `open`, which can't return the exit status, so it's written
+    /// to this file (`helper_app`).
+    #[arg(long, hide = true, global = true)]
+    in_helper: Option<std::path::PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -193,6 +199,10 @@ fn main() {
         return;
     }
     let arguments = Arguments::parse();
+    #[cfg(target_os = "macos")]
+    if let Some(status_file) = arguments.in_helper.clone() {
+        helper_app::note_in_helper(status_file);
+    }
     let result = match arguments.command.unwrap_or(Command::Run {
         handoff: false,
         restarted: false,
@@ -228,10 +238,28 @@ fn main() {
             arguments,
         } => open_url(&program, &skip, arguments),
     };
-    if let Err(error) = result {
-        log::error!("{error:#}");
-        std::process::exit(1);
+    let code = match result {
+        Ok(()) => 0,
+        Err(error) => {
+            log::error!("{error:#}");
+            1
+        }
+    };
+    #[cfg(target_os = "macos")]
+    helper_app::report_exit(code);
+    if code != 0 {
+        std::process::exit(code);
     }
+}
+
+/// This binary. On macOS followed through `Contents/MacOS/agentz-server`'s link to the
+/// helper's (`helper_app`), so the server, its handoffs and its self-updates name that file and
+/// never replace the link.
+pub(crate) fn own_executable() -> Result<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    return service::current_executable();
+    #[cfg(not(target_os = "macos"))]
+    std::env::current_exe().context("finding this executable")
 }
 
 pub(crate) fn block_on(future: impl Future<Output = Result<()>>) -> Result<()> {
@@ -417,7 +445,7 @@ async fn serve(
             Arc::new(ReqwestClient::new())
         }
     };
-    let executable = std::env::current_exe().context("finding this executable")?;
+    let executable = own_executable()?;
     let server = agentz_server::start(
         tokio::runtime::Handle::current(),
         ServerConfig {
@@ -613,6 +641,19 @@ fn start() -> Result<()> {
     if server_listening(&socket) {
         return Ok(());
     }
+    // As the app's helper, outside the app that runs this (`helper_app`).
+    #[cfg(target_os = "macos")]
+    if let Some(helper) = helper_app::helper_to_run_in() {
+        match helper_app::run_in(&helper, &["start"]) {
+            Ok(0) => return Ok(()),
+            // It said why.
+            Ok(code) => std::process::exit(code),
+            Err(error) => log::warn!(
+                "couldn't start the server in {}, so it starts here: {error:#}",
+                helper.display()
+            ),
+        }
+    }
     let log_path = paths::server_log_file();
     let definition = ServiceDefinition::current()?;
     if service::is_installed(&definition) {
@@ -626,7 +667,7 @@ fn start() -> Result<()> {
         }
         log::warn!("starting the server by itself");
     }
-    let executable = std::env::current_exe().context("finding this executable")?;
+    let executable = own_executable()?;
     // Under sshd, whose job would end the server with the session (decision 15 A).
     #[cfg(windows)]
     if outside_job::job_kills_on_close() {

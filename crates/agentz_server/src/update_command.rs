@@ -218,7 +218,7 @@ async fn wait_for_restart(socket: &std::path::Path, old_pid: u32) -> Result<()> 
 /// With no server running, `--latest` installs the release's server over this binary, for
 /// the next start.
 async fn install_without_server(version: Option<String>) -> Result<()> {
-    let executable = std::env::current_exe().context("finding this executable")?;
+    let executable = crate::own_executable()?;
     let http_client = ReqwestClient::user_agent(&format!("agentZ/{VERSION}"))?;
     let printer = std::sync::Mutex::new(StepPrinter::default());
     let installed = agentz_server::self_update::install_release(

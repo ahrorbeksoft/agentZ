@@ -127,6 +127,7 @@ install_server() {
     app_server="$app_directory/agentZ.app/Contents/MacOS/agentz-server"
     if [ "$(uname -s)" = Darwin ] && [ -x "$app_server" ]; then
         # The app's own server, which macOS permissions are granted to; it updates with the app.
+        # A link to its helper's (Contents/Helpers/agentz-server.app), which runs the server.
         target=$app_server
     else
         target="$server_directory/agentz-server"
@@ -134,7 +135,8 @@ install_server() {
     # Something else of that name is there: leave it to the user, as t3code does.
     if [ -e "$link" ] || [ -L "$link" ]; then
         case "$(readlink "$link" 2> /dev/null || true)" in
-            "$server_directory/agentz-server" | */agentZ.app/Contents/MacOS/agentz-server) ;;
+            "$server_directory/agentz-server" | */agentZ.app/Contents/MacOS/agentz-server | \
+                */agentZ.app/Contents/Helpers/agentz-server.app/Contents/MacOS/agentz-server) ;;
             *) fail "$link is there and isn't agentZ's link; remove it and run this again" ;;
         esac
     fi

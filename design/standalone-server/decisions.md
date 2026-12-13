@@ -50,6 +50,8 @@ Picked on the design board (`design/standalone-server/`, see `design/README.md`)
 
 **B. On a Mac with the app, the app’s server** (from new (keeps the bundle’s identity for macOS permissions)): Where the app is installed, the boot service, Start at login and `~/.local/bin/agentz-server` all run the binary in the bundle, `/Applications/agentZ.app/Contents/MacOS/agentz-server`, and the script’s `--server` links to it instead of downloading. Updating the app updates the server’s file; the title bar offers Update Server as now. A Mac without the app (a mini in a closet) uses `~/.agentz/server`, as Linux does. A server running from elsewhere shows its path on This Mac’s row, and Update Server hands it to the app’s binary.
 
+**Changed December 14, 2026 (the bundle's layout, still inside it):** the binary is now the background-only helper `/Applications/agentZ.app/Contents/Helpers/agentz-server.app/Contents/MacOS/agentz-server` (bundle id `dev.agentz.agentZ.server`), and `Contents/MacOS/agentz-server` is a link to it, which the boot service, `~/.local/bin` and the script still name. Started as the app's child, the server kept agentZ in the Dock "Running in Background" after quitting it, so `start`, `service install` and `service restart` now run inside the helper, opened with `open` (`crates/agentz_server/src/helper_app.rs`; Starting the server as the app's helper in `docs/architecture.md`). Update Server hands over to the helper's file.
+
 ## 7. Settings for a server run as a service: A. The switch installs the service
 
 *This Mac*

@@ -108,12 +108,13 @@ fn app_of_executable(executable: &Path) -> Option<PathBuf> {
     Some(app.to_path_buf())
 }
 
-/// The server an app carries, which this Mac's server runs from.
+/// The server an app carries, which this Mac's server runs from: on a Mac the helper's,
+/// which `Contents/MacOS/agentz-server` links to (`agentz_server`'s `helper_app`).
 pub(crate) fn server_in(app: &Path) -> PathBuf {
     if cfg!(windows) {
         app.join("agentz-server.exe")
     } else if cfg!(target_os = "macos") {
-        app.join("Contents/MacOS/agentz-server")
+        app.join("Contents/Helpers/agentz-server.app/Contents/MacOS/agentz-server")
     } else {
         app.join("bin/agentz-server")
     }
