@@ -19,6 +19,19 @@ use tokio::process::{Child, Command};
 /// pipe by then, so what holds the pipe open after that is a process that inherited its end.
 pub const OUTPUT_AFTER_EXIT: Duration = Duration::from_millis(200);
 
+/// Keeps a console program from opening a console window of its own on Windows, where one
+/// started from a process with no console window (the app, or the server, which has a hidden
+/// console) would get one. Nothing elsewhere.
+pub fn without_window(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        /// `CREATE_NO_WINDOW`: a console the program can use, with no window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// [`Command::output`], reading the output only [`OUTPUT_AFTER_EXIT`] past the exit. The
 /// command gets no input, as `output` gives it by default.
 pub async fn output(command: &mut Command) -> io::Result<Output> {

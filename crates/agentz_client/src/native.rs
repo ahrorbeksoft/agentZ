@@ -173,7 +173,9 @@ pub async fn connect_local(
 /// Runs `agentz-server start`, which returns once a server is listening.
 pub async fn start_local_server(runtime: &tokio::runtime::Handle, binary: &Path) -> Result<()> {
     let mut command = tokio::process::Command::new(binary);
-    command.arg("start").stdin(std::process::Stdio::null());
+    child_process::without_window(&mut command)
+        .arg("start")
+        .stdin(std::process::Stdio::null());
     let output = runtime
         .spawn(async move { child_process::output(&mut command).await })
         .await

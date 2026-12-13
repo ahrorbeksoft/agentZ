@@ -1,5 +1,7 @@
 // In a browser the page starts the app (`start`), not a `main`.
 #![cfg_attr(target_family = "wasm", no_main)]
+// A release on Windows is a window, with no console beside it (as Zed's is).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod add_project_modal;
 mod agent_icons;

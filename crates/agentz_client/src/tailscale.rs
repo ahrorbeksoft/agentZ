@@ -104,6 +104,7 @@ impl Tailscale {
 
     async fn run(&self, arguments: &[&str]) -> Result<Vec<u8>> {
         let mut command = tokio::process::Command::new(&self.program);
+        child_process::without_window(&mut command);
         command.args(arguments).kill_on_drop(true);
         let shown = format!("tailscale {}", arguments.join(" "));
         let output = tokio::time::timeout(COMMAND_TIMEOUT, child_process::output(&mut command))
