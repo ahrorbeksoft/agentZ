@@ -330,7 +330,7 @@ async fn a_space_follows_the_folder_most_tabs_are_in() {
         .await;
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test(flavor = "multi_thread")]
 async fn agents_started_from_a_panes_shell_are_found() {
     let Some(server) = TestServer::start() else {
@@ -338,13 +338,29 @@ async fn agents_started_from_a_panes_shell_are_found() {
     };
     let bin = tempfile::tempdir().expect("temp dir");
     let codex = bin.path().join("codex");
-    std::fs::write(
-        &codex,
-        "#!/bin/sh\necho codex ready\nwhile read line; do :; done\n",
-    )
-    .expect("script");
-    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("permissions");
+    #[cfg(unix)]
+    let (start, end) = {
+        std::fs::write(
+            &codex,
+            "#!/bin/sh\necho codex ready\nwhile read line; do :; done\n",
+        )
+        .expect("script");
+        std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("permissions");
+        (format!("{}\n", codex.display()), "\x04")
+    };
+    // Typed at PowerShell's prompt, run by Python as `python <path>`, as an npm agent is by
+    // `node`; Enter is a carriage return there, and Ctrl+D no end of input.
+    #[cfg(windows)]
+    let (start, end) = {
+        std::fs::write(
+            &codex,
+            "import sys\nprint('codex ready', flush=True)\n\
+             for line in sys.stdin:\n    if line.strip() == 'exit':\n        break\n",
+        )
+        .expect("script");
+        (format!("python '{}'\r", codex.display()), "exit\r")
+    };
 
     // A shell pane, as the user opens one, with the agent typed at its prompt. On macOS the
     // pane's own process is `login`, which can't be inspected.
@@ -368,15 +384,13 @@ async fn agents_started_from_a_panes_shell_are_found() {
             .pane(location.pane)
             .and_then(|(_, _, pane)| pane.agent.clone())
     };
-    client
-        .type_into(&key, &format!("{}\n", codex.display()))
-        .await;
+    client.type_into(&key, &start).await;
     client.wait_for_screen(&key, "codex ready").await;
     client.wait_until(|client| agent(client).is_some()).await;
     assert_eq!(agent(&client).expect("an agent").name, "Codex");
 
     // Back at the shell, the agent is gone.
-    client.type_into(&key, "\x04").await;
+    client.type_into(&key, end).await;
     client.wait_until(|client| agent(client).is_none()).await;
 }
 

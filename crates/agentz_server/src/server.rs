@@ -224,7 +224,7 @@ pub(crate) struct Server {
     #[cfg(unix)]
     pending_hand_off: Option<hand_off::PendingHandOff>,
     /// Threads whose connections are pausing to hand their agents over.
-    #[cfg_attr(not(unix), allow(dead_code, reason = "only a Unix handoff uses it"))]
+    #[cfg(unix)]
     pausing_threads: HashSet<ThreadId>,
     /// Set once it's done, as the server stops.
     handed_off: Arc<AtomicBool>,

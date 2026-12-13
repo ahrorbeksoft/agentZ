@@ -17,7 +17,7 @@ enum WriteMessage {
     },
     RemoveDir(PathBuf),
     Flush(mpsc::Sender<()>),
-    #[cfg_attr(not(unix), allow(dead_code, reason = "only a Unix handoff uses it"))]
+    #[cfg(unix)]
     Discard,
 }
 
@@ -140,6 +140,7 @@ fn run(receiver: mpsc::Receiver<WriteMessage>) {
             WriteMessage::Flush(done) => {
                 done.send(()).ok();
             }
+            #[cfg(unix)]
             WriteMessage::Discard => return,
         }
     }

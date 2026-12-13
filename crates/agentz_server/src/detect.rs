@@ -471,7 +471,18 @@ pub(crate) fn is_shell(process: &ForegroundProcess) -> bool {
     let name = process.argv0.as_deref().unwrap_or(&process.name);
     matches!(
         normalized_agent_lookup_name(path_basename(name)).as_str(),
-        "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "tcsh" | "csh"
+        "sh" | "bash"
+            | "zsh"
+            | "fish"
+            | "dash"
+            | "ksh"
+            | "tcsh"
+            | "csh"
+            // Windows' shells (round topic 9 in `design/windows/`).
+            | "pwsh"
+            | "powershell"
+            | "cmd"
+            | "nu"
     )
 }
 

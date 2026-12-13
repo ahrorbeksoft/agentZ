@@ -339,39 +339,49 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Windows has no process groups or controlling terminal: a shell's job is the process it
+/// started that isn't a shell ([`crate::windows_processes`]), named by its pid.
+#[cfg(windows)]
 mod platform {
     use super::ForegroundProcess;
+    use crate::windows_processes;
 
-    pub(crate) fn foreground_process_group_id(_pid: u32) -> Option<u32> {
-        None
+    /// The job in front of the terminal's shell `pid`, or the shell itself when it runs none.
+    pub(crate) fn foreground_process_group_id(pid: u32) -> Option<u32> {
+        windows_processes::foreground(&windows_processes::process_tree(), pid)
     }
 
-    pub(crate) fn group_leader(_process_group_id: u32) -> Option<ForegroundProcess> {
-        None
+    pub(crate) fn group_leader(process_group_id: u32) -> Option<ForegroundProcess> {
+        let details = windows_processes::details(process_group_id, false)?;
+        let mut process = ForegroundProcess::new(details.name, details.argv);
+        // `node.exe` is `node`, as agent identification names programs.
+        if let Some(argv0) = &mut process.argv0
+            && argv0.to_lowercase().ends_with(".exe")
+        {
+            argv0.truncate(argv0.len() - ".exe".len());
+        }
+        Some(process)
     }
 
-    pub(crate) fn process_cwd(_pid: u32) -> Option<std::path::PathBuf> {
-        None
+    pub(crate) fn process_cwd(pid: u32) -> Option<std::path::PathBuf> {
+        windows_processes::details(pid, false)?.folder
     }
 
-    pub(crate) fn process_group(_pid: u32) -> Option<u32> {
-        None
+    pub(crate) fn process_group(pid: u32) -> Option<u32> {
+        windows_processes::job_of(&windows_processes::process_tree(), pid)
     }
 
-    pub(crate) fn environment_variable(_pid: u32, _name: &str) -> Option<String> {
-        None
-    }
-
-    pub(crate) fn session_processes(_session_id: u32) -> Vec<u32> {
-        Vec::new()
+    pub(crate) fn environment_variable(pid: u32, name: &str) -> Option<String> {
+        windows_processes::environment_variable(pid, name)
     }
 }
 
 pub(crate) use platform::{
     environment_variable, foreground_process_group_id, group_leader, process_cwd, process_group,
-    session_processes,
 };
+// A terminal's processes on Windows are its job object's, ended with it.
+#[cfg(unix)]
+pub(crate) use platform::session_processes;
 
 /// Ends processes as herdr ends a closed pane's: hang up, then terminate, then kill, giving
 /// each a moment, until none is left. Blocks for up to three quarters of a second.
@@ -404,7 +414,6 @@ pub(crate) fn end_processes(pids: Vec<u32>) {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     #[test]
     fn a_process_environment_is_read() {
         let pid = std::process::id();

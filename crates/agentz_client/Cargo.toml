@@ -29,6 +29,8 @@ sha2.workspace = true
 child_process.workspace = true
 libc.workspace = true
 rustls.workspace = true
+# The mDNS responder and browser where there's no dns-sd (Linux and Windows).
+socket2 = { version = "0.6", features = ["all"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "time"] }
 
@@ -43,10 +45,6 @@ web-sys = { workspace = true, features = ["BinaryType", "CloseEvent", "Event", "
 
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2.4.11", features = ["tokio"] }
-
-[target.'cfg(unix)'.dependencies]
-# The mDNS responder and browser where there's no dns-sd (Linux).
-socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 agentz_server.workspace = true

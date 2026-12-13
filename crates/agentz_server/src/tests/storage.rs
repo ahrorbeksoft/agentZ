@@ -125,9 +125,10 @@ async fn storage_is_measured_and_freed() {
     }));
 }
 
+// For the cleanup test below, which runs on Unix only.
+#[cfg(unix)]
 impl TestClient {
     /// A thread whose first message made it a worktree from origin/main, and the worktree.
-    #[cfg(unix)]
     async fn thread_in_new_worktree(&mut self, project_id: ProjectId) -> (ThreadId, PathBuf) {
         let Response::ThreadCreated(thread_id) = self
             .ok(Request::CreateThread {
@@ -167,7 +168,6 @@ impl TestClient {
     }
 
     /// The project's workspace at `path`, if it still keeps one there.
-    #[cfg(unix)]
     fn project_workspace(&self, path: &Path) -> Option<&projects::Workspace> {
         self.projects
             .as_ref()?
@@ -178,7 +178,6 @@ impl TestClient {
     }
 
     /// What the last cleanup run did with the folder.
-    #[cfg(unix)]
     fn cleanup_entry(&self, path: &Path) -> Option<&agentz_protocol::storage::CleanupEntry> {
         self.storage()?
             .cleanup

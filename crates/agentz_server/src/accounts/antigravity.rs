@@ -229,7 +229,7 @@ async fn read_with(mut agent: AgentCommand, folder: &Path, cli: &Cli) -> Result<
     }
     let bin_text = bin.to_string_lossy().into_owned();
     let path = match account_variable(&agent, "PATH").filter(|path| !path.is_empty()) {
-        Some(path) => format!("{bin_text}:{path}"),
+        Some(path) => format!("{bin_text}{}{path}", if cfg!(windows) { ";" } else { ":" }),
         None => bin_text,
     };
     agent.env.insert("PATH".into(), path);

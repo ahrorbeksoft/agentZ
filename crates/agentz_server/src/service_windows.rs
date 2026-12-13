@@ -4,7 +4,6 @@
 //! to stop; `stop` only lets the caller's ordinary server shutdown go ahead.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use agentz_protocol::server_status::{Problem, ServiceManager, ServiceStatus};
@@ -241,21 +240,13 @@ pub async fn uninstall(definition: &ServiceDefinition) -> Result<()> {
 /// itself again when the Run entry is installed.
 pub async fn start(definition: &ServiceDefinition) -> Result<()> {
     let log = open_log(&definition.log)?;
-    let mut command = tokio::process::Command::new(&definition.program);
-    command
-        .arg("run")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log.try_clone().context("opening the log")?))
-        .stderr(Stdio::from(log))
-        .creation_flags(
-            windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
-                | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-        );
-    if let Some(data_dir) = &definition.data_dir {
-        command.env(DATA_DIR_ENV_VAR, data_dir);
-    }
-    let child = command.spawn().context("starting the server")?;
-    drop(child);
+    let environment: Vec<(&str, &std::ffi::OsStr)> = definition
+        .data_dir
+        .iter()
+        .map(|data_dir| (DATA_DIR_ENV_VAR, data_dir.as_os_str()))
+        .collect();
+    crate::windows_spawn::spawn(&definition.program, &["run"], &log, &environment)
+        .context("starting the server")?;
     Ok(())
 }
 

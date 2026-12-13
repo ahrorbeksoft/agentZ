@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 //! A crash of the real binary in the middle of a turn: the server started again continues it,
 //! from what it noted as the turn started, since a crash saves nothing at that moment.
 
@@ -16,6 +14,9 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{Entry, ThreadView};
 use agentz_protocol::{ClientKind, ConnectionId, Event, PromptPart, Request, Response};
 use futures::StreamExt as _;
+
+#[path = "support/processes.rs"]
+mod processes;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// t3code's, which the server sends.
@@ -76,20 +77,26 @@ fn start_server(data_dir: &Path) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_a_crash_cut_short_is_continued() {
     let path = std::env::var_os("PATH").unwrap_or_default();
+    let python_name = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python3"
+    };
     let Some(python) = std::env::split_paths(&path)
-        .map(|dir| dir.join("python3"))
+        .map(|dir| dir.join(python_name))
         .find(|candidate| candidate.is_file())
     else {
-        eprintln!("skipping: python3 not found");
+        eprintln!("skipping: {python_name} not found");
         return;
     };
     let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../agent_thread/test_support/mock_agent.py");
     // `server.sock`'s path must fit in `SUN_LEN`.
-    let data_dir = tempfile::Builder::new()
-        .prefix("az")
-        .tempdir_in("/tmp")
-        .expect("temp dir");
+    let builder = tempfile::Builder::new().prefix("az").clone();
+    #[cfg(unix)]
+    let data_dir = builder.tempdir_in("/tmp").expect("temp dir");
+    #[cfg(windows)]
+    let data_dir = builder.tempdir().expect("temp dir");
     let project_dir = tempfile::tempdir().expect("temp dir");
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents dir");
     // With a history, the mock loads its session in the server started again.
@@ -107,7 +114,7 @@ async fn a_turn_a_crash_cut_short_is_continued() {
         serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
     )
     .expect("the mock's account");
-    let socket = data_dir.path().join("server.sock");
+    let socket = paths::server_socket_in(data_dir.path());
     start_server(data_dir.path());
 
     let (connection, mut events) = connect_app(&socket).await.expect("connects");
@@ -162,19 +169,9 @@ async fn a_turn_a_crash_cut_short_is_continued() {
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     // A crash: nothing is saved as it goes.
-    let status = std::process::Command::new("kill")
-        .args(["-9", &old_pid.to_string()])
-        .status()
-        .expect("kill");
-    assert!(status.success());
+    processes::kill(&old_pid.to_string());
     let deadline = Instant::now() + TIMEOUT;
-    while std::process::Command::new("kill")
-        .args(["-0", &old_pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("kill")
-        .success()
-    {
+    while processes::is_running(&old_pid.to_string()) {
         assert!(Instant::now() < deadline, "the server didn't die");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -209,7 +206,7 @@ async fn a_turn_a_crash_cut_short_is_continued() {
 
     drop(connection.request(Request::Shutdown));
     let deadline = Instant::now() + TIMEOUT;
-    while socket.exists() {
+    while processes::listening(data_dir.path()) {
         assert!(Instant::now() < deadline, "the server didn't stop");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

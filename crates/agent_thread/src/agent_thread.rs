@@ -256,10 +256,7 @@ enum MessageKind {
     /// A pause that was called off finished; the connection resumes.
     PauseCalledOff(Parked),
     /// An adopted agent's new connection is ready.
-    #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "agents are adopted only through a Unix handoff")
-    )]
+    #[cfg(unix)]
     Reconnected(ConnectionTo<Agent>),
     /// The agent says the URL elicitation is done (`elicitation/complete`).
     ElicitationCompleted(acp::ElicitationId),
@@ -515,6 +512,7 @@ pub struct AgentThread {
     /// A pause in progress (see [`Self::pause`]).
     pausing: Option<Arc<Mutex<PauseSlot>>>,
     /// An adopted agent's session, open once its new connection is.
+    #[cfg(unix)]
     pending_session: Option<acp::SessionId>,
     /// The thread has its whole conversation: from its [`Transcript`], or since a session
     /// opened. What the agent replays as the session loads again is dropped then, as t3code
@@ -864,6 +862,7 @@ impl AgentThread {
             process: None,
             adopted_process: None,
             pausing: None,
+            #[cfg(unix)]
             pending_session: None,
             has_conversation: false,
             transcript_pending: false,

@@ -9,7 +9,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+#[cfg(unix)]
 use agent_client_protocol::Agent;
+#[cfg(unix)]
 use agent_client_protocol::v1::ConnectionTo;
 use agentz_protocol::thread::ConnectionStatus;
 #[cfg(unix)]
@@ -19,8 +21,6 @@ use futures::channel::mpsc;
 #[cfg(unix)]
 use tokio::task::JoinSet;
 
-#[cfg(unix)]
-use crate::AgentThreadEvent;
 #[cfg(unix)]
 use crate::client_handlers::{client_connection, stderr_reporter};
 #[cfg(unix)]
@@ -34,11 +34,13 @@ use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
 use crate::{
     AgentProcess, AgentSnapshot, HandedOffAgent, McpHost, ProcessGuard, TerminalHost, ThreadInbox,
 };
-use crate::{AgentThread, MessageKind, PauseSlot, Session};
+use crate::{AgentThread, MessageKind, PauseSlot};
+#[cfg(unix)]
+use crate::{AgentThreadEvent, Session};
 
 impl AgentThread {
     /// Pauses the connection between messages, to hand the agent to another server with
-    /// [`Self::hand_off`]. [`crate::AgentThreadEvent::Paused`] follows once everything the agent sent
+    /// [`Self::hand_off`]. [`AgentThreadEvent::Paused`] follows once everything the agent sent
     /// before the pause has been handled, so the thread's state is complete. Returns whether
     /// pausing started.
     pub fn pause(&mut self) -> bool {
@@ -325,6 +327,7 @@ impl AgentThread {
         Ok((this, inbox))
     }
 
+    #[cfg(unix)]
     pub(crate) fn reconnected(&mut self, connection: ConnectionTo<Agent>) {
         let Some(session_id) = self.pending_session.take() else {
             return;

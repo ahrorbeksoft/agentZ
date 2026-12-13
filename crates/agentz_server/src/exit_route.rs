@@ -119,9 +119,10 @@ struct State {
 
 struct Listening {
     address: SocketAddr,
-    #[cfg_attr(not(unix), allow(dead_code, reason = "only a Unix handoff uses it"))]
+    /// Kept to stop, and the socket to hand over, once the server hands off.
+    #[cfg(unix)]
     accept: tokio::task::AbortHandle,
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(unix)]
     socket: std::net::TcpListener,
 }
 
@@ -240,6 +241,7 @@ impl ExitRoutes {
         socket
             .set_nonblocking(true)
             .context("readying the route's socket")?;
+        #[cfg(unix)]
         let kept = socket.try_clone().context("readying the route's socket")?;
         let _entered = self.inner.runtime.enter();
         let listener = TcpListener::from_std(socket).context("readying the route's socket")?;
@@ -248,16 +250,15 @@ impl ExitRoutes {
             save(&self.inner.path, &state.stored)?;
         }
         log::info!("the route to Agent HTTPS exits listens on {address}");
-        let accept = self
-            .inner
-            .runtime
-            .spawn(accept(self.clone(), listener))
-            .abort_handle();
+        let accepting = self.inner.runtime.spawn(accept(self.clone(), listener));
         state.listening = Some(Listening {
             address,
-            accept,
+            #[cfg(unix)]
+            accept: accepting.abort_handle(),
+            #[cfg(unix)]
             socket: kept,
         });
+        drop(accepting);
         Ok(address.port())
     }
 

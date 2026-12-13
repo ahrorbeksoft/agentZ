@@ -82,7 +82,7 @@ enum TranscriptMessage {
         done: mpsc::Sender<()>,
     },
     Flush(mpsc::Sender<()>),
-    #[cfg_attr(not(unix), allow(dead_code, reason = "only a Unix handoff uses it"))]
+    #[cfg(unix)]
     Discard,
 }
 
@@ -278,6 +278,7 @@ fn run_saver(
                     }
                     done.send(()).ok();
                 }
+                #[cfg(unix)]
                 TranscriptMessage::Discard => return false,
             }
             true

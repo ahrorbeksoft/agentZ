@@ -139,12 +139,10 @@ fn git_bash() -> Option<PathBuf> {
 /// which WSL records under `Lxss`.
 #[cfg(windows)]
 fn has_wsl_distribution() -> bool {
-    let Ok(key) =
-        windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
-    else {
-        return false;
-    };
-    key.keys().is_ok_and(|mut keys| keys.next().is_some())
+    windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
+        .and_then(|key| Ok(key.keys()?.next().is_some()))
+        .is_ok_and(|has_one| has_one)
 }
 
 #[cfg(test)]

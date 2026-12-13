@@ -2,6 +2,7 @@
 //! notes what it was asked: never the real one. Connections on 127.0.0.1 stand for the
 //! tailnet's here.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
 use agentz_client::network::{Credential, connect_route, probe};
@@ -33,19 +34,41 @@ struct FakeTailscale {
     folder: tempfile::TempDir,
 }
 
+/// The fake's file: a shell script, or on Windows a batch file.
+const PROGRAM: &str = if cfg!(windows) {
+    "tailscale.cmd"
+} else {
+    "tailscale"
+};
+
 impl FakeTailscale {
     fn new() -> Self {
         let folder = tempfile::tempdir().expect("a folder");
-        let script = folder.path().join("tailscale");
+        let script = folder.path().join(PROGRAM);
+        #[cfg(unix)]
+        {
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ncd '{}'\necho \"$*\" >> calls\ncase \"$1\" in\n  status) cat status.json;;\n  whois) cat whois.json;;\nesac\n",
+                    folder.path().display()
+                ),
+            )
+            .expect("the script");
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .expect("mode");
+        }
+        #[cfg(windows)]
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\ncd '{}'\necho \"$*\" >> calls\ncase \"$1\" in\n  status) cat status.json;;\n  whois) cat whois.json;;\nesac\n",
+                "@echo off\r\ncd /d \"{}\"\r\n>>calls echo %*\r\n\
+                 if \"%1\"==\"status\" type status.json\r\n\
+                 if \"%1\"==\"whois\" type whois.json\r\n",
                 folder.path().display()
             ),
         )
         .expect("the script");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
         let fake = Self { folder };
         fake.write("status.json", STATUS);
         fake.write("whois.json", &whois(42, "dana@northwind.dev"));
@@ -57,7 +80,7 @@ impl FakeTailscale {
     }
 
     fn cli(&self) -> Tailscale {
-        Tailscale::new(self.folder.path().join("tailscale"))
+        Tailscale::new(self.folder.path().join(PROGRAM))
     }
 
     /// What it was asked to do besides reading.

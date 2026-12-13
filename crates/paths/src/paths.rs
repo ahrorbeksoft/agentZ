@@ -1,6 +1,6 @@
 //! Where the app keeps its data on disk.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 #[cfg(windows)]
@@ -57,13 +57,19 @@ pub fn registry_dir() -> PathBuf {
 
 /// Where `agentz-server` listens: `server.sock` on Unix, this user's named pipe on Windows.
 pub fn server_socket() -> PathBuf {
+    server_socket_in(data_dir())
+}
+
+/// Where the server of the data directory `data_dir` listens: `server.sock` there, or on
+/// Windows a named pipe of its own.
+pub fn server_socket_in(data_dir: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        windows::server_pipe(data_dir())
+        windows::server_pipe(data_dir)
     }
     #[cfg(not(windows))]
     {
-        data_dir().join("server.sock")
+        data_dir.join("server.sock")
     }
 }
 

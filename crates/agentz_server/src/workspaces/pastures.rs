@@ -1,7 +1,7 @@
 //! Making a pasture, as cow's `create` does: a copy-on-write clone of the project (APFS's
-//! `clonefile`, or a reflink on Linux), put on its branch, its git fixed up and its runtime
-//! files removed, and whether this machine can make one; and deleting its build output, as
-//! cow's `clean` does.
+//! `clonefile`, a reflink on Linux, a block clone on Windows' ReFS: `windows_copy`), put on
+//! its branch, its git fixed up and its runtime files removed, and whether this machine can
+//! make one; and deleting its build output, as cow's `clean` does.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
 use super::remove_folder;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::short_id;
 use crate::git::git;
 
@@ -177,8 +177,13 @@ fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+mod windows_copy;
+#[cfg(windows)]
+use windows_copy::clone_folder;
+
 /// A reflink copy on btrfs or xfs, or else a full copy (cow on Linux).
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[allow(clippy::disallowed_methods, reason = "runs on a blocking thread")]
 fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
     use std::process::Command;
@@ -371,10 +376,24 @@ pub(super) async fn pasture_support(repo: &Path, data_dir: &Path) -> PastureSupp
     }
 }
 
-/// Windows pastures copy in full until Dev Drive copy-on-write cloning is implemented.
+/// Block clones within one ReFS volume (a Dev Drive), else a full copy ([`windows_copy`]).
 #[cfg(windows)]
-pub(super) async fn pasture_support(_repo: &Path, _data_dir: &Path) -> PastureSupport {
-    PastureSupport::FullCopy
+pub(super) async fn pasture_support(repo: &Path, data_dir: &Path) -> PastureSupport {
+    let (repo, data_dir) = (repo.to_path_buf(), data_dir.to_path_buf());
+    let check = tokio::task::spawn_blocking(move || -> Result<PastureSupport> {
+        std::fs::create_dir_all(&data_dir)?;
+        Ok(if windows_copy::can_block_clone(&repo, &data_dir)? {
+            PastureSupport::CopyOnWrite
+        } else {
+            PastureSupport::FullCopy
+        })
+    })
+    .await;
+    match check {
+        Ok(Ok(support)) => support,
+        Ok(Err(error)) => PastureSupport::Unsupported(format!("{error:#}")),
+        Err(error) => PastureSupport::Unsupported(error.to_string()),
+    }
 }
 
 /// Reflinks only work within one file system; elsewhere cow copies in full.

@@ -1,7 +1,10 @@
-#![cfg(unix)]
-
 //! `agentz-server start`, `proxy`, `stop` and `update`, run as processes against a scratch data
 //! directory.
+//!
+//! On Windows the server restarts to update rather than handing off (round topic 8 A in
+//! `design/windows/`, tested in `restart_update.rs`), Windows starts it at login with no
+//! launcher (topic 7 B), and releases have no Windows server yet, so the tests of handing off,
+//! of downloads and of the launcher are Unix's.
 
 #![allow(
     clippy::disallowed_methods,
@@ -9,12 +12,19 @@
 )]
 
 use std::io::{Read as _, Write as _};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
+
+#[path = "support/processes.rs"]
+mod processes;
+#[cfg(unix)]
+use processes::is_running;
+use processes::listening;
 
 fn server(data_dir: &Path, argument: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentz-server"));
@@ -42,12 +52,11 @@ fn frame(message: &impl serde::Serialize) -> Vec<u8> {
 #[test]
 fn starts_proxies_and_stops() {
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let socket = data_dir.path().join("server.sock");
     let pid_file = data_dir.path().join("server.pid");
 
     let status = server(data_dir.path(), "start").status().expect("start");
     assert!(status.success());
-    assert!(socket.exists());
+    assert!(listening(data_dir.path()));
     let pid = std::fs::read_to_string(&pid_file).expect("pid file");
     // Starting again finds the running server.
     let status = server(data_dir.path(), "start").status().expect("start");
@@ -81,7 +90,11 @@ fn starts_proxies_and_stops() {
 
     let status = server(data_dir.path(), "stop").status().expect("stop");
     assert!(status.success());
-    assert!(!socket.exists());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while listening(data_dir.path()) {
+        assert!(Instant::now() < deadline, "the server still listens");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(!pid_file.exists());
 }
 
@@ -91,6 +104,7 @@ fn pid(data_dir: &Path) -> String {
 
 /// The pages server's port and token, from `artifacts/server.json`, once the server has
 /// written them: it accepts connections a moment before its pages server starts.
+#[cfg(unix)]
 fn pages(data_dir: &Path) -> (u16, String) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -109,6 +123,7 @@ fn pages(data_dir: &Path) -> (u16, String) {
 }
 
 /// The status line the pages server answers its home page with.
+#[cfg(unix)]
 fn pages_status(port: u16, token: &str) -> String {
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
     stream
@@ -128,15 +143,7 @@ fn pages_status(port: u16, token: &str) -> String {
         .to_string()
 }
 
-fn is_running(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()
-        .expect("kill")
-        .success()
-}
-
+#[cfg(unix)]
 fn wait_for_exit(pid: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while is_running(pid) {
@@ -147,6 +154,7 @@ fn wait_for_exit(pid: &str) {
 
 /// `update` hands off as the app's Update Server does: a new server takes over, on the same
 /// socket, and the pages server keeps its port, so open pages and links keep working.
+#[cfg(unix)]
 #[test]
 fn updates_by_handing_off() {
     let data_dir = tempfile::tempdir().expect("temp dir");
@@ -182,6 +190,7 @@ fn updates_by_handing_off() {
 }
 
 /// When the new server can't take over, the old one keeps running, and `update` says so.
+#[cfg(unix)]
 #[test]
 fn a_failed_update_keeps_the_old_server() {
     let data_dir = tempfile::tempdir().expect("temp dir");
@@ -224,6 +233,7 @@ fn a_failed_update_keeps_the_old_server() {
 }
 
 /// A copy of the server in a folder of its own, gzipped as a release publishes it.
+#[cfg(unix)]
 fn server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
     let bin_dir = tempfile::tempdir().expect("temp dir");
     let installed = bin_dir.path().join("agentz-server");
@@ -237,11 +247,13 @@ fn server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
     (bin_dir, installed, compressed.stdout)
 }
 
+#[cfg(unix)]
 fn release_asset() -> String {
     let platform = agentz_client::ssh::RemotePlatform::current().expect("a published platform");
     releases::server_asset_name(platform.rust_target())
 }
 
+#[cfg(unix)]
 fn run_installed(
     installed: &Path,
     data_dir: &Path,
@@ -262,6 +274,7 @@ fn run_installed(
 /// Runs a binary a test just wrote. On Linux a child another test's thread forks while the
 /// file is still open for writing keeps that descriptor until it execs, and running the file
 /// meanwhile fails with "Text file busy".
+#[cfg(unix)]
 fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -281,6 +294,7 @@ fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Res
 /// release, check it against `SHA256SUMS`, install it over its own binary (recording its
 /// SHA-256 as the SSH installer does) and hand off to it; with no server running, it installs
 /// over the binary it runs.
+#[cfg(unix)]
 #[test]
 fn updates_to_a_downloaded_release() {
     let data_dir = tempfile::tempdir().expect("temp dir");
@@ -364,6 +378,7 @@ fn updates_to_a_downloaded_release() {
 
 /// A download that doesn't match the release's checksums installs nothing, and the server
 /// keeps running.
+#[cfg(unix)]
 #[test]
 fn a_damaged_download_keeps_the_old_server() {
     let data_dir = tempfile::tempdir().expect("temp dir");
@@ -415,6 +430,7 @@ fn status(data_dir: &Path) -> (serde_json::Value, Option<i32>) {
 }
 
 /// The pid `status` names once it's running and isn't one of `others`.
+#[cfg(unix)]
 fn wait_for_server(data_dir: &Path, others: &[&str]) -> String {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -439,7 +455,7 @@ fn status_tells_whether_the_server_runs() {
     assert_eq!(not_running["running"], false);
     assert_eq!(not_running["problems"][0]["name"], "not-running");
     assert_eq!(not_running["problems"][0]["fix"], "agentz-server start");
-    assert!(!data_dir.path().join("server.sock").exists());
+    assert!(!listening(data_dir.path()));
 
     let started = server(data_dir.path(), "start").status().expect("start");
     assert!(started.success());
@@ -456,11 +472,17 @@ fn status_tells_whether_the_server_runs() {
 
     let stopped = server(data_dir.path(), "stop").status().expect("stop");
     assert!(stopped.success());
-    // A socket left by a server that died.
+    // A socket left by a server that died; a pipe goes with its server.
+    #[cfg(unix)]
+    stale_socket(data_dir.path());
+}
+
+#[cfg(unix)]
+fn stale_socket(data_dir: &Path) {
     let socket =
-        std::os::unix::net::UnixListener::bind(data_dir.path().join("server.sock")).expect("binds");
+        std::os::unix::net::UnixListener::bind(data_dir.join("server.sock")).expect("binds");
     drop(socket);
-    let (stale, code) = status(data_dir.path());
+    let (stale, code) = status(data_dir);
     assert_eq!(code, Some(1));
     assert_eq!(stale["problems"][0]["name"], "socket-stale");
 }
@@ -468,6 +490,7 @@ fn status_tells_whether_the_server_runs() {
 /// The boot service's launcher (`service run`) adopts the server that's running, follows it
 /// as it hands off rather than starting another, starts it again after a crash, and exits once
 /// a stop is asked for.
+#[cfg(unix)]
 #[test]
 fn the_launcher_follows_the_server() {
     let data_dir = tempfile::tempdir().expect("temp dir");
@@ -509,11 +532,7 @@ fn the_launcher_follows_the_server() {
     assert_eq!(wait_for_server(data_dir.path(), &[&adopted]), handed_to);
     assert!(launcher.try_wait().expect("the launcher").is_none());
 
-    let killed = Command::new("kill")
-        .args(["-9", &handed_to])
-        .status()
-        .expect("kill");
-    assert!(killed.success());
+    processes::kill(&handed_to);
     let restarted = wait_for_server(data_dir.path(), &[&adopted, &handed_to]);
     assert!(launcher.try_wait().expect("the launcher").is_none());
 

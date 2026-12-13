@@ -88,6 +88,7 @@ mod terminals;
 mod thread_tools;
 mod thread_watching;
 mod threads;
+// Their title CLIs are shell scripts.
 #[cfg(unix)]
 mod titles;
 mod turns;

@@ -175,6 +175,7 @@ async fn hold(command: KeepAwakeCommand, released: oneshot::Receiver<()>) -> Res
     }
 }
 
+// Its fake command is a shell script.
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

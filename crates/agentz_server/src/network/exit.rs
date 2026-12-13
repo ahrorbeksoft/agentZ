@@ -45,7 +45,7 @@ struct ExitListening {
     route: DeviceRoute,
     accept: tokio::task::AbortHandle,
     /// A copy of the socket, for the server this one hands off to.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(unix)]
     socket: std::net::TcpListener,
 }
 
@@ -163,10 +163,13 @@ impl Network {
         let mut exit = self.inner.exit.lock();
         exit.error = None;
         for (listener, address, route) in listeners {
+            // A copy of the socket stays, for the server this one hands off to.
+            #[cfg(unix)]
             let accepting = listener
                 .into_std()
                 .and_then(|socket| Ok((socket.try_clone()?, socket)))
                 .and_then(|(kept, socket)| Ok((kept, TcpListener::from_std(socket)?)));
+            #[cfg(unix)]
             let (socket, listener) = match accepting {
                 Ok(accepting) => accepting,
                 Err(error) => {
@@ -185,6 +188,7 @@ impl Network {
                 address,
                 route,
                 accept,
+                #[cfg(unix)]
                 socket,
             });
         }

@@ -33,6 +33,7 @@ mod input;
 mod links;
 #[cfg(unix)]
 mod pty;
+// A handed-off terminal's screen, drawn again by the server taking over.
 #[cfg(unix)]
 mod replay;
 mod screen;
@@ -152,8 +153,8 @@ impl EventListener for Listener {
 
 /// A terminal as it's handed to the server taking over: enough to show the same screen and
 /// keep using the same process, whose PTY goes alongside.
-#[cfg(unix)]
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg(unix)]
 pub(crate) struct TerminalHandoff {
     pub spawn: TerminalSpawn,
     pub size: TerminalSize,
@@ -606,6 +607,7 @@ impl Terminal {
     }
 
     /// The processes in the terminal's session: everything started in it that didn't leave.
+    /// Windows has no sessions: a terminal's processes are its job object's, ended with it.
     #[cfg(unix)]
     fn session_processes(&self) -> Vec<u32> {
         // SAFETY: the descriptor is the PTY's, open while the terminal runs.

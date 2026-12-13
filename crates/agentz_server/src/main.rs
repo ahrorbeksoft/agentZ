@@ -11,8 +11,6 @@ use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::fs::PermissionsExt as _;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt as _;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -177,6 +175,15 @@ fn main() {
         return;
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Agents' `BROWSER` on Windows runs this binary by another name (`browser.rs`).
+    #[cfg(windows)]
+    if let Some(skip) = run_as_browser() {
+        if let Err(error) = open_url("browser", &skip, std::env::args().skip(1).collect()) {
+            log::error!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Claude Agent runs this binary as its Claude Code, with the real one named here.
     if let Some(real_cli) = std::env::var_os(agentz_server::claude_steering::REAL_CLI_VARIABLE) {
         if let Err(error) = agentz_server::claude_steering::run(real_cli) {
@@ -628,64 +635,37 @@ fn start() -> Result<()> {
     clippy::disallowed_methods,
     reason = "runs before any async runtime (`start`) or on a blocking thread (a restart)"
 )]
-fn spawn_server(executable: &Path, restarted: bool) -> Result<std::process::Child> {
+fn spawn_server(executable: &Path, restarted: bool) -> Result<ServerChild> {
     let log = service::open_log(&paths::server_log_file())?;
-    let mut command = std::process::Command::new(executable);
-    command.arg("run");
+    let mut arguments = vec!["run"];
     if restarted {
-        command.arg("--restarted");
+        arguments.push("--restarted");
     }
-    command
-        .stdin(std::process::Stdio::null())
-        .stdout(log.try_clone().context("opening the log")?)
-        .stderr(log);
-    // Its own process group, so signals for the app's or the terminal's don't reach it. On
-    // Windows it gets a console of its own with no window, so Ctrl+C and closing the one it
-    // was started from don't reach it, and the programs it runs (git, agents, their shells)
-    // share that hidden console rather than each opening a window, as they would from a
-    // process with none.
+    // With only the log and nothing to read: see `windows_spawn` for why Windows needs its
+    // own way to say so.
+    #[cfg(windows)]
+    return agentz_server::windows_spawn::spawn(executable, &arguments, &log, &[]);
     #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(windows)]
-    stop_std_handles_inheriting();
-    #[cfg(windows)]
-    command.creation_flags(
-        windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
-            | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-    );
-    command
-        .spawn()
-        .with_context(|| format!("starting {} run", executable.display()))
+    {
+        let mut command = std::process::Command::new(executable);
+        command
+            .args(arguments)
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone().context("opening the log")?)
+            .stderr(log);
+        // Its own process group, so signals for the app's or the terminal's don't reach it.
+        command.process_group(0);
+        command
+            .spawn()
+            .with_context(|| format!("starting {} run", executable.display()))
+    }
 }
 
-/// Keeps this process's own input and output from the server it starts. Windows hands a child
-/// every handle its parent marked inheritable, not only the ones it's given, so a server
-/// started by `start` whose output a script or the app reads held that pipe open for as long
-/// as it ran, and the reader, waiting for the end of the output, never returned. The server
-/// gets its own handles (the log, nothing to read) explicitly.
+/// The server `spawn_server` started.
+#[cfg(unix)]
+type ServerChild = std::process::Child;
 #[cfg(windows)]
-fn stop_std_handles_inheriting() {
-    use windows_sys::Win32::Foundation::{
-        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
-    };
-    use windows_sys::Win32::System::Console::{
-        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-    };
-    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        // SAFETY: only reads which handle this process has.
-        let handle = unsafe { GetStdHandle(which) };
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-            continue;
-        }
-        // SAFETY: the handle is this process's own, and only its inherit flag changes.
-        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
-            log::warn!(
-                "couldn't keep a standard handle from the server: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-}
+use agentz_server::windows_spawn::ServerChild;
 
 /// Frees the console when no other process shares it: one Windows opened for this process
 /// alone (a Run entry, a double-click), not the terminal it was run from.
@@ -839,6 +819,16 @@ async fn call(tool: String, arguments: Option<String>, thread: Option<u64>) -> R
     }
 }
 
+/// The folder of agents' browser programs, when this binary runs as `BROWSER` there.
+#[cfg(windows)]
+fn run_as_browser() -> Option<std::path::PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let name = executable.file_name()?.to_str()?;
+    name.eq_ignore_ascii_case(agentz_server::browser::WINDOWS_PROGRAM)
+        .then(|| executable.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
 // A browser shim is a short-lived synchronous command here, before any async runtime runs.
 #[cfg_attr(windows, allow(clippy::disallowed_methods))]
 fn open_url(program: &str, skip: &Path, arguments: Vec<String>) -> Result<()> {
@@ -866,28 +856,36 @@ fn open_url(program: &str, skip: &Path, arguments: Vec<String>) -> Result<()> {
             }
         }
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let Some(real) = agentz_server::browser::real_program(program, skip, &path) else {
-        eprintln!("{program}: no program to open {}", arguments.join(" "));
-        // xdg-open's code for a missing tool.
-        std::process::exit(3);
-    };
     #[cfg(unix)]
     {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let Some(real) = agentz_server::browser::real_program(program, skip, &path) else {
+            eprintln!("{program}: no program to open {}", arguments.join(" "));
+            // xdg-open's code for a missing tool.
+            std::process::exit(3);
+        };
         let error = std::process::Command::new(&real)
             .arg0(program)
             .args(&arguments)
             .exec();
         Err(error).with_context(|| format!("running {}", real.display()))
     }
+    // No program stands in for another here: the page opens as the shell opens it, in the
+    // default browser.
     #[cfg(windows)]
     {
-        log::debug!("running {program} as {}", real.display());
-        let status = std::process::Command::new(&real)
-            .args(&arguments)
-            .status()
-            .with_context(|| format!("running {}", real.display()))?;
-        std::process::exit(status.code().unwrap_or(1));
+        log::debug!(
+            "{program} in {} opens {} with the system",
+            skip.display(),
+            arguments.join(" ")
+        );
+        for page in &arguments {
+            std::process::Command::new("explorer")
+                .arg(page)
+                .status()
+                .with_context(|| format!("opening {page}"))?;
+        }
+        Ok(())
     }
 }
 

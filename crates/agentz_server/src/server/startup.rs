@@ -51,17 +51,15 @@ const GIT_HEAD_INTERVAL: Duration = Duration::from_secs(5);
 impl Server {
     pub(crate) fn new(
         runtime: tokio::runtime::Handle,
-        #[cfg_attr(
-            not(unix),
-            allow(unused_mut, reason = "only a Unix handoff hands sockets over")
-        )]
-        mut config: ServerConfig,
+        config: ServerConfig,
         machine: MachineInfo,
         inputs: mpsc::UnboundedSender<Input>,
         next_client_id: Arc<AtomicU64>,
         handed_off: Arc<AtomicBool>,
         network: crate::network::Network,
     ) -> Result<Self> {
+        #[cfg(unix)]
+        let mut config = config;
         let data_dir = config.data_dir;
         // Started empty instead, the server would take every thread for deleted, and remove
         // their transcripts and attachments as it starts.
@@ -169,6 +167,7 @@ impl Server {
             handing_off: false,
             #[cfg(unix)]
             pending_hand_off: None,
+            #[cfg(unix)]
             pausing_threads: HashSet::default(),
             handed_off,
             restart: Default::default(),

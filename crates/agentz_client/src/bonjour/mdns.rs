@@ -1,5 +1,6 @@
 //! mDNS where there's no dns-sd: a responder that answers for the server's records on port
-//! 5353, sharing it with Avahi where that runs, and a browser that asks with one-shot queries
+//! 5353, sharing it with Avahi where that runs (and Windows' DNS Client service, which
+//! binds it without excluding others), and a browser that asks with one-shot queries
 //! from a port of its own (RFC 6762 5.1), which every responder answers directly.
 
 use std::collections::HashMap;
@@ -65,6 +66,8 @@ fn multicast_socket(addresses: &[Ipv4Addr]) -> Result<UdpSocket> {
     socket
         .set_reuse_address(true)
         .context("sharing port 5353")?;
+    // Windows has no `SO_REUSEPORT`: its `SO_REUSEADDR` alone shares the port.
+    #[cfg(unix)]
     socket.set_reuse_port(true).context("sharing port 5353")?;
     let bind = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT);
     socket
@@ -239,6 +242,51 @@ fn browse(socket: &UdpSocket, on_change: &dyn Fn(Vec<FoundServer>), stop: &Atomi
         if servers != shown {
             shown = servers.clone();
             on_change(servers);
+        }
+    }
+}
+
+// macOS announces and browses through dns-sd instead.
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use agentz_protocol::network::ServerIdentity;
+
+    use super::*;
+
+    /// A responder on port 5353, shared with the system's own, is found by a browser on the
+    /// same machine. Ignored by default: it needs multicast on the machine's network, which a
+    /// CI runner's may not carry, and a free hand on 5353.
+    #[test]
+    #[ignore = "needs multicast on this machine's network"]
+    fn a_browser_finds_a_responder() {
+        let announcement = Announcement {
+            identity: ServerIdentity {
+                machine_id: format!("mdns-test-{}", std::process::id()),
+                name: "mdns-test".into(),
+                version: "0.0.0".into(),
+            },
+            fingerprint: "ab".repeat(32),
+            port: 7400,
+            addresses: Vec::new(),
+        };
+        let _responder = Responder::start(announcement.clone()).expect("announces");
+        let (sender, found) = std::sync::mpsc::channel();
+        let _browser = Browser::start(Box::new(move |servers| {
+            sender.send(servers).ok();
+        }))
+        .expect("browses");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let servers = found.recv_timeout(left).expect("found within 15 seconds");
+            if let Some(server) = servers
+                .iter()
+                .find(|server| server.identity == announcement.identity)
+            {
+                assert_eq!(server.port, 7400);
+                assert_eq!(server.fingerprint, announcement.fingerprint);
+                return;
+            }
         }
     }
 }

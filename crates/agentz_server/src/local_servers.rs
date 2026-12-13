@@ -3,7 +3,8 @@
 //! wildcard TCP port whose environment names a thread of this server, as every agent and
 //! terminal the server starts has it (`AGENTZ_THREAD_ID`, with `AGENTZ_SOCKET` naming this
 //! server) and what they start inherits it. On macOS `lsof` lists the listeners and `ps -E`
-//! their environments; on Linux, `/proc` has both. An agent or a terminal's shell itself, the
+//! their environments; on Linux, `/proc` has both; on Windows, its TCP table and each
+//! process's parameters ([`crate::windows_processes`]). An agent or a terminal's shell itself, the
 //! server's own child, isn't a server, nor is the server.
 //!
 //! Stopping one signals its process group, the job its shell or agent tool started, unless the
@@ -124,7 +125,7 @@ async fn read_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Own
 
 /// `lsof -F pn`'s listeners on a loopback or wildcard address: a `p` line starts each
 /// process, and an `n` line each of its sockets.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 fn parse_lsof(output: &str) -> Vec<Listener> {
     let mut listeners = Vec::new();
     let mut pid = None;
@@ -150,7 +151,7 @@ fn parse_lsof(output: &str) -> Vec<Listener> {
     listeners
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 fn is_local_host(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     matches!(host, "*" | "localhost" | "::" | "::1" | "0.0.0.0") || host.starts_with("127.")
@@ -158,7 +159,7 @@ fn is_local_host(host: &str) -> bool {
 
 /// `ps -E -o pid=,ppid=,command=`: each process's parent, and the thread its environment,
 /// which macOS appends to the command with spaces, names for this server.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 fn parse_ps(output: &str, socket: &str) -> HashMap<u32, Owner> {
     output
         .lines()
@@ -186,7 +187,7 @@ fn parse_ps(output: &str, socket: &str) -> HashMap<u32, Owner> {
 
 /// The listeners in `/proc/net/tcp` and `tcp6` owned by processes whose environment names a
 /// thread of this server, found by their sockets' inodes among those processes' descriptors.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn proc_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> {
     let mut ports = HashMap::new();
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
@@ -254,7 +255,7 @@ fn proc_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> 
 }
 
 /// The thread a NUL-separated environment names, when it's of this server.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(any(not(target_os = "macos"), test))]
 fn environment_thread(environment: &[u8], socket: &str) -> Option<ThreadId> {
     let mut thread = None;
     let mut ours = false;
@@ -270,7 +271,7 @@ fn environment_thread(environment: &[u8], socket: &str) -> Option<ThreadId> {
 }
 
 /// The parent in `/proc/<pid>/stat`, after the command in parentheses, which can hold spaces.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn stat_parent(stat: &str) -> Option<u32> {
     let (_, rest) = stat.rsplit_once(')')?;
     rest.split_whitespace().nth(1)?.parse().ok()
@@ -278,7 +279,7 @@ fn stat_parent(stat: &str) -> Option<u32> {
 
 /// The listening sockets of `/proc/net/tcp` or `tcp6` on a loopback or wildcard address, by
 /// inode: state `0A`, and the address in the kernel's byte order.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn parse_proc_net_tcp(table: &str) -> HashMap<String, u16> {
     table
         .lines()
@@ -308,11 +309,55 @@ fn parse_proc_net_tcp(table: &str) -> HashMap<String, u16> {
         .collect()
 }
 
-/// Local-server discovery is not implemented on Windows yet; nothing is reported rather
-/// than a server being attributed to the wrong thread.
 #[cfg(windows)]
-async fn read_listeners(_socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> {
-    Ok((Vec::new(), HashMap::new()))
+async fn read_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> {
+    let socket = socket.to_string();
+    tokio::task::spawn_blocking(move || windows_listeners(&socket))
+        .await
+        .context("reading the listeners")?
+}
+
+/// Windows' own table of listeners with their pids, and each listener's environment read from
+/// its process parameters ([`crate::windows_processes`]), as Linux reads `/proc`.
+#[cfg(windows)]
+fn windows_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> {
+    use crate::windows_processes;
+
+    let table = windows_processes::local_tcp_listeners().context("reading the TCP table")?;
+    let mut listeners = Vec::new();
+    let mut owners = HashMap::new();
+    if table.is_empty() {
+        return Ok((listeners, owners));
+    }
+    let tree = windows_processes::process_tree();
+    let mut not_ours = HashSet::new();
+    for (pid, port) in table {
+        if not_ours.contains(&pid) {
+            continue;
+        }
+        if let std::collections::hash_map::Entry::Vacant(owner) = owners.entry(pid) {
+            // Another user's processes, and the system's, can't be read, and aren't ours.
+            let thread = windows_processes::details(pid, true).and_then(|details| {
+                let mut environment = Vec::new();
+                for variable in &details.environment {
+                    environment.extend_from_slice(variable.to_string_lossy().as_bytes());
+                    environment.push(0);
+                }
+                environment_thread(&environment, socket)
+            });
+            let Some(thread) = thread else {
+                not_ours.insert(pid);
+                continue;
+            };
+            let parent = tree.get(&pid).and_then(|entry| entry.parent).unwrap_or(0);
+            owner.insert(Owner {
+                parent,
+                thread: Some(thread),
+            });
+        }
+        listeners.push(Listener { pid, port });
+    }
+    Ok((listeners, owners))
 }
 
 /// A process: its parent and group.
@@ -349,7 +394,12 @@ pub(crate) async fn stop(pid: u32, server_pid: u32) -> Result<()> {
 
 #[cfg(windows)]
 pub(crate) async fn stop(pid: u32, _server_pid: u32) -> Result<()> {
-    taskkill(pid, false).await?;
+    // Asking only reaches programs with a window: a console one, as dev servers are, can
+    // only be ended.
+    if let Err(error) = taskkill(pid, false).await {
+        log::debug!("asking {pid} to close: {error:#}");
+        return taskkill(pid, true).await;
+    }
     let deadline = Instant::now() + STOP_GRACE;
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -592,7 +642,7 @@ mod tests {
 }
 
 /// A real server on this machine: found by its thread while it listens, and stopped.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod scan_tests {
     use std::time::{Duration, Instant};
 
@@ -601,15 +651,17 @@ mod scan_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn finds_and_stops_a_server_a_thread_started() {
         let socket = "/tmp/agentz-local-servers-test.sock";
-        let mut command = tokio::process::Command::new("python3");
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let mut command = tokio::process::Command::new(python);
         command
             .args(["-m", "http.server", "0", "--bind", "127.0.0.1"])
             .env("AGENTZ_SOCKET", socket)
             .env("AGENTZ_THREAD_ID", "77")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .process_group(0)
             .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
         let Ok(mut child) = command.spawn() else {
             return;
         };

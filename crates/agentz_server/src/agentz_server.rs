@@ -55,6 +55,10 @@ mod terminals;
 mod title_generation;
 mod transcripts;
 mod usage_history;
+#[cfg(windows)]
+mod windows_processes;
+#[cfg(windows)]
+pub mod windows_spawn;
 mod workspaces;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,6 +75,7 @@ use http_client::HttpClient;
 use registry::{AgentCommand, ShellEnvironmentReady};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(unix)]
 use util::ResultExt as _;
 
 pub use accounts::{
@@ -155,6 +160,7 @@ pub struct ServerHandle {
     restart: restart_update::RestartSlot,
     update: Arc<self_update::UpdateContext>,
     /// Where a launcher running the server notes itself ([`service::running_launcher`]).
+    #[cfg(unix)]
     data_dir: PathBuf,
 }
 
@@ -296,6 +302,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         handed_off,
         restart,
         update,
+        #[cfg(unix)]
         data_dir,
     };
     network.start(handle.clone());
@@ -325,12 +332,12 @@ impl ServerHandle {
         until: impl Future<Output = ()> + Send + 'static,
     ) -> impl Future<Output = ()> + Send + 'static {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
-        let mut welcome = ServerWelcome::clone(&self.welcome);
-        // Read for each client: a launcher may adopt a server that's running.
-        #[cfg(unix)]
-        {
-            welcome.service = service::running_launcher(&self.data_dir).is_some();
-        }
+        let welcome = ServerWelcome {
+            // Read for each client: a launcher may adopt a server that's running.
+            #[cfg(unix)]
+            service: service::running_launcher(&self.data_dir).is_some(),
+            ..ServerWelcome::clone(&self.welcome)
+        };
         let inputs = self.inputs.clone();
         let update = self.update.clone();
         async move {
