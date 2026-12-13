@@ -531,7 +531,38 @@ impl AgentView {
         cx.notify();
     }
 
+    /// The + button's Image in a browser: picks images on its device to attach.
+    #[cfg(target_family = "wasm")]
+    fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
+            accept: Some("image/*"),
+            multiple: true,
+            folder: false,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let files = match picked.await {
+                Ok(Some(files)) => files,
+                Ok(None) => return,
+                Err(error) => {
+                    log::error!("failed to pick images: {error:#}");
+                    return;
+                }
+            };
+            this.update_in(cx, |this, window, cx| {
+                for file in files {
+                    if let Some(format) = image_format(std::path::Path::new(&file.path)) {
+                        this.insert_image(format, file.bytes, cx);
+                    }
+                }
+                window.focus(&this.composer.focus_handle(cx), cx);
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     /// The + button's Image: picks image files to attach.
+    #[cfg(not(target_family = "wasm"))]
     fn pick_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,

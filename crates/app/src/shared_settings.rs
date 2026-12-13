@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::machines::MachineId;
 
+pub mod skill_files;
+
 /// The parts of a machine's settings it can take from Shared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -252,9 +254,9 @@ pub fn skill_folder(root: &Path, name: &str) -> PathBuf {
     root.join(name)
 }
 
-/// Keeps a skill folder's files as one of Shared's skills in `root`, named as its `SKILL.md`
-/// says.
-pub fn add_skill(root: &Path, files: &[SkillFile]) -> Result<SharedSkill> {
+/// What a skill folder's files make as one of Shared's skills: named and described as its
+/// `SKILL.md` says.
+pub fn shared_skill(files: &[SkillFile]) -> Result<SharedSkill> {
     let skill_file = files
         .iter()
         .find(|file| file.path == SKILL_FILE_NAME)
@@ -262,7 +264,6 @@ pub fn add_skill(root: &Path, files: &[SkillFile]) -> Result<SharedSkill> {
     let content = String::from_utf8(decode(&skill_file.data)?).context("reading SKILL.md")?;
     let frontmatter = parse_frontmatter(&content)?;
     validate_description(&frontmatter.description).map_err(anyhow::Error::msg)?;
-    write_skill(root, &frontmatter.name, files)?;
     Ok(SharedSkill {
         name: frontmatter.name,
         description: frontmatter.description,
@@ -270,29 +271,40 @@ pub fn add_skill(root: &Path, files: &[SkillFile]) -> Result<SharedSkill> {
     })
 }
 
-/// Create a Skill for Shared: a new `SKILL.md`, as Zed's form writes it.
-pub fn create_skill(root: &Path, name: &str, description: &str, body: &str) -> Result<SharedSkill> {
+/// Create a Skill for Shared's files: a new `SKILL.md`, as Zed's form writes it.
+pub fn created_skill_files(name: &str, description: &str, body: &str) -> Result<Vec<SkillFile>> {
     validate_name(name).map_err(anyhow::Error::msg)?;
     validate_description(description).map_err(anyhow::Error::msg)?;
     if body.trim().is_empty() {
         bail!("Body is required.");
     }
     let content = format_skill_file(name, description, body)?;
-    let file = SkillFile {
+    Ok(vec![SkillFile {
         path: SKILL_FILE_NAME.to_string(),
         data: base64::engine::general_purpose::STANDARD.encode(content),
         executable: false,
-    };
-    write_skill(root, name, &[file])?;
-    Ok(SharedSkill {
-        name: name.to_string(),
-        description: description.to_string(),
-        revision: now_millis(),
-    })
+    }])
+}
+
+/// Keeps a skill folder's files as one of Shared's skills in `root`, named as its `SKILL.md`
+/// says.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub fn add_skill(root: &Path, files: &[SkillFile]) -> Result<SharedSkill> {
+    let skill = shared_skill(files)?;
+    write_skill(root, &skill.name, files)?;
+    Ok(skill)
+}
+
+/// Create a Skill for Shared: a new `SKILL.md`, as Zed's form writes it. The app goes through
+/// [`skill_files::create`], which a browser sends to its machine.
+#[cfg(test)]
+pub fn create_skill(root: &Path, name: &str, description: &str, body: &str) -> Result<SharedSkill> {
+    add_skill(root, &created_skill_files(name, description, body)?)
 }
 
 /// Writes the files in a hidden folder first, then moves it in place, so a machine is never
 /// given a skill half written.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn write_skill(root: &Path, name: &str, files: &[SkillFile]) -> Result<()> {
     let target = skill_folder(root, name);
     if target.exists() {
@@ -333,6 +345,7 @@ fn write_skill(root: &Path, name: &str, files: &[SkillFile]) -> Result<()> {
 }
 
 /// Deletes a shared skill's files.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub fn delete_skill(root: &Path, name: &str) -> Result<()> {
     anyhow::ensure!(
         validate_name(name).is_ok(),
@@ -361,6 +374,7 @@ fn now_millis() -> u64 {
 /// The files of a skill's folder, as the server takes them. A clone's `.git` and Finder's
 /// `.DS_Store` aren't part of the skill, and linked folders aren't followed, so a link back up
 /// can't loop.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub fn read_skill_folder(folder: &Path) -> Result<Vec<SkillFile>> {
     let mut files = Vec::new();
     let mut size = 0;

@@ -128,6 +128,7 @@ impl Server {
         #[cfg(not(unix))]
         let pages_socket = pages::PagesListener::Bind;
         let artifact_pages = pages::start(&runtime, &data_dir, inputs.clone(), pages_socket);
+        network.set_pages_address(artifact_pages.as_ref().map(|pages| pages.address.clone()));
         let browser_programs = config.agent_control.as_ref().and_then(|control| {
             let directory = data_dir.join("browser");
             browser::install(&directory, &control.executable)

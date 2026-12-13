@@ -267,6 +267,9 @@ impl Shell {
     ) {
         if self.machines.read(cx).has_remotes() {
             self.open_add_project_modal(None, window, cx);
+        } else if cfg!(target_family = "wasm") {
+            // A browser has no folders of its own: a project is on a machine it pairs with.
+            self.open_machine_modal(None, window, cx);
         } else {
             self.pick_local_folders(cx);
         }

@@ -398,9 +398,10 @@ async fn browsers_connect_over_a_websocket_from_agent_1lc_uz_only() {
         websocket(port, Some("https://example.com"), "/connect", false).await,
         403
     ));
+    // Any other path is a page's, which takes the pages' token.
     assert!(refused_with(
         websocket(port, origin, "/other", false).await,
-        404
+        403
     ));
 
     let offer = create_pairing(&mut client).await;
@@ -511,6 +512,7 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
     .expect("timed out waiting for a response")
 }
 
+mod pages;
 mod routes;
 // Its fake CLI is a Unix shell script; Windows runs the same parsing and command-line unit
 // tests in `agentz_client::tailscale`.

@@ -1,13 +1,15 @@
 fn main() {
-    // wasm32-unknown-unknown has no libc for the grammar, and the web app goes without it.
-    if std::env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|family| family == "wasm") {
-        return;
-    }
     let source_dir = std::path::Path::new("grammars/toml/src");
     let parser_path = source_dir.join("parser.c");
     let scanner_path = source_dir.join("scanner.c");
 
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    // wasm32-unknown-unknown has no libc: tree-sitter gives the headers of the few functions
+    // grammars call, and its core supplies them.
+    if let Ok(headers) = std::env::var("DEP_TREE_SITTER_LANGUAGE_WASM_HEADERS") {
+        build.include(headers);
+    }
+    build
         .include(source_dir)
         .flag_if_supported("-Wno-unused-parameter")
         .flag_if_supported("-Wno-unused-but-set-variable")

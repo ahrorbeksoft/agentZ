@@ -1,7 +1,8 @@
 //! The network listener's connections, told apart by their first bytes: TLS (a handshake
-//! record starts with 0x16), then within it HTTP for a browser's WebSocket ("GET ") or the
-//! framed protocol for an app. Plain HTTP is let in from 127.0.0.1 only, where `tailscale
-//! serve` hands browsers over. Either way the device first proves who it is
+//! record starts with 0x16), then within it HTTP ("GET " or "POST") or the framed protocol for
+//! an app. HTTP at `/connect` is a browser's WebSocket; any other path is an artifact's page,
+//! passed to the pages server (`pages.rs`), which checks its token. Plain HTTP is let in from
+//! 127.0.0.1 only, where `tailscale serve` hands browsers over. Either way the device first proves who it is
 //! ([`agentz_protocol::network::NetworkHello`]), then runs the protocol as on the socket. An app
 //! may first ask which server this is, to check it before it sends its token.
 
@@ -17,12 +18,14 @@ use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{Network, websocket};
+use super::{Network, pages_proxy, websocket};
 
 /// How long a connection has to say who it is.
 pub(super) const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
 /// The first byte of a TLS handshake record.
 const TLS_HANDSHAKE: u8 = 0x16;
+/// The longest HTTP request line taken: a page's path and query are far shorter.
+const MAX_REQUEST_LINE: usize = 8 * 1024;
 
 pub(super) async fn accept(
     network: Network,
@@ -79,11 +82,13 @@ async fn connection(
             .context("its TLS handshake failed")?;
         after_tls(network, stream, route, peer, loopback).await
     } else if loopback {
-        let (stream, is_http) = sniff_http(stream).await?;
-        if !is_http {
-            bail!("refused: plain connections are only HTTP, for `tailscale serve`");
+        match sniff(stream).await? {
+            (stream, Incoming::WebSocket) => websocket::serve(network, stream, true).await,
+            (stream, Incoming::Page) => pages_proxy::serve(&network, stream).await,
+            (_, Incoming::Framed) => {
+                bail!("refused: plain connections are only HTTP, for `tailscale serve`")
+            }
         }
-        websocket::serve(network, stream, true).await
     } else {
         bail!("refused: connections from {peer} must use TLS")
     }
@@ -96,25 +101,67 @@ async fn after_tls(
     peer: SocketAddr,
     loopback: bool,
 ) -> Result<()> {
-    let (stream, is_http) = sniff_http(stream).await?;
-    if is_http {
-        websocket::serve(network, stream, loopback).await
-    } else {
-        framed(network, stream, route, peer).await
+    match sniff(stream).await? {
+        (stream, Incoming::WebSocket) => websocket::serve(network, stream, loopback).await,
+        (stream, Incoming::Page) => pages_proxy::serve(&network, stream).await,
+        (stream, Incoming::Framed) => framed(network, stream, route, peer).await,
     }
 }
 
-/// Reads enough to tell HTTP from a frame's length, and gives it back.
-async fn sniff_http<S: AsyncRead + Unpin>(mut stream: S) -> Result<(Rewind<S>, bool)> {
-    let mut prefix = [0; 4];
-    tokio::time::timeout(HELLO_TIMEOUT, stream.read_exact(&mut prefix))
+/// What a connection turned out to be.
+#[derive(Debug, PartialEq)]
+enum Incoming {
+    /// A browser's WebSocket at `/connect`.
+    WebSocket,
+    /// Any other HTTP request: an artifact's page or what it loads.
+    Page,
+    /// An app's framed protocol.
+    Framed,
+}
+
+/// Reads enough to tell HTTP from a frame's length, and HTTP's request line for its path, and
+/// gives it back.
+async fn sniff<S: AsyncRead + Unpin>(mut stream: S) -> Result<(Rewind<S>, Incoming)> {
+    let read = async {
+        let mut prefix = vec![0; 4];
+        stream
+            .read_exact(&mut prefix)
+            .await
+            .context("reading its first bytes")?;
+        // "GET " or "POST" read as a frame's length would be over 500 MB, far past the
+        // frames' limit, so the two can't be mistaken for each other.
+        if prefix != b"GET " && prefix != b"POST" {
+            return Ok((prefix, Incoming::Framed));
+        }
+        let mut byte = [0; 1];
+        while !prefix.ends_with(b"\n") {
+            anyhow::ensure!(
+                prefix.len() < MAX_REQUEST_LINE,
+                "its request line is too long"
+            );
+            stream
+                .read_exact(&mut byte)
+                .await
+                .context("reading its request")?;
+            prefix.push(byte[0]);
+        }
+        let incoming = match request_path(&prefix) {
+            Some(path) if path == websocket::CONNECT_PATH => Incoming::WebSocket,
+            _ => Incoming::Page,
+        };
+        anyhow::Ok((prefix, incoming))
+    };
+    let (prefix, incoming) = tokio::time::timeout(HELLO_TIMEOUT, read)
         .await
-        .context("it said nothing")?
-        .context("reading its first bytes")?;
-    // "GET " read as a frame's length would be over 500 MB, far past the frames' limit, so
-    // the two can't be mistaken for each other.
-    let is_http = &prefix == b"GET ";
-    Ok((Rewind::new(prefix.to_vec(), stream), is_http))
+        .context("it said nothing")??;
+    Ok((Rewind::new(prefix, stream), incoming))
+}
+
+/// The path of an HTTP request line, without its query.
+fn request_path(line: &[u8]) -> Option<&str> {
+    let line = std::str::from_utf8(line).ok()?;
+    let target = line.split_whitespace().nth(1)?;
+    target.split(['?', '#']).next()
 }
 
 /// An app: the device's hello and the answer as frames, then the protocol. Asked which server

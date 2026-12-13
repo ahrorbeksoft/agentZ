@@ -255,6 +255,11 @@ impl Server {
                 id,
                 request: Request::Network(request),
             } => self.network_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::BrowserFiles(request),
+            } => self.browser_files_request(client, id, request),
             Input::Run(then) => then(self),
             Input::Request {
                 client,
@@ -969,7 +974,7 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Ok)
             }
-            Request::ReplacedEntries { .. } | Request::Network(_) => {
+            Request::ReplacedEntries { .. } | Request::Network(_) | Request::BrowserFiles(_) => {
                 Err(anyhow!("this request is handled before the others"))
             }
         }

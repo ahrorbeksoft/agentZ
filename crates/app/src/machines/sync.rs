@@ -3,7 +3,7 @@
 
 use agentz_protocol::artifacts::{DesignDefaults, DesignSettings};
 use agentz_protocol::{PeerMachine, Peers, Request};
-use gpui::{AppContext as _, Context, Entity};
+use gpui::{Context, Entity};
 use ui::SharedString;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
@@ -208,17 +208,13 @@ impl Machines {
         }
         self.shared_list_attempts.insert(machine, steps.clone());
         let store = AppSettingsStore::global(cx);
-        let folder = store.read(cx).shared_skills_folder().clone();
         let client = client.clone();
         let task = cx.spawn(async move |this, cx| {
             for step in steps {
                 let request = match &step {
                     ListStep::AddSkill(skill) => {
-                        let skill_folder = shared_settings::skill_folder(&folder, &skill.name);
                         let files = cx
-                            .background_spawn(async move {
-                                shared_settings::read_skill_folder(&skill_folder)
-                            })
+                            .update(|cx| shared_settings::skill_files::read(skill.name.clone(), cx))
                             .await;
                         match files {
                             Ok(files) => Some(Request::AddSkill(files)),

@@ -3,16 +3,19 @@
 //! paired, kept in the page's storage (`web_storage.rs`). Pairing itself is [`pair`].
 
 use agentz_client::routes::Route;
-use agentz_client::web::{Refused, WebConnection};
+use agentz_client::web::{Refused, WebBareConnection, WebConnection};
 use agentz_client::{Connection, ProtocolMismatch};
+use agentz_protocol::bare::{BareResponse, BareResult, UpdateStep};
 use agentz_protocol::network::{DeviceKind, NetworkHello};
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, anyhow};
+use futures::channel::mpsc;
 use futures::future::{Fuse, LocalBoxFuture};
 use gpui::{AsyncApp, WeakEntity};
 use ui::SharedString;
 
 use super::connection::{Connected, Probe};
-use super::{MachineStatus, ServerClient, VERSION};
+use super::routes::ConnectionPlan;
+use super::{MachineStatus, ServerClient, ServerUpdate, VERSION};
 use crate::web_storage::{self, DeviceToken};
 
 /// A browser installs no server, so there's never one to install over.
@@ -127,6 +130,56 @@ fn status_after(error: &anyhow::Error) -> MachineStatus {
     } else {
         MachineStatus::Reconnecting(message)
     }
+}
+
+/// Has a server too old to connect to hand off to the binary installed at its path, over a
+/// bare connection of its own (round topic 9 A in `design/updates/`).
+pub(super) async fn hand_off(
+    plan: ConnectionPlan,
+    stop_running_turns: bool,
+) -> Result<ServerUpdate> {
+    let mut connection = connect_bare(plan).await?;
+    match connection.hand_off(stop_running_turns).await? {
+        Ok(BareResponse::HandedOff) => Ok(ServerUpdate::Started),
+        Ok(BareResponse::TurnsRunning(threads)) => Ok(ServerUpdate::TurnsRunning(threads)),
+        Ok(response) => Err(anyhow!("unexpected response: {response:?}")),
+        Err(failure) => Err(failure.into()),
+    }
+}
+
+/// Has the server download `version` itself, check it and hand off to it, over a bare
+/// connection, so a server too old to connect to takes it too (`design/updates/` topic 7 A).
+/// A browser has no copy of a server to send when it can't reach the release. Its steps go
+/// to `steps`.
+pub(super) async fn update_to(
+    plan: ConnectionPlan,
+    version: String,
+    stop_running_turns: bool,
+    steps: mpsc::UnboundedSender<UpdateStep>,
+) -> Result<BareResult> {
+    let mut connection = connect_bare(plan).await?;
+    connection
+        .update_to(Some(version), stop_running_turns, &mut |step| {
+            steps.unbounded_send(step).ok();
+        })
+        .await
+}
+
+/// A bare connection over the route this browser holds a token for.
+async fn connect_bare(plan: ConnectionPlan) -> Result<WebBareConnection> {
+    let (route, token) = plan
+        .routes
+        .iter()
+        .filter(|route| route.kind.is_network())
+        .find_map(|route| web_storage::token_for(&route.address).map(|token| (route, token)))
+        .context("this browser isn't paired with it")?;
+    agentz_client::web::connect_bare(
+        &route.address,
+        NetworkHello::Token(token.token),
+        VERSION.to_string(),
+        Some(web_storage::browser_name()),
+    )
+    .await
 }
 
 /// A machine this browser just paired with.

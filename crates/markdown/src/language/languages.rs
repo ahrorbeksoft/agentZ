@@ -2,7 +2,6 @@
 //! `crates/markdown/queries`; their provenance and licences are in its `LICENSES.md`.
 
 #[derive(Clone, Copy)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(super) struct LanguageDefinition {
     pub(super) name: &'static str,
     pub(super) keys: &'static [&'static str],
@@ -10,105 +9,81 @@ pub(super) struct LanguageDefinition {
     pub(super) highlights: &'static str,
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn bash_language() -> tree_sitter::Language {
     tree_sitter_bash::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn c_language() -> tree_sitter::Language {
     tree_sitter_c::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn cpp_language() -> tree_sitter::Language {
     tree_sitter_cpp::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn css_language() -> tree_sitter::Language {
     tree_sitter_css::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn diff_language() -> tree_sitter::Language {
     tree_sitter_diff::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn go_language() -> tree_sitter::Language {
     tree_sitter_go::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn html_language() -> tree_sitter::Language {
     tree_sitter_html::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn json_language() -> tree_sitter::Language {
     tree_sitter_json::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn markdown_language() -> tree_sitter::Language {
     tree_sitter_md::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn python_language() -> tree_sitter::Language {
     tree_sitter_python::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn rust_language() -> tree_sitter::Language {
     tree_sitter_rust::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn sql_language() -> tree_sitter::Language {
     tree_sitter_sequel::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn swift_language() -> tree_sitter::Language {
     tree_sitter_swift::LANGUAGE.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn tsx_language() -> tree_sitter::Language {
     tree_sitter_typescript::LANGUAGE_TSX.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn typescript_language() -> tree_sitter::Language {
     tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn yaml_language() -> tree_sitter::Language {
     tree_sitter_yaml::LANGUAGE.into()
 }
 
 // TOML's grammar is vendored in `grammars/toml`: its Rust binding still uses the pre-0.25
 // tree-sitter crate, while the generated parser itself is ABI-compatible with the current one.
-#[cfg(not(target_family = "wasm"))]
 unsafe extern "C" {
     fn tree_sitter_toml() -> *const ();
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn toml_language() -> tree_sitter::Language {
     let language_fn = unsafe { tree_sitter_language::LanguageFn::from_raw(tree_sitter_toml) };
     language_fn.into()
 }
 
-// The grammars are C, which wasm32-unknown-unknown has no libc for, so the web app's code
-// blocks go unhighlighted for now.
-#[cfg(target_family = "wasm")]
-pub(super) const LANGUAGES: &[LanguageDefinition] = &[];
-
-#[cfg(not(target_family = "wasm"))]
 pub(super) const LANGUAGES: &[LanguageDefinition] = &[
     LanguageDefinition {
         name: "Rust",

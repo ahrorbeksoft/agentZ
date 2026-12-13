@@ -161,6 +161,70 @@ fn write_skill(folder: &Path, name: &str, write: impl FnOnce(&Path) -> Result<()
     written
 }
 
+/// The files of the skill named `name` in `folder`, as [`add`] takes them: a browser keeps
+/// Shared's skills here and gives them to its machines (`browser_file_requests.rs`). A clone's
+/// `.git` and Finder's `.DS_Store` aren't part of the skill, and linked folders aren't
+/// followed, so a link back up can't loop.
+pub fn read(folder: &Path, name: &str) -> Result<Vec<SkillFile>> {
+    validate_name(name).map_err(anyhow::Error::msg)?;
+    let root = folder.join(name);
+    let mut files = Vec::new();
+    let mut size = 0;
+    let mut pending = vec![Vec::<String>::new()];
+    while let Some(relative) = pending.pop() {
+        let directory = relative
+            .iter()
+            .fold(root.clone(), |path, name| path.join(name));
+        let entries = std::fs::read_dir(&directory)
+            .with_context(|| format!("reading {}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.with_context(|| format!("reading {}", directory.display()))?;
+            let Some(entry_name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if entry_name == ".git" || entry_name == ".DS_Store" {
+                continue;
+            }
+            let path = entry.path();
+            let metadata =
+                std::fs::metadata(&path).with_context(|| format!("reading {}", path.display()))?;
+            let mut names = relative.clone();
+            names.push(entry_name);
+            if metadata.is_dir() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    pending.push(names);
+                }
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+            size += metadata.len() as usize;
+            anyhow::ensure!(size <= MAX_FOLDER_SIZE, FOLDER_TOO_LARGE);
+            let data =
+                std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            files.push(SkillFile {
+                path: names.join("/"),
+                data: base64::engine::general_purpose::STANDARD.encode(data),
+                executable: is_executable(&metadata),
+            });
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+#[cfg(unix)]
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// Deletes the skill named `name` in `folder`. Its links go with the next sync.
 pub fn delete(folder: &Path, name: &str) -> Result<()> {
     let path = inside(folder, name)?;

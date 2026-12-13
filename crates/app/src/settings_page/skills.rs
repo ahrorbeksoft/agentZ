@@ -207,6 +207,8 @@ impl SettingsPage {
                                     .size(IconSize::Small)
                                     .color(Color::Muted),
                             )
+                            // A browser can't open a machine's files.
+                            .disabled(cfg!(target_family = "wasm"))
                             .on_click(move |_, _, cx| cx.open_with_system(&skill_path)),
                     ),
             )

@@ -278,10 +278,10 @@ fn speak(words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
     }
 }
 
-/// The web app has no voice yet: a later step reads with the page's speech synthesis.
+/// Reads `words` aloud with the browser's voice; dropping the future stops it.
 #[cfg(target_family = "wasm")]
-fn speak(_words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
-    async move { anyhow::bail!("reading aloud isn't in the web app yet") }
+fn speak(words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
+    crate::web_media::speak(words)
 }
 
 /// A reply as a voice reads it: its words, without markdown's markers, code fences or

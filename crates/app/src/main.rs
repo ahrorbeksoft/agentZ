@@ -14,6 +14,8 @@ mod attachment_image;
 mod background_tasks;
 mod boot_service;
 mod branch_picker;
+#[cfg(target_family = "wasm")]
+mod browser_files;
 mod clock;
 mod command_palette;
 mod confirm_dialog;
@@ -80,6 +82,8 @@ mod usage_stats;
 mod usage_timeline;
 mod usage_view;
 mod waiting_list;
+#[cfg(target_family = "wasm")]
+mod web_media;
 #[cfg(target_family = "wasm")]
 mod web_storage;
 mod welcome;

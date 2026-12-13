@@ -52,6 +52,7 @@ mod agent_resume;
 mod agent_updates;
 mod agents;
 mod artifacts;
+mod browser_files;
 mod diffs;
 mod logins;
 mod machine_load;

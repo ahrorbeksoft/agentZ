@@ -2,8 +2,11 @@
 //! asking, with why it failed when it does. Apart from the list that offers them.
 
 use agentz_protocol::Request;
-use gpui::{Context, Entity, PathPromptOptions};
-use ui::prelude::*;
+use agentz_protocol::skills::SkillFile;
+use anyhow::Result;
+#[cfg(not(target_family = "wasm"))]
+use gpui::AppContext as _;
+use gpui::{Context, Entity, Task};
 use util::ResultExt as _;
 
 use super::super::sharing::MachineScope;
@@ -12,11 +15,11 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::MachineId;
 use crate::project_switcher::compact_path;
 use crate::server_client::ServerClient;
-use crate::shared_settings::{self, SharedSection, read_skill_folder};
+use crate::shared_settings::{self, SharedSection, skill_files};
 
 impl SettingsPage {
-    /// Add from Folder…: a folder on this Mac with a `SKILL.md`, copied to the machine, or
-    /// kept for Shared.
+    /// Add from Folder…: a folder on this Mac (or the browser's device) with a `SKILL.md`,
+    /// copied to the machine, or kept for Shared.
     pub(super) fn add_skill_from_folder(&mut self, cx: &mut Context<Self>) {
         if self.adding_skill.is_some() {
             return;
@@ -24,51 +27,27 @@ impl SettingsPage {
         let client = self.agents_client(cx);
         let scope = self.lists_view(SharedSection::Skills, cx);
         let store = self.app_settings.clone();
-        let root = store.read(cx).shared_skills_folder().clone();
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add Skill".into()),
-        });
+        let picked = pick_skill_folder(cx);
         self.skill_error = None;
         self.adding_skill = Some(cx.spawn(async move |this, cx| {
-            let folder = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(error)) => {
-                    log::error!("failed to pick a skill's folder: {error:#}");
-                    None
-                }
-            };
-            let added = match folder {
-                Some(folder) => {
-                    let files = cx
-                        .background_spawn(async move { read_skill_folder(&folder) })
-                        .await;
-                    match (files, scope) {
-                        (Ok(files), MachineScope::Machine(_)) => {
-                            let request = client.read_with(cx, |client, _| {
-                                client.request(Request::AddSkill(files))
-                            });
-                            request.await.map(|_| ())
-                        }
-                        (Ok(files), MachineScope::Shared) => {
-                            let added = cx
-                                .background_spawn(async move {
-                                    shared_settings::add_skill(&root, &files)
-                                })
-                                .await;
-                            added.map(|skill| {
-                                store.update(cx, |store, cx| {
-                                    store.update(|settings| settings.shared.put_skill(skill), cx)
-                                })
-                            })
-                        }
-                        (Err(error), _) => Err(error),
+            let added = match picked.await {
+                Ok(Some(files)) => match scope {
+                    MachineScope::Machine(_) => {
+                        let request = client
+                            .read_with(cx, |client, _| client.request(Request::AddSkill(files)));
+                        request.await.map(|_| ())
                     }
-                }
-                None => Ok(()),
+                    MachineScope::Shared => {
+                        let added = cx.update(|cx| skill_files::add(files, cx)).await;
+                        added.map(|skill| {
+                            store.update(cx, |store, cx| {
+                                store.update(|settings| settings.shared.put_skill(skill), cx)
+                            })
+                        })
+                    }
+                },
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
             };
             this.update(cx, |this, cx| {
                 this.adding_skill = None;
@@ -93,15 +72,21 @@ impl SettingsPage {
             );
             let page = cx.weak_entity();
             let name = skill.name.clone();
-            let request = ConfirmRequest::delete_shared_skill(
-                &skill.name,
-                &compact_path(&folder),
-                move |_, cx| {
+            // A browser keeps Shared's skills on the machine it paired with first.
+            let folder = if cfg!(target_family = "wasm") {
+                format!(
+                    "its shared copy on {}",
+                    self.machines.read(cx).label(MachineId::Local, cx)
+                )
+            } else {
+                compact_path(&folder)
+            };
+            let request =
+                ConfirmRequest::delete_shared_skill(&skill.name, &folder, move |_, cx| {
                     let name = name.clone();
                     page.update(cx, |page, cx| page.delete_shared_skill(name, cx))
                         .log_err();
-                },
-            );
+                });
             cx.emit(SettingsPageEvent::Confirm(request));
             return;
         }
@@ -143,14 +128,9 @@ impl SettingsPage {
     pub(super) fn delete_shared_skill(&mut self, name: String, cx: &mut Context<Self>) {
         self.skill_error = None;
         let store = self.app_settings.clone();
-        let root = store.read(cx).shared_skills_folder().clone();
+        let deleted = skill_files::delete(name.clone(), cx);
         cx.spawn(async move |this, cx| {
-            let deleted = cx
-                .background_spawn({
-                    let name = name.clone();
-                    async move { shared_settings::delete_skill(&root, &name) }
-                })
-                .await;
+            let deleted = deleted.await;
             match deleted {
                 Ok(()) => store.update(cx, |store, cx| {
                     store.update(
@@ -194,5 +174,68 @@ impl SettingsPage {
         })
         .detach();
         cx.notify();
+    }
+}
+
+/// The files of a skill's folder the user picks: on this Mac, read as the server takes them;
+/// in a browser, on its device. `None` when nothing was picked.
+fn pick_skill_folder(cx: &mut Context<SettingsPage>) -> Task<Result<Option<Vec<SkillFile>>>> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Skill".into()),
+        });
+        cx.background_spawn(async move {
+            let folder = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(error)) => {
+                    log::error!("failed to pick a skill's folder: {error:#}");
+                    None
+                }
+            };
+            folder
+                .map(|folder| shared_settings::read_skill_folder(&folder))
+                .transpose()
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        use base64::Engine as _;
+        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
+            folder: true,
+            ..Default::default()
+        });
+        cx.spawn(async move |_, _| {
+            let Some(files) = picked.await? else {
+                return Ok(None);
+            };
+            let mut files: Vec<SkillFile> = files
+                .into_iter()
+                // A clone's `.git` and Finder's `.DS_Store` aren't part of the skill.
+                .filter(|file| {
+                    !file
+                        .path
+                        .split('/')
+                        .any(|name| name == ".git" || name == ".DS_Store")
+                })
+                .map(|file| SkillFile {
+                    path: file.path,
+                    data: base64::engine::general_purpose::STANDARD.encode(file.bytes),
+                    // A browser doesn't say which files may run.
+                    executable: false,
+                })
+                .collect();
+            let size: usize = files.iter().map(|file| file.data.len() / 4 * 3).sum();
+            anyhow::ensure!(
+                size <= agentz_protocol::skills::MAX_FOLDER_SIZE,
+                agentz_protocol::skills::FOLDER_TOO_LARGE
+            );
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            Ok(Some(files))
+        })
     }
 }

@@ -40,9 +40,9 @@ tree-sitter.workspace = true
 tree-sitter-language.workspace = true
 ui.workspace = true
 util.workspace = true
-
-# The grammars are C, which wasm32-unknown-unknown has no libc for.
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The grammars are C. For wasm32-unknown-unknown, which has no libc, they're compiled against
+# tree-sitter's own headers (`tooling/build-web.sh`), and tree-sitter's core supplies the few
+# functions they call.
 tree-sitter-bash.workspace = true
 tree-sitter-c.workspace = true
 tree-sitter-cpp.workspace = true

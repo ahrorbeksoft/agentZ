@@ -8,19 +8,20 @@
 //! the least opaque color that shows as it over the editor's, so a card in the editor's color
 //! adds nothing, and a sidebar or a selected row shows as it would on a solid window.
 
+#[cfg(target_family = "wasm")]
+mod browser;
+
+#[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use gpui::{
     App, Decorations, Global, Hsla, ImageSource, ObjectFit, Rgba, StyledImage as _, img, prelude::*,
 };
-use image::codecs::jpeg::JpegEncoder;
-use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder as _, ImageReader};
 use theme::Theme;
 use ui::prelude::*;
+#[cfg(not(target_family = "wasm"))]
 use util::ResultExt as _;
 
 use crate::app_settings::{AppSettings, WindowBackground};
@@ -33,185 +34,85 @@ pub const DEFAULT_OPACITY: f32 = 0.88;
 /// gets hard to read, and people keep it at 10–20%.
 pub const MAX_SHOWS_THROUGH: f32 = 0.3;
 
-/// The copy's longest side: a full-screen window on a 4K display. Larger pictures only cost
-/// memory, since the window draws the copy whole.
-const PICTURE_SIZE: u32 = 3840;
-/// The softened copy's longest side. It's blurred, so the window scaling it up doesn't show.
-const SOFT_PICTURE_SIZE: u32 = 1280;
-/// The blur's radius at that size: about what the board's mock showed.
-const SOFT_PICTURE_BLUR: f32 = 28.;
-const JPEG_QUALITY: u8 = 90;
-
 /// Where Choose… keeps its copies of the user's picture, so moving or deleting the original
-/// doesn't change the window.
+/// doesn't change the window: the data directory's `backgrounds`, which the server's pages
+/// show it from too. A browser's are kept by its first machine's server
+/// ([`agentz_protocol::browser_files`]).
+#[cfg(not(target_family = "wasm"))]
 fn pictures_dir() -> PathBuf {
-    paths::data_dir().join("backgrounds")
+    window_pictures::folder(paths::data_dir())
 }
 
 /// The copy of the picture named `name`, sharp or softened.
-pub fn picture_path(name: &str, soften: bool) -> PathBuf {
-    picture_path_in(&pictures_dir(), name, soften)
+#[cfg(not(target_family = "wasm"))]
+fn picture_path(name: &str, soften: bool) -> PathBuf {
+    window_pictures::picture_path(&pictures_dir(), name, soften)
 }
 
-fn picture_path_in(directory: &Path, name: &str, soften: bool) -> PathBuf {
-    let file = if soften {
-        format!("{name}-soft.jpg")
-    } else {
-        format!("{name}.jpg")
-    };
-    directory.join(file)
+/// One of a picture's copies.
+#[derive(Clone, Debug, PartialEq)]
+struct PictureCopy {
+    name: String,
+    soften: bool,
 }
 
-/// Copies a picture for the window: turned as its camera says, scaled down to what a window
-/// shows, and once more small and blurred for Soften picture. Returns the copies' name, new for
+/// The copy as an image to draw: the file natively, fetched from the first machine in a
+/// browser.
+pub fn picture_source(name: &str, soften: bool) -> ImageSource {
+    #[cfg(not(target_family = "wasm"))]
+    return ImageSource::from(picture_path(name, soften));
+    #[cfg(target_family = "wasm")]
+    browser::image_source(browser::ServerPicture {
+        name: name.to_string(),
+        soften,
+    })
+}
+
+/// Copies a picture for the window (see `window_pictures`). Returns the copies' name, new for
 /// each picture so the window's image cache never shows an old one. Slow; run it in the
 /// background.
-pub async fn import_picture(source: &Path) -> Result<String> {
-    import_picture_into(source, &pictures_dir()).await
-}
-
-async fn import_picture_into(source: &Path, directory: &Path) -> Result<String> {
-    let picture = match read_picture(source) {
-        Ok(picture) => picture,
-        #[cfg(target_os = "macos")]
-        Err(error) => read_with_sips(source).await.map_err(|sips_error| {
-            log::info!("sips couldn't convert {}: {sips_error:#}", source.display());
-            error
-        })?,
-        #[cfg(not(target_os = "macos"))]
-        Err(error) => return Err(error),
-    };
-
-    let sharp = scaled_down(picture, PICTURE_SIZE, FilterType::CatmullRom);
-    let soft = scaled_down(sharp.clone(), SOFT_PICTURE_SIZE, FilterType::Triangle)
-        .fast_blur(SOFT_PICTURE_BLUR);
-
-    let name = crate::clock::now()
-        .duration_since(UNIX_EPOCH)?
-        .as_millis()
-        .to_string();
-    std::fs::create_dir_all(directory)
-        .with_context(|| format!("creating {}", directory.display()))?;
-    write_jpeg(&sharp, &picture_path_in(directory, &name, false))?;
-    write_jpeg(&soft, &picture_path_in(directory, &name, true))?;
-    Ok(name)
-}
-
-/// The picture at `path`, turned as its camera says.
-fn read_picture(path: &Path) -> Result<DynamicImage> {
-    let mut decoder = ImageReader::open(path)
-        .with_context(|| format!("opening {}", path.display()))?
-        .with_guessed_format()
-        .with_context(|| format!("reading {}", path.display()))?
-        .into_decoder()
-        .context("it isn't a picture agentZ can read (PNG, JPEG, WebP, GIF, TIFF or BMP)")?;
-    let orientation = decoder.orientation()?;
-    let mut picture = DynamicImage::from_decoder(decoder).context("decoding the picture")?;
-    picture.apply_orientation(orientation);
-    Ok(picture)
-}
-
-/// macOS's own pictures, its wallpapers and an iPhone's photos, are HEIC, which `image` can't
-/// read. `sips`, which comes with macOS, converts them to a JPEG, keeping how they're turned.
-#[cfg(target_os = "macos")]
-async fn read_with_sips(source: &Path) -> Result<DynamicImage> {
-    let converted = std::env::temp_dir().join(format!(
-        "agentz-picture-{}-{}.jpg",
-        std::process::id(),
-        crate::clock::now().duration_since(UNIX_EPOCH)?.as_nanos()
-    ));
-    // Its errors go in a file: a pipe's end, inherited by a process started meanwhile (an
-    // `ssh`), can keep the output open long after sips exits (see `child_process`).
-    let errors = converted.with_extension("log");
-    let status = smol::process::Command::new("/usr/bin/sips")
-        .args(["-s", "format", "jpeg", "-s", "formatOptions", "best"])
-        .arg(source)
-        .arg("--out")
-        .arg(&converted)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::fs::File::create(&errors).context("creating sips's log")?)
-        .status()
-        .await
-        .context("running sips");
-    let picture = match status {
-        Ok(status) if status.success() => read_picture(&converted),
-        Ok(status) => Err(anyhow::anyhow!(
-            "sips failed ({status}): {}",
-            std::fs::read_to_string(&errors).unwrap_or_default().trim()
-        )),
-        Err(error) => Err(error),
-    };
-    for file in [&converted, &errors] {
-        if file.exists() {
-            std::fs::remove_file(file).log_err();
-        }
-    }
-    picture
-}
-
-fn scaled_down(picture: DynamicImage, longest_side: u32, filter: FilterType) -> DynamicImage {
-    if picture.width().max(picture.height()) <= longest_side {
-        picture
-    } else {
-        picture.resize(longest_side, longest_side, filter)
-    }
-}
-
-fn write_jpeg(picture: &DynamicImage, path: &Path) -> Result<()> {
-    let file =
-        std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
-    JpegEncoder::new_with_quality(std::io::BufWriter::new(file), JPEG_QUALITY)
-        .encode_image(&picture.to_rgb8())
-        .with_context(|| format!("writing {}", path.display()))
+#[cfg(not(target_family = "wasm"))]
+fn import_picture(source: &Path) -> Result<String> {
+    window_pictures::import(source, &pictures_dir(), "")
 }
 
 /// Deletes the copies of every picture but `keep`'s.
-pub fn remove_other_pictures(keep: Option<&str>) -> Result<()> {
-    remove_other_pictures_in(&pictures_dir(), keep)
-}
-
-fn remove_other_pictures_in(directory: &Path, keep: Option<&str>) -> Result<()> {
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(error).with_context(|| format!("reading {}", directory.display()));
-        }
-    };
-    for entry in entries {
-        let path = entry?.path();
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        if keep != Some(stem.trim_end_matches("-soft")) {
-            std::fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
-        }
-    }
-    Ok(())
+#[cfg(not(target_family = "wasm"))]
+fn remove_other_pictures(keep: Option<&str>) -> Result<()> {
+    window_pictures::remove_others(&pictures_dir(), keep)
 }
 
 /// Lets go of a copy the window no longer shows, which its image cache would keep in memory.
-pub fn forget_picture(path: PathBuf, cx: &mut App) {
-    ImageSource::from(path).remove_asset(cx);
+pub fn forget_picture(name: &str, soften: bool, cx: &mut App) {
+    #[cfg(not(target_family = "wasm"))]
+    ImageSource::from(picture_path(name, soften)).remove_asset(cx);
+    #[cfg(target_family = "wasm")]
+    cx.remove_asset::<browser::ServerPictureLoader>(&browser::ServerPicture {
+        name: name.to_string(),
+        soften,
+    });
 }
 
-/// The copy the window shows for these settings, if it shows one and it's there.
-fn picture_to_show(settings: &AppSettings) -> Option<PathBuf> {
+/// The copy the window shows for these settings, if it shows one and (natively) it's there.
+fn picture_to_show(settings: &AppSettings) -> Option<PictureCopy> {
     if settings.window_background != WindowBackground::Picture {
         return None;
     }
-    let path = picture_path(
-        settings.background_picture.as_deref()?,
-        settings.soften_background_picture,
-    );
-    path.exists().then_some(path)
+    let copy = PictureCopy {
+        name: settings.background_picture.clone()?,
+        soften: settings.soften_background_picture,
+    };
+    #[cfg(not(target_family = "wasm"))]
+    if !picture_path(&copy.name, copy.soften).exists() {
+        return None;
+    }
+    Some(copy)
 }
 
 /// The picture behind the window, and the layer of the theme's color that covers it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShownPicture {
-    path: PathBuf,
+    copy: PictureCopy,
     /// The editor's color at the user's opacity.
     tint: Hsla,
     /// The editor's color, shown while the picture loads or if it can't be read.
@@ -222,7 +123,10 @@ impl ShownPicture {
     /// The copy's file name in the data directory's `backgrounds`, which the server serves the
     /// artifacts pages from.
     pub fn file_name(&self) -> Option<String> {
-        Some(self.path.file_name()?.to_string_lossy().into_owned())
+        Some(window_pictures::file_name(
+            &self.copy.name,
+            self.copy.soften,
+        ))
     }
 
     /// The layer of the editor's color over the picture.
@@ -253,7 +157,7 @@ pub fn apply(theme: Arc<Theme>, settings: &AppSettings, cx: &mut App) -> (Arc<Th
     let state = cx.default_global::<WindowPicture>();
     let (theme, shown) = match picture {
         None => (theme, None),
-        Some(path) => {
+        Some(copy) => {
             let opacity = settings
                 .background_picture_opacity
                 .clamp(1. - MAX_SHOWS_THROUGH, 1.);
@@ -275,7 +179,7 @@ pub fn apply(theme: Arc<Theme>, settings: &AppSettings, cx: &mut App) -> (Arc<Th
             };
             let editor = theme.colors().editor_background;
             let shown = ShownPicture {
-                path,
+                copy,
                 tint: Hsla {
                     a: opacity,
                     ..editor
@@ -335,7 +239,7 @@ pub fn see_through_color(color: Hsla, cx: &App) -> Hsla {
 
 /// The picture filling the window, under the theme's color, for the shell to put first.
 pub fn render_picture(picture: ShownPicture, decorations: Decorations) -> impl IntoElement {
-    let ShownPicture { path, tint, solid } = picture;
+    let ShownPicture { copy, tint, solid } = picture;
     let rounded = move |element: Div| match decorations {
         Decorations::Client { tiling } => element.rounded_top_corners(tiling),
         Decorations::Server => element,
@@ -345,7 +249,7 @@ pub fn render_picture(picture: ShownPicture, decorations: Decorations) -> impl I
         .absolute()
         .inset_0()
         .child(
-            img(path)
+            img(picture_source(&copy.name, copy.soften))
                 .absolute()
                 .inset_0()
                 .size_full()
@@ -469,11 +373,12 @@ fn overlay(color: Hsla, base: Rgba) -> Hsla {
 
 /// Copies the picture at `source` and shows it behind the window, deleting the last one's
 /// copies. Done when it's shown, or with why it couldn't be.
+#[cfg(not(target_family = "wasm"))]
 pub fn choose_picture(source: PathBuf, cx: &mut App) -> gpui::Task<Result<()>> {
     let app_settings = crate::app_settings::AppSettingsStore::global(cx);
     cx.spawn(async move |cx| {
         let name = cx
-            .background_spawn(async move { import_picture(&source).await })
+            .background_spawn(async move { import_picture(&source) })
             .await?;
         let previous = app_settings.update(cx, |store, cx| {
             let previous = store.settings().background_picture.clone();
@@ -488,8 +393,8 @@ pub fn choose_picture(source: PathBuf, cx: &mut App) -> gpui::Task<Result<()>> {
         });
         if let Some(previous) = previous {
             cx.update(|cx| {
-                forget_picture(picture_path(&previous, false), cx);
-                forget_picture(picture_path(&previous, true), cx);
+                forget_picture(&previous, false, cx);
+                forget_picture(&previous, true, cx);
             });
         }
         cx.background_spawn(async move { remove_other_pictures(Some(&name)).log_err() })
@@ -498,49 +403,18 @@ pub fn choose_picture(source: PathBuf, cx: &mut App) -> gpui::Task<Result<()>> {
     })
 }
 
+/// The web app's Choose…: `bytes`, a picture picked on the browser's device, copied by its
+/// first machine's server and shown behind the window, the last one's copies deleted there.
+#[cfg(target_family = "wasm")]
+pub fn choose_picture(bytes: Vec<u8>, cx: &mut App) -> gpui::Task<Result<()>> {
+    browser::choose_picture(bytes, cx)
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Hsla, Rgba, rgb};
 
-    use super::{
-        PICTURE_SIZE, SOFT_PICTURE_SIZE, import_picture_into, overlay, picture_path_in,
-        remove_other_pictures_in,
-    };
-
-    /// A picture larger than a window is copied scaled down, once sharp and once small for
-    /// Soften picture, and choosing another deletes the first one's copies.
-    #[test]
-    fn pictures_are_copied_scaled_down() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let source = directory.path().join("wide.png");
-        image::RgbImage::from_fn(5000, 1000, |x, y| {
-            image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])
-        })
-        .save(&source)
-        .expect("the picture saves");
-        let pictures = directory.path().join("backgrounds");
-
-        let first =
-            smol::block_on(import_picture_into(&source, &pictures)).expect("the picture is copied");
-        let sharp = image::open(picture_path_in(&pictures, &first, false)).expect("a sharp copy");
-        assert_eq!((sharp.width(), sharp.height()), (PICTURE_SIZE, 768));
-        let soft = image::open(picture_path_in(&pictures, &first, true)).expect("a soft copy");
-        assert_eq!(soft.width(), SOFT_PICTURE_SIZE);
-
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        let second =
-            smol::block_on(import_picture_into(&source, &pictures)).expect("the picture is copied");
-        assert_ne!(first, second);
-        remove_other_pictures_in(&pictures, Some(&second)).expect("the old copies are deleted");
-        assert!(!picture_path_in(&pictures, &first, false).exists());
-        assert!(!picture_path_in(&pictures, &first, true).exists());
-        assert!(picture_path_in(&pictures, &second, false).exists());
-        assert!(picture_path_in(&pictures, &second, true).exists());
-
-        let text = directory.path().join("notes.txt");
-        std::fs::write(&text, "not a picture").expect("the file saves");
-        assert!(smol::block_on(import_picture_into(&text, &pictures)).is_err());
-    }
+    use super::overlay;
 
     /// `top` painted over `base`, as the renderer blends them.
     fn over(top: Hsla, base: Rgba) -> Rgba {

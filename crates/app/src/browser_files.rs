@@ -1,0 +1,152 @@
+//! Files on the browser's own device, for the web app (design/network-access, decision 7 A):
+//! where the desktop app opens the system's file picker and reads the files it gives, a browser
+//! picks them with a file input and hands over their bytes, and where the desktop app saves a
+//! file where the user picks, a browser downloads it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use anyhow::{Context as _, Result, anyhow};
+use futures::channel::oneshot;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast as _, JsValue};
+use wasm_bindgen_futures::JsFuture;
+
+/// A file the user picked: its name, or its path inside the picked folder with `/` between
+/// names, and its bytes.
+pub struct PickedFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct PickOptions {
+    /// The kinds of file offered (`image/*`), or any.
+    pub accept: Option<&'static str>,
+    pub multiple: bool,
+    /// A folder, whose files come with their paths inside it.
+    pub folder: bool,
+}
+
+/// Opens the browser's file picker. Call it while handling a click: browsers open it only for
+/// what the user just did. `None` when the user closes it without picking.
+pub fn pick(options: PickOptions) -> impl Future<Output = Result<Option<Vec<PickedFile>>>> {
+    let opened = open_picker(options);
+    async move {
+        let (input, picked, _listeners) = opened?;
+        if !picked.await.unwrap_or(false) {
+            return Ok(None);
+        }
+        let files = input.files().context("the browser gave no files")?;
+        let mut picked = Vec::new();
+        for index in 0..files.length() {
+            let Some(file) = files.get(index) else {
+                continue;
+            };
+            let buffer = JsFuture::from(file.array_buffer())
+                .await
+                .map_err(js_error)
+                .with_context(|| format!("reading {}", file.name()))?;
+            // web-sys doesn't bind `webkitRelativePath`, which every browser has.
+            let path = js_sys::Reflect::get(&file, &"webkitRelativePath".into())
+                .ok()
+                .and_then(|path| path.as_string())
+                .unwrap_or_default();
+            let path = match path.split_once('/') {
+                // A folder's files are named from the folder itself: the skill wants them
+                // inside it.
+                Some((_, inside)) if options.folder => inside.to_string(),
+                _ => file.name(),
+            };
+            picked.push(PickedFile {
+                path,
+                bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
+            });
+        }
+        Ok(Some(picked))
+    }
+}
+
+/// The listeners the picker's input keeps until it answers.
+type Listeners = (Closure<dyn FnMut()>, Closure<dyn FnMut()>);
+
+fn open_picker(
+    options: PickOptions,
+) -> Result<(
+    web_sys::HtmlInputElement,
+    oneshot::Receiver<bool>,
+    Listeners,
+)> {
+    let input: web_sys::HtmlInputElement = document()?
+        .create_element("input")
+        .map_err(js_error)?
+        .dyn_into()
+        .map_err(|_| anyhow!("not an input"))?;
+    input.set_type("file");
+    input.set_multiple(options.multiple);
+    if let Some(accept) = options.accept {
+        input.set_accept(accept);
+    }
+    if options.folder {
+        input.set_webkitdirectory(true);
+    }
+    let (sender, receiver) = oneshot::channel();
+    let sender = Rc::new(RefCell::new(Some(sender)));
+    let answer = |picked: bool| {
+        let sender = sender.clone();
+        Closure::<dyn FnMut()>::new(move || {
+            if let Some(sender) = sender.borrow_mut().take() {
+                sender.send(picked).ok();
+            }
+        })
+    };
+    let (changed, cancelled) = (answer(true), answer(false));
+    input.set_onchange(Some(changed.as_ref().unchecked_ref()));
+    input
+        .add_event_listener_with_callback("cancel", cancelled.as_ref().unchecked_ref())
+        .map_err(js_error)?;
+    input.click();
+    Ok((input, receiver, (changed, cancelled)))
+}
+
+/// Saves `bytes` as a download named `name`, as the desktop app saves a file where the user
+/// picks.
+pub fn download(name: &str, bytes: &[u8], mime_type: &str) -> Result<()> {
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let properties = web_sys::BlobPropertyBag::new();
+    properties.set_type(mime_type);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &properties)
+        .map_err(js_error)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
+    let anchor: web_sys::HtmlAnchorElement = document()?
+        .create_element("a")
+        .map_err(js_error)?
+        .dyn_into()
+        .map_err(|_| anyhow!("not a link"))?;
+    anchor.set_href(&url);
+    anchor.set_download(name);
+    anchor.click();
+    // The download reads the URL after the click returns.
+    let revoke = Closure::once_into_js(move || {
+        web_sys::Url::revoke_object_url(&url).ok();
+    });
+    web_sys::window()
+        .context("no window")?
+        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000)
+        .map_err(js_error)?;
+    Ok(())
+}
+
+fn document() -> Result<web_sys::Document> {
+    web_sys::window()
+        .context("no window")?
+        .document()
+        .context("no document")
+}
+
+fn js_error(error: JsValue) -> anyhow::Error {
+    anyhow!(
+        "{}",
+        error.as_string().unwrap_or_else(|| format!("{error:?}"))
+    )
+}
