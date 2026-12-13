@@ -21,6 +21,8 @@ fn server(data_dir: &Path, argument: &str) -> Command {
         .env("AGENTZ_DATA_DIR", data_dir)
         // Never the server of the agent running the tests.
         .env_remove("AGENTZ_SOCKET")
+        // Never this Mac's Tailscale: Browsers would turn its `tailscale serve` on.
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
         .env("RUST_LOG", "warn");
     command
 }

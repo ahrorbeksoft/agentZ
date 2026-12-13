@@ -66,22 +66,7 @@ async fn connect_inner<ServerBinary>(
 where
     ServerBinary: Future<Output = Result<PathBuf>>,
 {
-    // A master left from before the Mac slept would hold every command until it timed out.
-    ssh.prepare_shared_connection().await?;
-    let (platform, installed) = ssh.probe().await?;
-    let path = server_binary(platform).await?;
-    let binary = tokio::fs::read(&path)
-        .await
-        .with_context(|| format!("reading {}", path.display()))?;
-    let hash = sha256_hex(&binary);
-    // The size too: an upload cut short by an older client was kept with the whole one's hash.
-    if installed != Some((hash.clone(), binary.len() as u64)) {
-        log::info!(
-            "installing agentz-server {version} for {platform} on {}",
-            ssh.target()
-        );
-        ssh.install(binary, &hash, on_upload_progress).await?;
-    }
+    let hash = install_inner(ssh, version, server_binary, on_upload_progress).await?;
     let stream = ssh.proxy().await?;
     let (connection, events) = Connection::new(
         &tokio::runtime::Handle::current(),
@@ -104,6 +89,52 @@ where
         events,
         is_outdated,
     })
+}
+
+/// Installs `server_binary`'s choice on the machine when the installed server differs, as
+/// [`connect`] does, without connecting: for a machine the app reaches over the network, whose
+/// server is still installed over SSH. Returns the installed binary's SHA-256, which a
+/// server's welcome names when it runs that binary. Call it on the runtime.
+pub async fn install<ServerBinary>(
+    ssh: &Ssh,
+    version: &str,
+    server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
+    on_upload_progress: impl Fn(UploadProgress) + Send + Sync,
+) -> Result<String, SshError>
+where
+    ServerBinary: Future<Output = Result<PathBuf>>,
+{
+    install_inner(ssh, version, server_binary, &on_upload_progress)
+        .await
+        .map_err(|error| SshError::classify(ssh.terminal_command(), &error))
+}
+
+async fn install_inner<ServerBinary>(
+    ssh: &Ssh,
+    version: &str,
+    server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
+    on_upload_progress: &(dyn Fn(UploadProgress) + Send + Sync),
+) -> Result<String>
+where
+    ServerBinary: Future<Output = Result<PathBuf>>,
+{
+    // A master left from before the Mac slept would hold every command until it timed out.
+    ssh.prepare_shared_connection().await?;
+    let (platform, installed) = ssh.probe().await?;
+    let path = server_binary(platform).await?;
+    let binary = tokio::fs::read(&path)
+        .await
+        .with_context(|| format!("reading {}", path.display()))?;
+    let hash = sha256_hex(&binary);
+    // The size too: an upload cut short by an older client was kept with the whole one's hash.
+    if installed != Some((hash.clone(), binary.len() as u64)) {
+        log::info!(
+            "installing agentz-server {version} for {platform} on {}",
+            ssh.target()
+        );
+        ssh.install(binary, &hash, on_upload_progress).await?;
+    }
+    Ok(hash)
 }
 
 /// A connection to the machine's server for the bare protocol, which updates it whatever

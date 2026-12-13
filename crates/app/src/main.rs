@@ -14,6 +14,7 @@ mod confirm_dialog;
 mod controls;
 mod diagnostics;
 mod diff_panel;
+mod discovery;
 mod elicitation_card;
 mod form_fields;
 mod go_to_picker;
@@ -335,6 +336,7 @@ fn main() {
             sheet_header::init(cx);
             stats_view::init(cx);
             agent_icons::init(cx);
+            discovery::Discovery::init(cx);
             machines::init(cx);
             updates::init(http_client, cx);
             init_actions(cx);

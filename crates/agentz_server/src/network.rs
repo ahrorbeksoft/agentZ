@@ -3,9 +3,14 @@
 //!
 //! - **This network** listens on the machine's addresses ([`addresses`]), TLS only, with the
 //!   server's own key ([`identity`]), which an app pins when it pairs.
+//! - **Tailscale** listens on the tailnet address too, where Tailscale runs ([`tailscale`]),
+//!   and lets in devices of the same Tailscale user with no code while Trust my Tailscale
+//!   account is on.
 //! - **Browsers** lets in WebSockets at `/connect` from `https://agent.1lc.uz` alone
 //!   ([`websocket`]), and listens on 127.0.0.1 in plain HTTP, where `tailscale serve` hands
-//!   them over with a real certificate.
+//!   them over with a real certificate; it turns that on and off with the switch.
+//!
+//! While This network is on, the server announces itself over Bonjour ([`announce`]).
 //!
 //! Each connection is told apart by its first bytes ([`listener`]): TLS, then HTTP or the
 //! framed protocol. Either way it first proves it's a device let in, by token or by pairing
@@ -13,9 +18,11 @@
 //! connections.
 
 mod addresses;
+mod announce;
 mod identity;
 mod listener;
 mod pairing;
+mod tailscale;
 mod websocket;
 
 use std::collections::{HashMap, HashSet};
@@ -26,7 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentz_protocol::network::{
     DEFAULT_PORT, DeviceGrant, DeviceId, DeviceKind, DeviceRoute, NetworkHello, NetworkResponse,
-    NetworkSettings, NetworkStatus, PAIRING_LIFETIME_MS, PairingOffer,
+    NetworkSettings, NetworkStatus, PAIRING_LIFETIME_MS, PairingOffer, ServerIdentity,
 };
 use agentz_protocol::{ErrorResponse, Response};
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -46,36 +53,42 @@ const PORT_WAIT: Duration = Duration::from_secs(10);
 /// How many ports past the first one are tried.
 const PORT_RANGE: u16 = 100;
 
-/// What `network/settings.json` keeps: Sharing's switches and the port taken. A port of 0
-/// has the system pick one each time, for tests.
+/// What `network/settings.json` keeps: Sharing's switches, the port taken and what
+/// `tailscale serve` was turned on for. A port of 0 has the system pick one each time, for
+/// tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct StoredSettings {
-    #[serde(default)]
-    this_network: bool,
-    #[serde(default)]
-    browsers: bool,
+    #[serde(default, flatten)]
+    switches: NetworkSettings,
     #[serde(default)]
     port: Option<u16>,
+    /// The port `tailscale serve` hands browsers to, while this server turned it on.
+    #[serde(default)]
+    served: Option<u16>,
 }
 
 impl StoredSettings {
     fn switches(&self) -> NetworkSettings {
-        NetworkSettings {
-            this_network: self.this_network,
-            browsers: self.browsers,
-        }
+        self.switches
     }
 
-    /// Where the listener binds: every address for this network, else 127.0.0.1 for
-    /// browsers behind `tailscale serve`.
-    fn host(&self, this_network_host: IpAddr) -> Option<IpAddr> {
-        if self.this_network {
-            Some(this_network_host)
-        } else if self.browsers {
-            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        } else {
-            None
+    /// Where the listeners bind: every address for this network (the tailnet's and
+    /// 127.0.0.1 among them), else the tailnet address while Tailscale runs, and 127.0.0.1
+    /// for browsers behind `tailscale serve`.
+    fn hosts(&self, this_network_host: IpAddr, tailnet: Option<IpAddr>) -> Vec<IpAddr> {
+        if self.switches.this_network {
+            return vec![this_network_host];
         }
+        let mut hosts = Vec::new();
+        if self.switches.tailscale
+            && let Some(tailnet) = tailnet
+        {
+            hosts.push(tailnet);
+        }
+        if self.switches.browsers {
+            hosts.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        }
+        hosts
     }
 }
 
@@ -92,6 +105,10 @@ struct Inner {
     inputs: mpsc::UnboundedSender<Input>,
     /// Serves the devices let in; set once the server runs, dropped as it stops.
     server: Mutex<Option<ServerHandle>>,
+    /// Who this server is, for [`NetworkHello::Identify`] and Bonjour; set as it starts.
+    server_identity: Mutex<Option<ServerIdentity>>,
+    /// The `tailscale` CLI, if there's one; never the real one in tests.
+    tailscale_cli: Mutex<Option<agentz_client::tailscale::Tailscale>>,
     identity: Mutex<Option<Identity>>,
     /// Starting and stopping the listener, one at a time.
     applying: tokio::sync::Mutex<()>,
@@ -102,7 +119,15 @@ struct State {
     settings: StoredSettings,
     /// Where This network binds: every address, or 127.0.0.1 in tests.
     this_network_host: IpAddr,
-    listening: Option<Listening>,
+    /// One listener per host, all on one port.
+    listening: Vec<Listening>,
+    /// Tailscale here, as `tailscale status` last said.
+    tailscale: tailscale::TailscaleState,
+    /// The Bonjour announcement, with the port it names, while This network listens.
+    announcement: Option<(u16, agentz_client::bonjour::Registration)>,
+    /// Tests treat connections on 127.0.0.1 as come over Tailscale.
+    #[cfg(test)]
+    loopback_is_tailnet: bool,
     /// Why it couldn't listen.
     error: Option<String>,
     devices: Devices,
@@ -142,18 +167,30 @@ impl Network {
                 Devices::empty(&folder)
             }
         };
+        // Tests never run the real CLI: they give theirs.
+        let tailscale_cli = if cfg!(test) {
+            None
+        } else {
+            agentz_client::tailscale::Tailscale::find()
+        };
         Self {
             inner: Arc::new(Inner {
                 folder,
                 runtime,
                 inputs,
                 server: Mutex::new(None),
+                server_identity: Mutex::new(None),
+                tailscale_cli: Mutex::new(tailscale_cli),
                 identity: Mutex::new(None),
                 applying: tokio::sync::Mutex::new(()),
                 state: Mutex::new(State {
                     settings,
                     this_network_host: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                    listening: None,
+                    listening: Vec::new(),
+                    tailscale: tailscale::TailscaleState::default(),
+                    announcement: None,
+                    #[cfg(test)]
+                    loopback_is_tailnet: false,
                     error: None,
                     devices,
                     offers: Offers::default(),
@@ -168,21 +205,32 @@ impl Network {
         }
     }
 
-    /// Listens as the settings say, now that the server can serve the devices let in.
+    /// Listens as the settings say, now that the server can serve the devices let in, and
+    /// keeps up with Tailscale.
     pub(crate) fn start(&self, server: ServerHandle) {
+        let machine = server.machine();
+        *self.inner.server_identity.lock() = Some(ServerIdentity {
+            machine_id: machine.id.clone(),
+            name: machine.hostname.clone(),
+            version: server.version().to_string(),
+        });
         *self.inner.server.lock() = Some(server);
         let network = self.clone();
-        self.inner
-            .runtime
-            .spawn(async move { network.apply(true).await });
+        self.inner.runtime.spawn(async move {
+            network.refresh_tailscale().await;
+            network.apply(true).await;
+            network.keep_up_with_tailscale().await;
+        });
     }
 
     /// Stops listening and closes every device's connections, as the server stops.
+    /// `tailscale serve` stays on for the server that takes over.
     pub(crate) fn stop(&self) {
         let mut state = self.inner.state.lock();
-        if let Some(listening) = state.listening.take() {
+        for listening in state.listening.drain(..) {
             listening.accept.abort();
         }
+        state.announcement = None;
         state.connections.clear();
         self.inner.server.lock().take();
     }
@@ -190,8 +238,7 @@ impl Network {
     /// Changes Sharing's switches, saved; [`Self::apply`] then listens as they say.
     pub(crate) fn set_settings(&self, settings: NetworkSettings) -> Result<()> {
         let mut state = self.inner.state.lock();
-        state.settings.this_network = settings.this_network;
-        state.settings.browsers = settings.browsers;
+        state.settings.switches = settings;
         state.changed = true;
         save_settings(&self.inner.folder, &state.settings)
     }
@@ -204,48 +251,71 @@ impl Network {
         let (wanted, current, saved_port) = {
             let state = self.inner.state.lock();
             (
-                state.settings.host(state.this_network_host),
+                state
+                    .settings
+                    .hosts(state.this_network_host, state.tailscale.address()),
                 state
                     .listening
-                    .as_ref()
-                    .map(|listening| listening.address.ip()),
+                    .iter()
+                    .map(|listening| listening.address.ip())
+                    .collect::<Vec<_>>(),
                 state.settings.port,
             )
         };
-        if wanted == current {
-            return;
+        if wanted != current {
+            self.listen_on(&wanted, saved_port, wait_for_port).await;
         }
+        self.sync_announcement();
+        self.sync_serve().await;
+        self.poke();
+    }
+
+    /// Replaces the listeners with one on each host, on one port: the one taken before, or
+    /// the first free one from 7400 for the first host, the same for the rest.
+    async fn listen_on(&self, hosts: &[IpAddr], saved_port: Option<u16>, wait_for_port: bool) {
         self.stop_listening();
-        let Some(host) = wanted else {
+        if hosts.is_empty() {
             self.inner.state.lock().offers.clear();
             return;
-        };
+        }
         let started = async {
             let tls = self.identity()?.server_config()?;
-            let listener = bind(host, saved_port, wait_for_port).await?;
-            let address = listener
-                .local_addr()
-                .context("reading the listener's address")?;
-            Ok::<_, anyhow::Error>((listener, address, tls))
+            let mut listeners = Vec::new();
+            let mut port = saved_port;
+            for host in hosts {
+                let listener = match listeners.is_empty() {
+                    true => bind(*host, port, wait_for_port).await?,
+                    false => bind_exactly(*host, port.unwrap_or_default()).await?,
+                };
+                let address = listener
+                    .local_addr()
+                    .context("reading the listener's address")?;
+                port = Some(address.port());
+                listeners.push((listener, address));
+            }
+            Ok::<_, anyhow::Error>((listeners, tls))
         }
         .await;
         let mut state = self.inner.state.lock();
         state.changed = true;
         match started {
-            Ok((listener, address, tls)) => {
-                log::info!("listening for devices on {address}");
-                if state.settings.port != Some(0) && state.settings.port != Some(address.port()) {
-                    state.settings.port = Some(address.port());
-                    if let Err(error) = save_settings(&self.inner.folder, &state.settings) {
-                        log::error!("{error:#}");
+            Ok((listeners, tls)) => {
+                for (listener, address) in listeners {
+                    log::info!("listening for devices on {address}");
+                    if state.settings.port != Some(0) && state.settings.port != Some(address.port())
+                    {
+                        state.settings.port = Some(address.port());
+                        if let Err(error) = save_settings(&self.inner.folder, &state.settings) {
+                            log::error!("{error:#}");
+                        }
                     }
+                    let accept = self
+                        .inner
+                        .runtime
+                        .spawn(listener::accept(self.clone(), listener, tls.clone()))
+                        .abort_handle();
+                    state.listening.push(Listening { address, accept });
                 }
-                let accept = self
-                    .inner
-                    .runtime
-                    .spawn(listener::accept(self.clone(), listener, tls))
-                    .abort_handle();
-                state.listening = Some(Listening { address, accept });
                 state.error = None;
             }
             Err(error) => {
@@ -253,20 +323,56 @@ impl Network {
                 state.error = Some(format!("{error:#}"));
             }
         }
-        drop(state);
-        self.poke();
     }
 
     fn stop_listening(&self) {
         let mut state = self.inner.state.lock();
-        if let Some(listening) = state.listening.take() {
-            log::info!("stopped listening for devices on {}", listening.address);
-            listening.accept.abort();
-            // What came in over it goes with it.
+        if !state.listening.is_empty() {
+            for listening in state.listening.drain(..) {
+                log::info!("stopped listening for devices on {}", listening.address);
+                listening.accept.abort();
+            }
+            // What came in over them goes with them.
             state.connections.clear();
             state.changed = true;
         }
         state.error = None;
+    }
+
+    /// The port the listeners take, while they do.
+    fn port(&self) -> Option<u16> {
+        self.inner
+            .state
+            .lock()
+            .listening
+            .first()
+            .map(|listening| listening.address.port())
+    }
+
+    /// The route a connection that came in at `local` took, if it's let in there: this
+    /// network's addresses while This network is on, the tailnet's while Tailscale is, and
+    /// this machine's own.
+    pub(super) fn route_at(&self, local: IpAddr) -> Option<DeviceRoute> {
+        let state = self.inner.state.lock();
+        #[cfg(test)]
+        if state.loopback_is_tailnet && local.is_loopback() {
+            return Some(DeviceRoute::Tailscale);
+        }
+        let switches = state.settings.switches;
+        if local.is_loopback() {
+            Some(DeviceRoute::ThisMachine)
+        } else if addresses::is_tailnet(local) {
+            (switches.tailscale && state.tailscale.address() == Some(local))
+                .then_some(DeviceRoute::Tailscale)
+        } else if addresses::is_this_network(local) {
+            switches.this_network.then_some(DeviceRoute::ThisNetwork)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn server_identity(&self) -> Option<ServerIdentity> {
+        self.inner.server_identity.lock().clone()
     }
 
     fn identity(&self) -> Result<Identity> {
@@ -291,7 +397,7 @@ impl Network {
             settings: state.settings.switches(),
             port: state
                 .listening
-                .as_ref()
+                .first()
                 .map(|listening| listening.address.port()),
             addresses: addresses::this_network()
                 .iter()
@@ -307,13 +413,23 @@ impl Network {
             devices: state
                 .devices
                 .list(|device| connections.contains_key(device)),
+            tailscale: state.tailscale.status(state.settings.served),
         }
     }
 
+    /// While a client shows Sharing, Tailscale is read again at once, so what it says there
+    /// is current.
     pub(crate) fn watch(&self, client: ClientId, watches: bool) {
         let mut state = self.inner.state.lock();
         if watches {
             state.watchers.insert(client);
+            drop(state);
+            let network = self.clone();
+            self.inner.runtime.spawn(async move {
+                if network.refresh_tailscale().await {
+                    network.apply(false).await;
+                }
+            });
         } else {
             state.watchers.remove(&client);
         }
@@ -349,15 +465,17 @@ impl Network {
     /// browsers over.
     fn pairing_address(&self) -> Result<String> {
         let state = self.inner.state.lock();
-        let Some(listening) = &state.listening else {
+        let Some(listening) = state.listening.first() else {
             bail!(
-                "Network access is off here. Turn on This network or Browsers in Settings › \
-                 Sharing first."
+                "Network access is off here. Turn on This network, Tailscale or Browsers in \
+                 Settings › Sharing first."
             );
         };
         let port = listening.address.port();
-        let host = match addresses::this_network().first() {
-            Some(address) if state.settings.this_network => address.to_string(),
+        let switches = state.settings.switches;
+        let host = match (addresses::this_network().first(), state.tailscale.address()) {
+            (Some(address), _) if switches.this_network => address.to_string(),
+            (_, Some(address)) if switches.tailscale => address.to_string(),
             _ => Ipv4Addr::LOCALHOST.to_string(),
         };
         Ok(format!("{host}:{port}"))
@@ -436,6 +554,7 @@ impl Network {
     }
 
     /// Lets a device in by its token, or pairs a new one: its id, and its token if it's new.
+    /// A hello over Tailscale with no code goes through [`Self::admit_tailnet`] instead.
     fn admit(&self, hello: NetworkHello) -> Result<(DeviceId, Option<String>), String> {
         let now = now();
         let mut state = self.inner.state.lock();
@@ -445,6 +564,9 @@ impl Network {
                 .authenticate(&token, now)
                 .map(|device| (device, None))
                 .map_err(|refusal| refusal.message()),
+            NetworkHello::Identify | NetworkHello::Tailnet { .. } => {
+                Err("This server lets that in only over Tailscale.".to_string())
+            }
             NetworkHello::Pair { code, name, kind } => match state.offers.redeem(&code, now) {
                 Ok(offer) => {
                     let (device, token) = state
@@ -566,6 +688,14 @@ impl Network {
         self.inner.state.lock().this_network_host = IpAddr::V4(Ipv4Addr::LOCALHOST);
     }
 
+    /// Runs `cli` for `tailscale`, and takes connections on 127.0.0.1 as come over the
+    /// tailnet.
+    #[cfg(test)]
+    pub(crate) fn use_tailscale_for_test(&self, cli: agentz_client::tailscale::Tailscale) {
+        *self.inner.tailscale_cli.lock() = Some(cli);
+        self.inner.state.lock().loopback_is_tailnet = true;
+    }
+
     #[cfg(test)]
     pub(crate) fn set_last_seen_for_test(&self, device: &DeviceId, last_seen: u64) {
         let mut state = self.inner.state.lock();
@@ -585,6 +715,13 @@ impl Network {
             .into_iter()
             .find(|device| device.id == *id)
     }
+}
+
+/// Binds `port` on another host, beside the first listener.
+async fn bind_exactly(host: IpAddr, port: u16) -> Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind((host, port))
+        .await
+        .with_context(|| format!("listening on {host}:{port}"))
 }
 
 /// Binds the port taken before, or the first free one from 7400.

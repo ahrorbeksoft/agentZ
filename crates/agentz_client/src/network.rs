@@ -6,7 +6,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentz_protocol::network::{DeviceId, NetworkHello, NetworkWelcome};
+use agentz_protocol::network::{
+    DeviceId, DeviceKind, NetworkHello, NetworkWelcome, ServerIdentity,
+};
 use agentz_protocol::{ClientKind, read_message, write_message};
 use anyhow::{Context as _, Result, anyhow, bail};
 use parking_lot::Mutex;
@@ -62,6 +64,115 @@ pub async fn connect(
         token,
         fingerprint,
     })
+}
+
+/// How a device that paired before is let in on a route.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Credential {
+    Token(String),
+    /// Over Tailscale with no token yet: the same Tailscale user as the server's machine is
+    /// let in and given one (round topic 3 C).
+    Tailnet {
+        name: String,
+    },
+}
+
+/// Connects over a network route to the machine `machine_id`, whose certificate is
+/// `fingerprint`: the server's machine id is checked before the credential is sent, since a
+/// route is only a hint (t3code), and another server may answer at that address.
+pub async fn connect_route(
+    runtime: &tokio::runtime::Handle,
+    address: &str,
+    machine_id: &str,
+    fingerprint: &str,
+    credential: Credential,
+    client_kind: ClientKind,
+    client_version: String,
+) -> Result<NetworkConnection> {
+    let (mut stream, fingerprint) = connect_tls(address, Some(fingerprint)).await?;
+    let identity = identify(&mut stream).await?;
+    if identity.machine_id != machine_id {
+        bail!("{address} is another machine's server ({})", identity.name);
+    }
+    let hello = match credential {
+        Credential::Token(token) => NetworkHello::Token(token),
+        Credential::Tailnet { name } => NetworkHello::Tailnet {
+            name,
+            kind: DeviceKind::App,
+        },
+    };
+    let (device, token) = say_hello(&mut stream, &hello).await?;
+    let (connection, events) = Connection::new(
+        runtime,
+        stream,
+        client_kind,
+        client_version,
+        crate::REMOTE_WELCOME_TIMEOUT,
+    )
+    .await?;
+    Ok(NetworkConnection {
+        connection,
+        events,
+        device,
+        token,
+        fingerprint,
+    })
+}
+
+/// [`connect_route`] for the bare protocol, which updates a server whatever protocol it
+/// speaks: for a machine reached over the network alone.
+pub async fn connect_bare_route(
+    address: &str,
+    machine_id: &str,
+    fingerprint: &str,
+    credential: Credential,
+    client_kind: ClientKind,
+    client_version: String,
+) -> Result<crate::bare::BareConnection> {
+    let (mut stream, _) = connect_tls(address, Some(fingerprint)).await?;
+    let identity = identify(&mut stream).await?;
+    if identity.machine_id != machine_id {
+        bail!("{address} is another machine's server ({})", identity.name);
+    }
+    let hello = match credential {
+        Credential::Token(token) => NetworkHello::Token(token),
+        Credential::Tailnet { name } => NetworkHello::Tailnet {
+            name,
+            kind: DeviceKind::App,
+        },
+    };
+    say_hello(&mut stream, &hello).await?;
+    crate::bare::BareConnection::new(
+        stream,
+        client_kind,
+        client_version,
+        crate::REMOTE_WELCOME_TIMEOUT,
+    )
+    .await
+}
+
+/// Which server listens at `address`, and its certificate's fingerprint, checked against
+/// `fingerprint` when one is given: how the app finds agentZ on its tailnet's machines.
+pub async fn probe(address: &str, fingerprint: Option<&str>) -> Result<(ServerIdentity, String)> {
+    let (mut stream, fingerprint) = connect_tls(address, fingerprint).await?;
+    let identity = identify(&mut stream).await?;
+    Ok((identity, fingerprint))
+}
+
+/// Asks the server who it is, before saying who this device is.
+pub async fn identify(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+) -> Result<ServerIdentity> {
+    write_message(stream, &NetworkHello::Identify).await?;
+    let welcome: NetworkWelcome = tokio::time::timeout(CONNECT_TIMEOUT, read_message(stream))
+        .await
+        .map_err(|_| anyhow!("the server didn't answer"))??
+        .context("the server closed the connection")?;
+    match welcome {
+        NetworkWelcome::Server(identity) => Ok(identity),
+        NetworkWelcome::Refused(reason) => bail!("{reason}"),
+        NetworkWelcome::Accepted { .. } => bail!("the server didn't say who it is"),
+    }
 }
 
 /// A TLS stream to the listener, and the fingerprint of the certificate it showed.
@@ -124,6 +235,7 @@ pub async fn say_hello(
     match welcome {
         NetworkWelcome::Accepted { device, token } => Ok((device, token)),
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
+        NetworkWelcome::Server(_) => bail!("the server answered out of turn"),
     }
 }
 

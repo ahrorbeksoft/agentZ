@@ -292,6 +292,11 @@ impl ServerHandle {
         &self.welcome.machine
     }
 
+    /// The agentZ version the server runs.
+    pub fn version(&self) -> &str {
+        &self.welcome.server_version
+    }
+
     /// Serves one client on the stream until either side closes it.
     pub fn serve(&self, stream: impl AsyncRead + AsyncWrite + Send + 'static) {
         self.runtime

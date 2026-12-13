@@ -1,14 +1,15 @@
 //! Settings › Sharing (design/network-access, topic 4 B): a machine's network access, set
 //! through requests to that machine's server, so a headless one is set from this Mac. Under
 //! the machine picker, as Skills and Storage have it: Network access's switches (This network,
-//! Browsers; Tailscale's comes with its own step), Who can connect with Pair a Device (the
-//! code, the link and its QR code, topic 10 A), and the devices let in, each with Revoke.
+//! Tailscale and Browsers, topic 6 A), Who can connect with Pair a Device (the code, the link
+//! and its QR code, topic 10 A) and Trust my Tailscale account (topic 3 C), and the devices
+//! let in, each with Revoke. The Tailscale parts are in `tailscale`.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentz_protocol::network::{
     Device, DeviceKind, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus,
-    PairingOffer,
+    PairingOffer, TailscaleState,
 };
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, Hsla, Window, canvas, fill, point, size,
@@ -18,7 +19,7 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::render_row_with_status;
+use super::rows::{render_row_with_details, render_row_with_status};
 use super::{SettingsPage, render_row, render_section, render_section_with_actions};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
@@ -130,32 +131,21 @@ impl SettingsPage {
             status.addresses.join(", ")
         };
         let this_network = match (settings.this_network, status.port) {
-            (true, Some(port)) => format!("Listening on {addresses}, port {port}."),
-            _ => format!("Listen on {addresses}, so apps on this network can connect."),
+            (true, Some(port)) => {
+                format!("Listening on {addresses}, port {port}, and announced over Bonjour.")
+            }
+            _ => format!("Listen on {addresses} and announce over Bonjour, so apps here find it."),
         };
-        let browsers = match (settings.browsers, status.port) {
-            (true, Some(port)) => format!(
-                "Let browsers at agent.1lc.uz connect on the routes above, and through \
-                 `tailscale serve` to 127.0.0.1:{port}."
-            ),
-            _ => "Let browsers at agent.1lc.uz connect on the routes above.".to_string(),
-        };
+        let (tailscale, tailscale_line) = tailscale::tailscale_lines(&status.tailscale, cx);
+        let tailscale_running = status.tailscale.state == TailscaleState::Running;
+        let browsers_line = tailscale::browsers_line(&status.tailscale, settings.browsers);
         let error = status
             .error
             .clone()
             .or_else(|| self.sharing_page.error.as_ref().map(ToString::to_string))
             .map(|error| (SharedString::from(error), Color::Error));
         let switch = |id: &'static str, on: bool, change: fn(&mut NetworkSettings, bool)| {
-            let client = client.clone();
-            let page = cx.entity().downgrade();
-            div()
-                .debug_selector(move || id.to_string())
-                .child(Switch::new(id, on.into()).on_click(move |state, _, cx| {
-                    let mut settings = settings;
-                    change(&mut settings, *state == ToggleState::Selected);
-                    set_network(&page, &client, NetworkRequest::Set(settings), cx);
-                }))
-                .into_any_element()
+            network_switch(&cx.entity().downgrade(), client, settings, id, on, change)
         };
         render_section(
             "Network access",
@@ -171,9 +161,24 @@ impl SettingsPage {
                     ),
                     cx,
                 ),
-                render_row(
+                render_row_with_details(
+                    "Tailscale",
+                    tailscale,
+                    Some(tailscale_line),
+                    // Turning it on needs Tailscale running; turning it off never does.
+                    if tailscale_running || settings.tailscale {
+                        switch("sharing-tailscale", settings.tailscale, |settings, on| {
+                            settings.tailscale = on
+                        })
+                    } else {
+                        gpui::Empty.into_any_element()
+                    },
+                    cx,
+                ),
+                render_row_with_details(
                     "Browsers",
-                    browsers,
+                    "Let browsers at agent.1lc.uz connect on the routes above.",
+                    browsers_line,
                     switch("sharing-browsers", settings.browsers, |settings, on| {
                         settings.browsers = on
                     }),
@@ -224,6 +229,19 @@ impl SettingsPage {
         {
             rows.push(self.render_offer(client, offer, cx));
         }
+        rows.push(render_row(
+            "Trust my Tailscale account",
+            tailscale::trust_description(&status.tailscale),
+            network_switch(
+                &cx.entity().downgrade(),
+                client,
+                status.settings,
+                "sharing-trust-tailscale",
+                status.settings.trust_tailscale,
+                |settings, on| settings.trust_tailscale = on,
+            ),
+            cx,
+        ));
         rows.push(render_row_with_status(
             "With a code",
             "Devices pair with a code from Pair a Device or `agentz-server pair`. Apps \
@@ -490,6 +508,27 @@ impl SettingsPage {
     }
 }
 
+/// A switch of the machine's network settings, which sends the settings with it changed.
+fn network_switch(
+    page: &gpui::WeakEntity<SettingsPage>,
+    client: &Entity<ServerClient>,
+    settings: NetworkSettings,
+    id: &'static str,
+    on: bool,
+    change: fn(&mut NetworkSettings, bool),
+) -> AnyElement {
+    let client = client.clone();
+    let page = page.clone();
+    div()
+        .debug_selector(move || id.to_string())
+        .child(Switch::new(id, on.into()).on_click(move |state, _, cx| {
+            let mut settings = settings;
+            change(&mut settings, *state == ToggleState::Selected);
+            set_network(&page, &client, NetworkRequest::Set(settings), cx);
+        }))
+        .into_any_element()
+}
+
 /// Sends a change, and shows why it failed if it did.
 fn set_network(
     page: &gpui::WeakEntity<SettingsPage>,
@@ -577,5 +616,6 @@ fn render_qr_code(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+mod tailscale;
 #[cfg(test)]
 mod tests;

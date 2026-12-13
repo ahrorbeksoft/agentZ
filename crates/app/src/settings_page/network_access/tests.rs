@@ -28,13 +28,14 @@ fn status(this_network: bool, port: Option<u16>) -> NetworkStatus {
     NetworkStatus {
         settings: NetworkSettings {
             this_network,
-            browsers: false,
+            ..NetworkSettings::default()
         },
         port,
         addresses: vec!["192.168.1.40".into()],
         error: None,
         fingerprint: "ab".repeat(32),
         devices: vec![device()],
+        tailscale: Default::default(),
     }
 }
 
@@ -147,7 +148,7 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
         requests.borrow().last(),
         Some(&NetworkRequest::Set(NetworkSettings {
             this_network: true,
-            browsers: false,
+            ..NetworkSettings::default()
         }))
     );
     client.update(cx, |client, cx| {
@@ -270,4 +271,84 @@ fn device_lines() {
         ..seen(0)
     };
     assert_eq!(device_line(&over_ssh, now), "App · SSH · now");
+}
+
+#[gpui::test]
+fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
+    use agentz_protocol::network::{TailscaleState, TailscaleStatus};
+
+    let requests: Requests = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = sharing_client(MachineId::Local, "This Mac", &requests, None, cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Sharing, window, cx)
+    });
+    // Tailscale isn't installed: no switch, a link to install it, and Browsers say why.
+    let mut browsers_on = status(false, Some(7400));
+    browsers_on.settings.browsers = true;
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(browsers_on.clone(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sharing-tailscale").is_none());
+    assert!(cx.debug_bounds("sharing-tailscale-install").is_some());
+    assert!(cx.debug_bounds("sharing-browsers-install").is_some());
+
+    // Running, without HTTPS certificates in the tailnet: Browsers point at its DNS settings.
+    let running = TailscaleStatus {
+        state: TailscaleState::Running,
+        login: Some("dana@northwind.dev".into()),
+        dns_name: Some("devbox1.tail4c2e.ts.net".into()),
+        address: Some("100.101.7.12".into()),
+        magic_dns: true,
+        https: false,
+        serve_url: None,
+        serve_error: None,
+    };
+    let mut status = browsers_on.clone();
+    status.tailscale = running.clone();
+    client.update(cx, |client, cx| client.set_network_for_test(status, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sharing-tailscale-signed-in").is_some());
+    assert!(cx.debug_bounds("sharing-tailscale-install").is_none());
+    assert!(cx.debug_bounds("sharing-serve-needs-https").is_some());
+
+    // Served: Browsers name the address `tailscale serve` gives them.
+    let mut status = browsers_on;
+    status.tailscale = TailscaleStatus {
+        https: true,
+        serve_url: Some("https://devbox1.tail4c2e.ts.net".into()),
+        ..running
+    };
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(status.clone(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sharing-serve-url").is_some());
+    assert!(cx.debug_bounds("sharing-serve-needs-https").is_none());
+
+    click("sharing-tailscale", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&NetworkRequest::Set(NetworkSettings {
+            tailscale: true,
+            ..status.settings
+        }))
+    );
+    // Trust my Tailscale account is on by default; switching it off sends that.
+    assert!(status.settings.trust_tailscale);
+    click("sharing-trust-tailscale", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&NetworkRequest::Set(NetworkSettings {
+            trust_tailscale: false,
+            ..status.settings
+        }))
+    );
 }

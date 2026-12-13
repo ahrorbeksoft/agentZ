@@ -312,6 +312,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// Found's Add: the machine dialog, asking for the found server's code.
+    pub(super) fn open_pair_modal(
+        &mut self,
+        found: crate::discovery::FoundMachine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modal = cx.new(|cx| MachineModal::for_found(found, window, cx));
+        let subscription =
+            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.machine_modal = Some((modal, subscription));
+        cx.notify();
+    }
+
     pub(super) fn open_confirm_dialog(
         &mut self,
         request: ConfirmRequest,

@@ -14,6 +14,10 @@ use anyhow::{Context as _, Result, anyhow};
 use futures::channel::mpsc;
 use futures::future::BoxFuture;
 
+use agentz_client::network::Credential;
+
+use super::connection::with_token;
+use super::routes::ConnectionPlan;
 use super::{ServerUpdate, Transport, VERSION};
 
 /// The app's copy of a server for the machine's platform (when its welcome names one), sent
@@ -21,12 +25,13 @@ use super::{ServerUpdate, Transport, VERSION};
 pub type ServerFallback =
     Box<dyn FnOnce(Option<RemotePlatform>) -> BoxFuture<'static, Result<PathBuf>> + Send>;
 
-async fn connect(transport: &Transport) -> Result<BareConnection> {
+async fn connect(transport: &Transport, plan: ConnectionPlan) -> Result<BareConnection> {
     // A test client stands for a machine; the socket here is the user's own server's.
     if cfg!(test) {
         anyhow::bail!("tests don't connect to {transport:?}");
     }
     Ok(match transport {
+        Transport::Network => connect_network(plan).await?,
         Transport::Local => agentz_client::bare::connect_local(
             &paths::server_socket(),
             ClientKind::App,
@@ -40,14 +45,48 @@ async fn connect(transport: &Transport) -> Result<BareConnection> {
     })
 }
 
+/// A machine reached over the network alone: its first network route, with its token.
+async fn connect_network(plan: ConnectionPlan) -> Result<BareConnection> {
+    let plan = with_token(plan);
+    let machine_id = plan
+        .machine_id
+        .as_deref()
+        .context("it hasn't been connected to before")?;
+    let token = plan
+        .token
+        .clone()
+        .context("this Mac isn't paired with it")?;
+    let mut last_error = anyhow!("it wasn't found on this network or the tailnet");
+    for route in plan.routes.iter().filter(|route| route.kind.is_network()) {
+        let Some(fingerprint) = plan.fingerprint(route) else {
+            continue;
+        };
+        match agentz_client::network::connect_bare_route(
+            &route.address,
+            machine_id,
+            &fingerprint,
+            Credential::Token(token.token.clone()),
+            ClientKind::App,
+            VERSION.to_string(),
+        )
+        .await
+        {
+            Ok(connection) => return Ok(connection),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
 pub(super) async fn hand_off(
     transport: Transport,
+    plan: ConnectionPlan,
     stop_running_turns: bool,
 ) -> Result<ServerUpdate> {
     let runtime = reqwest_client::runtime().handle().clone();
     runtime
         .spawn(async move {
-            let mut connection = connect(&transport).await?;
+            let mut connection = connect(&transport, plan).await?;
             match connection.hand_off(stop_running_turns).await? {
                 Ok(BareResponse::HandedOff) => Ok(ServerUpdate::Started),
                 Ok(BareResponse::TurnsRunning(threads)) => Ok(ServerUpdate::TurnsRunning(threads)),
@@ -64,6 +103,7 @@ pub(super) async fn hand_off(
 /// Its steps go to `steps`, the upload's as the download's.
 pub(super) async fn update_to(
     transport: Transport,
+    plan: ConnectionPlan,
     version: String,
     stop_running_turns: bool,
     fallback: ServerFallback,
@@ -72,7 +112,7 @@ pub(super) async fn update_to(
     let runtime = reqwest_client::runtime().handle().clone();
     runtime
         .spawn(async move {
-            let mut connection = connect(&transport).await?;
+            let mut connection = connect(&transport, plan).await?;
             let mut on_step = |step| {
                 steps.unbounded_send(step).ok();
             };

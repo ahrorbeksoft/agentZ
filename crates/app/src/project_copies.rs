@@ -21,6 +21,8 @@ use crate::sidebar::format_relative_time;
 pub(crate) struct CopyRow {
     pub(crate) machine_icon: IconName,
     pub(crate) machine: SharedString,
+    /// How the machine's server is reached ([`crate::machines::Machines::route_mark`]).
+    pub(crate) route_mark: Option<IconName>,
     /// The copy's folder, as its machine would write it.
     pub(crate) folder: SharedString,
     pub(crate) status: Option<CopyStatus>,
@@ -182,10 +184,18 @@ pub(crate) fn render_copy_row(row: &CopyRow, first: Option<&CopyStatus>, cx: &Ap
                 .color(Color::Muted),
         )
         .child(
-            div()
+            h_flex()
                 .flex_1()
                 .min_w_0()
-                .child(Label::new(row.machine.clone()).color(name_color).truncate()),
+                .gap_1()
+                .child(Label::new(row.machine.clone()).color(name_color).truncate())
+                .children(row.route_mark.map(|mark| {
+                    let machine = row.machine.clone();
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("route-mark-{machine}"))
+                        .child(Icon::new(mark).size(IconSize::XSmall).color(Color::Muted))
+                })),
         )
         .child(div().flex_none().child(end))
         .child(div().flex_none().w(px(14.)).when(row.is_current, |slot| {

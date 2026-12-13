@@ -1,25 +1,33 @@
-//! Keeping the connection up: connecting to this Mac's server or over SSH, taking in the
-//! session and the server's events, and reconnecting with herdr's backoff when it drops.
+//! Keeping the connection up: connecting to this Mac's server, or to another machine over its
+//! routes (this network, Tailscale, SSH, in that order), taking in the session and the
+//! server's events, moving up to a better route as one answers, and reconnecting with
+//! herdr's backoff when it drops.
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use agentz_client::Connection;
+use agentz_client::network::Credential;
+use agentz_client::routes::{Route, RouteKind};
 use agentz_client::ssh::{Ssh, SshError, UploadProgress};
 use agentz_protocol::agents::RegistrySnapshot;
 use agentz_protocol::artifacts::Artifact;
+use agentz_protocol::network::DeviceGrant;
 use agentz_protocol::{ClientKind, Event, Request, Response};
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
-use futures::future::{Fuse, LocalBoxFuture};
+use futures::future::{Fuse, FusedFuture as _, LocalBoxFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{AsyncApp, Context, WeakEntity};
 use http_client::HttpClient;
 use ui::SharedString;
+use util::ResultExt as _;
 
 use crate::agent_icons::AgentIconStore;
 
+use super::network::{keep_token, load_tokens};
+use super::routes::ConnectionPlan;
 use super::server_binary::{remote_server_binary, server_binary};
 use super::{
     ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, PING_TIMEOUT,
@@ -238,6 +246,28 @@ impl ServerClient {
     }
 }
 
+/// How often, while connected, the round trip is measured and the routes above the one in
+/// use are tried (t3code moves back up as a route answers).
+const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// A connection over one of the machine's routes.
+pub(super) struct Connected {
+    connection: Connection,
+    events: agentz_client::Events,
+    is_outdated: bool,
+    route: Route,
+    /// On a network route of a machine with SSH: where its server is installed, as SSH
+    /// connecting would, which then tells whether the one running is outdated.
+    install_over: Option<Ssh>,
+}
+
+/// What trying the routes again while connected found.
+struct Probe {
+    notes: Vec<(Route, bool, Option<Duration>)>,
+    /// A higher route that connected, to move to.
+    moved: Option<Connected>,
+}
+
 pub(super) async fn maintain_connection(
     this: WeakEntity<ServerClient>,
     transport: Transport,
@@ -247,9 +277,18 @@ pub(super) async fn maintain_connection(
     let http_client = cx.update(|cx| cx.http_client());
     let (min_delay, max_delay) = match transport {
         Transport::Local => (MIN_RETRY_DELAY, MAX_RETRY_DELAY),
-        Transport::Ssh(_) => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
+        Transport::Ssh(_) | Transport::Network => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
     };
+    let (probe_now, mut probe_requests) = mpsc::unbounded();
+    if this
+        .update(cx, |this, _| this.routes.probe_now = Some(probe_now))
+        .is_err()
+    {
+        return;
+    }
     let mut delay = min_delay;
+    // A better route that connected, taken over without the user seeing a reconnect.
+    let mut moved: Option<Connected> = None;
     loop {
         // Shown while installing the server on the machine takes a while.
         let (upload_progress, mut upload_updates) = mpsc::unbounded();
@@ -266,48 +305,77 @@ pub(super) async fn maintain_connection(
             }
         })
         .detach();
-        let connected = match prepare_connection(&transport) {
-            Ok(ssh) => {
-                let shown = this.update(cx, |this, cx| {
+        let connected = match moved.take() {
+            Some(connected) => Ok(connected),
+            None => {
+                let Ok(plan) = this.update(cx, |this, cx| {
                     if this.status != MachineStatus::Connecting {
                         this.status = MachineStatus::Connecting;
                         cx.notify();
                     }
-                });
-                if shown.is_err() {
+                    this.connection_plan()
+                }) else {
                     return;
-                }
-                connect(&runtime, ssh, http_client.clone(), upload_progress)
-                    .await
-                    .map_err(|error| {
-                        if let Some(mismatch) = error
-                            .protocol_mismatch
-                            .as_ref()
-                            .filter(|mismatch| mismatch.server_is_older())
-                        {
-                            MachineStatus::NeedsUpdate {
-                                server_version: mismatch.server_version.clone().into(),
-                            }
-                        } else if error.needs_attention {
-                            MachineStatus::Attention {
-                                error: error.message.into(),
-                                hint: error.hint.map(SharedString::from),
-                            }
-                        } else {
-                            MachineStatus::Reconnecting(error.message.into())
-                        }
+                };
+                let routes = plan.routes.clone();
+                let http_client = http_client.clone();
+                let upload_progress = upload_progress.clone();
+                let attempt = runtime
+                    .spawn(async move {
+                        let plan = with_token(plan);
+                        agentz_client::routes::connect_first(&plan.routes, |_, route| {
+                            connect_route(
+                                plan.clone(),
+                                route.clone(),
+                                http_client.clone(),
+                                upload_progress.clone(),
+                            )
+                        })
+                        .await
                     })
+                    .await;
+                match attempt {
+                    Ok(attempt) => {
+                        let noted = this.update(cx, |this, cx| {
+                            for (index, error) in &attempt.failures {
+                                log::info!(
+                                    "{} over {}: {error:#}",
+                                    this.label,
+                                    routes[*index].kind.label()
+                                );
+                                this.note_route(&routes[*index], false, None, cx);
+                            }
+                        });
+                        if noted.is_err() {
+                            return;
+                        }
+                        match attempt.connected {
+                            Some((_, connected)) => Ok(connected),
+                            None => Err(failure_status(attempt.error())),
+                        }
+                    }
+                    Err(error) => Err(MachineStatus::Reconnecting(
+                        format!("the connection task ended: {error}").into(),
+                    )),
+                }
             }
-            Err(status) => Err(status),
         };
         let status = match connected {
-            Ok((connection, mut events, is_outdated)) => {
+            Ok(Connected {
+                connection,
+                mut events,
+                is_outdated,
+                route,
+                install_over,
+            }) => {
                 let connected_at = Instant::now();
                 let session = connection.request(Request::SubscribeSession);
                 let (check_connection, mut check_requests) = mpsc::unbounded();
                 if this
                     .update(cx, |this, cx| {
                         this.check_connection = Some(check_connection);
+                        this.routes.in_use = Some(route.clone());
+                        this.note_route(&route, true, None, cx);
                         this.connected(connection.clone(), is_outdated, cx)
                     })
                     .is_err()
@@ -322,7 +390,22 @@ pub(super) async fn maintain_connection(
                         .ok();
                 })
                 .detach();
+                if let Some(ssh) = install_over {
+                    install_over_ssh(
+                        &this,
+                        &runtime,
+                        ssh,
+                        &connection,
+                        &http_client,
+                        upload_progress,
+                        cx,
+                    );
+                }
                 let mut ping: Fuse<LocalBoxFuture<'static, bool>> = Fuse::terminated();
+                // The first measures the round trip at once.
+                let mut probing =
+                    start_probe(&this, &runtime, &connection, &route, &http_client, cx);
+                let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                 let status = loop {
                     // The ping's answer arrives through the events, so they're taken meanwhile.
                     futures::select_biased! {
@@ -355,8 +438,38 @@ pub(super) async fn maintain_connection(
                                 break "agentz-server stopped answering";
                             }
                         }
+                        _ = probe_requests.next() => {
+                            if probing.is_terminated() {
+                                probing = start_probe(&this, &runtime, &connection, &route, &http_client, cx);
+                            }
+                        }
+                        _ = probe_timer => {
+                            probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
+                            if probing.is_terminated() {
+                                probing = start_probe(&this, &runtime, &connection, &route, &http_client, cx);
+                            }
+                        }
+                        probe = probing => {
+                            let applied = this.update(cx, |this, cx| {
+                                for (route, answers, round_trip) in &probe.notes {
+                                    this.note_route(route, *answers, *round_trip, cx);
+                                }
+                            });
+                            if applied.is_err() {
+                                return;
+                            }
+                            if let Some(better) = probe.moved {
+                                log::info!("moving to {} {}", better.route.kind.label(), better.route.shown);
+                                connection.close();
+                                moved = Some(better);
+                                break "moved to a better route";
+                            }
+                        }
                     }
                 };
+                if moved.is_some() {
+                    continue;
+                }
                 // Brief connections don't reset the backoff, so a server that keeps dropping
                 // isn't hammered.
                 if connected_at.elapsed() >= STABLE_CONNECTION_PERIOD
@@ -407,71 +520,298 @@ pub(super) async fn maintain_connection(
     }
 }
 
-/// What reaches the machine: nothing for this Mac, `ssh` for another.
-fn prepare_connection(transport: &Transport) -> Result<Option<Ssh>, MachineStatus> {
-    match transport {
-        Transport::Local => Ok(None),
-        Transport::Ssh(target) => {
-            Ssh::new(target)
-                .map(Some)
-                .map_err(|error| MachineStatus::Attention {
-                    error: format!("{error:#}").into(),
+/// The plan with the token kept for its machine, read from its file.
+pub(super) fn with_token(mut plan: ConnectionPlan) -> ConnectionPlan {
+    if let Some(machine_id) = &plan.machine_id
+        && plan.routes.iter().any(|route| route.kind.is_network())
+    {
+        plan.token = load_tokens()
+            .map_err(|error| log::error!("{error:#}"))
+            .ok()
+            .and_then(|mut tokens| tokens.remove(machine_id));
+    }
+    plan
+}
+
+/// How the machine stands when no route connected, by the last one's failure: SSH's sorts
+/// itself as herdr's does.
+fn failure_status(error: Option<&anyhow::Error>) -> MachineStatus {
+    let Some(error) = error else {
+        return MachineStatus::Reconnecting(
+            "it wasn't found on this network or the tailnet".into(),
+        );
+    };
+    let ssh = error.downcast_ref::<SshError>();
+    let mismatch = ssh
+        .and_then(|ssh| ssh.protocol_mismatch.as_ref())
+        .or_else(|| error.downcast_ref::<agentz_client::ProtocolMismatch>())
+        .filter(|mismatch| mismatch.server_is_older());
+    if let Some(mismatch) = mismatch {
+        MachineStatus::NeedsUpdate {
+            server_version: mismatch.server_version.clone().into(),
+        }
+    } else if let Some(ssh) = ssh.filter(|ssh| ssh.needs_attention) {
+        MachineStatus::Attention {
+            error: ssh.message.clone().into(),
+            hint: ssh.hint.clone().map(SharedString::from),
+        }
+    } else {
+        MachineStatus::Reconnecting(format!("{error:#}").into())
+    }
+}
+
+/// Connects over one route. Call it on the runtime.
+async fn connect_route(
+    plan: ConnectionPlan,
+    route: Route,
+    http_client: Arc<dyn HttpClient>,
+    upload_progress: mpsc::UnboundedSender<UploadProgress>,
+) -> Result<Connected> {
+    let runtime = tokio::runtime::Handle::current();
+    match route.kind {
+        RouteKind::Local => {
+            let (connection, events) = connect_local(&runtime).await.map_err(|error| {
+                anyhow::Error::new(SshError {
+                    message: format!("{error:#}"),
+                    needs_attention: false,
                     hint: None,
+                    protocol_mismatch: error
+                        .downcast_ref::<agentz_client::ProtocolMismatch>()
+                        .cloned(),
                 })
+            })?;
+            let is_outdated = local_server_is_outdated(&connection);
+            Ok(Connected {
+                connection,
+                events,
+                is_outdated,
+                route,
+                install_over: None,
+            })
+        }
+        RouteKind::Ssh => {
+            let ssh = Ssh::new(&route.address)?;
+            let connected = agentz_client::ssh::connect(
+                &ssh,
+                VERSION,
+                move |platform| remote_server_binary(http_client, platform),
+                ClientKind::App,
+                move |update| {
+                    upload_progress.unbounded_send(update).ok();
+                },
+            )
+            .await
+            .map_err(anyhow::Error::new)?;
+            Ok(Connected {
+                connection: connected.connection,
+                events: connected.events,
+                is_outdated: connected.is_outdated,
+                route,
+                install_over: None,
+            })
+        }
+        RouteKind::ThisNetwork | RouteKind::Tailscale => {
+            let connected = connect_network(&runtime, &plan, &route).await?;
+            let install_over = plan
+                .routes
+                .iter()
+                .find(|route| route.kind == RouteKind::Ssh)
+                .and_then(|route| Ssh::new(&route.address).log_err());
+            Ok(Connected {
+                connection: connected.connection,
+                events: connected.events,
+                // Told once its server is installed over SSH, where there's SSH.
+                is_outdated: false,
+                route,
+                install_over,
+            })
         }
     }
 }
 
-/// The session, and whether the server is older than the one installed.
-async fn connect(
+/// A network route, with the token kept for the machine; over Tailscale without one, as this
+/// Mac's Tailscale user, which keeps the token it's given.
+async fn connect_network(
     runtime: &tokio::runtime::Handle,
-    ssh: Option<Ssh>,
-    http_client: Arc<dyn HttpClient>,
-    upload_progress: mpsc::UnboundedSender<UploadProgress>,
-) -> Result<(Connection, agentz_client::Events, bool), SshError> {
-    match ssh {
-        None => connect_local(runtime)
-            .await
-            .map(|(connection, events)| {
-                let is_outdated = local_server_is_outdated(&connection);
-                (connection, events, is_outdated)
-            })
-            .map_err(|error| SshError {
-                message: format!("{error:#}"),
-                needs_attention: false,
-                hint: None,
-                protocol_mismatch: error
-                    .downcast_ref::<agentz_client::ProtocolMismatch>()
-                    .cloned(),
-            }),
-        Some(ssh) => runtime
-            .spawn(async move {
-                agentz_client::ssh::connect(
-                    &ssh,
-                    VERSION,
-                    move |platform| remote_server_binary(http_client, platform),
-                    ClientKind::App,
-                    move |update| {
-                        upload_progress.unbounded_send(update).ok();
-                    },
-                )
-                .await
-            })
-            .await
-            .map_err(|error| SshError {
-                message: format!("the connection task ended: {error}"),
-                needs_attention: false,
-                hint: None,
-                protocol_mismatch: None,
-            })?
-            .map(|connected| {
-                (
-                    connected.connection,
-                    connected.events,
-                    connected.is_outdated,
-                )
-            }),
+    plan: &ConnectionPlan,
+    route: &Route,
+) -> Result<agentz_client::network::NetworkConnection> {
+    let machine_id = plan
+        .machine_id
+        .as_deref()
+        .context("it hasn't been connected to before")?;
+    let fingerprint = plan
+        .fingerprint(route)
+        .context("its certificate isn't known yet")?;
+    let credential = match (&plan.token, route.kind) {
+        (Some(kept), _) => Credential::Token(kept.token.clone()),
+        (None, RouteKind::Tailscale) => Credential::Tailnet {
+            name: plan.name.clone(),
+        },
+        (None, _) => anyhow::bail!("this Mac isn't paired with it"),
+    };
+    let connected = agentz_client::network::connect_route(
+        runtime,
+        &route.address,
+        machine_id,
+        &fingerprint,
+        credential,
+        ClientKind::App,
+        VERSION.to_string(),
+    )
+    .await?;
+    if let Some(token) = &connected.token {
+        keep_token(
+            machine_id,
+            DeviceGrant {
+                device: connected.device.clone(),
+                token: Some(token.clone()),
+                fingerprint: connected.fingerprint.clone(),
+            },
+            None,
+        )
+        .log_err();
     }
+    Ok(connected)
+}
+
+/// Measures the round trip over the route in use, tries the routes above it (the first that
+/// connects is moved to), and checks the network routes below it.
+fn start_probe(
+    this: &WeakEntity<ServerClient>,
+    runtime: &tokio::runtime::Handle,
+    connection: &Connection,
+    in_use: &Route,
+    http_client: &Arc<dyn HttpClient>,
+    cx: &mut AsyncApp,
+) -> Fuse<LocalBoxFuture<'static, Probe>> {
+    let plan = this
+        .update(cx, |this, _| this.connection_plan())
+        .unwrap_or_default();
+    let ping = connection.request(Request::Ping);
+    let timeout = cx.background_executor().timer(PING_TIMEOUT);
+    let in_use = in_use.clone();
+    let runtime = runtime.clone();
+    let http_client = http_client.clone();
+    async move {
+        let started = Instant::now();
+        let answered = futures::select_biased! {
+            answer = ping.fuse() => answer.is_ok(),
+            _ = timeout.fuse() => false,
+        };
+        let mut notes = vec![(
+            in_use.clone(),
+            answered,
+            answered.then(|| started.elapsed()),
+        )];
+        let Some(current) = plan.routes.iter().position(|route| *route == in_use) else {
+            return Probe { notes, moved: None };
+        };
+        let tried = runtime
+            .spawn(async move {
+                let plan = with_token(plan);
+                // Nothing is installed over SSH while probing: it's the lowest route.
+                let (upload_progress, _) = mpsc::unbounded();
+                let attempt = agentz_client::routes::move_up(&plan.routes, current, |_, route| {
+                    connect_route(
+                        plan.clone(),
+                        route.clone(),
+                        http_client.clone(),
+                        upload_progress.clone(),
+                    )
+                })
+                .await;
+                let mut notes: Vec<(Route, bool, Option<Duration>)> = attempt
+                    .failures
+                    .iter()
+                    .map(|(index, _)| (plan.routes[*index].clone(), false, None))
+                    .collect();
+                for route in plan.routes[current + 1..]
+                    .iter()
+                    .filter(|route| route.kind.is_network())
+                {
+                    let fingerprint = plan.fingerprint(route);
+                    let started = Instant::now();
+                    let deadline = route.kind.deadline().unwrap_or(PING_TIMEOUT);
+                    let answered = tokio::time::timeout(
+                        deadline,
+                        agentz_client::network::probe(&route.address, fingerprint.as_deref()),
+                    )
+                    .await
+                    .is_ok_and(|probed| {
+                        probed.is_ok_and(|(identity, _)| {
+                            plan.machine_id.as_deref() == Some(identity.machine_id.as_str())
+                        })
+                    });
+                    notes.push((route.clone(), answered, answered.then(|| started.elapsed())));
+                }
+                (attempt.connected.map(|(_, connected)| connected), notes)
+            })
+            .await;
+        match tried {
+            Ok((moved, more_notes)) => {
+                notes.extend(more_notes);
+                Probe { notes, moved }
+            }
+            Err(error) => {
+                log::error!("probing the routes ended: {error}");
+                Probe { notes, moved: None }
+            }
+        }
+    }
+    .boxed_local()
+    .fuse()
+}
+
+/// On a network route, installs the server over SSH as connecting over SSH would, then tells
+/// whether the one running is older; SSH's line in the hover says whether it answered.
+fn install_over_ssh(
+    this: &WeakEntity<ServerClient>,
+    runtime: &tokio::runtime::Handle,
+    ssh: Ssh,
+    connection: &Connection,
+    http_client: &Arc<dyn HttpClient>,
+    upload_progress: mpsc::UnboundedSender<UploadProgress>,
+    cx: &mut AsyncApp,
+) {
+    let running_build = connection.welcome().build.clone();
+    let route = Route::new(RouteKind::Ssh, ssh.target(), ssh.target());
+    let http_client = http_client.clone();
+    let installing = runtime.spawn(async move {
+        agentz_client::ssh::install(
+            &ssh,
+            VERSION,
+            move |platform| remote_server_binary(http_client, platform),
+            move |update| {
+                upload_progress.unbounded_send(update).ok();
+            },
+        )
+        .await
+    });
+    let this = this.clone();
+    cx.spawn(async move |cx| {
+        let installed = installing.await;
+        this.update(cx, |this, cx| {
+            this.upload_progress = None;
+            match installed {
+                Ok(Ok(hash)) => {
+                    this.note_route(&route, true, None, cx);
+                    let is_outdated = running_build.as_deref() != Some(hash.as_str());
+                    if this.is_outdated != is_outdated {
+                        this.is_outdated = is_outdated;
+                    }
+                }
+                Ok(Err(error)) => {
+                    log::warn!("installing the server over SSH: {error}");
+                    this.note_route(&route, false, None, cx);
+                }
+                Err(error) => log::error!("installing the server over SSH ended: {error}"),
+            }
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// Whether the binary next to the app changed since the server started from it, as after
