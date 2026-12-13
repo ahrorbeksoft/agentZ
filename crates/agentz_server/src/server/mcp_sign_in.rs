@@ -8,15 +8,17 @@
 use std::time::Instant;
 
 use agentz_protocol::Response;
-use agentz_protocol::mcp_servers::McpServer;
+use agentz_protocol::mcp_servers::{McpServer, McpTransport};
 use agentz_protocol::mcp_sign_in::McpSignInRequest;
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
+use projects::ThreadId;
 use url::Url;
 use util::ResultExt as _;
 
 use super::{ClientId, Input, Server};
 use crate::mcp_auth::{self, Grant, Note, Probe};
+use crate::mcp_servers;
 
 impl Server {
     pub(super) fn mcp_sign_in_request(
@@ -80,11 +82,22 @@ impl Server {
                 }
             ));
         }
+        let missing = mcp_servers::missing_environment(server);
+        if !missing.is_empty() {
+            return Err(anyhow!(
+                "\"{name}\" names environment this machine doesn't set: {}.",
+                missing.join(", ")
+            ));
+        }
         let url = Url::parse(mcp_auth::sign_in_url(server).unwrap_or_default())
             .map_err(|_| anyhow!("\"{name}\"'s address isn't a URL."))?;
         mcp_auth::require_https_or_loopback(&url)?;
         mcp_auth::may_contact(&url)?;
         let configured = mcp_auth::configured_client(server).cloned();
+        let probe_headers = match &server.transport {
+            McpTransport::Remote { headers, .. } => mcp_servers::expanded_headers_all(headers),
+            _ => Vec::new(),
+        };
         // A second Start replaces the attempt under way, and invalidating bumps the
         // generation so an answer still in flight can't land on the newer attempt.
         let generation = self.mcp_auth.invalidate_attempt(name);
@@ -100,7 +113,7 @@ impl Server {
         let server_name = name.to_string();
         self.spawn_then(
             async move {
-                let challenge = match mcp_auth::probe(&http_client, &url).await? {
+                let challenge = match mcp_auth::probe(&http_client, &url, &probe_headers).await? {
                     Probe::NeedsSignIn(challenge) => challenge.unwrap_or_default(),
                     Probe::NotAsked => return Ok(StartOutcome::NotAsked),
                 };
@@ -401,6 +414,7 @@ impl Server {
                         if let Some(reply) = browser_reply {
                             answer_callback(reply, 200);
                         }
+                        server.mcp_proxy.credential_changed(&name);
                         server.refresh_sign_in_statuses();
                         if let Some((client, id)) = requester {
                             server.respond(client, id, Ok(Response::Ok));
@@ -431,6 +445,7 @@ impl Server {
         match self.mcp_auth.take_grant(&data_dir, name) {
             Ok(Some(grant)) => {
                 self.mcp_auth.note(name, Note::Needs);
+                self.mcp_proxy.credential_changed(name);
                 self.refresh_sign_in_statuses();
                 if let Some(endpoint) = grant.revocation_endpoint.clone() {
                     let http_client = self.http_client.clone();
@@ -495,6 +510,8 @@ impl Server {
         for index in 0..self.mcp_servers.len() {
             let status = self.mcp_auth.status_for(&self.mcp_servers[index]);
             self.mcp_servers[index].sign_in = status;
+            self.mcp_servers[index].missing_environment =
+                mcp_servers::missing_environment(&self.mcp_servers[index]);
         }
     }
 
@@ -513,7 +530,12 @@ impl Server {
         let Some(url) = mcp_auth::sign_in_url(server) else {
             return;
         };
-        if !mcp_auth::can_sign_in(server) || self.mcp_auth.has_state(&server.name, url) {
+        // A server whose `${NAME}`s this machine can't fill isn't probed — its
+        // headers would go upstream with the references still written literally.
+        if !mcp_auth::can_sign_in(server)
+            || !mcp_servers::missing_environment(server).is_empty()
+            || self.mcp_auth.has_state(&server.name, url)
+        {
             return;
         }
         let Some(url) = Url::parse(url).log_err() else {
@@ -521,9 +543,13 @@ impl Server {
         };
         let generation = self.mcp_auth.generation(&server.name);
         let name = server.name.clone();
+        let headers = match &server.transport {
+            McpTransport::Remote { headers, .. } => mcp_servers::expanded_headers_all(headers),
+            _ => Vec::new(),
+        };
         let http_client = self.http_client.clone();
         self.spawn_then(
-            async move { mcp_auth::probe(&http_client, &url).await },
+            async move { mcp_auth::probe(&http_client, &url, &headers).await },
             move |server, result| {
                 if server.mcp_auth.generation(&name) != generation {
                     // A config change made the probe's answer mean nothing.
@@ -548,6 +574,7 @@ impl Server {
             && Some(replaced) != saved.as_deref()
         {
             self.mcp_auth.server_changed(&data_dir, replaced, None);
+            self.mcp_proxy.server_removed(replaced);
         }
         if let Some(saved) = saved {
             let server = self
@@ -557,6 +584,30 @@ impl Server {
                 .cloned();
             self.mcp_auth
                 .server_changed(&data_dir, &saved, server.as_ref());
+            // A session's route for the server only survives while it still names the
+            // address, headers and authorization it was registered for.
+            let (url, headers, authorization) = server
+                .as_ref()
+                .map(|server| match &server.transport {
+                    McpTransport::Remote { url, headers, .. } => {
+                        let (headers, authorization) = mcp_servers::expanded_headers(headers);
+                        (Some(url.clone()), headers, authorization)
+                    }
+                    _ => (None, Vec::new(), None),
+                })
+                .unwrap_or_default();
+            self.mcp_proxy.server_changed(
+                &saved,
+                url.as_deref(),
+                &headers,
+                authorization.as_deref(),
+            );
+            let reaches = server.clone();
+            self.mcp_proxy.server_unavailable(&saved, |account| {
+                reaches
+                    .as_ref()
+                    .is_some_and(|server| server.reaches(account))
+            });
             self.refresh_sign_in_statuses();
             if let Some(server) = server {
                 self.probe_sign_in_server(&server);
@@ -566,11 +617,56 @@ impl Server {
         }
     }
 
+    /// An enable or kept-off change (a `Save` goes through `mcp_servers_changed`
+    /// instead): sessions the live server no longer reaches lose the route and its
+    /// open streams now, not on their next request.
+    pub(super) fn mcp_server_toggled(&mut self, name: &str) {
+        let server = self
+            .mcp_servers
+            .iter()
+            .find(|server| server.name == name)
+            .cloned();
+        self.mcp_proxy.server_unavailable(name, |account| {
+            server
+                .as_ref()
+                .is_some_and(|server| server.reaches(account))
+        });
+    }
+
     /// After a delete: the grant and any attempt under the name are gone.
     pub(super) fn mcp_server_removed(&mut self, name: &str) {
         let data_dir = self.data_dir.clone();
         self.mcp_auth.server_changed(&data_dir, name, None);
+        self.mcp_proxy.server_removed(name);
         self.refresh_sign_in_statuses();
+    }
+
+    /// The relay's terminal-auth-failure hook (`mcp_proxy::serve`): a request on the
+    /// session's route found the sign-in dead — its open streams end and the row marks
+    /// the sign-in `Needs` or `Expired`. `rejected` is the token the failed hop carried:
+    /// when it's the grant's own the grant is dead server-side and goes (a newer grant
+    /// under the name is left alone). The thread notice a later round adds hangs off
+    /// the same place.
+    pub(crate) fn mcp_sign_in_ended(
+        &mut self,
+        thread_id: ThreadId,
+        name: &str,
+        rejected: Option<&str>,
+    ) {
+        self.mcp_proxy.end_streams(thread_id, name);
+        if let Some(url) = self
+            .mcp_servers
+            .iter()
+            .find(|server| server.name == name)
+            .and_then(mcp_auth::sign_in_url)
+            .map(str::to_string)
+        {
+            self.mcp_auth
+                .sign_in_ended(&self.data_dir, name, &url, rejected)
+                .log_err();
+            self.refresh_sign_in_statuses();
+            self.send_changes();
+        }
     }
 }
 

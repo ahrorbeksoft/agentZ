@@ -480,6 +480,7 @@ impl Server {
         self.stop_agent(thread_id);
         self.tool_sessions
             .retain(|_, session_thread| *session_thread != thread_id);
+        self.mcp_proxy.remove_thread(thread_id);
         // Its session was opened in the old folder, and never had a message.
         self.projects.forget_thread_session(thread_id);
         self.prompt(ConnectionId::Thread(thread_id), run.prompt, None)

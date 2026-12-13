@@ -24,6 +24,7 @@ use collections::HashMap;
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
 use url::Url;
+use util::ResultExt as _;
 
 pub(crate) use discovery::{
     OAuthDiscovery, WwwAuthenticate, canonical_server_uri, discover, parse_www_authenticate,
@@ -39,7 +40,9 @@ pub(crate) use registration::RegistrationVia;
 pub(crate) use registration::{
     OAuthClientRegistration, ResolvedClient, resolve_client_registration,
 };
-pub(crate) use tokens::{OAuthTokens, exchange_code, revoke_token};
+pub(crate) use tokens::{
+    OAuthTokenError, OAuthTokens, exchange_code, refresh_tokens, revoke_token,
+};
 
 use crate::agent_settings::{read_json, write_json};
 
@@ -127,6 +130,9 @@ pub(crate) enum Note {
     /// Discovery found no way to register and none was configured (the Client ID fields
     /// the form then shows).
     ClientNeeded,
+    /// The grant died on the server side (a rejected refresh or access token with no
+    /// refresh token to renew it): the sign-in has to be done again.
+    Expired,
     /// The last attempt or probe failed.
     Error(String),
 }
@@ -188,6 +194,9 @@ impl SignIns {
     /// The server's public sign-in status (what goes in `McpServer.sign_in`), or `None`
     /// when it isn't one a sign-in applies to.
     pub(crate) fn status_for(&self, server: &McpServer) -> Option<McpSignInStatus> {
+        if server.has_static_authorization() {
+            return None;
+        }
         let url = sign_in_url(server)?;
         if self.pending.contains_key(&server.name) {
             return Some(McpSignInStatus::new(McpSignInState::Authenticating));
@@ -216,6 +225,7 @@ impl SignIns {
             let state = match note {
                 Note::Needs => McpSignInState::NeedsSignIn,
                 Note::ClientNeeded => McpSignInState::ClientNeeded,
+                Note::Expired => McpSignInState::Expired,
                 Note::Error(error) => McpSignInState::Error(error.clone()),
             };
             McpSignInStatus::new(state)
@@ -323,11 +333,39 @@ impl SignIns {
             .filter(|grant| grant.name != name || url.as_deref() == Some(grant.url.as_str()))
             .cloned()
             .collect();
-        // A write that fails keeps the stale grant rather than claiming it's gone; it
-        // can't apply anyway — a grant only shows for the exact URL it was made for.
-        if grants.len() != self.grants.len() && save(data_dir, &grants).is_ok() {
+        if grants.len() != self.grants.len() {
+            save(data_dir, &grants).log_err();
             self.grants = grants;
         }
+    }
+
+    /// A request on the sign-in found it dead (`mcp_proxy`'s terminal 401): `Needs`,
+    /// unless the grant's removal already said `Expired`. A grant still standing is left
+    /// alone — the renewal path marks a dead grant `Expired` itself when it removes it.
+    /// The sign-in `name` under `url` ended on a request: if `rejected` is the kept
+    /// grant's own access token the grant is dead upstream — it's removed and the row
+    /// says `Expired` (a rejection naming an older token leaves a newer grant alone).
+    /// With no grant the row says `Needs` unless it already says `Expired`.
+    pub(crate) fn sign_in_ended(
+        &mut self,
+        data_dir: &Path,
+        name: &str,
+        url: &str,
+        rejected: Option<&str>,
+    ) -> Result<()> {
+        let grant_dead = rejected.is_some_and(|rejected| {
+            self.grant(name, url)
+                .is_some_and(|grant| grant.tokens.access_token == rejected)
+        });
+        if grant_dead {
+            self.take_grant(data_dir, name)?;
+            self.note(name, Note::Expired);
+        } else if self.grant(name, url).is_none()
+            && !matches!(self.notes.get(name), Some(Note::Expired))
+        {
+            self.notes.insert(name.to_string(), Note::Needs);
+        }
+        Ok(())
     }
 
     /// What a probe learned, for the row.
@@ -393,7 +431,11 @@ pub(crate) enum Probe {
 /// Probe the server as the design's "unauthenticated POST of initialize": a 401 whose
 /// `WWW-Authenticate` starts discovery. Under cfg(test) nothing but loopback is ever
 /// contacted, so tests can't reach a real server.
-pub(crate) async fn probe(http_client: &Arc<dyn HttpClient>, url: &Url) -> Result<Probe> {
+pub(crate) async fn probe(
+    http_client: &Arc<dyn HttpClient>,
+    url: &Url,
+    headers: &[(String, String)],
+) -> Result<Probe> {
     discovery::require_https_or_loopback(url)?;
     may_contact(url)?;
     let initialize = serde_json::json!({
@@ -406,15 +448,18 @@ pub(crate) async fn probe(http_client: &Arc<dyn HttpClient>, url: &Url) -> Resul
             "clientInfo": {"name": "agentZ", "version": env!("CARGO_PKG_VERSION")},
         }
     });
-    let request = Request::builder()
+    let mut builder = Request::builder()
         .method(http_client::http::Method::POST)
         .uri(url.as_str())
         .header("Content-Type", "application/json")
         // MCP's streamable HTTP wants both.
         .header("Accept", "application/json, text/event-stream")
         .follow_redirects(RedirectPolicy::NoFollow)
-        .timeout(discovery::OAUTH_REQUEST_TIMEOUT)
-        .body(AsyncBody::from(serde_json::to_vec(&initialize)?))?;
+        .timeout(discovery::OAUTH_REQUEST_TIMEOUT);
+    for (name, value) in headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    let request = builder.body(AsyncBody::from(serde_json::to_vec(&initialize)?))?;
     let mut response = http_client
         .send(request)
         .await

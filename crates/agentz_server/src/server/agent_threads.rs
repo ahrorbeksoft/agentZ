@@ -191,6 +191,14 @@ impl Server {
         };
         let mut mcp_servers = Vec::new();
         let mut gives_agentz = false;
+        // The session's relay credential — independent of agentZ's tool credential — trades
+        // for the machine's own on each `/mcp/up` hop (design/mcp-auth §§8-9). It's issued
+        // for every session when the pages server is up, so a remote a session signs in to
+        // mid-thread relays right away.
+        let mut relay_token: Option<String> = None;
+        let mut relay_routed = std::collections::HashSet::new();
+        let mut relay_port: Option<u16> = None;
+        let mut relay_executable: Option<PathBuf> = None;
         if let Some(control) = self.agent_control.clone() {
             if mcp_servers::gives_agentz(&self.mcp_servers, &session_account) {
                 gives_agentz = true;
@@ -217,6 +225,26 @@ impl Server {
                             ),
                         ]),
                 ));
+            }
+            if let (Some(pages), None) = (&self.pages, &relay_token) {
+                let token = uuid::Uuid::new_v4().to_string();
+                let routes = crate::mcp_proxy::plan_routes(&self.mcp_servers, &session_account);
+                relay_routed = routes.keys().cloned().collect();
+                self.mcp_proxy.register(
+                    token.clone(),
+                    crate::mcp_proxy::Session {
+                        thread_id,
+                        account: session_account.clone(),
+                        routes,
+                    },
+                );
+                relay_token = Some(token);
+                relay_port = pages
+                    .address
+                    .rsplit(':')
+                    .next()
+                    .and_then(|port| port.parse().ok());
+                relay_executable = Some(control.executable.clone());
             }
             // For agents without MCP, which can still run the CLI from their shell tool, as
             // herdr's `HERDR_*` variables allow.
@@ -261,9 +289,23 @@ impl Server {
         }
         agent_thread.expect_transcript();
         self.saved_transcripts.remove(&thread_id);
+        let relay = match (
+            relay_token.as_deref(),
+            relay_port,
+            relay_executable.as_ref(),
+        ) {
+            (Some(token), Some(port), Some(executable)) => Some(mcp_servers::Relay {
+                port,
+                token,
+                routed: &relay_routed,
+                executable,
+            }),
+            _ => None,
+        };
         mcp_servers.extend(mcp_servers::for_session(
             &self.mcp_servers,
             &session_account,
+            relay.as_ref(),
         ));
         // A session starting is when the design probes remote servers whose sign-in
         // state isn't known yet.

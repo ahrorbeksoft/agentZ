@@ -180,16 +180,23 @@ impl McpServer {
                     break;
                 };
                 let name = &rest[..to];
-                if !name.is_empty()
-                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    && !names.iter().any(|seen| seen == name)
-                {
+                if environment_name_valid(name) && !names.iter().any(|seen| seen == name) {
                     names.push(name.to_string());
                 }
                 rest = &rest[to + 1..];
             }
         }
         names
+    }
+
+    /// The names in `environment_references` that `lookup` can't fill — the row then
+    /// says they're missing, and sessions skip the server (it would start without its
+    /// credential).
+    pub fn missing_environment(&self, lookup: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        self.environment_references()
+            .into_iter()
+            .filter(|name| lookup(name).is_none())
+            .collect()
     }
 
     /// The command line or the URL, as its row shows it.
@@ -254,6 +261,52 @@ fn no_duplicates(pairs: &[(String, String)], label: &str) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// A `${NAME}` environment reference's name: `[A-Za-z_][A-Za-z0-9_]*` — anything else is
+/// literal text.
+pub fn environment_name_valid(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A server name for the relay's path — percent-encoded so spaces are `%20`, never `+`.
+pub fn relay_path_name(name: &str) -> String {
+    percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+/// Fills each `${NAME}` in `value` from `lookup`, one pass — the replacement text is
+/// not expanded again, and a name `lookup` doesn't know is left as written (callers
+/// check [`McpServer::missing_environment`] first). Only `[A-Za-z_][A-Za-z0-9_]*` names
+/// are references.
+pub fn expand_environment(value: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut expanded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(from) = rest.find("${") {
+        expanded.push_str(&rest[..from]);
+        rest = &rest[from + 2..];
+        let Some(to) = rest.find('}') else {
+            expanded.push_str("${");
+            break;
+        };
+        let name = &rest[..to];
+        if environment_name_valid(name)
+            && let Some(filled) = lookup(name)
+        {
+            expanded.push_str(&filled);
+        } else {
+            expanded.push_str("${");
+            expanded.push_str(name);
+            expanded.push('}');
+        }
+        rest = &rest[to + 1..];
+    }
+    expanded.push_str(rest);
+    expanded
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use agent_thread::AgentThread;
 use agentz_protocol::Response;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashSet;
@@ -197,10 +198,12 @@ impl Server {
                         .iter()
                         .find(|(_, session_thread)| *session_thread == thread_id)
                         .map(|(token, _)| token.clone());
+                    let mcp_token = self.mcp_proxy.token_of(*thread_id);
                     agents.push(HandedOffThread {
                         thread_id: *thread_id,
                         agent: handed.snapshot,
                         token,
+                        mcp_token,
                     });
                     agent_pipes.push(AgentPipes {
                         stdin: handed.stdin,
@@ -382,6 +385,25 @@ impl Server {
             if let Some(token) = handed.token {
                 self.tool_sessions.insert(token, thread_id);
                 give_instructions(&mut thread, self.native_subagents);
+            }
+            if let Some(mcp_token) = handed.mcp_token
+                && let Some(session_account) = self.projects.thread(thread_id).and_then(|record| {
+                    record.agent_id.clone().map(|agent_id| {
+                        agentz_protocol::accounts::AgentAccount {
+                            agent_id: AgentId::new(agent_id),
+                            account: record.account,
+                        }
+                    })
+                })
+            {
+                self.mcp_proxy.register(
+                    mcp_token,
+                    crate::mcp_proxy::Session {
+                        thread_id,
+                        routes: crate::mcp_proxy::plan_routes(&self.mcp_servers, &session_account),
+                        account: session_account,
+                    },
+                );
             }
             // The server before saved it as it handed the thread over.
             if let Some(revision) = thread.conversation_revision() {

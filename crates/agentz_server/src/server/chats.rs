@@ -49,6 +49,7 @@ impl Server {
         self.stop_agent(thread_id);
         self.tool_sessions
             .retain(|_, session_thread| *session_thread != thread_id);
+        self.mcp_proxy.remove_thread(thread_id);
         self.projects.forget_thread_session(thread_id);
         Ok(())
     }

@@ -19,6 +19,8 @@ impl Server {
         let threads = &self.threads;
         self.tool_sessions
             .retain(|_, thread_id| threads.contains_key(thread_id));
+        self.mcp_proxy
+            .retain_threads(|thread_id| threads.contains_key(&thread_id));
         self.saved_transcripts
             .retain(|thread_id, _| threads.contains_key(thread_id));
         self.close_orphaned_panes();

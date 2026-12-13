@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::Notify;
 use url::Url;
 
 /// How the fake registers clients.
@@ -49,6 +50,20 @@ struct State {
     mcp_calls: usize,
     /// Unauthenticated requests to `/mcp` — the sign-in probes the server makes.
     unauthed_mcp_calls: usize,
+    /// `/token` calls whose grant was `refresh_token`.
+    refresh_calls: usize,
+    /// Answered on every refresh instead of tokens, while set.
+    refresh_error: Option<String>,
+    /// This many `/mcp` calls get 401 even with a good token (a token that died early).
+    mcp_401s: usize,
+    /// The bearer a `/mcp` call last carried — the relay's hop credential, checked in tests.
+    last_mcp_token: Option<String>,
+    /// Every header the last `/mcp` call carried — the relay's forwarding, checked in tests.
+    last_mcp_headers: StdMap<String, String>,
+    /// `/mcp` SSE answers arrive as two `data:` lines split mid-UTF-8 across two writes.
+    sse_split: bool,
+    /// `/mcp` SSE answers write their first event, then never close.
+    sse_holds_open: bool,
 }
 
 struct CodeGrant {
@@ -64,6 +79,7 @@ pub(crate) struct FakeOAuth {
     pub mcp_url: String,
     state: Arc<Mutex<State>>,
     abort: tokio::task::AbortHandle,
+    release: Arc<Notify>,
 }
 
 impl FakeOAuth {
@@ -95,17 +111,31 @@ impl FakeOAuth {
             registration_calls: 0,
             mcp_calls: 0,
             unauthed_mcp_calls: 0,
+            refresh_calls: 0,
+            refresh_error: None,
+            mcp_401s: 0,
+            last_mcp_token: None,
+            last_mcp_headers: StdMap::new(),
+            sse_split: false,
+            sse_holds_open: false,
         }));
+        let release = Arc::new(Notify::new());
         let task = tokio::spawn({
             let state = state.clone();
             let config = config.clone();
+            let release = release.clone();
             async move {
                 loop {
                     let (stream, _) = match listener.accept().await {
                         Ok(accepted) => accepted,
                         Err(_) => continue,
                     };
-                    tokio::spawn(serve(stream, config.clone(), state.clone()));
+                    tokio::spawn(serve(
+                        stream,
+                        config.clone(),
+                        state.clone(),
+                        release.clone(),
+                    ));
                 }
             }
         });
@@ -114,6 +144,7 @@ impl FakeOAuth {
             url,
             state,
             abort: task.abort_handle(),
+            release,
         })
     }
 
@@ -141,17 +172,62 @@ impl FakeOAuth {
             state.revocations,
         )
     }
+
+    /// The refresh-token calls it counted.
+    pub(crate) fn refresh_calls(&self) -> usize {
+        self.state.lock().expect("state").refresh_calls
+    }
+
+    /// The bearer the last `/mcp` call carried.
+    pub(crate) fn last_mcp_token(&self) -> Option<String> {
+        self.state.lock().expect("state").last_mcp_token.clone()
+    }
+
+    /// The next `count` authed `/mcp` calls answer 401 anyway — the token "died".
+    pub(crate) fn fail_mcp(&self, count: usize) {
+        self.state.lock().expect("state").mcp_401s = count;
+    }
+
+    /// Every refresh answers `{error}` until `None` — `invalid_grant` ends the sign-in.
+    pub(crate) fn set_refresh_error(&self, error: Option<&str>) {
+        self.state.lock().expect("state").refresh_error = error.map(str::to_string);
+    }
+
+    /// Every header the last `/mcp` call carried.
+    pub(crate) fn last_mcp_headers(&self) -> StdMap<String, String> {
+        self.state.lock().expect("state").last_mcp_headers.clone()
+    }
+
+    /// `/mcp` SSE answers come as two `data:` lines, split mid-character over two writes.
+    pub(crate) fn set_sse_split(&self, on: bool) {
+        self.state.lock().expect("state").sse_split = on;
+    }
+
+    /// `/mcp` SSE answers write their first event, then hold the stream open until this
+    /// is unset or the fake drops.
+    pub(crate) fn hold_sse_open(&self, on: bool) {
+        self.state.lock().expect("state").sse_holds_open = on;
+        if !on {
+            self.release.notify_waiters();
+        }
+    }
 }
 
 impl Drop for FakeOAuth {
     fn drop(&mut self) {
         self.abort.abort();
+        self.release.notify_waiters();
     }
 }
 
 /// One request: head (capped), Content-Length body, the route's answer.
-async fn serve(mut stream: tokio::net::TcpStream, config: Arc<Config>, state: Arc<Mutex<State>>) {
-    if let Err(error) = serve_inner(&mut stream, &config, &state).await {
+async fn serve(
+    mut stream: tokio::net::TcpStream,
+    config: Arc<Config>,
+    state: Arc<Mutex<State>>,
+    release: Arc<Notify>,
+) {
+    if let Err(error) = serve_inner(&mut stream, &config, &state, &release).await {
         log::debug!("fake OAuth server request failed: {error:#}");
         if let Err(error) = write(&mut stream, 500, "text/plain", b"fake error", &[]).await {
             log::debug!("fake OAuth server reply failed: {error:#}");
@@ -163,6 +239,7 @@ async fn serve_inner(
     stream: &mut tokio::net::TcpStream,
     config: &Config,
     state: &Arc<Mutex<State>>,
+    release: &Arc<Notify>,
 ) -> Result<()> {
     let mut head = Vec::new();
     let head_end = loop {
@@ -208,7 +285,10 @@ async fn serve_inner(
         }
         body.extend_from_slice(&buffer[..read]);
     }
-    route(&method, &target, &headers, &body, config, state, stream).await
+    route(
+        &method, &target, &headers, &body, config, release, state, stream,
+    )
+    .await
 }
 
 async fn route(
@@ -217,6 +297,7 @@ async fn route(
     headers: &StdMap<String, String>,
     body: &[u8],
     config: &Config,
+    release: &Arc<Notify>,
     state: &Arc<Mutex<State>>,
     stream: &mut tokio::net::TcpStream,
 ) -> Result<()> {
@@ -324,7 +405,8 @@ async fn route(
             }
             write(stream, 200, "text/plain", b"", &[]).await
         }
-        ("POST", "/mcp") => mcp_endpoint(headers, body, base, state, stream).await,
+        ("POST", "/mcp") => mcp_endpoint(headers, body, base, state, stream, release).await,
+        ("GET", "/mcp") => mcp_stream_endpoint(headers, state, stream).await,
         _ => write(stream, 404, "text/plain", b"not found", &[]).await,
     }
 }
@@ -356,6 +438,14 @@ async fn token_endpoint(
             issue_tokens(stream, config, state, &grant.client_id).await
         }
         Some("refresh_token") => {
+            let fail_with = {
+                let mut guard = state.lock().expect("state");
+                guard.refresh_calls += 1;
+                guard.refresh_error.clone()
+            };
+            if let Some(error) = fail_with {
+                return json_response(stream, 400, &fail(&error)).await;
+            }
             let token = params.get("refresh_token").cloned().unwrap_or_default();
             let client_id = {
                 let mut guard = state.lock().expect("state");
@@ -415,18 +505,26 @@ async fn mcp_endpoint(
     base: &Url,
     state: &Arc<Mutex<State>>,
     stream: &mut tokio::net::TcpStream,
+    release: &Arc<Notify>,
 ) -> Result<()> {
-    let authed = headers
-        .get("authorization")
-        .and_then(|header| {
-            let (scheme, token) = header.split_once(' ')?;
-            scheme
-                .eq_ignore_ascii_case("bearer")
-                .then(|| token.to_string())
-        })
-        .is_some_and(|token| state.lock().expect("state").access.contains_key(&token));
-    if !authed {
-        state.lock().expect("state").unauthed_mcp_calls += 1;
+    let token = headers.get("authorization").and_then(|header| {
+        let (scheme, token) = header.split_once(' ')?;
+        scheme
+            .eq_ignore_ascii_case("bearer")
+            .then(|| token.to_string())
+    });
+    let authed = token
+        .as_deref()
+        .is_some_and(|token| state.lock().expect("state").access.contains_key(token));
+    if !authed || state.lock().expect("state").mcp_401s > 0 {
+        {
+            let mut guard = state.lock().expect("state");
+            if authed {
+                guard.mcp_401s -= 1;
+            } else {
+                guard.unauthed_mcp_calls += 1;
+            }
+        }
         return write(
             stream,
             401,
@@ -439,23 +537,90 @@ async fn mcp_endpoint(
         )
         .await;
     }
-    state.lock().expect("state").mcp_calls += 1;
+    {
+        let mut guard = state.lock().expect("state");
+        guard.mcp_calls += 1;
+        guard.last_mcp_token = token;
+        guard.last_mcp_headers = headers.clone();
+    }
     let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     let id = request["id"].clone();
-    let result = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "serverInfo": {"name": "fake", "version": "0"},
-        }
-    });
+    if request.get("method").is_some() && request.get("id").is_none() {
+        return write(stream, 202, "", b"", &[]).await;
+    }
+    let (sse_split, sse_holds_open) = {
+        let state = state.lock().expect("state");
+        (state.sse_split, state.sse_holds_open)
+    };
+    let result = match request["method"].as_str() {
+        Some("tools/list") => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "tools": [{"name": "echo", "inputSchema": {"type": "object"}}],
+            }
+        }),
+        Some("tools/call") => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "content": [{"type": "text", "text": if sse_split { "calléd ✓" } else { "called" }}],
+                "isError": false,
+            }
+        }),
+        _ => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "serverInfo": {"name": if sse_split { "faké" } else { "fake" }, "version": "0"},
+            }
+        }),
+    };
     // MCP's streamable HTTP: SSE when the client asks for it, JSON otherwise, and a
     // session id either way.
     let wants_sse = headers
         .get("accept")
         .is_some_and(|accept| accept.contains("text/event-stream"));
+    if wants_sse && (sse_split || sse_holds_open) {
+        let json = serde_json::to_string(&result)?;
+        // Two `data:` lines reassemble into the document; the write itself splits
+        // mid-character so a byte-incautious reader shows it.
+        let payload = if sse_split {
+            // Between tokens (just past a comma past the middle): the `\n` the
+            // reader joins `data:` lines with is plain whitespace there.
+            let at = json
+                .char_indices()
+                .skip_while(|(at, _)| *at < json.len() / 2)
+                .find(|(_, c)| *c == ',')
+                .map(|(at, _)| at + 1)
+                .unwrap_or(json.len());
+            format!("data: {}\ndata: {}\n\n", &json[..at], &json[at..])
+        } else {
+            format!("data: {json}\n\n")
+        };
+        let bytes = payload.as_bytes();
+        let cut = bytes
+            .iter()
+            .position(|byte| !byte.is_ascii())
+            .map(|at| at + 1)
+            .unwrap_or(bytes.len() / 2);
+        let response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\
+            Content-Type: text/event-stream\r\n\
+            Mcp-Session-Id: "
+            .to_string()
+            + &now_nanos().to_string()
+            + "\r\n\r\n";
+        stream.write_all(response.as_bytes()).await?;
+        stream.write_all(&bytes[..cut.min(bytes.len())]).await?;
+        stream.write_all(&bytes[cut.min(bytes.len())..]).await?;
+        stream.flush().await?;
+        if sse_holds_open {
+            release.notified().await;
+        }
+        return Ok(());
+    }
     let payload = if wants_sse {
         format!("data: {}\n\n", serde_json::to_string(&result)?).into_bytes()
     } else {
@@ -473,6 +638,34 @@ async fn mcp_endpoint(
         &[("Mcp-Session-Id", format!("session-{}", now_nanos()))],
     )
     .await
+}
+
+/// `GET /mcp`: an SSE stream that stays open until the caller leaves — the relay's
+/// stream teardown is what a test watches through it.
+async fn mcp_stream_endpoint(
+    headers: &StdMap<String, String>,
+    state: &Arc<Mutex<State>>,
+    stream: &mut tokio::net::TcpStream,
+) -> Result<()> {
+    let authed = headers
+        .get("authorization")
+        .and_then(|header| header.split_once(' ').map(|(_, token)| token.to_string()))
+        .is_some_and(|token| state.lock().expect("state").access.contains_key(&token));
+    if !authed {
+        return write(stream, 401, "text/plain", b"", &[]).await;
+    }
+    stream
+        .write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        )
+        .await?;
+    // Heartbeats forever; the route ending the stream shows up as the write failing.
+    loop {
+        stream
+            .write_all(format!("data: {{\"beat\": {}}}\n\n", now_nanos()).as_bytes())
+            .await?;
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
 }
 
 async fn redirect_to(stream: &mut tokio::net::TcpStream, url: &Url) -> Result<()> {

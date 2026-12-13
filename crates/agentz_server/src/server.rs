@@ -29,6 +29,7 @@ mod local_server_scans;
 mod login_checks;
 mod machine_load_requests;
 mod mcp_over_acp;
+mod mcp_renewal;
 mod mcp_server_requests;
 mod mcp_sign_in;
 mod message_edits;
@@ -240,6 +241,11 @@ pub(crate) struct Server {
     /// The tool credentials, each given to one thread's agent for its MCP server (the bridge's,
     /// or the server id on its ACP connection). Dropped with the agent.
     tool_sessions: HashMap<String, ThreadId>,
+    /// The agent sessions' MCP relay routes, by session credential (`mcp_proxy`). Revoked
+    /// everywhere `tool_sessions` is — same lifecycle.
+    mcp_proxy: crate::mcp_proxy::Sessions,
+    /// The MCP sign-in renewals in flight, by server name — one per server (`mcp_renewal`).
+    renewals: mcp_renewal::Renewals,
     follow_ups: HashMap<ThreadId, VecDeque<FollowUp>>,
     /// Threads handed off to a new workspace, with their continuation prompts, whose agents
     /// restart there once their turn ends.

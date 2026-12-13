@@ -30,6 +30,7 @@ mod mac_permissions;
 mod machine_kind;
 mod machine_load;
 mod mcp_auth;
+pub(crate) mod mcp_proxy;
 mod mcp_servers;
 pub mod mcp_tools;
 mod message_search;

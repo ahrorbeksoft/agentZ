@@ -258,7 +258,14 @@ From Zed's guidelines, which this code follows:
   `interaction` asks an Antigravity question, and from 1.5.0 a prompt sent while `running`
   runs steers the turn as `agy acp` does. Its
   `mcp-servers` prompt names the MCP servers its session got ("MCP servers: github,
-  linear (http)"), and with `MOCK_MCP_HTTP` it announces that it takes HTTP ones. With
+  linear (http)"), and with `MOCK_MCP_HTTP` it announces that it takes HTTP ones.
+  `mcp-show <name>` answers the session's whole `mcpServers` entry for a server as JSON,
+  `mcp-http <name> [tool] [json]` calls a tool on its `http` server of that name over
+  MCP's streamable HTTP (the OAuth sign-in tests' relay at `/mcp/up/`), and
+  `mcp-stdio <name> [tool] [json]` does the same by spawning its `command` server — the
+  `mcp-bridge --server <name>` stdio copy of a routed remote, which POSTs each stdin
+  JSON-RPC line to the session's route (`AGENTZ_MCP_PORT`, `AGENTZ_MCP_TOKEN`) and
+  answers its SSE `data:` payloads or JSON back as lines. With
   `MOCK_MCP_ACP` it takes MCP servers on its ACP connection (MCP-over-ACP), and its `mcp`
   prompts call agentZ's tools there with `mcp/message`; `mcp-cancel <tool> <json>` cancels
   the call as soon as it's sent ("MCP: error -32800").

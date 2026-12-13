@@ -3,7 +3,7 @@
 //! GET and a pasted address finish the same sign-in, and Log Out revokes. The server is
 //! given a real `ReqwestClient` — `may_contact` still keeps every request on loopback.
 
-mod fake;
+pub mod fake;
 
 use agentz_protocol::mcp_servers::{McpServer, McpTransport, OAuthClient};
 use agentz_protocol::mcp_sign_in::{McpSignInRequest, McpSignInState, McpSignInStatus};

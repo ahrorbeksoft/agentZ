@@ -98,15 +98,22 @@ pub struct OAuthTokenError {
     pub error_description: Option<String>,
 }
 
-/// The one string an OAuth error may show: the code when it's plain ASCII token
-/// characters, `unknown` otherwise.
+/// The one string an OAuth error may show: a known fixed RFC 6749 code, `unknown`
+/// otherwise — reflected text never reaches a status or log.
 pub(crate) fn safe_error_code(code: &str) -> &str {
-    let safe = !code.is_empty()
-        && code.len() <= 128
-        && code
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'));
-    if safe { code } else { "unknown" }
+    match code {
+        "invalid_grant"
+        | "invalid_client"
+        | "invalid_request"
+        | "access_denied"
+        | "unauthorized_client"
+        | "invalid_scope"
+        | "unsupported_grant_type"
+        | "unsupported_response_type"
+        | "server_error"
+        | "temporarily_unavailable" => code,
+        _ => "unknown",
+    }
 }
 
 impl std::fmt::Debug for OAuthTokenError {
@@ -119,7 +126,6 @@ impl std::fmt::Debug for OAuthTokenError {
 
 impl OAuthTokenError {
     /// `invalid_grant` means the grant is gone: the sign-in is over, not retryable.
-    #[cfg(test)]
     pub fn is_invalid_grant(&self) -> bool {
         self.error == "invalid_grant"
     }
@@ -157,8 +163,6 @@ pub fn token_exchange_params(
 }
 
 /// Build the form-encoded body for a token refresh request.
-/// Exercised by the tests; the refresh caller is a later change.
-#[cfg(test)]
 pub fn token_refresh_params(
     refresh_token: &str,
     client_id: &str,
@@ -202,8 +206,6 @@ pub async fn exchange_code(
 /// Refresh tokens using a refresh token. `token_endpoint` is the endpoint the verified
 /// issuer's metadata named when the grant was made: refresh never rediscovers it, so a
 /// tampered store can't send the refresh token elsewhere (t3code's McpClientOAuth).
-/// Exercised by the tests; the refresh caller is a later change.
-#[cfg(test)]
 pub async fn refresh_tokens(
     http_client: &Arc<dyn HttpClient>,
     token_endpoint: &Url,

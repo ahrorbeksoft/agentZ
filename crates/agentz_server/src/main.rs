@@ -141,8 +141,14 @@ enum Command {
         command: Option<pair_command::DevicesCommand>,
     },
     /// Serves the agent-control tools to an agent over MCP's stdio transport. agentZ gives it
-    /// to every agent session, with its credential in `AGENTZ_MCP_TOKEN`.
-    McpBridge,
+    /// to every agent session, with its credential in `AGENTZ_MCP_TOKEN`. `--server <name>`
+    /// instead bridges to one remote MCP server through the session's loopback relay (the
+    /// `AGENTZ_MCP_*` variables carry the credential and port).
+    McpBridge {
+        /// A remote MCP server's name: the session's route on the pages port.
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Prints the agent-control tools, as MCP tool definitions in JSON.
     Tools,
     /// Calls an agent-control tool and prints its JSON result, for agents without MCP and for
@@ -225,7 +231,10 @@ fn main() {
         Command::Devices { command } => {
             start().and_then(|()| block_on(pair_command::devices(command)))
         }
-        Command::McpBridge => block_on(mcp_bridge::run()),
+        Command::McpBridge { server } => match server {
+            Some(name) => block_on(mcp_bridge::run_upstream(&name)),
+            None => block_on(mcp_bridge::run()),
+        },
         Command::Tools => block_on(tools()),
         Command::Call {
             tool,

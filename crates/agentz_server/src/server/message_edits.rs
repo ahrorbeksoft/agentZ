@@ -221,6 +221,7 @@ impl Server {
         self.stop_agent(thread_id);
         self.tool_sessions
             .retain(|_, session_thread| *session_thread != thread_id);
+        self.mcp_proxy.remove_thread(thread_id);
         // Every session the thread had knows what's replaced.
         self.projects.forget_thread_session(thread_id);
         continuations::save(&self.data_dir, thread_id, &handoffs).log_err();
