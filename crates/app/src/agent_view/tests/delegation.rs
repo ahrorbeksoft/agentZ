@@ -384,6 +384,56 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     assert!(failed.top() < done.top());
 }
 
+/// A result's row says how its subthread had ended when the notice came, as the notice told
+/// the agent: one sent more work since runs again (or ended otherwise), and its earlier
+/// result doesn't turn into a finished one.
+#[gpui::test]
+fn a_result_shows_how_its_subthread_ended_then(cx: &mut TestAppContext) {
+    // Task 10 runs again; task 11 has completed since.
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.task_notices = vec![1, 3];
+                state.announced_tasks = vec![
+                    (1, vec![ThreadId(10)]),
+                    (3, vec![ThreadId(10), ThreadId(11)]),
+                ];
+            },
+            cx,
+        );
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Spawn some".into()),
+                Entry::UserMessage(
+                    "Delegated task 10 (Research: UI for child tasks) [failed, 2h 7m]:\n\
+                     API Error: Can't reach the API server"
+                        .into(),
+                ),
+                Entry::AgentMessage("Resuming it.".into()),
+                Entry::UserMessage(
+                    "Delegated task 10 (Research: UI for child tasks) [interrupted, 3m 1s]. \
+                     Use task_status with taskId 10 to read the result.\n\n\
+                     Delegated task 11 (Test: run the delegation tests) [failed, 1m 2s]. Use \
+                     task_status with taskId 11 to read the result."
+                        .into(),
+                ),
+                Entry::AgentMessage("Both stopped.".into()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("task-result-1-10-failed").is_some());
+    assert!(cx.debug_bounds("task-result-1-10-finished").is_none());
+    click("task-results-3", cx);
+    assert!(cx.debug_bounds("task-result-3-10-stopped").is_some());
+    // The notice says how it ended then, not how it ended last.
+    assert!(cx.debug_bounds("task-result-3-11-failed").is_some());
+}
+
 /// A thread whose turn ended while its subthreads work goes on saying it's working
 /// (`design/subthreads-3/decisions.md`, topic 1 B): its thinking row says how many it
 /// waits on, until the turn that takes the last result ends.

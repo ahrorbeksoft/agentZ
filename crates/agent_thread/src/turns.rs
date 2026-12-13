@@ -107,6 +107,29 @@ impl AgentThread {
                 });
             }
         }
+        self.send_shown_message(parts);
+    }
+
+    /// Sends a message the thread shows as its last already: the server's continuation, sent
+    /// again as a restart cut its turn short before the agent answered it, which shows once.
+    /// Sent as [`Self::send_from`] sends it when the thread doesn't show it last.
+    pub fn send_again_from(&mut self, text: String, from: projects::ThreadCreator) {
+        let shown = self.view.entries.len().checked_sub(1).is_some_and(|last| {
+            matches!(&self.view.entries[last], Entry::UserMessage(shown) if *shown == text)
+                && self.view.prompt_sender(last) == Some(from)
+        });
+        if !shown {
+            self.send_from(text, from);
+            return;
+        }
+        if self.is_working() || self.runs_in_parent {
+            return;
+        }
+        self.send_shown_message(vec![MessagePart::Text(text)]);
+    }
+
+    /// Sends a message the conversation shows.
+    fn send_shown_message(&mut self, parts: Vec<MessagePart>) {
         self.view.state.turn_error = None;
         // A new message takes the place of one that didn't get through.
         self.view.state.failed_message = None;
@@ -119,7 +142,7 @@ impl AgentThread {
             ConnectionStatus::Ready => self.send_to_agent(parts),
             ConnectionStatus::Connecting => {
                 self.queued_prompts.push(parts);
-                self.set_working(true);
+                self.start_waiting_turn();
             }
             // As if the agent had asked for the login at it: the user retries it once logged in.
             ConnectionStatus::AuthRequired => {
@@ -265,7 +288,7 @@ impl AgentThread {
         // It goes once the session has the thread's settings, so its turn runs on them.
         if self.choices_run.is_some() {
             self.queued_prompts.push(parts);
-            self.set_working(true);
+            self.start_waiting_turn();
             return;
         }
         self.remember_session();
@@ -305,11 +328,21 @@ impl AgentThread {
         // The prompt's turn ends the work, if the agent was working on its own.
         self.working_on_its_own = false;
         self.own_work_ending = false;
-        self.name_unnamed_turn();
+        self.name_waiting_turn();
         self.set_working(true);
+        self.prompts_sent += 1;
+        let prompt_number = self.prompts_sent;
+        self.prompt_in_flight = Some(prompt_number);
+        let abandoned = Arc::new(AtomicBool::new(false));
+        self.prompt_abandoned = Some(abandoned.clone());
         let Some(hook) = self.turn_hook.clone() else {
             let response = connection.send_request(request).block_task();
-            self.spawn(async move { MessageKind::PromptFinished(response.await) });
+            self.spawn(async move {
+                MessageKind::PromptFinished {
+                    prompt: prompt_number,
+                    result: response.await,
+                }
+            });
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -326,8 +359,14 @@ impl AgentThread {
             } else {
                 connection.send_request(request).block_task().await
             };
-            hook(TurnPoint::Ended).await;
-            MessageKind::PromptFinished(response)
+            // A turn ended without this answer took its checkpoint as it ended.
+            if !abandoned.load(Ordering::SeqCst) {
+                hook(TurnPoint::Ended).await;
+            }
+            MessageKind::PromptFinished {
+                prompt: prompt_number,
+                result: response,
+            }
         });
     }
 
@@ -336,6 +375,7 @@ impl AgentThread {
         if !self.is_working() || self.runs_in_parent {
             return;
         }
+        log::info!("stopping {}'s turn", self.view.state.agent_name);
         if let Some(cancelled) = &self.turn_cancelled {
             cancelled.store(true, Ordering::SeqCst);
         }
@@ -345,6 +385,19 @@ impl AgentThread {
                 .send_notification(acp::CancelNotification::new(session.session_id.clone()))
             {
                 log::error!("failed to cancel the agent's turn: {error:?}");
+            }
+            if let Some(prompt) = self.prompt_in_flight {
+                // An agent that doesn't answer (Claude Agent retrying a request while the
+                // network is down) would keep the turn running for as long as it likes.
+                self.spawn(async move {
+                    tokio::time::sleep(crate::STOP_TIMEOUT).await;
+                    MessageKind::StopOverdue { prompt }
+                });
+            } else if !self.queued_prompts.is_empty() {
+                // Its prompt waits for the session's settings and hasn't gone: it never will.
+                self.queued_prompts.clear();
+                self.turn_outcome = TurnOutcome::Stopped;
+                self.set_working(false);
             }
         } else {
             self.queued_prompts.clear();
@@ -390,6 +443,7 @@ impl AgentThread {
         if !working {
             self.working_on_its_own = false;
             self.own_work_ending = false;
+            self.turn_waits_for_session = false;
         }
         if working == self.is_working() {
             return;
@@ -462,19 +516,25 @@ impl AgentThread {
         }
     }
 
-    /// A message sent while the session opened started its turn before the session named its
-    /// model or had the thread's settings, so the turn would be named by nothing. It runs on
-    /// what the session has as its prompt goes, unless the user changed it in the meantime.
-    fn name_unnamed_turn(&mut self) {
-        let unnamed = self
-            .view
-            .state
-            .turn_started_on
-            .as_ref()
-            .is_some_and(|choice| choice.model.is_none() && choice.effort.is_none());
-        if unnamed && self.view.state.turn_model_changes.is_empty() {
+    /// A message sent while the session opened, or while it was given the thread's settings
+    /// again (a session loaded after a restart opens on the agent's defaults), started its turn
+    /// before the session had them, so the turn would be named by nothing or by the agent's
+    /// defaults. It runs on what the session has as its prompt goes, unless the user changed it
+    /// in the meantime.
+    fn name_waiting_turn(&mut self) {
+        if std::mem::take(&mut self.turn_waits_for_session)
+            && self.view.state.turn_model_changes.is_empty()
+        {
             self.view.state.turn_started_on = Some(self.current_model_choice());
         }
+    }
+
+    /// Starts the turn of a prompt that waits for the session ([`Self::name_waiting_turn`]).
+    fn start_waiting_turn(&mut self) {
+        if !self.is_working() {
+            self.turn_waits_for_session = true;
+        }
+        self.set_working(true);
     }
 
     /// Notes the user's change of the model or effort from `before` while a turn runs, where

@@ -8,17 +8,16 @@ use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{
     AuthStatus, ConnectionStatus, Elicitation, FailedMessage, PermissionOption, PermissionRequest,
-    TurnOutcome,
 };
 use futures::channel::oneshot;
 use serde_json::Value;
 
 use crate::hand_off::lock_slot;
-use crate::logins::{auth_description, is_auth_required};
 use crate::modes::{
     ANTIGRAVITY_QUESTION_PREFIX, antigravity_steers_with_prompt, chosen_mode, yolo_approval,
 };
 use crate::permissions::{cancel_elicitation, cancel_permission, validate_elicitation};
+use crate::prompt_answers::ADOPTED_PROMPT;
 use crate::subagents::subagent_card_id;
 use crate::updates::is_conversation_update;
 use crate::wire::Wire;
@@ -132,12 +131,19 @@ impl AgentThread {
                     return;
                 };
                 let response = prompt_answer(answer);
-                let hook = self.turn_hook.clone();
+                // The adopted prompt's turn may have ended without it (`Self::cancel`).
+                let hook = self
+                    .turn_hook
+                    .clone()
+                    .filter(|_| self.prompt_in_flight == Some(ADOPTED_PROMPT));
                 self.spawn(async move {
                     if let Some(hook) = hook {
                         hook(TurnPoint::Ended).await;
                     }
-                    MessageKind::PromptFinished(response)
+                    MessageKind::PromptFinished {
+                        prompt: ADOPTED_PROMPT,
+                        result: response,
+                    }
                 });
             }
             MessageKind::SessionOpened { connection, result } => {
@@ -309,58 +315,9 @@ impl AgentThread {
                     );
                 }
             },
-            MessageKind::PromptFinished(result) => {
-                self.turn_cancelled = None;
-                match result {
-                    Ok(response) => {
-                        self.note_stop_reason(response.stop_reason);
-                        self.last_message = None;
-                        // A stopped turn took the message too.
-                        if !std::mem::take(&mut self.handoff_in_flight).is_empty() {
-                            self.emit(AgentThreadEvent::HandoffSent);
-                        }
-                    }
-                    // Some agents (Claude Agent, OpenCode) open sessions logged out and ask at
-                    // the first prompt.
-                    Err(error) if is_auth_required(&error) => {
-                        self.view.state.status = ConnectionStatus::AuthRequired;
-                        self.found_logged_out();
-                        self.view.state.auth_description = auth_description(&error);
-                        self.message_failed(FailedMessage::NeedsLogin);
-                        self.return_handoff();
-                        self.forget_instructions();
-                        self.turn_outcome = TurnOutcome::Failed;
-                    }
-                    Err(error) => {
-                        log::error!("agent prompt failed: {error:?}");
-                        self.view.state.turn_error = Some(error_message(&error).into());
-                        self.message_failed(FailedMessage::TurnFailed);
-                        self.return_handoff();
-                        self.forget_instructions();
-                        self.turn_outcome = TurnOutcome::Failed;
-                    }
-                }
-                // A finished turn can't still be waiting on a permission answer. One carried on
-                // under a message sent into it can: what the agent asks there may come first.
-                if !(self.steers_with_prompts && !self.steered_prompts.is_empty()) {
-                    self.cancel_permission_requests();
-                    self.cancel_elicitations(|elicitation| {
-                        !elicitation.opened
-                            && matches!(
-                                elicitation.request.scope(),
-                                acp::ElicitationScope::Session(_)
-                            )
-                    });
-                }
-                if self.turn_goes_on() {
-                    self.go_on_past_prompt();
-                } else {
-                    self.set_working(false);
-                    if let Some(message) = self.after_turn.pop_front() {
-                        self.send_after(message);
-                    }
-                }
-            }
+            MessageKind::PromptFinished { prompt, result } => self.prompt_finished(prompt, result),
+            MessageKind::StopOverdue { prompt } => self.stop_overdue(prompt),
+            MessageKind::PromptAbandoned { prompt } => self.prompt_abandoned(prompt),
             MessageKind::ReplayComplete { session } => {
                 self.replay_completed.insert(session);
             }

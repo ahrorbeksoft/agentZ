@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::time::SystemTime;
 
-use agentz_protocol::thread::ToolCall;
+use agentz_protocol::thread::{Entry, ToolCall};
 use gpui::{AnyElement, App, Context, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
 use projects::{TaskEnd, ThreadId};
@@ -499,15 +499,9 @@ impl AgentView {
         is_open: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let store = self.store.read(cx);
         let failed = tasks
             .iter()
-            .filter(|task| {
-                store
-                    .thread(**task)
-                    .and_then(|thread| thread.task.as_ref()?.outcome.as_ref())
-                    .is_some_and(|outcome| outcome.end == TaskEnd::Failed)
-            })
+            .filter(|task| self.notice_end(notice, **task, cx) == Some(TaskEnd::Failed))
             .count();
         let hover_background = cx.theme().colors().ghost_element_hover;
         h_flex()
@@ -570,10 +564,10 @@ impl AgentView {
         style: &MarkdownStyle,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let end = self.notice_end(notice, thread_id, cx);
         let store = self.store.read(cx);
         let thread = store.thread(thread_id)?;
         let task = thread.task.as_ref()?;
-        let end = task.outcome.as_ref().map(|outcome| outcome.end);
         let title = thread.title.clone();
         let changes = self
             .subthread_changes
@@ -585,19 +579,21 @@ impl AgentView {
             .outcome
             .as_ref()
             .and_then(|outcome| outcome.ended_at.duration_since(thread.created_at?).ok());
-        // One sent more work since runs again, and its row says how it ended then.
-        let (icon, verb) = match end {
+        let (icon, verb, end_name) = match end {
             Some(TaskEnd::Failed) => (
                 Icon::new(IconName::XCircle).color(Color::Error),
                 "Subthread failed:",
+                "failed",
             ),
             Some(TaskEnd::Cancelled | TaskEnd::Interrupted) => (
                 Icon::new(IconName::Circle).color(Color::Muted),
                 "Subthread stopped:",
+                "stopped",
             ),
             Some(TaskEnd::Completed) | None => (
                 Icon::new(IconName::Check).color(Color::Success),
                 "Subthread finished:",
+                "finished",
             ),
         };
         let is_open = self.opened_results.contains(&(notice, Some(thread_id)));
@@ -628,6 +624,10 @@ impl AgentView {
             }))
             .child(
                 h_flex()
+                    .debug_selector({
+                        let selector = selector.clone();
+                        move || format!("{selector}-{end_name}")
+                    })
                     .w(px(24.))
                     .flex_none()
                     .justify_center()
@@ -716,6 +716,27 @@ impl AgentView {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// How `task` had ended when the notice at `notice` told this thread, as the notice says:
+    /// one sent more work since runs again, or ended otherwise, and its row there still says
+    /// how it ended then. A notice that doesn't say goes by how it ended last.
+    fn notice_end(&self, notice: usize, task: ThreadId, cx: &App) -> Option<TaskEnd> {
+        let announced = match self.thread.read(cx).entries().get(notice) {
+            Some(Entry::UserMessage(text)) => projects::announced_end(text, task),
+            _ => None,
+        };
+        announced.or_else(|| {
+            let outcome = self
+                .store
+                .read(cx)
+                .thread(task)?
+                .task
+                .as_ref()?
+                .outcome
+                .as_ref()?;
+            Some(outcome.end)
+        })
     }
 
     fn toggle_result(&mut self, notice: usize, task: Option<ThreadId>, cx: &mut Context<Self>) {

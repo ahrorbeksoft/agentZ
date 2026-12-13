@@ -159,3 +159,47 @@ impl TaskEnd {
         .find(|end| end.as_str() == status)
     }
 }
+
+/// How a task's name starts the notice that tells its parent it ended, before its title and
+/// the facts of its end: "Delegated task 4 (Fix the tests) [failed, 3m 12s, …]".
+pub fn notice_label(task: ThreadId) -> String {
+    format!("Delegated task {}", task.0)
+}
+
+/// How the notice that told a parent its tasks ended (`notice`, the message it got) says
+/// `task` ended then: the first of the facts after its name. The task may have been sent more
+/// work since, and run again or ended otherwise. `None` when the notice doesn't say.
+pub fn announced_end(notice: &str, task: ThreadId) -> Option<TaskEnd> {
+    let label = notice_label(task);
+    let line = notice.lines().find(|line| {
+        line.strip_prefix(&label)
+            .is_some_and(|rest| rest.starts_with([' ', '.', ':']))
+    })?;
+    // The facts come last on the line; a title may have brackets of its own.
+    line.rmatch_indices(" [").find_map(|(at, _)| {
+        let facts = &line[at + 2..];
+        TaskEnd::parse(facts.split([',', ']']).next()?)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_how_a_notice_says_each_task_ended() {
+        let notice = "Delegated task 384 (Server updates [by restart] (Windows 8 A)) [failed, 2h 7m, \
+                      29 files changed +1913 -153, branch agentz/3d0c408b]:\nInternal error\n\n\
+                      Delegated task 38 [completed, 1m 2s]. Use task_status with taskId 38 to \
+                      read the result.\n\n\
+                      Delegated task 5 reached a terminal state. Use task_status with taskId 5 \
+                      to read the result.";
+        assert_eq!(announced_end(notice, ThreadId(384)), Some(TaskEnd::Failed));
+        assert_eq!(
+            announced_end(notice, ThreadId(38)),
+            Some(TaskEnd::Completed)
+        );
+        assert_eq!(announced_end(notice, ThreadId(5)), None);
+        assert_eq!(announced_end(notice, ThreadId(3)), None);
+    }
+}

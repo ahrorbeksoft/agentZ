@@ -289,6 +289,8 @@ impl AgentThread {
         }
         if let Some(id) = &snapshot.prompt_id {
             wire.take_answer(id, &snapshot.session_id.0);
+            this.prompt_in_flight = Some(crate::prompt_answers::ADOPTED_PROMPT);
+            this.prompt_abandoned = Some(Arc::new(AtomicBool::new(false)));
         }
         wire.receive_again(snapshot.unanswered);
         wire.resume(&runtime);

@@ -436,6 +436,164 @@ async fn background_work_the_restart_stopped_is_named() {
     assert!(!note.contains(CONTINUE_PROMPT), "{note}");
 }
 
+/// The mock with each continuation mapped to `script`.
+fn continuing_with(command: &AgentCommand, script: &str) -> AgentCommand {
+    let mut command = command.clone();
+    command.env.insert(
+        "MOCK_SCRIPTS".into(),
+        json!({ CONTINUE_PROMPT: script }).to_string(),
+    );
+    command
+}
+
+/// Starts a turn on the thread that the restart cuts short.
+async fn start_running(client: &mut TestClient, connection: ConnectionId) {
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries.iter().any(
+                |entry| matches!(entry, Entry::ToolCall(call) if call.id.0.as_ref() == "running-1"),
+            )
+        })
+        .await;
+}
+
+/// The session a restart loads again opens on the agent's own settings, and the continuation
+/// is sent as the thread's are put back: its turn runs on them and is named by them, with no
+/// divider of a change between it and the turn before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continued_turn_runs_on_the_threads_settings() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    for (config_id, value) in [("model", "opus"), ("effort", "high")] {
+        client
+            .ok(Request::SetConfigOption {
+                connection,
+                config_id: acp::SessionConfigId::new(config_id),
+                value: acp::SessionConfigOptionValue::value_id(value),
+            })
+            .await;
+        client
+            .wait_until(|client| {
+                config_value(client.thread(connection), config_id).as_deref() == Some(value)
+            })
+            .await;
+    }
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("settings"),
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            agent_text(client.thread(connection)).contains("Settings: opus high")
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    start_running(&mut client, connection).await;
+
+    // As Claude Agent does, the mock answers a model change late: the continuation is sent
+    // while the effort hasn't gone back yet.
+    let mut command = continuing_with(&command, "settings");
+    command.env.insert("MOCK_SLOW_MODEL".into(), "1".into());
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            agent_text(client.thread(connection))
+                .matches("Settings: opus high")
+                .count()
+                == 2
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    let view = client.thread(connection);
+    let continuation = view
+        .entries()
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
+        .expect("the continuation");
+    assert_eq!(
+        view.prompt_sender(continuation),
+        Some(ThreadCreator::Server)
+    );
+    assert_eq!(view.model_switch(continuation), None);
+    let turn = view
+        .state
+        .finished_turns
+        .last()
+        .expect("the continued turn");
+    assert_eq!(turn.model.as_deref(), Some("Opus"));
+    assert_eq!(turn.effort.as_deref(), Some("High"));
+    assert_eq!(config_value(view, "effort").as_deref(), Some("high"));
+}
+
+/// A continuation a second restart cut short before the agent answered goes to the agent
+/// again, and the thread shows it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continuation_cut_short_again_shows_once() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    start_running(&mut client, connection).await;
+
+    // The continuation's turn gets no answer, as when the agent can't reach its API.
+    let server = restart(server, client, continuing_with(&command, "hang")).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let saved = crate::server::restarts::load(server.data_dir.path()).expect("reads it");
+        if saved
+            .threads
+            .iter()
+            .any(|work| work.thread_id == thread_id && work.unanswered_continuation)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never continued: {saved:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    client
+        .wait_until(|client| continuations(client, thread_id) == [CONTINUE_PROMPT])
+        .await;
+
+    let server = restart(server, client, continuing_with(&command, "settings")).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            agent_text(client.thread(connection)).contains("Settings:")
+                && !client.thread(connection).is_working()
+        })
+        .await;
+    assert_eq!(continuations(&client, thread_id), [CONTINUE_PROMPT]);
+    let text = agent_text(client.thread(connection));
+    assert_eq!(text.matches("Settings:").count(), 1, "{text}");
+}
+
 /// A thread reads as Markdown in Zed's format, from its running agent's thread, and after a
 /// restart from its transcript.
 #[tokio::test(flavor = "multi_thread")]

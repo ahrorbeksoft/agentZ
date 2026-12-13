@@ -7,13 +7,13 @@
 //! work the restart stopped, unless the user wouldn't want it to go on by itself. Turns the
 //! live handoff carried over go on as they were.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_thread::AgentThread;
 use agentz_protocol::ConnectionId;
-use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus};
+use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus, Entry};
 use anyhow::{Context as _, Result};
 use projects::{Saver, ThreadCreator, ThreadId, read_state};
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,11 @@ pub(crate) struct UnfinishedWork {
     /// When restarts continued this work, since the user last started a turn.
     #[serde(default)]
     pub continued_at: Vec<SystemTime>,
+    /// The thread's last message is the server's continuation, which the agent hasn't
+    /// answered: a restart now cut it short before the agent produced anything, and the next
+    /// continuation goes as that message again rather than as another one.
+    #[serde(default)]
+    pub unanswered_continuation: bool,
 }
 
 impl UnfinishedWork {
@@ -92,6 +97,7 @@ impl UnfinishedWork {
             stop_requested: false,
             continuing: false,
             continued_at: Vec::new(),
+            unanswered_continuation: false,
         }
     }
 }
@@ -117,8 +123,16 @@ pub(crate) struct SavedWork {
 /// What a restart left to continue, sent once this server runs the machine: after a handoff,
 /// once the server before has let go of its agents.
 struct Pending {
-    continuations: Vec<(ThreadId, String, UnfinishedWork)>,
+    continuations: Vec<Continuation>,
     follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
+}
+
+struct Continuation {
+    thread_id: ThreadId,
+    text: String,
+    work: UnfinishedWork,
+    /// The thread shows the continuation already, unanswered ([`UnfinishedWork::unanswered_continuation`]).
+    shown: bool,
 }
 
 pub(crate) struct Restarts {
@@ -130,6 +144,8 @@ pub(crate) struct Restarts {
     saved: Option<SavedWork>,
     /// This server owns the file: one taking over saves nothing until the one before let go.
     active: bool,
+    /// Threads whose continuation, waiting to be sent, the thread shows already.
+    shown_continuations: BTreeSet<ThreadId>,
 }
 
 impl Restarts {
@@ -141,6 +157,7 @@ impl Restarts {
             saver: Some(Saver::new(work_path(data_dir), "restarts-saver")),
             saved: None,
             active: false,
+            shown_continuations: BTreeSet::new(),
         }
     }
 
@@ -150,7 +167,7 @@ impl Restarts {
             pending
                 .continuations
                 .iter()
-                .any(|(pending, _, _)| *pending == thread_id)
+                .any(|continuation| continuation.thread_id == thread_id)
         })
     }
 
@@ -213,16 +230,17 @@ impl Server {
                 }
                 let mut continued_at = recent_continuations(&work.continued_at, now);
                 continued_at.push(now);
-                continuations.push((
+                continuations.push(Continuation {
                     thread_id,
                     text,
-                    UnfinishedWork {
+                    shown: work.unanswered_continuation,
+                    work: UnfinishedWork {
                         lost,
                         continuing: true,
                         continued_at,
                         ..UnfinishedWork::new(thread_id)
                     },
-                ));
+                });
             }
         }
         let mut follow_ups = Vec::new();
@@ -307,9 +325,18 @@ impl Server {
         let Some(pending) = self.restarts.pending.take() else {
             return;
         };
-        for (thread_id, text, work) in pending.continuations {
+        for Continuation {
+            thread_id,
+            text,
+            work,
+            shown,
+        } in pending.continuations
+        {
             log::info!("continuing thread {} after the restart", thread_id.0);
             self.restarts.work.insert(thread_id, work);
+            if shown {
+                self.restarts.shown_continuations.insert(thread_id);
+            }
             self.follow_ups
                 .entry(thread_id)
                 .or_default()
@@ -351,6 +378,13 @@ impl Server {
         if let Some(queue) = self.follow_ups.get_mut(&thread_id) {
             queue.retain(|follow_up| follow_up.from != ThreadCreator::Server);
         }
+        self.restarts.shown_continuations.remove(&thread_id);
+    }
+
+    /// Whether the continuation about to be sent to the thread is the message it shows last
+    /// already, which goes to the agent again rather than showing twice.
+    pub(super) fn take_shown_continuation(&mut self, thread_id: ThreadId) -> bool {
+        self.restarts.shown_continuations.remove(&thread_id)
     }
 
     /// Notes each thread's unfinished work after every batch, saved at once when a turn
@@ -399,6 +433,7 @@ impl Server {
             }
             next.continuing = continuing;
             next.turn_running = working;
+            next.unanswered_continuation = working && ends_with_continuation(thread);
             next.background = background;
             next.waits_on_user = !thread.state.permission_requests.is_empty()
                 || thread.is_awaiting_input()
@@ -461,6 +496,16 @@ impl Server {
         self.restarts.enabled = enabled;
         Ok(())
     }
+}
+
+/// Whether the thread's last message is one the server sent, a continuation, with nothing
+/// from the agent after it.
+fn ends_with_continuation(thread: &AgentThread) -> bool {
+    let entries = thread.entries();
+    entries.len().checked_sub(1).is_some_and(|last| {
+        matches!(entries[last], Entry::UserMessage(_))
+            && thread.prompt_sender(last) == Some(ThreadCreator::Server)
+    })
 }
 
 /// t3code's message, after the note of the background work the restart stopped. Work that
