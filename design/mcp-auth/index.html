@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Sign-in Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="mcp-auth" data-title="Signing in to MCP servers once">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · MCP sign-in <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p><b>What you asked for:</b> sign in to a remote MCP server (Linear, Notion, Sentry, GitHub’s hosted one…) <b>once, in agentZ</b>, and have every agent (Claude, Codex, Cursor, Devin, …) and every one of your machines use that same signed-in server. Today each agent CLI signs in by itself and keeps its own token, so a server is signed in once per agent, per account folder, per machine, or not at all inside agentZ threads.</p>
+<p><b>Two ways in, one sign-in.</b> You sign a server in from its row in Settings › MCP Servers (topic 1), or, when an agent added the server itself (the parallel round <code>design/agent-control-everything</code>), from a card right in the thread: Sign In, the browser step, and the agent goes on (topic 3). Both start and finish the same sign-in on the same machine.</p>
+<p><b>What exists today</b> (checked in the code): Settings › MCP Servers keeps a machine’s servers in <code>mcp-servers.json</code> (Local: command, arguments, variables; Remote: URL and headers), each with a switch and the accounts menu (“kept off”). <code>mcp_servers::for_session</code> gives them to every ACP <code>session/new</code>; a remote server goes only to agents that announce HTTP, so Cursor gets none (“Not given to Cursor, which takes local servers only.”). The Remote form left out Zed’s OAuth client ID. agentZ’s own <code>agentz</code> tools reach agents over MCP-over-ACP where they take it, else through <code>agentz-server mcp-bridge</code>. Shared pushes servers to each machine as ordinary requests, headers as written.</p>
+<p><b>Where the options come from.</b> <b>Zed</b> signs MCP servers in itself (<code>context_server/src/oauth.rs</code>: RFC 9728 and 8414 discovery, its client metadata document or dynamic registration, PKCE, a loopback callback, the session in the keychain, a token provider that refreshes) and its MCP Servers page shows “Authenticate to connect this server”, Authenticate, “Authenticating…” and Log Out. <b>t3code</b> (December 10) has a Labs <b>MCP gateway</b>: it signs servers in itself and agents reach them through T3’s own endpoint (<code>/mcp/up/&lt;name&gt;</code>), which adds the token on the last hop; its Tools settings group servers as Signed in / Needs sign-in / Other, with Sign in and Sign out, and its sign-in is a paste-back dialog. <b>Account sync</b> (your round of December 13) is the model for one machine owning a credential and the others getting copies. Options marked <b>new</b> come from none of them.</p>
+<p><b>Rules that hold whatever you pick.</b> agentZ never reads or copies the MCP tokens an agent CLI keeps for itself (the rule that agentZ never reads, refreshes or copies a stored login, applied to MCP; it gets written into AGENTS.md when this is built). Tokens agentZ gets are its own, kept by the server, never shown, logged, or given to a thread’s transcript or tool output. <b>The proxy in topic 8 is agentZ talking to your own MCP servers with your own sign-in: it isn’t an agent vendor’s traffic, so the no-man-in-the-middle rule for vendors (the HTTPS exit’s) doesn’t apply to it.</b> Vendor traffic is never touched.</p>
+<p><b>The mocks</b> are at the app’s sizes, on your machines from earlier rounds: <b>This Mac</b>, <b>proton</b> (a VPS on your tailnet, no SSH route), <b>devbox1</b> (Linux over SSH). The servers are <b>linear</b> (signs in with OAuth), <b>notion</b> (OAuth, signed in), <b>sentry</b> (a token in a header), <b>github</b> (local, with a variable). Today’s images are rendered from the app’s own code.</p>`;
+</script>
+<script src="../network-access/mock-network.js"></script>
+<script src="../account-sync/mock-sync.js"></script>
+<script src="mock-mcp-auth.js"></script>
+<script src="topics-page.js"></script>
+<script src="topics-signin.js"></script>
+<script src="topics-agents.js"></script>
+<script src="topics-machines.js"></script>
+<script src="topics-other.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
