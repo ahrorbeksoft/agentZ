@@ -7,6 +7,8 @@ use std::sync::Arc;
 use agentz_protocol::attachments::{AttachmentId, MAX_ATTACHMENT_SIZE};
 use agentz_protocol::{PromptPart, Request, Response};
 use anyhow::Context as _;
+#[cfg(target_family = "wasm")]
+use gpui::Focusable as _;
 use gpui::{ClipboardEntry, ClipboardItem, Context, ImageSource};
 use projects::ThreadId;
 use text_input::{ChipId, ChipPreview, CopiedChip};
@@ -258,6 +260,35 @@ impl AgentView {
         self.insert_mention(None, &label, icon, preview, Mention::Path(path), cx);
     }
 
+    /// Files from a browser's device, dropped, pasted or picked: pictures as images where the
+    /// agent takes them, the rest sent to the thread's machine, as a file from this Mac is for
+    /// a thread on another machine.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn attach_browser_files(
+        &mut self,
+        files: Vec<crate::browser_files::PickedFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let supports_images = self.thread.read(cx).supports_images();
+        for file in files {
+            match image_format(Path::new(&file.path)) {
+                Some(format) if supports_images => self.insert_image(format, file.bytes, cx),
+                _ => {
+                    let bytes = file.bytes;
+                    self.upload(
+                        file.path.clone(),
+                        ChipPreview::Text(file.path.clone().into()),
+                        format!("Couldn't send {} to the thread's machine", file.path),
+                        move || Ok(bytes),
+                        cx,
+                    );
+                }
+            }
+        }
+        window.focus(&self.composer.focus_handle(cx), cx);
+    }
+
     /// A pasted or dropped image, which the thread's server keeps for its messages. Its chip
     /// shows this Mac's copy at once, and mentions the server's once it's there.
     pub(super) fn insert_image(
@@ -423,7 +454,7 @@ impl AgentView {
         cx.notify();
     }
 
-    pub(super) fn attachment_failed(&mut self, error: String, cx: &mut Context<Self>) {
+    pub(crate) fn attachment_failed(&mut self, error: String, cx: &mut Context<Self>) {
         log::error!("{error}");
         self.attachment_error = Some(error.into());
         cx.notify();

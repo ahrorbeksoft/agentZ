@@ -47,6 +47,7 @@ pub mod service;
 mod skills;
 mod spaces;
 mod storage;
+mod system_open;
 mod terminal_programs;
 mod terminals;
 mod title_generation;

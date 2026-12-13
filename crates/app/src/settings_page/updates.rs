@@ -30,6 +30,14 @@ impl SettingsPage {
     }
 
     fn render_app_version_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        if cfg!(target_family = "wasm") {
+            return render_row(
+                format!("agentZ {VERSION}"),
+                "Updated where it's served: reload the page for a new release.",
+                div().into_any_element(),
+                cx,
+            );
+        }
         let updates = Updates::global(cx);
         let status = update_status(updates.read(cx), crate::clock::now());
         render_row_with_status(

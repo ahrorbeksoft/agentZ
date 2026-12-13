@@ -103,5 +103,8 @@ if command -v wasm-opt >/dev/null; then
         "$out/agentz_bg.wasm" -o "$out/agentz_bg.wasm"
 fi
 cp site/web/index.html "$out/index.html"
+cp site/web/manifest.webmanifest "$out/manifest.webmanifest"
 cp site/icon.svg "$out/icon.svg"
+# The fallback font the app loads the first time a glyph is missing (`web_fonts.rs`).
+cp -R site/web/fonts "$out/fonts"
 echo "Built $out ($(du -sh "$out" | cut -f1))"

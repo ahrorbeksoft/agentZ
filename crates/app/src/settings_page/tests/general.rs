@@ -588,15 +588,18 @@ fn the_text_size_stepper_steps_and_resets(cx: &mut TestAppContext) {
 /// show, not "Cmd-+ and Cmd--".
 #[test]
 fn the_text_size_description_names_its_shortcuts_as_key_bindings_show_them() {
-    let description = super::super::appearance::text_size_description();
+    let description = super::super::appearance::text_size_description(true);
     assert!(!description.contains("--"), "{description}");
     assert!(!description.contains("Cmd"), "{description}");
-    if cfg!(target_os = "macos") {
-        assert!(
-            description.contains("⌘+ and ⌘− change it too, and ⌘0 resets it."),
-            "{description}"
-        );
-    }
+    assert!(
+        description.contains("⌘+ and ⌘− change it too, and ⌘0 resets it."),
+        "{description}"
+    );
+    let description = super::super::appearance::text_size_description(false);
+    assert!(
+        description.contains("Ctrl+Plus and Ctrl+Minus change it too, and Ctrl+0 resets it."),
+        "{description}"
+    );
 }
 
 /// Every settings stepper is the same control: its frame is as high and its ends as big on

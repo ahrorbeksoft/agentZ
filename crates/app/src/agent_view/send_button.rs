@@ -46,7 +46,10 @@ impl AgentView {
                 .cursor_pointer()
                 .hover(|style| style.bg(error.opacity(0.28)))
                 .tooltip(Tooltip::text("Stop Generation"))
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Cancel), cx))
+                // Stops the turn itself rather than dispatching Escape's Cancel from the
+                // focus: in a browser the press moves focus off the composer first, and the
+                // action then never reached it.
+                .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx)))
                 .child(
                     div().debug_selector(|| "ICON-Stop".into()).child(
                         Icon::new(IconName::Stop)
@@ -90,7 +93,10 @@ fn send_box(selector: &'static str, button: AnyElement) -> AnyElement {
 }
 
 /// The high-contrast ↑ circle (design/model-picker-3 topic 7 A), dimmed while it can't send.
-fn send_circle(can_send: bool, tooltip: &'static str, cx: &App) -> AnyElement {
+fn send_circle(can_send: bool, tooltip: &'static str, cx: &mut Context<AgentView>) -> AnyElement {
+    // Sends itself rather than dispatching Enter's Confirm from the focus: in a browser the
+    // press moves focus off the composer first, and the action then never reached it.
+    let on_send = cx.listener(|this, _, window, cx| this.send(&menu::Confirm, window, cx));
     let colors = cx.theme().colors();
     let (bg, fg) = if can_send {
         (colors.text, colors.background)
@@ -122,7 +128,7 @@ fn send_circle(can_send: bool, tooltip: &'static str, cx: &App) -> AnyElement {
                         .bg(colors.text.opacity(0.88))
                         .size(SEND_BUTTON_SIZE * SEND_BUTTON_HOVER_SCALE)
                 })
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(menu::Confirm), cx))
+                .on_click(on_send)
         })
         .tooltip(Tooltip::text(tooltip))
         .into_any_element()

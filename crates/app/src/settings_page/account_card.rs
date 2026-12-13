@@ -344,7 +344,7 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
-        let is_local = self.agents_machine == MachineId::Local;
+        let is_local = crate::machine_files::can_reveal(self.agents_machine, cx);
         let menu = AccountMenu {
             account,
             name: name.map_or_else(|| title.clone(), Into::into),
@@ -355,7 +355,7 @@ impl SettingsPage {
             usage_page: support.usage_page.clone(),
             folder: account
                 .filter(|_| is_local)
-                .map(|account| support.home(account)),
+                .map(|account| (self.agents_machine, support.home(account))),
             can_log_out: can_log_out && state == AccountState::LoggedIn,
         };
         actions.push(render_account_menu(&selector, menu, cx));
@@ -659,8 +659,8 @@ struct AccountMenu {
     can_refresh: bool,
     read_at: Option<SystemTime>,
     usage_page: Option<String>,
-    /// Show in Finder's (or the file manager's), on this machine.
-    folder: Option<PathBuf>,
+    /// Show in Finder's (or the file manager's), on the machine the user is at.
+    folder: Option<(MachineId, PathBuf)>,
     can_log_out: bool,
 }
 
@@ -797,16 +797,16 @@ fn build_account_menu(
                 .handler(move |_, cx| cx.open_url(&url)),
         );
     }
-    if let Some(folder) = menu.folder.clone() {
+    if let Some((machine, folder)) = menu.folder.clone() {
         context_menu = context_menu.item(
-            ContextMenuEntry::new(if cfg!(target_os = "macos") {
+            ContextMenuEntry::new(if cx.platform_info().is_mac() {
                 "Show in Finder"
             } else {
                 "Show in File Manager"
             })
             .icon(IconName::Folder)
             .icon_color(Color::Muted)
-            .handler(move |_, cx| cx.reveal_path(&folder)),
+            .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
         );
     }
     if menu.can_log_out || account.is_some() {

@@ -113,7 +113,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", menu::Cancel, Some(SEARCH_KEY_CONTEXT)),
     ]);
     // Static keystrokes, as `KeyBinding::new` takes.
-    let tab_keystrokes = if cfg!(target_os = "macos") {
+    let tab_keystrokes = if cx.platform_info().is_mac() {
         cx.bind_keys([
             KeyBinding::new("cmd-shift-n", NewWorkspace, context),
             KeyBinding::new("cmd-t", NewTab, context),

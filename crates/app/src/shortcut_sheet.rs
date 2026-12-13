@@ -413,6 +413,28 @@ impl Render for ShortcutSheet {
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
             )
+            // t3code's `BrowserKeybindingNotice`: a tab doesn't get the keys its browser keeps.
+            .when(cfg!(target_family = "wasm"), |sheet| {
+                sheet.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(divider)
+                        .child(
+                            Label::new(if cx.platform_info().is_mac() {
+                                "The browser may take some shortcuts first (⌘N, ⌘T, ⌘W). \
+                                 Installed as an app, or in the desktop app, agentZ gets them all."
+                            } else {
+                                "The browser may take some shortcuts first (Ctrl+N, Ctrl+T, \
+                                 Ctrl+W). Installed as an app, or in the desktop app, agentZ gets \
+                                 them all."
+                            })
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                        ),
+                )
+            })
     }
 }
 

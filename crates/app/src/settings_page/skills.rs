@@ -207,9 +207,7 @@ impl SettingsPage {
                                     .size(IconSize::Small)
                                     .color(Color::Muted),
                             )
-                            // A browser can't open a machine's files.
-                            .disabled(cfg!(target_family = "wasm"))
-                            .on_click(move |_, _, cx| cx.open_with_system(&skill_path)),
+                            .on_click(move |_, _, cx| open_shared_skill(&skill_path, cx)),
                     ),
             )
             .into_any_element()
@@ -262,7 +260,9 @@ impl SettingsPage {
             cx,
         );
         let is_given = self.is_given_skill(&skill.name, cx);
-        let is_local = self.agents_machine == MachineId::Local;
+        // A browser shows any machine's SKILL.md; the desktop app opens This Mac's.
+        let is_local = cfg!(target_family = "wasm") || self.agents_machine == MachineId::Local;
+        let machine_id = self.agents_machine;
         let machine = self.machines.read(cx).label(self.agents_machine, cx);
         let skill_path = skill.path.clone();
         let name = skill.name.clone();
@@ -340,7 +340,9 @@ impl SettingsPage {
                                     "{name}'s SKILL.md is on {machine}."
                                 )))
                             })
-                            .on_click(move |_, _, cx| cx.open_with_system(&skill_path)),
+                            .on_click(move |_, _, cx| {
+                                crate::machine_files::open_and_log(machine_id, &skill_path, cx)
+                            }),
                     ),
             )
             .into_any_element()
@@ -500,3 +502,32 @@ pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyEl
 
 #[cfg(test)]
 mod tests;
+
+/// Opens one of Shared's skills' `SKILL.md`: the desktop app's own file, or in a browser, the
+/// one its first machine keeps, shown in a tab.
+fn open_shared_skill(skill_path: &std::path::Path, cx: &mut App) {
+    #[cfg(not(target_family = "wasm"))]
+    cx.open_with_system(skill_path);
+    #[cfg(target_family = "wasm")]
+    {
+        let Some(name) = skill_path
+            .parent()
+            .and_then(|folder| folder.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            return;
+        };
+        let files = shared_settings::skill_files::read(name, cx);
+        cx.spawn(async move |_| {
+            let files = files.await?;
+            let skill = files
+                .iter()
+                .find(|file| file.path == SKILL_FILE_NAME)
+                .ok_or_else(|| anyhow::anyhow!("the skill has no {SKILL_FILE_NAME}"))?;
+            use base64::Engine as _;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&skill.data)?;
+            crate::browser_files::show(SKILL_FILE_NAME, &bytes)
+        })
+        .detach_and_log_err(cx);
+    }
+}

@@ -421,6 +421,7 @@ impl SpacesView {
                 let folder = folder.clone();
                 let thread_target = thread_target.clone();
                 let deletable = deletable.clone();
+                let can_reveal = crate::machine_files::can_reveal(machine, cx);
                 ContextMenu::build(window, cx, move |menu, _, _| {
                     let new_tab = {
                         let this = this.clone();
@@ -439,7 +440,9 @@ impl SpacesView {
                     };
                     let reveal = {
                         let folder = folder.clone();
-                        move |_: &mut Window, cx: &mut App| cx.reveal_path(&folder)
+                        move |_: &mut Window, cx: &mut App| {
+                            crate::machine_files::reveal(machine, &folder, cx)
+                        }
                     };
                     let rename = {
                         let this = this.clone();
@@ -497,8 +500,8 @@ impl SpacesView {
                             .icon_color(Color::Muted)
                             .handler(copy_path),
                     )
-                    // The file manager can only show this machine's folders.
-                    .when(machine == MachineId::Local, |menu| {
+                    // The file manager can only show the folders of the machine the user is at.
+                    .when(can_reveal, |menu| {
                         menu.item(
                             ContextMenuEntry::new(ui::utils::reveal_in_file_manager_label(false))
                                 .icon(IconName::FolderOpen)

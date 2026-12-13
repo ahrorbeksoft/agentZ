@@ -7,13 +7,18 @@
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::{Request, Response};
-use anyhow::{Context as _, Result, bail};
+#[cfg(not(target_family = "wasm"))]
+use anyhow::Context as _;
+use anyhow::{Result, bail};
 use gpui::{App, AsyncApp, ClipboardItem, Entity};
 use projects::ThreadId;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
+#[cfg(not(target_family = "wasm"))]
 use util::ResultExt as _;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::machines::Machines;
+#[cfg(not(target_family = "wasm"))]
 use crate::open_in_editor::{self, Choices};
 use crate::server_client::ServerClient;
 
@@ -79,6 +84,21 @@ pub(crate) fn open_as_markdown(
     cx: &mut App,
 ) {
     let client = client.clone();
+    // A browser has no files of its own: it shows the Markdown in a tab.
+    #[cfg(target_family = "wasm")]
+    {
+        cx.spawn(async move |cx| {
+            let markdown = read_markdown(&client, thread, cx).await?;
+            let path = markdown_path(Path::new(""), &title, thread);
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            crate::browser_files::show(&name, markdown.as_bytes())
+        })
+        .detach_and_log_err(cx);
+    }
+    #[cfg(not(target_family = "wasm"))]
     cx.spawn(async move |cx| {
         let markdown = read_markdown(&client, thread, cx).await?;
         let path = markdown_path(&std::env::temp_dir(), &title, thread);

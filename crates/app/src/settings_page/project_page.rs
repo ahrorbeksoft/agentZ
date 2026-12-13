@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use agentz_protocol::workspace::WorkspaceRemoval;
-use gpui::{AnyElement, App, Context, Entity, PathPromptOptions, PromptLevel, Window};
+use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use projects::{Project, ProjectIcon, Workspace};
 use text_input::TextInput;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
@@ -144,9 +144,9 @@ impl SettingsPage {
         let Some(client) = self.machines.read(cx).client(shared_key.machine, cx) else {
             return;
         };
-        // A browser's files aren't on any machine, so it picks among the project's own files.
-        let has_local_copy = cfg!(not(target_family = "wasm"))
-            && self
+        // A browser picks one of its own files, which the project's machine then keeps.
+        let has_local_copy = cfg!(target_family = "wasm")
+            || self
                 .group_members(key, cx)
                 .iter()
                 .any(|(copy, _)| copy.machine == MachineId::Local);
@@ -178,9 +178,48 @@ impl SettingsPage {
         cx.emit(SettingsPageEvent::ChooseIconFile(picker));
     }
 
-    /// Picks any file on this Mac for the project's icon.
+    /// Picks a picture on the browser's device for the project's icon, and has the project's
+    /// machine keep it (`BrowserFilesRequest::ImportProjectIcon`), as the desktop app names a
+    /// file of its own.
+    #[cfg(target_family = "wasm")]
     fn choose_icon_file(&mut self, key: ProjectKey, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
+        use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
+        use agentz_protocol::{Request, Response};
+        use base64::Engine as _;
+
+        let Some(client) = self.machines.read(cx).client(key.machine, cx) else {
+            return;
+        };
+        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
+            accept: Some("image/*"),
+            multiple: false,
+            folder: false,
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(file) = picked.await?.and_then(|files| files.into_iter().next()) else {
+                return anyhow::Ok(());
+            };
+            let request = Request::BrowserFiles(BrowserFilesRequest::ImportProjectIcon {
+                name: file.path,
+                data: base64::engine::general_purpose::STANDARD.encode(&file.bytes),
+            });
+            let saved = client.read_with(cx, |client, _| client.request(request));
+            let path = match saved.await? {
+                Response::BrowserFiles(BrowserFilesResponse::Saved(path)) => path,
+                response => anyhow::bail!("unexpected response: {response:?}"),
+            };
+            this.update(cx, |this, cx| {
+                this.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+            })?;
+            Ok(())
+        })
+        .detach_and_log_err(cx);
+    }
+
+    /// Picks any file on this Mac for the project's icon.
+    #[cfg(not(target_family = "wasm"))]
+    fn choose_icon_file(&mut self, key: ProjectKey, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,

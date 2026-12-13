@@ -446,7 +446,7 @@ impl Render for NewSpacePicker {
                             .color(Color::Muted),
                     )
                     .child(
-                        Label::new(if cfg!(target_os = "macos") {
+                        Label::new(if cx.platform_info().is_mac() {
                             "⌘↩ Open Another"
                         } else {
                             "Ctrl-↩ Open Another"

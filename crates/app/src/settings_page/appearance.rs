@@ -22,9 +22,10 @@ use crate::theme_colors::{
 use crate::window_background;
 
 /// Text size's description, with its shortcuts written as the app's key bindings show them:
-/// ⌘ and the key on macOS (`ui::KeyBinding`'s label style), Ctrl and the key elsewhere.
-pub(super) fn text_size_description() -> String {
-    let [larger, smaller, reset] = if cfg!(target_os = "macos") {
+/// ⌘ and the key on a Mac (`ui::KeyBinding`'s label style), Ctrl and the key elsewhere. The
+/// host, not the build, decides: one web build serves Macs and PCs.
+pub(super) fn text_size_description(is_mac: bool) -> String {
+    let [larger, smaller, reset] = if is_mac {
         ["⌘+", "⌘−", "⌘0"]
     } else {
         ["Ctrl+Plus", "Ctrl+Minus", "Ctrl+0"]
@@ -225,7 +226,11 @@ impl SettingsPage {
             vec![
                 render_row_with_reset(
                     "Mode",
-                    "Follow macOS, or always use the light or dark surface.",
+                    if cx.platform_info().is_mac() {
+                        "Follow macOS, or always use the light or dark surface."
+                    } else {
+                        "Follow the system, or always use the light or dark surface."
+                    },
                     DropdownMenu::new("theme-mode", mode_label, mode_menu)
                         .settings_select()
                         .into_any_element(),
@@ -303,7 +308,7 @@ impl SettingsPage {
         );
         render_row_with_reset(
             "Text size",
-            text_size_description(),
+            text_size_description(cx.platform_info().is_mac()),
             stepper,
             reset_app_setting!(self, cx, text_size),
             cx,

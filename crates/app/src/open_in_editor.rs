@@ -5,7 +5,9 @@
 //! A folder on this Mac opens through its server ([`Request::OpenInEditor`]), which knows which
 //! editors are installed. A folder on another machine opens in an editor on this Mac over SSH:
 //! the OS is handed the editor's own link ([`Editor::remote_url`]) and the editor connects by
-//! itself.
+//! itself. In a browser, as in t3code's web app (`remoteOpen.ts`), a machine reached on this
+//! computer opens it in its editors through its server, and others have none: a browser has
+//! no SSH target to give an editor's link.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -70,6 +72,7 @@ struct Remote {
 /// What a folder on a machine can be opened in, from this Mac.
 #[derive(Clone)]
 pub struct Choices {
+    machine: MachineId,
     editors: Vec<&'static Editor>,
     remote: Option<Remote>,
     /// Whether a folder has been opened over SSH from here before.
@@ -93,11 +96,12 @@ impl Choices {
                 }
             });
         let editors = order(
-            Machines::local(cx).read(cx).editors(),
+            &editors_for(machine, cx),
             settings.last_editor.as_deref(),
             remote.is_some(),
         );
         Self {
+            machine,
             editors,
             remote,
             has_opened_over_ssh: settings.opened_over_ssh,
@@ -130,6 +134,7 @@ impl Choices {
         mut menu: ContextMenu,
         folder: &Path,
         open: &OpenWith,
+        cx: &App,
     ) -> ContextMenu {
         if let Some(note) = self.ssh_note() {
             menu = menu.label(note).separator();
@@ -149,17 +154,18 @@ impl Choices {
             }
         }
         menu = menu.separator();
-        if self.remote.is_none() {
+        if self.remote.is_none() && crate::machine_files::can_reveal(self.machine, cx) {
             let folder = folder.to_path_buf();
+            let machine = self.machine;
             menu = menu.item(
-                ContextMenuEntry::new(if cfg!(target_os = "macos") {
+                ContextMenuEntry::new(if cx.platform_info().is_mac() {
                     "Show in Finder"
                 } else {
                     "Show in Files"
                 })
                 .icon(IconName::FolderOpen)
                 .icon_color(Color::Muted)
-                .handler(move |_, cx| cx.reveal_path(&folder)),
+                .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
             );
         }
         let path = folder.display().to_string();
@@ -171,6 +177,37 @@ impl Choices {
                     cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
                 }),
         )
+    }
+}
+
+/// The machine whose server starts the editor: This Mac's on the desktop (a remote folder opens
+/// over SSH), or in a browser the folder's own, where it's on this computer.
+fn editor_machine(
+    machine: MachineId,
+    cx: &App,
+) -> Option<gpui::Entity<crate::server_client::ServerClient>> {
+    if cfg!(target_family = "wasm") {
+        Machines::global(cx).read(cx).client(machine, cx)
+    } else {
+        Some(Machines::local(cx))
+    }
+}
+
+/// The editors installed where the folder would open.
+fn editors_for(machine: MachineId, cx: &App) -> Vec<String> {
+    if cfg!(target_family = "wasm") && !crate::machine_files::opens_on_this_device(machine, cx) {
+        return Vec::new();
+    }
+    editor_machine(machine, cx)
+        .map(|client| client.read(cx).editors().to_vec())
+        .unwrap_or_default()
+}
+
+/// Asks the machine whose editors a folder opens in which are installed now, as its menu
+/// opens, so an editor installed since is there.
+pub fn refresh_editors(machine: MachineId, cx: &mut App) {
+    if let Some(client) = editor_machine(machine, cx) {
+        client.update(cx, |client, cx| client.refresh_editors(cx));
     }
 }
 
@@ -235,12 +272,12 @@ pub fn render_panel_row(
         let open = open.clone();
         // Asked again as the menu opens, so an editor installed since is there next time.
         move |window: &mut Window, cx: &mut App| {
-            Machines::local(cx).update(cx, |client, cx| client.refresh_editors(cx));
+            refresh_editors(machine, cx);
             let choices = Choices::of(machine, cx);
             let folder = folder.clone();
             let open = open.clone();
-            Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                choices.add_to_menu(menu, &folder, &open)
+            Some(ContextMenu::build(window, cx, move |menu, _, cx| {
+                choices.add_to_menu(menu, &folder, &open, cx)
             }))
         }
     };
@@ -358,7 +395,10 @@ pub fn open(
         cx.open_url(&url);
         return Task::ready(Ok(()));
     }
-    let response = Machines::local(cx).read(cx).request(Request::OpenInEditor {
+    let Some(client) = editor_machine(machine, cx) else {
+        return Task::ready(Err(anyhow!("the machine isn't connected")));
+    };
+    let response = client.read(cx).request(Request::OpenInEditor {
         editor: editor.id.to_string(),
         path: path.to_path_buf(),
         line,

@@ -233,8 +233,8 @@ impl AgentView {
     }
 
     /// A link in a message. A file on this machine opens in its OS default app; a file on
-    /// another machine opens in the editor Open in Editor opens, at its line. Anything else
-    /// goes to the OS.
+    /// another machine opens in the editor Open in Editor opens, at its line; in a browser, a
+    /// machine's file opens as `machine_files` opens it. Anything else goes to the OS.
     pub(super) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let machine = store.machine();
@@ -245,7 +245,20 @@ impl AgentView {
         };
         let choices = Choices::of(machine, cx);
         if !choices.is_remote() {
-            cx.open_with_system(&link.path);
+            self.continue_error = None;
+            let opened = crate::machine_files::open(machine, &link.path, cx);
+            let path = link.path.clone();
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = opened.await {
+                    this.update(cx, |this, cx| {
+                        this.continue_error =
+                            Some(format!("Couldn't open {}: {error:#}", path.display()).into());
+                        cx.notify();
+                    })
+                    .log_err();
+                }
+            })
+            .detach();
             return;
         }
         match choices.preferred() {

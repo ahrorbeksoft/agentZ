@@ -194,9 +194,10 @@ pub(crate) struct Paired {
 }
 
 /// Pairs with the machine at `address` by its code or link secret, and keeps the token it
-/// gives for connecting from now on.
+/// gives for connecting from now on. Its server may be older than the page: it's paired all
+/// the same, and then shows as needing an update.
 pub(crate) async fn pair(address: String, code: String) -> Result<Paired> {
-    let connected = agentz_client::web::connect(
+    let paired = agentz_client::web::pair(
         &address,
         NetworkHello::Pair {
             code,
@@ -207,21 +208,18 @@ pub(crate) async fn pair(address: String, code: String) -> Result<Paired> {
         Some(web_storage::browser_name()),
     )
     .await?;
-    let token = connected
+    let token = paired
         .token
         .context("the machine let this browser in without a token")?;
-    let hostname = connected.connection.welcome().machine.hostname.clone();
-    let machine_id = connected.connection.welcome().machine.id.clone();
-    connected.connection.close();
     web_storage::keep_token(
         &address,
         DeviceToken {
-            device: connected.device.0,
+            device: paired.device.0,
             token,
         },
     )?;
     Ok(Paired {
-        hostname,
-        machine_id,
+        hostname: paired.welcome.machine.hostname,
+        machine_id: paired.welcome.machine.id,
     })
 }

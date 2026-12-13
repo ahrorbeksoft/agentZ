@@ -158,3 +158,65 @@ async fn browsers_keep_shared_skills_on_the_machine() {
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browsers_read_the_machines_files_and_keep_project_icons_there() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let folder = tempfile::tempdir().expect("a folder");
+    let notes = folder.path().join("notes.md");
+    std::fs::write(&notes, "# Notes\n").expect("written");
+
+    let Response::BrowserFiles(BrowserFilesResponse::File { name, data }) =
+        browser_files(&mut client, BrowserFilesRequest::ReadFile(notes.clone())).await
+    else {
+        panic!("expected the file");
+    };
+    assert_eq!(name, "notes.md");
+    assert_eq!(base64.decode(data).expect("base64"), b"# Notes\n");
+    for refused in [
+        BrowserFilesRequest::ReadFile(folder.path().to_path_buf()),
+        BrowserFilesRequest::ReadFile(folder.path().join("missing.md")),
+        // Nothing is opened for a file that isn't there.
+        BrowserFilesRequest::OpenWithSystem(folder.path().join("missing.md")),
+        BrowserFilesRequest::Reveal(folder.path().join("missing.md")),
+    ] {
+        assert!(
+            client
+                .request(Request::BrowserFiles(refused.clone()))
+                .await
+                .is_err(),
+            "{refused:?}"
+        );
+    }
+
+    let icon = |name: &str, bytes: &[u8]| BrowserFilesRequest::ImportProjectIcon {
+        name: name.into(),
+        data: base64.encode(bytes),
+    };
+    let Response::BrowserFiles(BrowserFilesResponse::Saved(path)) =
+        browser_files(&mut client, icon("Logo.PNG", b"png bytes")).await
+    else {
+        panic!("expected where the icon is kept");
+    };
+    assert!(path.starts_with(server.data_dir.path().join("project-icons")));
+    assert_eq!(path.extension().and_then(|e| e.to_str()), Some("png"));
+    assert_eq!(std::fs::read(&path).expect("kept"), b"png bytes");
+    // The same picture again is the same file.
+    let Response::BrowserFiles(BrowserFilesResponse::Saved(again)) =
+        browser_files(&mut client, icon("copy.png", b"png bytes")).await
+    else {
+        panic!("expected where the icon is kept");
+    };
+    assert_eq!(again, path);
+    assert!(
+        client
+            .request(Request::BrowserFiles(icon("notes.txt", b"text")))
+            .await
+            .is_err(),
+        "only pictures"
+    );
+}

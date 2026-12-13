@@ -185,12 +185,17 @@ impl DiffPanel {
                         .child(Label::new(notice.label.clone()).size(LabelSize::Small))
                         .child(
                             div().debug_selector(|| "diff-undo-revert".into()).child(
-                                Button::new("diff-undo-revert", undo_button_label())
-                                    .label_size(LabelSize::Small)
-                                    .color(Color::Accent)
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                Button::new(
+                                    "diff-undo-revert",
+                                    undo_button_label(cx.platform_info().is_mac()),
+                                )
+                                .label_size(LabelSize::Small)
+                                .color(Color::Accent)
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
                                         this.undo_revert(window, cx);
-                                    })),
+                                    },
+                                )),
                             ),
                         )
                         .child(
@@ -211,12 +216,7 @@ impl DiffPanel {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn undo_button_label() -> &'static str {
-    "Undo ⌘Z"
-}
-
-#[cfg(not(target_os = "macos"))]
-fn undo_button_label() -> &'static str {
-    "Undo Ctrl-Z"
+/// Names the host's key: a Mac's browser's is ⌘ too.
+fn undo_button_label(is_mac: bool) -> &'static str {
+    if is_mac { "Undo ⌘Z" } else { "Undo Ctrl-Z" }
 }

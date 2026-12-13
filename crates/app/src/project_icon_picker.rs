@@ -848,10 +848,13 @@ impl Render for ProjectImagePicker {
             );
         }
         rows.extend((0..self.matches.len()).filter_map(|index| self.render_match(index, cx)));
-        let file_manager = if cfg!(target_os = "macos") {
-            "Finder"
+        // A browser picks one of its own files, which the project's machine keeps.
+        let external_label = if cfg!(target_family = "wasm") {
+            "Choose from This Device…".to_string()
+        } else if cx.platform_info().is_mac() {
+            "Open in Finder".to_string()
         } else {
-            "Files"
+            "Open in Files".to_string()
         };
         let hint = |key: &'static str, label: &'static str, cx: &App| {
             h_flex()
@@ -919,15 +922,12 @@ impl Render for ProjectImagePicker {
                             div()
                                 .debug_selector(|| "project-image-external".into())
                                 .child(
-                                    Button::new(
-                                        "project-image-external",
-                                        format!("Open in {file_manager}"),
-                                    )
-                                    .style(ButtonStyle::Subtle)
-                                    .label_size(LabelSize::Small)
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| this.pick_external(window, cx),
-                                    )),
+                                    Button::new("project-image-external", external_label)
+                                        .style(ButtonStyle::Subtle)
+                                        .label_size(LabelSize::Small)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.pick_external(window, cx)
+                                        })),
                                 ),
                         )
                     }),

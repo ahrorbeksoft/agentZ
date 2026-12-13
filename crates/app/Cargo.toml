@@ -88,7 +88,12 @@ wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "Blob",
     "BlobPropertyBag",
+    "ClipboardEvent",
+    "DataTransfer",
+    "DataTransferItem",
+    "DataTransferItemList",
     "Document",
+    "DragEvent",
     "Event",
     "File",
     "FileList",

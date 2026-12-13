@@ -431,15 +431,22 @@ impl ServerClient {
         })
     }
 
-    /// The editors installed on this Mac, as last asked ([`Self::refresh_editors`]).
+    /// The editors installed on this Mac (or this computer, for a browser), as last asked ([`Self::refresh_editors`]).
     pub fn editors(&self) -> &[String] {
         &self.editors
     }
 
-    /// Asks this Mac's server which editors are installed, which Open in Editor lists. An
-    /// editor installed later shows up the next time it's asked.
+    /// Asks this Mac's server which editors are installed, which Open in Editor lists, or in a
+    /// browser, a machine's it reaches on this computer. An editor installed later shows up the
+    /// next time it's asked.
     pub fn refresh_editors(&mut self, cx: &mut Context<Self>) {
-        if self.transport != Transport::Local {
+        let on_this_computer = cfg!(target_family = "wasm")
+            && self
+                .routes
+                .in_use
+                .as_ref()
+                .is_some_and(|route| crate::machine_files::is_loopback(&route.address));
+        if self.transport != Transport::Local && !on_this_computer {
             return;
         }
         let response = self.request(Request::ListEditors);

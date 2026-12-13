@@ -4482,6 +4482,9 @@ Step 4 of `design/network-access/plan.md` (decisions 7 A, 8 A, 9 A and 13 B): th
 a browser, served from agent.1lc.uz, built from the same `app` crate for
 `wasm32-unknown-unknown` on GPUI's web platform (`gpui_web`, through `gpui_platform`'s wasm
 backend), single-threaded, so the page needs no cross-origin isolation.
+[`design/web-parity.md`](../design/web-parity.md) audits it against the desktop app (the
+user's word of December 13, 2026: almost everything, leaving out what t3code's web app
+leaves out): what works, how each was tried, and what's left out and why.
 
 - **Start** (`main.rs`): natively `main` runs the app on the platform's application with
   reqwest; in a browser `start` (`#[wasm_bindgen(start)]`) runs the same `run` on
@@ -4493,15 +4496,56 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   native only: the local server and its binary, SSH and its forwarded ports, routes and
   their probing, Bonjour and `tailscale` (Found, `discovery/native.rs`), the machine modal,
   the self-updater (`updates/install_web.rs`: the page is the update, and Settings hides
-  Download updates automatically), Keep running (hidden in Settings), the hang monitor and
-  the editor opener. Times: std's clocks panic on wasm, so `Instant` is `web_time`'s
+  Download updates automatically, and the start-up check of GitHub doesn't run:
+  `updates::check` returns at once), Keep running (hidden in Settings) and the hang monitor.
+  Times: std's clocks panic on wasm, so `Instant` is `web_time`'s
   (std's own natively) and the wall clock `projects::clock::now()` (`clock::now()` in the
   app).
 - **Files** (`browser_files.rs`): what picks or saves files on the desktop uses the
-  browser's: a hidden `<input type=file>` picks images to attach, a background picture or a
-  skill's folder (`webkitdirectory`), and an artifact's Export… is a download. A browser has
-  no folders of its own, so Open Folder and Add Project browse the first paired machine's,
-  as a remote machine's are, and a project's icon is one of its own files.
+  browser's: a hidden `<input type=file>` picks images to attach, a background picture, a
+  skill's folder (`webkitdirectory`) or a project's icon (Choose from This Device…, kept by
+  the project's machine in `project-icons/` by `BrowserFilesRequest::ImportProjectIcon`), and
+  an artifact's Export… is a download. A browser has no folders of its own, so Open Folder
+  and Add Project browse the first paired machine's, as a remote machine's are.
+- **A machine's files** (`machine_files.rs`, `agentz_server/src/system_open.rs`): what the
+  desktop opens with the system (a file link in a thread, a skill's Open, Open as Markdown,
+  revealing a folder) goes, for a machine on the browser's own computer (paired at
+  `127.0.0.1`), to its server, which opens or reveals it there (`OpenWithSystem`, `Reveal`),
+  and Open In lists that server's editors, as t3code's local server opens them. Another
+  computer's would open on its screen, so its server reads the file (`ReadFile`, up to 64 MB)
+  and `browser_files::show` opens it in a new tab from a `blob:` URL: pictures, PDFs, video
+  and audio as themselves, other text as plain text (an HTML or SVG file would run as the
+  page's origin, which keeps the device tokens), anything else as a download. Reveal is
+  hidden for it and Open In lists no editors, as t3code's web app does elsewhere.
+- **Dropping and pasting files** (`web_transfer.rs`, `shell/browser.rs`): files dropped on
+  the window or pasted go to the open thread's composer (`attach_browser_files`): pictures as
+  images when the agent takes them (GPUI's paste takes pasted pictures itself), the rest
+  uploaded to the thread's machine as an attachment. A dropped folder has no path an agent
+  could use, so it's refused with why.
+- **Routes** (`web_routes.rs`, `shell/browser.rs`): the address bar follows the view, as
+  t3code's `/$environmentId/$threadId` does: a thread is `/<machine>/<thread>`, Settings
+  `/settings` and Workspaces `/workspaces`. Opening one pushes a history entry, the browser's
+  Back and Forward show the entry's view (`popstate`), the tab's title is the thread's, and a
+  reload or a pasted link opens the same view once its machine connects (waiting up to 30 s).
+- **Notifications** (`gpui_web/src/notifications.rs`): the browser's Notification API behind
+  GPUI's system notifications, shown only while the page isn't the focused, visible one, as
+  t3code's are. Settings › Notifications' switch asks for the permission, says how to allow a
+  refused one (t3code's words), and a click on a notification brings the tab forward and opens
+  its thread. The favicon carries a red badge with the number of threads waiting
+  (`Shell::sync_badge`), as t3code's does.
+- **Keys**: one build serves Macs and PCs, so the web platform tells GPUI the host
+  (`Keystroke::set_static_bindings_host_os`) and `secondary!` is GPUI's `secondary-` there,
+  ⌘ in a Mac's browser and Ctrl elsewhere; bindings and hints that differ by platform ask
+  `cx.platform_info().is_mac()`, not the build's target. The browser keeps some keys (⌘N, ⌘T,
+  ⌘W in a tab), which the shortcut sheet says, as t3code's notice does.
+- **A fallback font** (`web_fonts.rs`): a browser gives a page no system fonts, so a glyph the
+  bundled fonts lack (a shell prompt's ➜, braille spinners, powerline) showed as a box. On the
+  first one, the page loads JuliaMono (`site/web/fonts/`, SIL OFL 1.1, shipped unmodified) once
+  and redraws; t3code loads Symbols Nerd Font lazily the same way.
+- **Waking** (`gpui_web/src/platform.rs`): the browser's `online` and the page becoming visible
+  again are GPUI's system wake, which retries every connection at once rather than at the end
+  of its backoff, as t3code's reconnects do.
+- **Installing**: `site/web/manifest.webmanifest` makes it installable as a standalone app.
 - **Sounds and reading aloud** (`web_media.rs`): the same sounds through an `<audio>`
   element, and Read aloud with the browser's `speechSynthesis`.
 - **Updating a server** (`server_client/web.rs`, `agentz_client/src/web/bare.rs`): the bare
@@ -4517,9 +4561,8 @@ backend), single-threaded, so the page needs no cross-origin isolation.
 - **Drawing**: WebGPU where the browser has it, else WebGL2 (`gpui_web`'s
   `initialize_graphics`, through wgpu's `webgl` backend).
 - **What it can't do**: keep a server running or download updates (the page is the update),
-  open a machine's files or folders with the system (Open In…, a skill's Open, revealing a
-  file), or draw a glyph its bundled fonts lack: a browser gives a page no system fonts to
-  fall back on, so a shell prompt's symbols (oh-my-zsh's ➜) show as boxes in terminals.
+  reach machines over SSH, or open another computer's files with its apps
+  (`design/web-parity.md` lists each, with t3code's own choice).
 - **Storage** (`storage.rs`, `web_storage.rs`): what the app keeps in files (settings,
   saved machines, layout, theme, viewed threads) goes to `localStorage` under
   `agentZ:<path>`, and each paired machine's device token under `agentZ:device-tokens`, by
@@ -4529,7 +4572,9 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   `Connector`: the first network route of the machine's plan that this browser holds a token
   for, over a to `wss://<address>/connect`, or `ws://` for `127.0.0.1` (which `agentz-server
   pair` prints with Browsers alone, and where the server takes plain WebSockets; browsers
-  trust loopback from an https page), or as typed with `http://` or `ws://`;
+  trust loopback from an https page, though Chrome asks once to let a public page reach the
+  local network, and headless Chromium needs the `local-network-access` permission granted),
+  or as typed with `http://` or `ws://`;
   `NetworkHello` with the device token, then the normal handshake and protocol, one JSON
   message per text frame (`network/websocket.rs` on the server). A refused token shows the
   machine as needing attention, with how to pair again; a machine whose server is older than
@@ -4550,7 +4595,9 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   the pairing link or the printed line into either field fills both. Opening the app from a
   pairing link (`/pair#<address>/<secret>`) opens it filled in and takes the secret out of
   the address bar. The browser redeems the code with `NetworkHello::Pair` (kind Browser,
-  named from its user agent, "Chrome on macOS"), keeps the token, and saves the machine under
+  named from its user agent, "Chrome on macOS") on a bare connection (`agentz_client::web::pair`),
+  which a server of any protocol version answers, so it pairs with one older than the page and
+  then offers its update. It keeps the token, and saves the machine under
   its hostname, or adds the address to the machine of the same id. Removing a machine forgets
   its tokens. Machines reached only over SSH can't be
   added from a browser.

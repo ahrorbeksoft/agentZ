@@ -4,6 +4,7 @@ use crate::display::WebDisplay;
 use crate::events::EventListenerHandle;
 use crate::http_client::FetchHttpClient;
 use crate::keyboard::WebKeyboardLayout;
+use crate::notifications::WebNotifications;
 use crate::text_system::WebTextSystem;
 use crate::window::WebWindow;
 use anyhow::Result;
@@ -46,6 +47,9 @@ pub struct WebPlatform {
     last_cursor_css: Rc<Cell<&'static str>>,
     gestures: Rc<WebGestures>,
     _cursor_restore_listeners: Vec<EventListenerHandle>,
+    notifications: WebNotifications,
+    /// The page's `online` and `visibilitychange` listeners standing in for the system's wake.
+    wake_listeners: RefCell<Vec<EventListenerHandle>>,
 }
 
 /// Gesture feel for the browser, chosen so touch scrolling matches the host
@@ -171,6 +175,8 @@ impl WebPlatform {
         let browser_window =
             web_sys::window().expect("must be running in a browser window context");
         let platform_info = crate::events::platform_info(&browser_window);
+        // A Mac's browser binds Cmd where a PC's binds Ctrl, from the same build.
+        gpui::Keystroke::set_static_bindings_host_os(platform_info.os);
         let dispatcher = Arc::new(WebDispatcher::new(
             browser_window.clone(),
             allow_multi_threading,
@@ -210,6 +216,8 @@ impl WebPlatform {
             last_cursor_css,
             gestures,
             _cursor_restore_listeners: cursor_restore_listeners,
+            notifications: WebNotifications::default(),
+            wake_listeners: RefCell::new(Vec::new()),
         }
     }
 
@@ -505,6 +513,22 @@ impl Platform for WebPlatform {
         false
     }
 
+    fn show_system_notification(&self, notification: gpui::SystemNotification) {
+        self.notifications.show(notification);
+    }
+
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
+        self.notifications.dismiss(tag);
+        Task::ready(())
+    }
+
+    fn on_system_notification_response(
+        &self,
+        callback: Box<dyn FnMut(gpui::SystemNotificationResponse)>,
+    ) {
+        self.notifications.on_response(callback);
+    }
+
     fn reveal_path(&self, _path: &Path) {}
 
     fn open_with_system(&self, _path: &Path) {}
@@ -521,7 +545,45 @@ impl Platform for WebPlatform {
     // Page Visibility API, which drives `WindowVisibility` instead.
     fn on_system_sleep(&self, _callback: Box<dyn FnMut()>) {}
 
-    fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}
+    /// A page has no sleep and wake of its own. What a connection notices them by is the
+    /// network coming back (`online`) and the tab shown again after the browser left it
+    /// hidden, maybe throttled, as t3code's web app wakes its connections
+    /// (`connection/platform.ts`). Run once the event's handler returns, outside any of GPUI's
+    /// own work.
+    fn on_system_wake(&self, callback: Box<dyn FnMut()>) {
+        let callback = Rc::new(RefCell::new(callback));
+        let wake = move || {
+            let callback = callback.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Ok(mut callback) = callback.try_borrow_mut() {
+                    callback();
+                }
+            });
+        };
+        let mut listeners = self.wake_listeners.borrow_mut();
+        listeners.clear();
+        let on_online = wake.clone();
+        listeners.push(EventListenerHandle::add(
+            self.browser_window.as_ref(),
+            "online",
+            move |_| on_online(),
+        ));
+        if let Some(document) = self.browser_window.document() {
+            let shown = document.clone();
+            listeners.push(EventListenerHandle::add(
+                document.as_ref(),
+                "visibilitychange",
+                move |_| {
+                    let state = js_sys::Reflect::get(&shown, &"visibilityState".into())
+                        .ok()
+                        .and_then(|state| state.as_string());
+                    if state.as_deref() == Some("visible") {
+                        wake();
+                    }
+                },
+            ));
+        }
+    }
 
     fn set_menus(&self, _menus: Vec<Menu>, _keymap: &Keymap) {}
 

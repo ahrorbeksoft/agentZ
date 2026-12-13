@@ -258,7 +258,8 @@ impl ThreadInspector {
         let icon = machines.machine_icon(machine, cx);
         let route_mark = machines.route_mark(machine, cx);
         let folder = self.store.read(cx).thread_folder(self.thread_id);
-        let is_local = machine == MachineId::Local;
+        // Revealed by the system the user is at: This Mac's, or a browser's own computer's.
+        let is_local = crate::machine_files::can_reveal(machine, cx);
         rows::row_frame("inspector-machine")
             .debug_selector(|| "inspector-machine".into())
             .pr_1()
@@ -293,7 +294,9 @@ impl ThreadInspector {
                                 };
                                 Tooltip::with_meta(title, None, path.clone(), cx)
                             })
-                            .on_click(move |_, _, cx| cx.reveal_path(&folder)),
+                            .on_click(move |_, _, cx| {
+                                crate::machine_files::reveal(machine, &folder, cx)
+                            }),
                     )
             }))
             .into_any_element()

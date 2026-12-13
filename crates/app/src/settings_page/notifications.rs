@@ -25,6 +25,40 @@ impl SettingsPage {
             settings.notify_when_unfocused,
         );
         let app_settings = self.app_settings.clone();
+        // A browser shows them only once the user allows it, as t3code's web app asks: the
+        // switch is on only then, and turning it on asks.
+        #[cfg(target_family = "wasm")]
+        let (notify, notify_description, notify_disabled) = {
+            use gpui_web::notifications;
+            if !notifications::is_supported() {
+                (
+                    false,
+                    "Notifications need a browser that has them, on a secure page.",
+                    true,
+                )
+            } else if notifications::permission_denied() {
+                // t3code's words for a refused permission.
+                (
+                    false,
+                    "Allow notifications for this site in your browser or system settings, then \
+                     turn this on again.",
+                    false,
+                )
+            } else {
+                (
+                    notify && notifications::permission_granted(),
+                    "Shows a notification when an agent finishes or needs input while another \
+                     tab or app is in front. The browser asks first.",
+                    false,
+                )
+            }
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let (notify_description, notify_disabled) = (
+            "Shows a system notification when an agent finishes or needs input while \
+             another app is in front.",
+            false,
+        );
         vec![
             render_section(
                 "Sounds",
@@ -53,11 +87,27 @@ impl SettingsPage {
                 "System notifications",
                 vec![render_row_with_reset(
                     "Notify when agentZ isn't focused",
-                    "Shows a system notification when an agent finishes or needs input while \
-                     another app is in front.",
+                    notify_description,
                     Switch::new("notify-when-unfocused", notify.into())
+                        .disabled(notify_disabled)
                         .on_click(move |state, _, cx| {
                             let enabled = *state == ToggleState::Selected;
+                            #[cfg(target_family = "wasm")]
+                            if enabled && !gpui_web::notifications::permission_granted() {
+                                let asked = gpui_web::notifications::request_permission();
+                                let app_settings = app_settings.clone();
+                                cx.spawn(async move |cx| {
+                                    let granted = asked.await;
+                                    app_settings.update(cx, |store, cx| {
+                                        store.update(
+                                            |settings| settings.notify_when_unfocused = granted,
+                                            cx,
+                                        )
+                                    });
+                                })
+                                .detach();
+                                return;
+                            }
                             app_settings.update(cx, |store, cx| {
                                 store
                                     .update(|settings| settings.notify_when_unfocused = enabled, cx)
