@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 mod windows;
 
 #[cfg(windows)]
-pub use windows::user_sid;
+pub use windows::{server_pipe, user_sid};
 
 const DATA_DIR_ENV_VAR: &str = "AGENTZ_DATA_DIR";
 

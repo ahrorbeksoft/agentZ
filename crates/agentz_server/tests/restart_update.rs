@@ -1,10 +1,9 @@
-#![cfg(unix)]
-
 //! Updating a server that can't hand off (round topic 8 A in `design/windows/`), run as
-//! processes against scratch data directories: `AGENTZ_NO_HAND_OFF` makes a Unix server update
-//! by restarting, as a Windows server does. The new binary goes in with the running one
-//! renamed aside, the server stops and starts it at the same path, and the turns it cut short
-//! continue; a new binary that doesn't start is replaced by the one before, started again.
+//! processes against scratch data directories: on Windows, and on Unix with
+//! `AGENTZ_NO_HAND_OFF`, which makes a server there update by restarting as a Windows server
+//! does. The new binary goes in with the running one renamed aside, the server stops and
+//! starts it at the same path, and the turns it cut short continue; a new binary that doesn't
+//! start is replaced by the one before, started again.
 
 #![allow(
     clippy::disallowed_methods,
@@ -12,7 +11,9 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use agentz_client::Connection;
@@ -28,12 +29,36 @@ use futures::StreamExt as _;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A data directory whose `server.sock` fits in `SUN_LEN`.
+#[cfg(unix)]
 fn data_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("az")
         .tempdir_in("/tmp")
         .expect("temp dir")
 }
+
+#[cfg(windows)]
+fn data_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("az")
+        .tempdir()
+        .expect("temp dir")
+}
+
+/// Where the server on the data directory listens: its `server.sock`, or on Windows the
+/// named pipe its folder names.
+fn socket(data_dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    return paths::server_pipe(data_dir);
+    #[cfg(not(windows))]
+    data_dir.join("server.sock")
+}
+
+const SERVER_FILE_NAME: &str = if cfg!(windows) {
+    "agentz-server.exe"
+} else {
+    "agentz-server"
+};
 
 /// `program` on the data directory, as a server that can't hand off.
 fn command(program: &Path, data_dir: &Path, arguments: &[&str]) -> Command {
@@ -101,6 +126,7 @@ fn pid(data_dir: &Path) -> String {
         .to_string()
 }
 
+#[cfg(unix)]
 fn is_running(pid: &str) -> bool {
     Command::new("kill")
         .args(["-0", pid])
@@ -108,6 +134,15 @@ fn is_running(pid: &str) -> bool {
         .status()
         .expect("kill")
         .success()
+}
+
+#[cfg(windows)]
+fn is_running(pid: &str) -> bool {
+    let output = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("tasklist");
+    String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
 }
 
 fn wait_for_exit(pid: &str) {
@@ -120,10 +155,21 @@ fn wait_for_exit(pid: &str) {
 
 /// The servers running from the binaries in `bin_dir`.
 fn servers_running_from(bin_dir: &Path) -> Vec<String> {
+    #[cfg(unix)]
     let output = Command::new("ps")
         .args(["-axo", "pid=,command="])
         .output()
         .expect("ps");
+    #[cfg(windows)]
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='agentz-server.exe'\" | \
+             ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
+        ])
+        .output()
+        .expect("powershell");
     let folder = bin_dir
         .file_name()
         .expect("a folder name")
@@ -141,7 +187,7 @@ fn servers_running_from(bin_dir: &Path) -> Vec<String> {
 
 /// What the server on the data directory says of itself.
 fn welcome(data_dir: &Path) -> ServerWelcome {
-    let socket = data_dir.join("server.sock");
+    let socket = socket(data_dir);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -159,7 +205,7 @@ fn welcome(data_dir: &Path) -> ServerWelcome {
 /// A copy of the server in a folder of its own, and its bytes.
 fn server_copy() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
     let bin_dir = tempfile::tempdir().expect("temp dir");
-    let installed = bin_dir.path().join("agentz-server");
+    let installed = bin_dir.path().join(SERVER_FILE_NAME);
     std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
     let binary = std::fs::read(&installed).expect("reads the server");
     (bin_dir, installed, binary)
@@ -268,7 +314,12 @@ fn a_new_binary_that_doesnt_start_is_replaced_by_the_one_before() {
     let data_dir = data_dir();
     let _stops = StopsServer(data_dir.path());
     let (bin_dir, installed, binary) = server_copy();
+    // A program that starts and exits 1: a script on Unix, and on Windows, which runs only
+    // `.exe`s, `where.exe`, which without arguments does.
+    #[cfg(unix)]
     let broken = b"#!/bin/sh\necho 'not a server' >&2\nexit 1\n".to_vec();
+    #[cfg(windows)]
+    let broken = std::fs::read(r"C:\Windows\System32\where.exe").expect("reads where.exe");
     let release = releases::test_support::FakeRelease::serve(
         "99.0.0",
         vec![(release_asset(), releases::test_support::gzip(&broken))],
@@ -311,7 +362,9 @@ fn a_new_binary_that_doesnt_start_is_replaced_by_the_one_before() {
 }
 
 /// The boot service's launcher follows the server a restart started, as it follows a
-/// handoff, rather than starting another.
+/// handoff, rather than starting another. Windows has no launcher: its Run entry starts the
+/// server once.
+#[cfg(unix)]
 #[test]
 fn the_launcher_follows_a_restart() {
     let data_dir = data_dir();
@@ -407,9 +460,17 @@ async fn wait_for_thread(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_the_restart_cut_short_continues() {
     let path = std::env::var_os("PATH").unwrap_or_default();
+    let python_names: &[&str] = if cfg!(windows) {
+        &["python.exe", "python3.exe"]
+    } else {
+        &["python3"]
+    };
     let Some(python) = std::env::split_paths(&path)
-        .map(|dir| dir.join("python3"))
-        .find(|candidate| candidate.is_file())
+        .flat_map(|dir| python_names.iter().map(move |name| dir.join(name)))
+        // Not the Microsoft Store's stand-in, which only offers to install Python.
+        .find(|candidate| {
+            candidate.is_file() && !candidate.to_string_lossy().contains("WindowsApps")
+        })
     else {
         eprintln!("skipping: python3 not found");
         return;
@@ -435,7 +496,7 @@ async fn a_turn_the_restart_cut_short_continues() {
         serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
     )
     .expect("the mock's account");
-    let socket = data_dir.path().join("server.sock");
+    let socket = socket(data_dir.path());
     let server = Path::new(env!("CARGO_BIN_EXE_agentz-server"));
     let output = run(server, data_dir.path(), &["start"]);
     assert!(output.status.success(), "{}", output_text(&output));

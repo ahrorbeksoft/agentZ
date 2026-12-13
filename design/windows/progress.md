@@ -14,8 +14,8 @@ Done:
 
 Left:
 
-- The workflow has been added and the same commands pass locally; no release installer job
-  exists yet.
+- The workflow has been added and the same commands pass locally. The release job for Windows
+  is in `release.yml` (section 6).
 
 ## 2. The server on Windows
 
@@ -60,9 +60,8 @@ Left:
 - The six Unix-oriented server integration-test binaries are entirely `cfg(unix)` for now,
   so Windows lacks their end-to-end update/restart/SSH/browser coverage even though the
   library tests pass.
-- Restart-based update (decision 8 A) is built (section 5) but not yet run on Windows.
-  `RemotePlatform` has no Windows variant and release assets are still gzip Unix server
-  binaries, so `update --latest` and the app's download have nothing to fetch for Windows yet.
+- Restart-based update (decision 8 A) is built and run on Windows (section 5). Release
+  assets, `RemotePlatform`'s Windows variant and the installer are section 6.
 - Local-server discovery, Windows process-environment reading, foreground-process detection,
   usage-history file identity/deduplication, full pastures copy semantics, browser shim
   completeness, firewall prompting and network listening behavior are unfinished or only
@@ -234,10 +233,56 @@ there):
 - The detached start (`spawn_server`: `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS`) from a
   server that is itself detached, and the restarted server continuing ConPTY terminals'
   agent CLIs.
-- The `tests/restart_update.rs` cases are `cfg(unix)` (they share the Unix harness); porting
-  them needs Windows' process listing and a non-shell broken binary (a `.exe` that exits 1).
-- Release assets and `RemotePlatform` for Windows, so `update --latest` has something to
-  download.
+- `tests/restart_update.rs` now runs on Windows too (section 6): processes are listed with
+  `tasklist` and `Get-CimInstance`, the broken binary is a copy of `where.exe`, the socket is
+  the data directory's pipe, and only the boot-service launcher's case stays Unix-only. The
+  saved turn-in-progress test is folded into its turn case.
+
+## 6. Releases and installing (decision 4 A)
+
+Built on macOS, on branch `agentz/76dd0b64` (Releases and Installing on Windows in
+`docs/architecture.md`):
+
+- `release.yml` has a `windows` job on `windows-latest`: it builds the server with
+  `tooling/build-remote-servers.sh x86_64-pc-windows-msvc` and the setup with
+  `tooling/bundle-windows.ps1`, both with a static C runtime (no VC++ redistributable), and
+  uploads `agentZ-windows-x86_64-setup.exe` and `agentz-server-x86_64-pc-windows-msvc.gz`,
+  which the release job's `SHA256SUMS` covers by the existing names.
+- `RemoteOs::Windows` (`agentz_client::ssh`) maps a server's `Windows` to
+  `x86_64-pc-windows-msvc`, so `update --latest` and Update Server find the server asset;
+  `releases::app_asset_name("windows", …)` names the setup for the app's own update.
+- The setup is Inno Setup 6, as the plan names (`crates/app/resources/windows/agentZ.iss`):
+  per user with no admin, into `%LOCALAPPDATA%\Programs\agentZ`, a Start menu entry, an
+  optional desktop icon, an uninstaller that runs `agentz-server service uninstall`. It ships
+  only `agentz.exe`, `agentz-server.exe` and the icon: the server writes its embedded ConPTY
+  beside itself, so the setup has no files a running server holds. Over a running install it
+  renames `agentz.exe` and `agentz-server.exe` aside to `.….exe.previous` instead of closing
+  them; the next start of each deletes the copy aside.
+- The server asset stays a gzipped `.exe`, following the existing naming, not the plan's
+  `.zip`: ConPTY is inside it.
+- `site/install.ps1` is `install.sh`'s counterpart: it runs the setup silently, or with
+  `--server` puts the server alone in `~\.agentz\server`, adds that folder to the user's
+  PATH and runs `agentz-server update`. Both are checked against `SHA256SUMS`, and it reads
+  `AGENTZ_RELEASES_URL` (a fake release) and `AGENTZ_VERSION`.
+- The app's update on Windows downloads the setup and runs it silently over its own folder
+  (only from `%LOCALAPPDATA%\Programs\agentZ`), then Restart relaunches `agentz.exe`; the
+  server in that folder takes over as Update does elsewhere.
+- `tests/restart_update.rs` runs on Windows (section 5's Left).
+
+Verified on macOS: `cargo clippy` for the touched crates, `cargo test -p releases -p
+agentz_client`, and `cargo test -p agentz_server --test restart_update` (4 passed).
+
+Left:
+
+- Nothing of this section was built or run on Windows: the box's SSH connection was down for
+  the whole round. Its `cfg(windows)` code (`updates/install.rs`'s `run_setup`, the test's
+  Windows helpers) is not yet compiled. To check there: Windows clippy and tests,
+  `tests/restart_update.rs` (with the turn in progress), `bundle-windows.ps1`, `install.ps1`
+  and `--server` against a fake release in a scratch profile, `update --latest`, and the
+  app's update and restart.
+- The `windows` release job hasn't run on GitHub; Inno Setup comes from Chocolatey there.
+- No arm64 build, and neither the setup nor the binaries are signed (SmartScreen warns).
+- SSH install to a Windows machine isn't built (`uname` gives no `Windows`).
 
 ## Checks run on this machine
 

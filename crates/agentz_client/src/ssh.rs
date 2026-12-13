@@ -88,11 +88,13 @@ pub struct RemotePlatform {
 }
 
 impl RemotePlatform {
-    /// herdr's `RemotePlatform::from_uname`.
+    /// herdr's `RemotePlatform::from_uname`. `Windows`, which `uname` never prints, is how a
+    /// server's welcome and `windows_host`'s probe name Windows here.
     pub fn from_uname(os: &str, arch: &str) -> Result<Self> {
         let parsed_os = match os.trim() {
             "Linux" => Some(RemoteOs::Linux),
             "Darwin" => Some(RemoteOs::Macos),
+            "Windows" => Some(RemoteOs::Windows),
             _ => None,
         };
         let parsed_arch = match arch.trim() {
