@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! `Request::HandOff` against the real binary: the server that takes over runs the same
 //! terminal processes, with their screens, and the same agents, in the middle of their turns.
 

@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Agents' login pages, which the mock agent opens with `xdg-open`: agentZ's own (the real
 //! `agentz-server open-url`). On a machine reached over SSH, the page reaches the clients instead
 //! of a browser there, and the browser's redirect to the agent's callback then logs it in. On

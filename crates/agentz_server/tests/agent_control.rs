@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Agent control end to end: the mock agent starts the real `agentz-server mcp-bridge` it's
 //! given with its session and calls tools through it, and the CLI calls them as a thread.
 

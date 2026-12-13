@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! `agentz-server start`, `proxy`, `stop` and `update`, run as processes against a scratch data
 //! directory.
 

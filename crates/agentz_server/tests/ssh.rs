@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Connecting over SSH, with a stand-in for `ssh` that runs the remote command here, under a
 //! scratch home and data directory. Everything else is real: the probe, the upload, the
 //! proxy, and the server it starts.

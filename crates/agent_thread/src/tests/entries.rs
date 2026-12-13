@@ -5,7 +5,10 @@ use super::*;
 
 #[test]
 fn mentions_of_paths_with_spaces_stay_one_link() {
+    #[cfg(not(windows))]
     let path = PathBuf::from("/Users/me/Desktop/Screen Recording 1.mov");
+    #[cfg(windows)]
+    let path = PathBuf::from(r"C:\Users\me\Desktop\Screen Recording 1.mov");
     assert_eq!(
         message_markdown(&[
             MessagePart::Text("look at ".into()),
@@ -14,7 +17,11 @@ fn mentions_of_paths_with_spaces_stay_one_link() {
                 contents: None,
             },
         ]),
-        "look at [@Screen Recording 1.mov](file:///Users/me/Desktop/Screen%20Recording%201.mov)"
+        if cfg!(windows) {
+            "look at [@Screen Recording 1.mov](file:///C:/Users/me/Desktop/Screen%20Recording%201.mov)"
+        } else {
+            "look at [@Screen Recording 1.mov](file:///Users/me/Desktop/Screen%20Recording%201.mov)"
+        }
     );
     assert_eq!(
         mention_link("a b.md", "file:///tmp/a b.md"),

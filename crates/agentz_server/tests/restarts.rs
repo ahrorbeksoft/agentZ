@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! A crash of the real binary in the middle of a turn: the server started again continues it,
 //! from what it noted as the turn started, since a crash saves nothing at that moment.
 
