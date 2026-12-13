@@ -157,6 +157,51 @@ async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
     assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
 }
 
+/// The answer to the prompt a message was steered into reaches the thread after what the
+/// agent sent behind it: it waits for the turn's checkpoint, and for its future, which a busy
+/// machine runs late. The reply to the steered message, begun by then, stays one message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_doesnt_split_the_reply_to_a_steered_message() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    // A slow checkpoint at the turn's end, so the answer comes mid-reply.
+    thread.update(|thread| {
+        thread.set_turn_hook(Arc::new(|point| {
+            async move {
+                if point == TurnPoint::Ended {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+            }
+            .boxed()
+        }))
+    });
+    thread.update(|thread| thread.send("running".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| has_tool_call(thread, &running))
+        .await;
+    thread.update(|thread| {
+        thread.show_steering(QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("slow"),
+        });
+        thread.steer(1, "slow".into());
+    });
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && last_agent_message(thread).as_deref() == Some("One two three four five")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["running", "slow"]);
+    assert_eq!(agent_messages(&thread.thread), ["One two three four five"]);
+}
+
 /// A task's result sent into a v2 turn isn't the user's: it never shows as steering, and it
 /// reaches the agent as a steer does, the command going on in the background. It's marked as
 /// a notice.

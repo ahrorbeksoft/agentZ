@@ -94,9 +94,13 @@ impl AgentThread {
 
     /// Keeps the thread working past its prompt's answer, as the agent's work of its own, so
     /// what it does next is one turn with this one: one footer, and no idle thread between.
+    ///
+    /// It doesn't start a new message: the answer reaches the thread after what the agent sent
+    /// behind it (it waits for its future, and the turn's checkpoint), so the agent's next
+    /// reply may have begun already. That reply starts its message where the agent says so,
+    /// in order: its `running` after `idle`, or the message sent into the turn that it took.
     pub(crate) fn go_on_past_prompt(&mut self) {
         self.working_on_its_own = true;
-        self.new_message_due = true;
     }
 
     /// The agent's work of its own ended. It's a turn, so the owner's work after a turn (a
@@ -154,9 +158,14 @@ impl AgentThread {
         if !self.is_own_session(&session) {
             return;
         }
-        self.agent_state = Some(state);
+        let previous = self.agent_state.replace(state);
         match state {
             AgentState::Running | AgentState::RequiresAction => {
+                // Work after `idle` is a reply of its own, even before the answer to the
+                // prompt that `idle` ended reaches the thread.
+                if previous == Some(AgentState::Idle) {
+                    self.new_message_due = true;
+                }
                 if !self.is_working() && self.view.state.status == ConnectionStatus::Ready {
                     self.start_own_work();
                 }
