@@ -9,7 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, anyhow};
+#[cfg(not(windows))]
+use anyhow::anyhow;
+use anyhow::{Context as _, Result};
 use http_client::HttpClient;
 use releases::{DownloadError, DownloadStep, FailedStep, Release};
 use tokio::process::Command;
