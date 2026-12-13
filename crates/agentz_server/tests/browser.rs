@@ -279,7 +279,12 @@ fn real_xdg_open() -> (tempfile::TempDir, PathBuf) {
     let opened = real.path().join("opened");
     std::fs::write(
         real.path().join("xdg-open"),
-        format!("#!/bin/sh\necho \"$1\" > '{}'\n", opened.display()),
+        // Written aside and renamed into place, so a test polling for it never reads it
+        // half-written.
+        format!(
+            "#!/bin/sh\necho \"$1\" > '{0}.part' && /bin/mv '{0}.part' '{0}'\n",
+            opened.display()
+        ),
     )
     .expect("write");
     std::fs::set_permissions(
