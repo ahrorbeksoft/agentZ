@@ -499,7 +499,8 @@ ConPTY and restarting to update (each under its own feature):
   reads the agent's own environment from it as Linux reads `environ`.
 - **Local servers** (`local_servers.rs`): Windows' own TCP table of listeners with their pids
   (`GetExtendedTcpTable`, what `netstat -ano` shows), and each one's environment as above;
-  stopped with `taskkill /T`.
+  stopped with `taskkill /T`, forced at once for a console program (a dev server), which has
+  no window to ask.
 - **Usage history's file identity** (`usage_history/files.rs`): the volume's serial number and
   the file's index (`GetFileInformationByHandle` on a handle that asks for no access), which
   its metadata doesn't carry.
@@ -519,6 +520,17 @@ ConPTY and restarting to update (each under its own feature):
   (a copy across volumes), which `main` runs as `open-url` when started by that name (a batch
   file would hand a page's `&` to `cmd`). Outside a login the page opens in the default
   browser through Explorer. `PATH` is joined with `;`.
+- **Starting the server** (`windows_spawn.rs`): `start`, a restart and the Run entry start
+  `run` with `CreateProcessW` and a handle list (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), so it
+  inherits its log and `NUL` and nothing else. Windows hands a child every inheritable
+  handle, and std's `Command` can't name which: from Git Bash over SSH, `start` held bash's
+  copies of sshd's pipes (MSYS passes them to every native program), the server inherited
+  them, and the SSH session stayed open as long as the server ran.
+- **The firewall**: nothing of agentZ's. Turning This network on makes the server listen on
+  every address, and Windows Defender Firewall asks the user then, the first time, whether
+  `agentz-server.exe` may take connections, as it does for any program (the decisions name no
+  firewall handling, so none was added). Tailscale's connections are let in by the same rule
+  where it covers the network profile Windows gave Tailscale's adapter.
 
 ### Windows
 
@@ -4255,6 +4267,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   (`Ssh::run_server`). sshd ends every process of a session with it (a kill-on-close job), so
   a `proxy` or `start` running in such a job starts `agentz-server start` through WMI's
   `Win32_Process.Create`, with its environment, which starts the server outside the job.
+  It's started detached: WMI refuses `CREATE_NO_WINDOW` as an invalid parameter (21).
 - **From the Windows app** (decision 16 A): `%SystemRoot%\System32\OpenSSH\ssh.exe`, which
   reads `~\.ssh\config` and uses Windows' ssh-agent. It has no ControlMaster, so each command,
   upload and the proxy is a connection of its own, and a forwarded port is an

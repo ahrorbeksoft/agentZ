@@ -1,8 +1,7 @@
 //! Making a pasture, as cow's `create` does: a copy-on-write clone of the project (APFS's
-//! `clonefile`, a reflink on Linux, a block clone on Windows' ReFS: [`windows_copy`]), put
-//! on its branch, its git fixed up and its runtime
-//! files removed, and whether this machine can make one; and deleting its build output, as
-//! cow's `clean` does.
+//! `clonefile`, a reflink on Linux, a block clone on Windows' ReFS: `windows_copy`), put on
+//! its branch, its git fixed up and its runtime files removed, and whether this machine can
+//! make one; and deleting its build output, as cow's `clean` does.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

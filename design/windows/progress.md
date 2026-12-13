@@ -25,8 +25,9 @@ Done:
   `interprocess` with an owner-only security descriptor. The app, `agentz-server call`,
   `proxy` and `mcp-bridge` use it.
 - `agentz-server start` detaches the server with `CREATE_NEW_PROCESS_GROUP |
-  DETACHED_PROCESS`; `status`, `call` and `stop` work. A server that refuses this protocol
-  is stopped with `TerminateProcess`.
+  CREATE_NO_WINDOW` through `CreateProcessW` with a handle list (`windows_spawn.rs`), so it
+  inherits only its log and `NUL`; `status`, `call` and `stop` work. A server that refuses
+  this protocol is stopped with `TerminateProcess`.
 - Agents and terminals are put in job objects using `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`;
   stopping a tree falls back to `taskkill /T` where needed.
 - Microsoft ConPTY 1.24 (`conpty.dll` and `OpenConsole.exe`, x64) is embedded in
@@ -55,21 +56,70 @@ Verified:
   through the terminal's job object (no fallback error in the server log).
 - The mock Python agent completed a prompt end to end (`Echo: hello`).
 
+Built on branch `agentz/3a1e836c` (`w-server`) and verified on the box on December 13,
+2026 (the server's pieces in `docs/architecture.md`, "Windows (the server)"):
+
+- Windows clippy warnings: the ~45 dead-code and unused-import warnings (the handoff's
+  pausing, stopped saves, kept socket copies and screen replay; `/proc` and `lsof` parsers;
+  tests whose fakes are shell scripts) are gated with `cfg`, no `allow`s; the two
+  `cfg_attr(not(unix), allow(dead_code))` there were replaced too. `cargo clippy -p
+  agentz_server -p agentz_client -p paths -p agent_thread --all-targets` is clean on the box.
+  Main's Windows build was broken by the WSL check in `terminal_shells.rs` (an iterator
+  borrowing its registry key); fixed.
+- Other processes (`windows_processes.rs`, `sysinfo`): environment, command line and folder
+  of the user's own processes; foreground detection through nested shells and launchers. A
+  real ConPTY pane ran `python <folder>\codex` at PowerShell's prompt and was shown as Codex,
+  then not once it ended (`tests::spaces::agents_started_from_a_panes_shell_are_found`, now
+  run on Windows too).
+- Local servers: `GetExtendedTcpTable` with pids, matched by the listener's environment
+  (read from its PEB; the plan's tree matching wasn't needed). The scan test finds a Python
+  server a thread started and stops it; stopping first failed, since `taskkill` without `/F`
+  can't ask a console program to close, and now ends it at once.
+- Usage history's file identity: volume serial and file index.
+- Pastures (decision 14 A): block clone on ReFS, else a full copy without build output.
+  Verified on a scratch 4 GB ReFS VHD mounted under `C:\azt\w-server` (`AGENTZ_TEST_REFS`):
+  a file and a project folder block-cloned, `target` left out; the full copy on NTFS. Not
+  built: the menu's size estimate ("Full copy, about 1.2 GB"); the app still says "A full copy
+  here: slow, and as big as the project".
+- This network: adapters from `GetAdaptersAddresses` (WSL, Docker and Default Switch left
+  out). A scratch server with This network on listened on `0.0.0.0`, took a connection at
+  the box's address (172.16.255.2), and announced itself over Bonjour.
+- Bonjour: the in-process mDNS responder and browser Linux uses, sharing 5353 with
+  Windows' DNS Client. `bonjour::mdns::tests::a_browser_finds_a_responder` (ignored by
+  default: it needs multicast) passed on the box.
+- The firewall: left to Windows' own prompt when the server first listens on This network
+  (the decisions name no firewall handling). Not seen: the box's firewall is off on every
+  profile, and turning it on there would have touched the other subthreads' SSH.
+- Agents' pages: `BROWSER` names `browser\agentz-open-url.exe`, a hard link to the server
+  binary. On the box the server made the link, Python's `webbrowser` ran it through
+  `BROWSER`, it asked the server over the pipe to hand the page over (refused: no agent ran
+  on that connection) and opened `https://example.com/login?a=1&b=two` intact (through a
+  stand-in Explorer beside it, so no browser opened in session 0).
+- `start` over SSH from Git Bash (main's fix covered PowerShell only): it returned, but the
+  SSH session stayed open until the server was killed. MSYS passes every inheritable handle
+  to a native program, so `start` held bash's copies of sshd's pipes and std's spawn handed
+  them to the server. Now the server gets a handle list; `start` from Git Bash and from
+  PowerShell over SSH returns in 1 and 6 seconds with the server running. Also fixed:
+  decision 15 A's WMI start failed with 21 (WMI refuses `CREATE_NO_WINDOW`), which every
+  `start` under cargo's job (a kill-on-close job, as the tests run) hit; it starts detached.
+  The client also waits up to 5 seconds, not 1, for a free instance of the pipe, which a
+  busy box held up past a second.
+- Integration tests: `tests/binary.rs` (start, proxy, stop, status, pair), `restart_update.rs`
+  and `restarts.rs` run on Windows (`tests/support/processes.rs` lists and ends processes
+  with `sysinfo`), as do the Tailscale tests with a batch-file fake CLI. Still Unix-only:
+  `binary.rs`'s handoff, download and launcher cases; `agent_control.rs` and `browser.rs`,
+  which run the server in-process on a Unix socket (`ServerConfig`'s listener is Unix-only;
+  Windows' pipe listener is in the binary); `handoff.rs` (live handoff is Unix-only by
+  design); `ssh.rs` (Unix SSH shims).
+
 Left:
 
-- The six Unix-oriented server integration-test binaries are entirely `cfg(unix)` for now,
-  so Windows lacks their end-to-end update/restart/SSH/browser coverage even though the
-  library tests pass.
 - Restart-based update (decision 8 A) is built and run on Windows (section 5). Release
   assets, `RemotePlatform`'s Windows variant and the installer are section 6.
-- Local-server discovery, Windows process-environment reading, foreground-process detection,
-  usage-history file identity/deduplication, full pastures copy semantics, browser shim
-  completeness, firewall prompting and network listening behavior are unfinished or only
-  compiled.
-- Tailscale is compile-checked only; no Tailscale installation was on this machine to verify
-  `whois` or `serve`.
-- mDNS/Bonjour is cfg'd out on Windows: `announce` and `browse` report that Bonjour is not
-  available here. This is intentional for now.
+- The firewall prompt and Tailscale access weren't seen: the box's firewall is off and it
+  has no Tailscale (the server's Tailscale code ran only against the fake CLI).
+- Not built on Linux this round (`devbox1` didn't resolve from the Mac, `devbox` timed out).
+  The Linux-only code wasn't changed, only `cfg`s that covered Windows too were narrowed.
 
 ## 3. The app on Windows
 
@@ -158,11 +208,12 @@ Done:
 
 Left:
 
-- The Run entry starts the server once at login; unlike systemd/launchd it does not restart
-  it if it exits, as decision 7 B specifies.
+- None for the Run entry: it starts the server once at login and doesn't restart it if it
+  exits, which is what decision 7 B chose, so nothing was added (w-server, December 13).
 - A custom data directory's Run command depends on the generated batch-file association. The
   default entry is the direct executable command and was not installed on the real profile.
-- Decision 8 A is built (section 5); its tests run on Unix only so far.
+- Decision 8 A is built (section 5); `tests/restart_update.rs` runs on Windows too and passed
+  there (section 2).
 
 ## 5. Updating without a live handoff (decision 8 A)
 
@@ -218,8 +269,9 @@ running `.exe` aside and copying a new one in:
   Windows copy of it didn't get past reading the pipe's name from the log before the box's
   SSH connection closed), and `update --latest` (no Windows release asset yet).
 - Seen there, apart from the restart (it happens with no update): a script that runs
-  `agentz-server start` over SSH doesn't return while the server it started runs. Not yet
-  checked against main without these changes.
+  `agentz-server start` over SSH doesn't return while the server it started runs. Fixed in
+  section 2 (the server's handle list): `start` from Git Bash and PowerShell over SSH
+  returns.
 
 Left for Windows to verify before that (only compiled for it via cfg, not built or run
 there):
@@ -274,10 +326,11 @@ agentz_client`, and `cargo test -p agentz_server --test restart_update` (4 passe
 
 Left:
 
-- Nothing of this section was built or run on Windows: the box's SSH connection was down for
-  the whole round. Its `cfg(windows)` code (`updates/install.rs`'s `run_setup`, the test's
+- `tests/restart_update.rs` passed on the box on December 13 (w-server; all three cases, the
+  turn in progress included, twice in a row). Otherwise nothing of this section was built or
+  run on Windows: the box's SSH connection was down for the whole round. Its `cfg(windows)` code (`updates/install.rs`'s `run_setup`, the test's
   Windows helpers) is not yet compiled. To check there: Windows clippy and tests,
-  `tests/restart_update.rs` (with the turn in progress), `bundle-windows.ps1`, `install.ps1`
+  `bundle-windows.ps1`, `install.ps1`
   and `--server` against a fake release in a scratch profile, `update --latest`, and the
   app's update and restart.
 - The `windows` release job hasn't run on GitHub; Inno Setup comes from Chocolatey there.
