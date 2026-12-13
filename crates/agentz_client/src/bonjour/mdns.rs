@@ -245,3 +245,48 @@ fn browse(socket: &UdpSocket, on_change: &dyn Fn(Vec<FoundServer>), stop: &Atomi
         }
     }
 }
+
+// macOS announces and browses through dns-sd instead.
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use agentz_protocol::network::ServerIdentity;
+
+    use super::*;
+
+    /// A responder on port 5353, shared with the system's own, is found by a browser on the
+    /// same machine. Ignored by default: it needs multicast on the machine's network, which a
+    /// CI runner's may not carry, and a free hand on 5353.
+    #[test]
+    #[ignore = "needs multicast on this machine's network"]
+    fn a_browser_finds_a_responder() {
+        let announcement = Announcement {
+            identity: ServerIdentity {
+                machine_id: format!("mdns-test-{}", std::process::id()),
+                name: "mdns-test".into(),
+                version: "0.0.0".into(),
+            },
+            fingerprint: "ab".repeat(32),
+            port: 7400,
+            addresses: Vec::new(),
+        };
+        let _responder = Responder::start(announcement.clone()).expect("announces");
+        let (sender, found) = std::sync::mpsc::channel();
+        let _browser = Browser::start(Box::new(move |servers| {
+            sender.send(servers).ok();
+        }))
+        .expect("browses");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let servers = found.recv_timeout(left).expect("found within 15 seconds");
+            if let Some(server) = servers
+                .iter()
+                .find(|server| server.identity == announcement.identity)
+            {
+                assert_eq!(server.port, 7400);
+                assert_eq!(server.fingerprint, announcement.fingerprint);
+                return;
+            }
+        }
+    }
+}

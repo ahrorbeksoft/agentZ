@@ -61,11 +61,14 @@ pub fn start_server(executable: &Path, data_dir: &Path) -> Result<u32> {
     std::fs::write(&environment_file, environment)
         .with_context(|| format!("writing {}", environment_file.display()))?;
     let command_line = format!("\"{}\" start", executable.display());
+    // `Win32_ProcessStartup` takes only some creation flags: `CREATE_NO_WINDOW` is refused
+    // as an invalid parameter (21). Detached, `start` has no console at all, and the server
+    // it starts gets a hidden one of its own as anywhere.
     let script = format!(
         "$ErrorActionPreference = 'Stop'\n\
          $environment = [string[]][IO.File]::ReadAllLines({environment_file})\n\
          $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{{\
-         CreateFlags = [uint32]0x08000000; ShowWindow = [uint16]0; \
+         CreateFlags = [uint32]0x8; ShowWindow = [uint16]0; \
          EnvironmentVariables = $environment }}\n\
          $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{\
          CommandLine = {command_line}; CurrentDirectory = {directory}; \

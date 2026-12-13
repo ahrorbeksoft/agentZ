@@ -394,7 +394,12 @@ pub(crate) async fn stop(pid: u32, server_pid: u32) -> Result<()> {
 
 #[cfg(windows)]
 pub(crate) async fn stop(pid: u32, _server_pid: u32) -> Result<()> {
-    taskkill(pid, false).await?;
+    // Asking only reaches programs with a window: a console one, as dev servers are, can
+    // only be ended.
+    if let Err(error) = taskkill(pid, false).await {
+        log::debug!("asking {pid} to close: {error:#}");
+        return taskkill(pid, true).await;
+    }
     let deadline = Instant::now() + STOP_GRACE;
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(250)).await;
