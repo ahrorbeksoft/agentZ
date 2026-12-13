@@ -17,7 +17,15 @@ fn parses_uname() {
             .rust_target(),
         "aarch64-apple-darwin"
     );
+    assert_eq!(
+        RemotePlatform::from_uname("Windows", "x86_64")
+            .expect("parses")
+            .rust_target(),
+        "x86_64-pc-windows-msvc"
+    );
     assert!(RemotePlatform::from_uname("FreeBSD", "amd64").is_err());
+    // Git Bash's `uname` on Windows: installing over SSH there isn't built yet.
+    assert!(RemotePlatform::from_uname("MINGW64_NT-10.0-20348", "x86_64").is_err());
 }
 
 #[test]

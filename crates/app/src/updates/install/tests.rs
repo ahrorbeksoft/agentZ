@@ -131,7 +131,9 @@ fn installs_nothing_that_fails_its_check() -> Result<()> {
 }
 
 /// The swap renames the new app in beside the installed one, the installed one aside, and
-/// the new one to its name; leftovers of an earlier swap don't stop it.
+/// the new one to its name; leftovers of an earlier swap don't stop it. Windows' setup does
+/// its own.
+#[cfg(not(windows))]
 #[test]
 fn swaps_the_app_by_renaming() -> Result<()> {
     let scratch = tempfile::tempdir()?;
@@ -185,12 +187,21 @@ fn says_why_a_build_doesnt_update_itself() {
             server_in(Path::new("/Applications/agentZ.app")),
             PathBuf::from("/Applications/agentZ.app/Contents/MacOS/agentz-server")
         );
+    } else if cfg!(windows) {
+        let app = home.join("AppData/Local/Programs/agentZ");
+        assert_eq!(
+            app_of_executable(&app.join("agentz.exe")),
+            Some(app.clone())
+        );
+        assert_eq!(server_in(&app), app.join("agentz-server.exe"));
+        assert_eq!(previous_path(&app), Some(app.join(".agentz.exe.previous")));
     } else {
         assert_eq!(
             app_of_executable(&home.join(".local/agentz.app/bin/agentz")),
             Some(home.join(".local/agentz.app"))
         );
     }
+    #[cfg(not(windows))]
     assert_eq!(
         app_of_executable(Path::new("/tmp/target/debug/agentz")),
         None

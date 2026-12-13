@@ -236,7 +236,7 @@ server's designated requirement, so it survives updates as the app's does.
   show side by side) builds every platform's server, an app per platform with only its own
   server (`agentZ-macos-aarch64.dmg` and `agentZ-macos-x86_64.dmg`, LZMA-compressed, and
   `agentZ-linux-x86_64.tar.xz` from `tooling/bundle-linux.sh`, on Ubuntu 22.04 for an older
-  glibc), and publishes a GitHub release with them, each server as
+  glibc, and `agentZ-windows-x86_64-setup.exe` from `tooling/bundle-windows.ps1`), and publishes a GitHub release with them, each server as
   `agentz-server-<rust target>.gz`, and `SHA256SUMS`. There's no update server: releases are
   read from GitHub's API (`https://api.github.com/repos/ahrorbeksoft/agentZ/releases/latest`
   or `/releases/tags/v<version>`, unauthenticated, as t3code reads them) by the `releases`
@@ -251,6 +251,21 @@ server's designated requirement, so it survives updates as the app's does.
   panic end every turn. The apps keep the release profile (thin LTO, stripped by the bundle
   scripts): fat LTO took only 4% (0.8 MB) off the Mac download, not worth slower release
   builds that may run out of memory on GitHub's Mac runners.
+- **Windows releases** (round topic 4 A in `design/windows/`, Zed's `bundle-windows.ps1` and
+  `zed.iss`): the `windows` job builds `agentz-server-x86_64-pc-windows-msvc.gz`
+  (`build-remote-servers.sh` in Git Bash; Microsoft's ConPTY is inside the `.exe`, which
+  writes it beside itself, topic 11 B) and the setup, an Inno Setup 6 wizard from
+  `crates/app/resources/windows/agentZ.iss`: per user with no admin
+  (`PrivilegesRequired=lowest`) into `%LOCALAPPDATA%\Programs\agentZ` (`agentz.exe` and
+  `agentz-server.exe` side by side, the icon as `agentZ.ico`, since the `.exe` carries none),
+  a Start menu entry, an uninstaller in Settings › Apps and an unticked desktop icon. Both
+  binaries link the C runtime in (`+crt-static`, as Zed's do), so no Visual C++ runtime is
+  needed. Run over an installed app it closes nothing (`CloseApplications=no`): its
+  `PrepareToInstall` renames the running `agentz.exe` and `agentz-server.exe` aside to
+  `.agentz.exe.previous` and `.agentz-server.exe.previous`, which the next app and server
+  delete as they start. Uninstalling runs `agentz-server service uninstall` (stops the server
+  and removes its Run entry) and leaves `~\.agentz`. Not signed: a browser download gets
+  SmartScreen's warning; `install.ps1` doesn't.
 - **Installing** (`site/install.sh`, served at `https://ahrorbeksoft.github.io/agentZ/install.sh`):
   takes the latest release (or `AGENTZ_VERSION`) and checks it against `SHA256SUMS`. It installs
   the app, or with `--server` (chosen by itself on Linux without `DISPLAY` or
@@ -270,6 +285,16 @@ server's designated requirement, so it survives updates as the app's does.
   `.tar.gz`, which it still installs. On Linux, in a desktop session (or with `AGENTZ_APP=1`), it puts the app in
   `~/.local/agentz.app` as Zed's script puts Zed: `agentz` linked from `~/.local/bin`, and its
   desktop entry in `~/.local/share/applications` pointing there.
+- **Installing on Windows** (`site/install.ps1`, `irm …/install.ps1 | iex`, or `& ([scriptblock]::Create((irm …/install.ps1))) --server`;
+  herdr's script): reads the release from GitHub's API (or `AGENTZ_RELEASES_URL`, as the
+  server does, so the tests' fake release serves it), `AGENTZ_VERSION` as `install.sh`, and
+  checks the download against `SHA256SUMS`. The app: the setup run with `/VERYSILENT
+  /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER` (`/DIR` from `AGENTZ_APP_DIR`), naming where it
+  went from the setup's uninstall record. `--server`: `agentz-server-<arch>-pc-windows-msvc.gz`
+  unpacked to `~\.agentz\server\agentz-server.exe` with `agentz-server.sha256`, the one
+  there renamed aside first (`.agentz-server.exe.previous`); that folder added to the user's
+  `PATH` (Windows has no `~/.local/bin` to link from); then `agentz-server update`, whose
+  failure (a restart that would stop turns) it passes on.
 - **The app's own update** (`updates.rs` with `updates/install.rs`; `design/updates/` topics 1
   A, 4 A, 5 D and 6 C, Zed's `auto_update`, t3code's timing): the app reads the latest release
   15 seconds after it starts, every hour and 15 seconds after the Mac wakes (Settings ›
@@ -293,7 +318,12 @@ server's designated requirement, so it survives updates as the app's does.
   Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2 minutes ago",
   "Downloading agentZ 0.5.1… 42%") and Check Now; the agentZ menu has Check for Updates…,
   which answers in the title bar as Zed's does ("Checking for agentZ Updates…", the download's
-  progress, or "Up to Date" for 4 seconds). The first launch of the version an update
+  progress, or "Up to Date" for 4 seconds). On Windows the download is the setup, run as
+  `install.ps1` runs it with `/DIR` the installed folder and its log in `updates/setup.log`
+  (kept when it fails); it sets the running app and server aside itself, so the app goes on
+  and the next launch deletes `.agentz.exe.previous`. Only `%LOCALAPPDATA%\Programs\agentZ`
+  (from `LOCALAPPDATA`) installs itself there, and the app's server moves with it by
+  restarting into the installed `agentz-server.exe`. The first launch of the version an update
   installed (`updates/updated-to`) shows "Updated to agentZ 0.5.1" in the corner with
   Release Notes (the GitHub release), for 12 seconds (`updates/notice.rs`).
 - **One Update for the app and its servers** (`updates/plan.rs`, `run.rs`, `button.rs`,

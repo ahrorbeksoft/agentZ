@@ -1,0 +1,104 @@
+# Builds target\bundle\agentZ-windows-<arch>-setup.exe, agentZ's per-user Windows setup (round
+# topic 4 A in design\windows\), after Zed's script/bundle-windows.ps1: the app with its server
+# beside it, put together by Inno Setup 6 from crates\app\resources\windows\agentZ.iss.
+# site\install.ps1 and the app's own update run it silently.
+#
+#   tooling\bundle-windows.ps1 [-Target x86_64-pc-windows-msvc]
+#
+# The server is the release build in target\remote-servers that
+# tooling/build-remote-servers.sh makes, built here when it's missing. Both link the C runtime
+# in, as Zed's Windows builds do, so they run where the Visual C++ runtime isn't installed.
+# Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). AGENTZ_RELEASE_TAG, as
+# release.yml sets it, makes a published app, one that updates itself.
+param([string]$Target = "x86_64-pc-windows-msvc")
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+function Invoke-Native {
+    param([string]$Program, [string[]]$Arguments)
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Program $($Arguments -join ' ') failed with exit code $LASTEXITCODE"
+    }
+}
+
+function Find-InnoSetup {
+    $command = Get-Command iscc.exe -ErrorAction SilentlyContinue
+    if ($null -ne $command) {
+        return $command.Source
+    }
+    $candidates = @(
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+    throw "Inno Setup 6 isn't installed; install it with: winget install JRSoftware.InnoSetup"
+}
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $root
+$arch = ($Target -split "-")[0]
+# The workspace's version, as release.yml checks the tag against it.
+$inWorkspacePackage = $false
+$version = $null
+foreach ($line in Get-Content Cargo.toml) {
+    if ($line -match '^\[') {
+        $inWorkspacePackage = $line -eq "[workspace.package]"
+    } elseif ($inWorkspacePackage -and $line -match '^version = "(.*)"$') {
+        $version = $Matches[1]
+        break
+    }
+}
+if (-not $version) {
+    throw "Cargo.toml has no [workspace.package] version"
+}
+$innoSetup = Find-InnoSetup
+
+$previousRustFlags = $env:RUSTFLAGS
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+try {
+    # Without symbols, as bundle-linux.sh builds it; rebuild the same commit with
+    # CARGO_PROFILE_RELEASE_STRIP=debuginfo to read a panic's backtrace.
+    $env:CARGO_PROFILE_RELEASE_STRIP = "symbols"
+    Invoke-Native cargo @("build", "--release", "-p", "app", "--bin", "agentz", "--target", $Target)
+    $server = "target\remote-servers\agentz-server-$Target"
+    if (-not (Test-Path -LiteralPath $server)) {
+        Invoke-Native cargo @("build", "--profile", "release-server", "-p", "agentz_server",
+            "--bin", "agentz-server", "--target", $Target)
+        New-Item -ItemType Directory -Force -Path "target\remote-servers" | Out-Null
+        Copy-Item -LiteralPath "target\$Target\release-server\agentz-server.exe" -Destination $server
+    }
+} finally {
+    $env:RUSTFLAGS = $previousRustFlags
+    Remove-Item Env:\CARGO_PROFILE_RELEASE_STRIP -ErrorAction SilentlyContinue
+}
+
+$stage = Join-Path $root "target\bundle\windows"
+$output = Join-Path $root "target\bundle"
+if (Test-Path -LiteralPath $stage) {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Copy-Item -LiteralPath "target\$Target\release\agentz.exe" -Destination (Join-Path $stage "agentz.exe")
+Copy-Item -LiteralPath $server -Destination (Join-Path $stage "agentz-server.exe")
+Copy-Item -LiteralPath "crates\app\resources\windows\agentZ.ico" -Destination (Join-Path $stage "agentZ.ico")
+
+Invoke-Native $innoSetup @(
+    "/Q",
+    "/DVersion=$version",
+    "/DArch=$arch",
+    "/DSourceDir=$stage",
+    "/DOutputDir=$output",
+    (Join-Path $root "crates\app\resources\windows\agentZ.iss")
+)
+$setup = Join-Path $output "agentZ-windows-$arch-setup.exe"
+if (-not (Test-Path -LiteralPath $setup)) {
+    throw "Inno Setup didn't make $setup"
+}
+Write-Output $setup

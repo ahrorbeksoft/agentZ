@@ -68,6 +68,7 @@ const CONTROL_PATH_EXPANSION: usize = 40 + 17;
 pub enum RemoteOs {
     Linux,
     Macos,
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,11 +85,13 @@ pub struct RemotePlatform {
 }
 
 impl RemotePlatform {
-    /// herdr's `RemotePlatform::from_uname`.
+    /// herdr's `RemotePlatform::from_uname`. `Windows`, which `uname` never prints, is how a
+    /// server's welcome names Windows here; installing over SSH there isn't built yet.
     pub fn from_uname(os: &str, arch: &str) -> Result<Self> {
         let parsed_os = match os.trim() {
             "Linux" => Some(RemoteOs::Linux),
             "Darwin" => Some(RemoteOs::Macos),
+            "Windows" => Some(RemoteOs::Windows),
             _ => None,
         };
         let parsed_arch = match arch.trim() {
@@ -107,6 +110,7 @@ impl RemotePlatform {
         let os = match std::env::consts::OS {
             "linux" => RemoteOs::Linux,
             "macos" => RemoteOs::Macos,
+            "windows" => RemoteOs::Windows,
             _ => return None,
         };
         let arch = match std::env::consts::ARCH {
@@ -125,6 +129,8 @@ impl RemotePlatform {
             (RemoteOs::Linux, RemoteArch::Aarch64) => "aarch64-unknown-linux-musl",
             (RemoteOs::Macos, RemoteArch::X86_64) => "x86_64-apple-darwin",
             (RemoteOs::Macos, RemoteArch::Aarch64) => "aarch64-apple-darwin",
+            (RemoteOs::Windows, RemoteArch::X86_64) => "x86_64-pc-windows-msvc",
+            (RemoteOs::Windows, RemoteArch::Aarch64) => "aarch64-pc-windows-msvc",
         }
     }
 }
@@ -134,6 +140,7 @@ impl std::fmt::Display for RemotePlatform {
         let os = match self.os {
             RemoteOs::Linux => "Linux",
             RemoteOs::Macos => "macOS",
+            RemoteOs::Windows => "Windows",
         };
         let arch = match self.arch {
             RemoteArch::X86_64 => "x86_64",

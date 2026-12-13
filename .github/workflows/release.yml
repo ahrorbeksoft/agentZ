@@ -1,8 +1,9 @@
 # Publishes a release when a version tag is pushed: `git tag v0.1.0 && git push origin v0.1.0`.
 # The tag must match the workspace's version in Cargo.toml. The release has an app per platform,
-# each with only its own server (a DMG per kind of Mac, the x86_64 Linux app as .tar.xz), every
-# platform's server as agentz-server-<rust target>.gz, which the apps download for machines
-# they reach over SSH, and SHA256SUMS, which site/install.sh and the apps check them against.
+# each with only its own server (a DMG per kind of Mac, the x86_64 Linux app as .tar.xz, the
+# x86_64 Windows setup .exe), every platform's server as agentz-server-<rust target>.gz, which
+# the apps download for machines they reach over SSH and servers for `update --latest`, and
+# SHA256SUMS, which site/install.sh, site/install.ps1 and the apps check them against.
 name: Release
 
 on:
@@ -124,9 +125,41 @@ jobs:
           path: target/bundle/agentZ-linux-x86_64.tar.xz
           if-no-files-found: error
 
+  windows:
+    name: Windows app and server
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+      # The server carries Microsoft's ConPTY inside (round topic 11 B in design/windows/).
+      - run: tooling/build-remote-servers.sh x86_64-pc-windows-msvc
+        shell: bash
+      - run: tooling/bundle-windows.ps1 -Target x86_64-pc-windows-msvc
+        shell: pwsh
+      - name: Gather the setup and compress the server
+        shell: bash
+        run: |
+          mkdir -p target/release-assets
+          mv target/bundle/agentZ-windows-x86_64-setup.exe target/release-assets/
+          gzip -9 -n -c target/remote-servers/agentz-server-x86_64-pc-windows-msvc \
+            > target/release-assets/agentz-server-x86_64-pc-windows-msvc.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets-windows
+          path: target/release-assets/
+          if-no-files-found: error
+
   release:
     name: GitHub release
-    needs: [linux-servers, macos-apps, linux-app]
+    needs: [linux-servers, macos-apps, linux-app, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
