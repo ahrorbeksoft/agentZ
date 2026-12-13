@@ -6,6 +6,7 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use agent_thread::ThreadView;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
     AgentSettingsChange, ConnectionId, ErrorResponse, Request, Response, ServerMessage,
     SessionSnapshot,
@@ -17,7 +18,7 @@ use futures::channel::mpsc;
 
 use crate::machine_kind;
 
-use super::{Client, ClientId, Input, Server};
+use super::{Client, ClientId, Input, Server, tools};
 
 impl Server {
     pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
@@ -631,8 +632,33 @@ impl Server {
                 config_id,
                 value,
             } => {
+                let agent_id = match connection {
+                    ConnectionId::Thread(thread_id) => self
+                        .projects
+                        .thread(thread_id)
+                        .and_then(|thread| thread.agent_id.clone())
+                        .map(AgentId::new),
+                    ConnectionId::LoginSession(login_session_id) => self
+                        .login_sessions
+                        .get(&login_session_id)
+                        .map(|session| session.agent_id.clone()),
+                };
+                let grammar = agent_id
+                    .and_then(|agent_id| self.account_description(&agent_id))
+                    .map(|description| description.model_grammar)
+                    .unwrap_or_default();
                 self.update_thread(connection, |thread| {
-                    thread.set_config_option(config_id, value)
+                    // A pick between two pairings of one lead keeps the session's effort.
+                    if tools::fusion_sidekick_pick(
+                        grammar,
+                        thread.config_options(),
+                        &config_id,
+                        &value,
+                    ) {
+                        thread.set_fusion_sidekick(config_id, value)
+                    } else {
+                        thread.set_config_option(config_id, value)
+                    }
                 })?;
                 Ok(Response::Ok)
             }
@@ -790,7 +816,8 @@ impl Server {
                 match change {
                     // An account's own, never Shared's.
                     change @ (AgentSettingsChange::SetLoginMethod(_)
-                    | AgentSettingsChange::SetModels(_)) => {
+                    | AgentSettingsChange::SetModels(_)
+                    | AgentSettingsChange::ForgetFusionSidekick(_)) => {
                         self.update_account_settings(&agent_id, account, |settings| {
                             change.apply(settings)
                         });

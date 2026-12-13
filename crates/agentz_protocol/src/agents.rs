@@ -205,6 +205,27 @@ pub struct AgentSettings {
     /// The account's own model preferences, in place of Shared's (its Models tab's "Use shared
     /// settings" off). `None` follows Shared's, which are the app's.
     pub models: Option<crate::models::ModelPreferences>,
+    /// The default fusion pairing, a `fusion-<lead>-sidekick-<sidekick>` value, for a Devin
+    /// default model that isn't a pairing itself. It follows Shared's defaults like
+    /// `default_mode` does (`design/devin-fusion`, plan §3).
+    pub default_fusion: Option<String>,
+    /// The sidekick each fusion lead last ran with, a per-account memory even while the
+    /// account follows Shared's defaults (decision 3 C).
+    pub fusion_sidekicks: BTreeMap<String, RememberedSidekick>,
+    /// The efforts each model was actually seen offering, by its value: learned from
+    /// sessions' real reports (a model change updates them), so an effort for another model
+    /// than the current one is checked against its own list rather than the last seen
+    /// current's.
+    pub model_efforts: BTreeMap<String, Vec<(String, String)>>,
+}
+
+/// The sidekick a Devin fusion lead last ran with, and when (decision 3 C: each lead
+/// remembers its last sidekick, Forget drops it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RememberedSidekick {
+    /// Its model value (`swe-2-high`), effort included.
+    pub sidekick: String,
+    pub used_at: SystemTime,
 }
 
 /// [`crate::Request::ListAgentSessions`]'s answer: the conversations an agent keeps on the
@@ -297,6 +318,7 @@ impl AgentSettings {
         self.copy_defaults(
             from.default_mode.clone(),
             from.default_config_options.clone(),
+            from.default_fusion.clone(),
         );
     }
 
@@ -306,9 +328,11 @@ impl AgentSettings {
         &mut self,
         mode: Option<acp::SessionModeId>,
         config_options: BTreeMap<String, acp::SessionConfigOptionValue>,
+        default_fusion: Option<String>,
     ) {
         self.default_mode = mode;
         self.default_config_options = config_options;
+        self.default_fusion = default_fusion;
         if self.known_config_options.is_empty() && self.known_modes.is_none() {
             self.copied_defaults = true;
         } else {
@@ -322,6 +346,7 @@ impl AgentSettings {
         self.default_config_options.clear();
         self.last_mode = None;
         self.last_config_options.clear();
+        self.default_fusion = None;
         self.copied_defaults = false;
     }
 
@@ -395,6 +420,43 @@ pub fn select_offers(select: &acp::SessionConfigSelect, value: &acp::SessionConf
             .flat_map(|group| &group.options)
             .any(|option| option.value == *value),
         _ => false,
+    }
+}
+
+/// The first selector of the category among the options: its id, its choices (value id and
+/// name, grouped ones too), and its current value.
+pub fn select_choices(
+    options: &[acp::SessionConfigOption],
+    category: acp::SessionConfigOptionCategory,
+) -> Option<(acp::SessionConfigId, Vec<(String, String)>, String)> {
+    options.iter().find_map(|option| {
+        if option.category.as_ref() != Some(&category) {
+            return None;
+        }
+        let acp::SessionConfigKind::Select(select) = &option.kind else {
+            return None;
+        };
+        Some((
+            option.id.clone(),
+            select_choices_of(select),
+            select.current_value.0.to_string(),
+        ))
+    })
+}
+
+/// A select's choices as `(value, name)`, grouped options flattened in their order.
+pub fn select_choices_of(select: &acp::SessionConfigSelect) -> Vec<(String, String)> {
+    match &select.options {
+        acp::SessionConfigSelectOptions::Ungrouped(choices) => choices
+            .iter()
+            .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
+            .collect(),
+        acp::SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|group| &group.options)
+            .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

@@ -1580,7 +1580,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the server's continuation after a restart is) is named by what the session has as its
   prompt goes (`name_waiting_turn`), not by the agent's defaults it started on: those showed
   as a "High → Default" divider before a continued turn that ran on High. A change of the
-  user's ends that and goes as they pick it. The context ring's last fill is kept there too,
+  user's ends that and goes as they pick it. What the session actually reports — not the
+  optimistic view a change writes first — leaves it on `AgentThreadEvent::ModelReported`
+  (the current model and the effort select's choices, `changed` for a new model,
+  `restoring` while the session's own settings still have another model to land): the
+  account learns each model's effort list (`model_efforts`) and, on Devin's grammar, the
+  sidekick a confirmed fusion pairing used (`fusion_sidekicks`), a mid-turn switch's too —
+  a login session's report teaches efforts but is never a pairing. A launch's
+  named effort rides `required_effort` past the model change and is checked once the
+  settings settle — with no match the launch fails `effort_unavailable` instead of
+  prompting at another (`finish_choices`). A sidekick pick, one pairing of a lead to
+  another, keeps the session's effort the same way without the strict check
+  (`set_fusion_sidekick`). The context ring's last fill is kept there too,
   to show while the session loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
@@ -3137,10 +3148,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the account's Environment, where a login variable set on purpose stays, then the home
   variables and switches, then its key. A home variable that puts the agent in `accounts/`,
   which a server started by an account's agent (one that relaunched the app) inherits, is
-  dropped as the server starts (`agentz_server::inherited_account_variables`). Removing an account stops its agents, then deletes its folder; its threads
+  dropped as the server starts (`agentz_server::inherited_account_variables`). A description
+  also names the agent's model grammar (`AgentDescription::model_grammar`): Devin's
+  (`accounts/devin.rs`) is `ModelGrammar::Devin`, whose
+  `fusion-<lead>-sidekick-<sidekick>` model values pair a lead with the fixed model and
+  effort that does its reading, editing and running (`agentz_protocol::models::devin`,
+  `design/devin-fusion`); every other agent's is `Plain`. Removing an account stops its agents, then deletes its folder; its threads
   stay but fail to start.
   Each account has its own `AgentSettings` (environment, defaults, the options it last
-  offered, its login), since accounts of one agent don't get the same models
+  offered, its login, the effort lists each of its models was seen offering
+  (`model_efforts`), and the fusion sidekicks its threads chose (`fusion_sidekicks` — the
+  last sidekick a lead ran with is the account's own even when it shares defaults)),
+  since accounts of one agent don't get the same models
   (`Server::{account_settings, update_account_settings}`). Once an agent has an account of
   agentZ's, its accounts share an Environment and defaults (`AgentAccounts::shared`,
   `SharedAccountSettings`), started from the account for new threads' without the login
@@ -3162,7 +3181,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   account with its models and modes when an agent has more than one
   (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
   runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
-  threads otherwise, and checks a model against that account's options. The caller's model
+  threads otherwise, and checks a model against that account's options. An account offering
+  what the agent's own entry does says `sameAsAgent` instead of repeating it. The default
+  fusion pairing (`AgentSettings::default_fusion`, `AgentSettingsChange::SetDefaultFusion`)
+  follows Shared's defaults only. The caller's model
   carries over only where the account offers it. A new account copies
   another's settings (`Request::CopyAccountSettings`, `Account::settings_from`; at
   `AddAccount`, the account for new threads'): its Environment without the login variables
@@ -3706,7 +3728,10 @@ for `t3_`.
   `acp-mcp-call`).
 - **Tools** (`server/tools.rs`, which runs a call and checks its caller; their definitions in
   `tools/definitions.rs`): `orchestrator_capabilities` (each agent's models, efforts and modes,
-  and each account's), `agentz_usage` (`tools/usage.rs`: each agent agentZ runs, then each
+  and each account's, or `sameAsAgent` for one that matches — and for Devin's model grammar a
+  `fusion` section with the shown leads and sidekicks, the lead/sidekick combinations left
+  out and the default pairing, plus `effortsDependOnModel` once models were seen offering
+  different effort lists; `tools/fusion.rs`), `agentz_usage` (`tools/usage.rs`: each agent agentZ runs, then each
   of its accounts, as `orchestrator_capabilities` names them, with its login, email, plan,
   limit windows and other pools, whether it's used up and until when, when it was read, and
   which is the account for new threads, so an agent can choose where to send work; filtered
@@ -3826,14 +3851,23 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   or `task_send` would steer into a turn waiting on a question (a form elicitation) never
   reaches it, so it's refused as t3code refuses it (#52085), naming the
   `agentz_pending_request` read that shows it; `queue` still queues.
-- **Agent and model** (`Server::launch_spec`): a task runs on the agent, account and model
+- **Agent and model** (`Server::launch_spec`, `tools/fusion.rs`): a task runs on the agent,
+  account and model
   it names (`agentId`, `account`, `model`), else on the delegating thread's agent and the
   agent's account for new threads. On the delegating thread's agent it takes that thread's
-  model where its account offers it. `effort` (also on `agentz_thread_launch` and
+  model where its account offers it. For a Devin agent `model` also names `fusion` (the
+  default pairing), a fusion lead's id or name — with `sidekick`, or without one the
+  account's remembered sidekick for the lead, the default pairing's where it pairs with it,
+  else its first pairing in Devin's order — or a full fusion id, whose sidekick `sidekick`
+  still replaces; an ordinary model's exact id or name without `sidekick` stays ordinary.
+  Matching is case-insensitive, and a hidden model still launches when named exactly.
+  `effort` (also on `agentz_thread_launch` and
   `create_threads`) sets the agent's thought-level setting (ACP's `thought_level` category:
   Devin's Thinking, Claude Agent's Effort) by its id or name, after the model, since an
-  agent's efforts can change with it; one the agent or account doesn't offer fails with
-  `effort_unavailable`, naming those it does. A queued task keeps it in its `QueuedStart`.
+  agent's efforts can change with it; it's checked against the target model's own list where
+  the account learned it (`model_efforts`), failing then with `effort_unavailable`, and
+  where not learned it's left for the session, which fails the launch rather than running
+  at another effort (`AgentThread::require_launch_effort`). A queued task keeps it in its `QueuedStart`.
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`

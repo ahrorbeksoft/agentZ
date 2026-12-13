@@ -43,6 +43,8 @@ impl AgentThread {
         self.view.state.status = ConnectionStatus::Connecting;
         self.view.state.auth_error = None;
         self.choices_run = None;
+        // Its model reports are a new session's.
+        self.reported_model = None;
         self.end_subagents();
         // The new session's are new.
         self.subagent_sessions.clear();
@@ -122,8 +124,14 @@ impl AgentThread {
                     self.view.state.logged_in = Some(true);
                 }
                 self.view.state.auth_description = None;
+                self.model_reported();
                 if self.opens_session {
                     self.apply_choices();
+                }
+                // A launch the session's settings couldn't take (an effort it never offered)
+                // already failed the thread: nothing more goes.
+                if matches!(self.view.state.status, ConnectionStatus::Failed(_)) {
+                    return;
                 }
                 // Going on in the new session would have the agent answer without the
                 // conversation, unaware of it, so the user decides how it goes on.

@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{AccountStatus, ExtraUsage, LimitWindow};
 use agentz_protocol::agents::AgentCommand;
+use agentz_protocol::models::ModelGrammar;
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Deserialize;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
@@ -92,6 +93,7 @@ pub(super) fn description() -> AgentDescription {
             title_runs: false,
         }),
         login_sync: LoginSync::KeyAccounts,
+        model_grammar: ModelGrammar::Plain,
     }
 }
 

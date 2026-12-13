@@ -569,8 +569,9 @@ ANTIGRAVITY_MODES = [("default", "Default"), ("accept-edits", "Accept edits"), (
 
 # MOCK_MODELS_FILE's catalog, which replaces the three fixed models, as Devin's `model`
 # option does: the sibling module is imported only then, since some tests copy just this
-# file.
+# file. No bytecode: the copy's __pycache__ must not land in the repo's.
 if os.environ.get("MOCK_MODELS_FILE"):
+    sys.dont_write_bytecode = True
     from mock_models import ModelCatalog
     catalog = ModelCatalog(os.environ["MOCK_MODELS_FILE"])
     catalog.seed(settings)

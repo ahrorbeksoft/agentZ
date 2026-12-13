@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{AccountStatus, ExtraUsage, LimitWindow};
 use agentz_protocol::agents::AgentCommand;
+use agentz_protocol::models::ModelGrammar;
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Deserialize;
 
@@ -134,6 +135,7 @@ pub(super) fn description() -> AgentDescription {
             variable: OAUTH_TOKEN_VARIABLE.into(),
             prefix: OAUTH_TOKEN_PREFIX.into(),
         }),
+        model_grammar: ModelGrammar::Plain,
     }
 }
 

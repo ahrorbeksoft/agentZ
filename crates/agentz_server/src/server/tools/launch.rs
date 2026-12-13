@@ -4,13 +4,14 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::models::ModelGrammar;
 use projects::{AccountId, ProjectId, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{
     Arguments, Caller, Failure, Folder, MAX_BATCH_THREADS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS,
-    Outcome, Placement, Server, Step, account_key, failure, invalid, model_choices, select_choices,
-    workspace_strategy,
+    Outcome, Placement, Server, Step, account_key, failure, fusion, invalid, model_choices,
+    select_choices, workspace_strategy,
 };
 
 impl Server {
@@ -112,37 +113,35 @@ impl Server {
         let (mode, mode_option) = self.caller_mode(caller, &agent_id);
         // Another account may offer other models (its plan's), so the caller's are its own.
         let same_account_as_caller = caller_thread.is_some_and(|thread| thread.account == account);
+        let settings = self.account_settings(&agent_id, account);
         let known_options = if caller_options.is_empty() || !same_account_as_caller {
-            self.account_settings(&agent_id, account)
-                .known_config_options
+            settings.known_config_options.clone()
         } else {
             caller_options.clone()
         };
-        let model = match arguments.string("model", 256)? {
-            Some(requested) => {
-                let Some((config_id, choices, _)) = model_choices(&known_options) else {
-                    return Err(failure(
-                        "model_unavailable",
-                        format!(
-                            "{offered_by} hasn't reported its models yet. Leave model out to use \
-                             its default."
-                        ),
-                    ));
-                };
-                let Some((value, _)) = choices.iter().find(|(id, name)| {
-                    id.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)
-                }) else {
-                    let names: Vec<&str> = choices.iter().map(|(id, _)| id.as_str()).collect();
-                    return Err(failure(
-                        "model_unavailable",
-                        format!(
-                            "{offered_by} has no model {requested}. Its models: {}.",
-                            names.join(", ")
-                        ),
-                    ));
-                };
-                Some((config_id, value.clone()))
-            }
+        let grammar = self
+            .account_description(&agent_id)
+            .map(|description| description.model_grammar)
+            .unwrap_or_default();
+        let requested_model = arguments.string("model", 256)?;
+        let sidekick = arguments.string("sidekick", 256)?;
+        if sidekick.is_some() && requested_model.is_none() {
+            return Err(invalid(
+                "sidekick needs a model: its lead, or \"fusion\" for the default pairing.",
+            ));
+        }
+        if sidekick.is_some() && grammar != ModelGrammar::Devin {
+            return Err(invalid(format!("{offered_by} has no fusion sidekicks.")));
+        }
+        let model = match requested_model {
+            Some(requested) => Some(fusion::launch_model(
+                &settings,
+                &known_options,
+                requested,
+                sidekick,
+                &offered_by,
+                grammar,
+            )?),
             // t3code's rule: the caller's model carries over to a thread of the same agent, when
             // its account offers it.
             None if same_agent_as_caller => {
@@ -158,37 +157,13 @@ impl Server {
             None => None,
         };
         let effort = match arguments.string("effort", 256)? {
-            Some(requested) => {
-                let Some((config_id, choices, _)) = select_choices(
-                    &known_options,
-                    acp::SessionConfigOptionCategory::ThoughtLevel,
-                ) else {
-                    return Err(failure(
-                        "effort_unavailable",
-                        if known_options.is_empty() {
-                            format!(
-                                "{offered_by} hasn't reported its settings yet. Leave effort \
-                                 out to use its default."
-                            )
-                        } else {
-                            format!("{offered_by} has no effort setting. Leave effort out.")
-                        },
-                    ));
-                };
-                let Some((value, _)) = choices.iter().find(|(id, name)| {
-                    id.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)
-                }) else {
-                    let names: Vec<&str> = choices.iter().map(|(id, _)| id.as_str()).collect();
-                    return Err(failure(
-                        "effort_unavailable",
-                        format!(
-                            "{offered_by} has no effort {requested}. Its efforts: {}.",
-                            names.join(", ")
-                        ),
-                    ));
-                };
-                Some((config_id, value.clone()))
-            }
+            Some(requested) => Some(fusion::launch_effort(
+                &settings,
+                &known_options,
+                model.as_ref(),
+                requested,
+                &offered_by,
+            )?),
             None => None,
         };
         Ok(LaunchSpec {
@@ -324,13 +299,10 @@ impl Server {
         let mut defaults = self
             .account_settings(&spec.agent_id, spec.account)
             .session_defaults();
-        // The effort after the model, since an agent's effort choices can change with it.
-        for (config_id, value) in spec
-            .model
-            .iter()
-            .chain(&spec.effort)
-            .chain(&spec.mode_option)
-        {
+        // The model before the caller's mode option, since an agent's choices can change
+        // with it. A named effort isn't a default: `require_launch_effort` has the session
+        // land it once the settings settle, and its real setting's id is what's sent.
+        for (config_id, value) in spec.model.iter().chain(&spec.mode_option) {
             defaults.config_options.retain(|(id, _)| id != config_id);
             defaults.config_options.push((
                 config_id.clone(),
@@ -342,6 +314,11 @@ impl Server {
         }
         if let Err(error) = self.update_thread(ConnectionId::Thread(thread_id), |thread| {
             thread.set_defaults(defaults);
+            // An effort the spec named is the session's to land once its settings settle:
+            // a model switch first changes what it offers.
+            if let Some((_, effort)) = &spec.effort {
+                thread.require_launch_effort(effort.clone());
+            }
             if let Some(prompt) = spec.prompt {
                 thread.send_from(prompt, creator);
             }

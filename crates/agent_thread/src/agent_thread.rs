@@ -111,6 +111,19 @@ pub enum AgentThreadEvent {
     TitleChanged(String),
     /// The user changed one of the session's settings; Zed keeps it as the agent's default.
     ConfigOptionChanged(acp::SessionConfigId, acp::SessionConfigOptionValue),
+    /// What the session actually reports its model and its effort choices as: the answer to a
+    /// session's opening, a setting the agent confirmed, or a change it announced — never the
+    /// optimistic view a change writes first, whose model is already new while its efforts are
+    /// still the old one's. `changed` says the model itself is new since the last report, not
+    /// just its offers. `restoring` says the session's own settings are still landing on
+    /// another model, so this one isn't what the session stays on.
+    ModelReported {
+        model: String,
+        /// The effort select's choices as (value, name), empty when the model has none.
+        efforts: Vec<(String, String)>,
+        changed: bool,
+        restoring: bool,
+    },
     /// The user changed the session's mode; Zed keeps it as the agent's default.
     ModeChanged(acp::SessionModeId),
     /// The agent took a message with handoffs that went with it
@@ -495,6 +508,12 @@ pub struct AgentThread {
     replaced: Vec<ReplacedPart>,
     /// The settings being applied to the session that just opened.
     choices_run: Option<choices::ChoicesRun>,
+    /// The model the session last really reported ([`AgentThreadEvent::ModelReported`]), so a
+    /// reported change of only its offers doesn't read as a new model. Reset for each session.
+    reported_model: Option<String>,
+    /// The effort a launch asked for ([`Self::require_launch_effort`]), as the user named it:
+    /// once the session's settings settle, the model must be at it or the launch fails.
+    required_effort: Option<String>,
     events: Vec<AgentThreadEvent>,
     /// `None` for a thread that never starts.
     runtime: Option<tokio::runtime::Handle>,
@@ -853,6 +872,8 @@ impl AgentThread {
             choices: None,
             replaced: Vec::new(),
             choices_run: None,
+            reported_model: None,
+            required_effort: None,
             events: Vec::new(),
             runtime,
             messages,

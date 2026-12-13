@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use agentz_protocol::models::ModelGrammar;
+
 use super::{
     AgentDescription, HistoryFiles, HistoryFormat, KeyLogin, LoginCheck, LoginSync,
     SHARED_SKILLS_FOLDER,
@@ -53,6 +55,7 @@ pub(super) fn description() -> AgentDescription {
             title_runs: false,
         }),
         login_sync: LoginSync::KeyAccounts,
+        model_grammar: ModelGrammar::Plain,
     }
 }
 
