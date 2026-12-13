@@ -347,12 +347,15 @@ async fn serve(
         }
     }
 
-    // A server that took over listens on it now.
+    // A server that took over listens on it now, and writes its own pid file: checking the
+    // file's pid before removing it would race with that write and remove the new one's.
     if !server.handed_off() {
         std::fs::remove_file(socket).log_err();
-    }
-    if std::fs::read_to_string(&pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
-        std::fs::remove_file(&pid_file).log_err();
+        if std::fs::read_to_string(&pid_file).ok().as_deref()
+            == Some(&std::process::id().to_string())
+        {
+            std::fs::remove_file(&pid_file).log_err();
+        }
     }
     log::info!("stopped");
     Ok(())
