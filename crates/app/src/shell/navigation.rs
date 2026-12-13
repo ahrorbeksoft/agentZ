@@ -146,6 +146,9 @@ impl Shell {
                         SettingsPageEvent::OpenDialog(dialog) => {
                             this.open_account_dialog(dialog.clone(), window, cx)
                         }
+                        SettingsPageEvent::ImportDialog(dialog) => {
+                            this.open_import_skills_dialog(dialog.clone(), window, cx)
+                        }
                         SettingsPageEvent::ChooseIcon(picker) => this.open_settings_overlay(
                             OverlayKind::ProjectIcon,
                             picker.clone(),

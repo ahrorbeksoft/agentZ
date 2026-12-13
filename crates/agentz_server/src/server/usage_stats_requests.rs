@@ -395,7 +395,9 @@ impl Server {
                 // Tests name a home of their own, and the server's environment then
                 // doesn't move it, as for agents' sessions in terminals.
                 Some(home) => Some(home.join(&description.normal_home).join(&history.folder)),
-                None => description.external_path(&history.folder).log_err(),
+                None => description
+                    .external_path(self.skills_user_home(), &history.folder)
+                    .log_err(),
             };
             let Some(own_folder) = own_folder else {
                 continue;
@@ -486,7 +488,7 @@ impl Server {
                 description.history.as_ref()?;
                 let home = match &self.agent_cli_home {
                     Some(home) => home.join(&description.normal_home),
-                    None => description.external_home(),
+                    None => description.external_home(self.skills_user_home()),
                 };
                 Some((agent_id, home.compact().to_string_lossy().into_owned()))
             })
@@ -518,7 +520,7 @@ impl Server {
                 sources.push(UsageSource {
                     agent: agent_id.clone(),
                     account: UsageAccount::External,
-                    folder: description.external_home(),
+                    folder: description.external_home(self.skills_user_home()),
                     status: SourceStatus::NotCounted,
                     files: 0,
                 });

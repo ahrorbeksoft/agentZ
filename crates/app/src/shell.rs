@@ -22,7 +22,7 @@ use crate::diff_panel::{DiffPanel, UndoRevert};
 use crate::go_to_picker::Place;
 use crate::new_thread_modal::NewThreadModal;
 use crate::project_switcher::ProjectSwitcher;
-use crate::settings_page::{AccountDialog, SettingsPage};
+use crate::settings_page::{AccountDialog, ImportSkillsDialog, SettingsPage};
 use crate::sidebar::{SIDEBAR_WIDTH, Sidebar, SidebarEvent, UndoThreadAction};
 use crate::spaces_view::{PaneKey, SpacesView, SpacesViewEvent};
 use crate::terminal_thread_view::TerminalThreadView;
@@ -193,6 +193,8 @@ pub struct Shell {
     confirm_dialog: Option<(Entity<ConfirmDialog>, Subscription)>,
     /// An agent's account dialog, over Settings. A confirmation it asks for shows in its place.
     account_dialog: Option<(Entity<AccountDialog>, Subscription)>,
+    /// Add Skill's Import from Agents… dialog, over Settings.
+    import_skills_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
     overlay: Option<Overlay>,
     /// Shown as a sheet over the window while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
@@ -456,6 +458,7 @@ impl Shell {
             machine_modal: None,
             confirm_dialog: None,
             account_dialog: None,
+            import_skills_dialog: None,
             overlay: None,
             settings_page: None,
             usage_sheet: None,
@@ -582,6 +585,7 @@ impl Render for Shell {
         let is_dialog = self.machine_modal.is_some()
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
+            || self.import_skills_dialog.is_some()
             || matches!(
                 self.overlay_kind(),
                 Some(
@@ -840,6 +844,11 @@ impl Render for Shell {
                     })
                     .or_else(|| {
                         self.account_dialog
+                            .as_ref()
+                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
+                    })
+                    .or_else(|| {
+                        self.import_skills_dialog
                             .as_ref()
                             .map(|(dialog, _)| AnyView::from(dialog.clone()))
                     })

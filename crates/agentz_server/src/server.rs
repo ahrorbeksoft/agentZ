@@ -400,6 +400,9 @@ pub(crate) struct Server {
     /// ([`Self::thread_changed`]), so a thread whose offers stay as they were doesn't teach
     /// them again over what another session of the account taught since.
     taught_offers: HashMap<ConnectionId, thread_changes::Offers>,
+    /// The skills each thread's account started its running turn with, so its end finds the
+    /// ones the turn made (design/skills-sharing topic 2 B).
+    skill_baselines: HashMap<ThreadId, thread_changes::SkillBaseline>,
     /// When each draft no client has open is removed, unless something is typed in it (see
     /// [`Self::sweep_drafts`]).
     draft_due: HashMap<ThreadId, Instant>,

@@ -489,3 +489,73 @@ fn a_login_after_a_message_opens_in_a_dialog(cx: &mut TestAppContext) {
     click("login-dialog-done", cx);
     assert!(cx.debug_bounds("login-dialog").is_none());
 }
+
+/// The notice a turn's new skill leaves under it (design/skills-sharing topic 2 B): the card
+/// says who loads it, and Dismiss and Add to agentZ send their requests.
+#[gpui::test]
+fn a_skill_the_turn_made_is_offered(cx: &mut TestAppContext) {
+    use agentz_protocol::skills::{FoundKind, FoundSkill};
+    use agentz_protocol::thread::MadeSkill;
+    use std::path::PathBuf;
+
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests: Rc<std::cell::RefCell<Vec<Request>>> = Rc::default();
+    let sent = requests.clone();
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| {
+            sent.borrow_mut().push(request.clone());
+            Some(Response::Ok)
+        })
+    });
+    let path = PathBuf::from("/tmp/agentz-test/accounts/mock/1/.mock/skills/pdf");
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.agent_name = "Mock".into();
+                state.made_skills = vec![MadeSkill {
+                    entry: 2,
+                    skill: FoundSkill {
+                        name: "pdf".into(),
+                        description: "Makes PDFs.".into(),
+                        path: path.clone(),
+                        agents: vec![AgentId::new("mock")],
+                        account: Some(AccountId(1)),
+                        kind: FoundKind::Skill,
+                        already_added: false,
+                    },
+                }];
+            },
+            cx,
+        );
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("make a pdf skill".into()),
+                Entry::AgentMessage("Made the skill pdf".into()),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    assert!(cx.debug_bounds("made-skill-0").is_some());
+    click_on("made-skill-dismiss", cx);
+    let dismissed = path.clone();
+    assert!(
+        requests.borrow().iter().any(|request| matches!(
+            request,
+            Request::DismissSkill { thread_id, path: skill }
+                if *thread_id == ThreadId(1) && *skill == dismissed
+        )),
+        "Dismiss sent DismissSkill"
+    );
+    click_on("made-skill-add", cx);
+    assert!(
+        requests.borrow().iter().any(|request| matches!(
+            request,
+            Request::AdoptSkill { path: skill } if *skill == path
+        )),
+        "Add to agentZ sent AdoptSkill"
+    );
+}

@@ -21,7 +21,7 @@ use crate::go_to_picker::{GoToPicker, thread_places};
 use crate::machine_modal::MachineModal;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
-use crate::settings_page::AccountDialog;
+use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
@@ -39,6 +39,7 @@ impl Shell {
             return;
         }
         let had_account_dialog = self.account_dialog.take().is_some();
+        let had_import_skills_dialog = self.import_skills_dialog.take().is_some();
         let had_new_thread_modal = self.new_thread_modal.take().is_some();
         let had_add_project_modal = self.add_project_modal.take().is_some();
         let had_worktree_modal = self.worktree_modal.take().is_some();
@@ -57,6 +58,7 @@ impl Shell {
             || had_machine_modal
             || had_confirm_dialog
             || had_account_dialog
+            || had_import_skills_dialog
             || overlay.is_some()
         {
             self.focus_main(window, cx);
@@ -79,6 +81,7 @@ impl Shell {
             || self.machine_modal.is_some()
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
+            || self.import_skills_dialog.is_some()
         {
             return false;
         }
@@ -408,6 +411,21 @@ impl Shell {
                 this.dismiss_modal(window, cx);
             });
         self.account_dialog = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    /// Settings › Skills' Import from Agents… dialog, which the page focuses as it opens it.
+    pub(super) fn open_import_skills_dialog(
+        &mut self,
+        dialog: Entity<ImportSkillsDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.import_skills_dialog = Some((dialog, subscription));
         cx.notify();
     }
 

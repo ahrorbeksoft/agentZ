@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_settings::{read_json, write_json};
 
+pub(crate) mod found;
+
 /// Where agentZ keeps its skills.
 pub fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("skills")
@@ -81,6 +83,7 @@ pub fn list(folder: &Path) -> Result<Vec<Skill>> {
                 path,
                 skipped: Vec::new(),
                 kept_off: Vec::new(),
+                not_loaded: Vec::new(),
             }),
             Err(error) => log::warn!("leaving out the skill in {}: {error:#}", path.display()),
         }
@@ -162,19 +165,24 @@ fn write_skill(folder: &Path, name: &str, write: impl FnOnce(&Path) -> Result<()
 }
 
 /// The files of the skill named `name` in `folder`, as [`add`] takes them: a browser keeps
-/// Shared's skills here and gives them to its machines (`browser_file_requests.rs`). A clone's
-/// `.git` and Finder's `.DS_Store` aren't part of the skill, and linked folders aren't
-/// followed, so a link back up can't loop.
+/// Shared's skills here and gives them to its machines (`browser_file_requests.rs`).
 pub fn read(folder: &Path, name: &str) -> Result<Vec<SkillFile>> {
     validate_name(name).map_err(anyhow::Error::msg)?;
-    let root = folder.join(name);
+    read_dir(&folder.join(name))
+}
+
+/// The files of the skill folder `root`, read as [`read`] reads them — for found skills too,
+/// whose folder may carry a name that isn't a skill's. A clone's `.git` and Finder's
+/// `.DS_Store` aren't part of the skill, and no link is followed: a linked file or folder
+/// stays out, so a link back up can't loop nor one out leak a file.
+pub fn read_dir(root: &Path) -> Result<Vec<SkillFile>> {
     let mut files = Vec::new();
     let mut size = 0;
     let mut pending = vec![Vec::<String>::new()];
     while let Some(relative) = pending.pop() {
         let directory = relative
             .iter()
-            .fold(root.clone(), |path, name| path.join(name));
+            .fold(root.to_path_buf(), |path, name| path.join(name));
         let entries = std::fs::read_dir(&directory)
             .with_context(|| format!("reading {}", directory.display()))?;
         for entry in entries {
@@ -185,20 +193,24 @@ pub fn read(folder: &Path, name: &str) -> Result<Vec<SkillFile>> {
             if entry_name == ".git" || entry_name == ".DS_Store" {
                 continue;
             }
+            let kind = entry
+                .file_type()
+                .with_context(|| format!("reading {}", entry.path().display()))?;
+            if kind.is_symlink() {
+                continue;
+            }
+            let mut names = relative.clone();
+            names.push(entry_name);
+            if kind.is_dir() {
+                pending.push(names);
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
             let path = entry.path();
             let metadata =
                 std::fs::metadata(&path).with_context(|| format!("reading {}", path.display()))?;
-            let mut names = relative.clone();
-            names.push(entry_name);
-            if metadata.is_dir() {
-                if !entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
-                    pending.push(names);
-                }
-                continue;
-            }
-            if !metadata.is_file() {
-                continue;
-            }
             size += metadata.len() as usize;
             anyhow::ensure!(size <= MAX_FOLDER_SIZE, FOLDER_TOO_LARGE);
             let data =
@@ -345,6 +357,12 @@ fn sync_target(
     skills: &[Skill],
     target: &SkillTarget,
 ) -> Result<Vec<(usize, PathBuf)>> {
+    // Checked again for every sync, cached target or not: a linked ancestor would make
+    // linking and cleanup write anywhere but into the server's data.
+    found::check_directory(
+        folder.parent().context("missing data directory")?,
+        &target.folder,
+    )?;
     let ours = |path: &Path| {
         std::fs::read_link(path)
             .ok()

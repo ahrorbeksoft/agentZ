@@ -60,6 +60,14 @@ pub struct AgentDescription {
     /// Folders outside the home it loads skills from whatever its home, by their path in the
     /// user's home (`~/.agents/skills`). A skill there is the agent's own, as one in the others.
     pub outside_skills_folders: Vec<String>,
+    /// The folders the agent loads slash commands from, by their path in a home, which
+    /// Find Skills offers to import as skills (design/skills-sharing topic 7 A): Claude's
+    /// and Qoder's `commands`, Codex's `prompts`.
+    pub commands_folders: Vec<String>,
+    /// Whether the agent lists the skills it loads among its session commands (ACP's
+    /// `available_commands_update`), as Claude Agent does, so agentZ can tell which of its
+    /// skills it doesn't really load.
+    pub lists_skills_as_commands: bool,
     pub login_check: LoginCheck,
     /// How agentZ reads the account's identity and limits, if it can.
     pub reader: Option<Reader>,
@@ -155,7 +163,11 @@ impl AgentDescription {
                     .is_some_and(|key_login| key_login.reader.is_some()),
             usage_page: self.usage_page.clone(),
             copies_settings_files: !self.settings_files.is_empty(),
-            loads_skills: self.skill_folders(None).ok().flatten().is_some(),
+            loads_skills: self
+                .skill_folders(util::paths::home_dir(), None)
+                .ok()
+                .flatten()
+                .is_some(),
             login_sync: self.login_sync.support(),
             makes_long_lived_login: self.login_sync.token_login(false).is_some(),
         }
@@ -171,44 +183,47 @@ impl AgentDescription {
 
     /// The agent's own home, where its CLI keeps its login (the External account's, before
     /// agentZ kept every login): the folder the server's environment moves the whole home to,
-    /// as Claude takes `CLAUDE_CONFIG_DIR`, else the agent's normal one. No agent runs there,
-    /// but every account links what `external_links` names from it.
-    pub(crate) fn external_home(&self) -> PathBuf {
+    /// as Claude takes `CLAUDE_CONFIG_DIR`, else the agent's normal one in `user_home`. No
+    /// agent runs there, but every account links what `external_links` names from it.
+    pub(crate) fn external_home(&self, user_home: &Path) -> PathBuf {
         self.home_variables
             .iter()
             .filter(|(_, folder)| folder.is_empty())
-            .find_map(|(variable, _)| std::env::var_os(variable))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| util::paths::home_dir().join(&self.normal_home))
+            .find_map(|(variable, _)| moved_folder(variable))
+            .unwrap_or_else(|| user_home.join(&self.normal_home))
     }
 
-    /// `path` in the External account's home, or in the folder a variable set in the server's
-    /// environment moves it to (Devin's `.config`, by `XDG_CONFIG_HOME`).
-    pub(crate) fn external_path(&self, path: &str) -> Result<PathBuf> {
+    /// `path` in the External account's home (`user_home` being the user's home it sits in),
+    /// or in the folder a variable set in the server's environment moves it to (Devin's
+    /// `.config`, by `XDG_CONFIG_HOME`).
+    pub(crate) fn external_path(&self, user_home: &Path, path: &str) -> Result<PathBuf> {
         for (variable, folder) in &self.home_variables {
             if folder.is_empty() {
                 continue;
             }
             if let Ok(rest) = Path::new(path).strip_prefix(folder)
-                && let Some(moved) = std::env::var_os(variable)
+                && let Some(moved) = moved_folder(variable)
             {
-                return Ok(PathBuf::from(moved).join(rest));
+                return Ok(moved.join(rest));
             }
         }
-        inside(&self.external_home(), path)
+        inside(&self.external_home(user_home), path)
     }
 
-    /// Where an account loads skills from, `home` being its folder (`None` for the External
-    /// account): the folder agentZ links its skills into, and the others, where a skill is the
-    /// agent's own. `None` without any to link into.
-    pub fn skill_folders(&self, home: Option<&Path>) -> Result<Option<(PathBuf, Vec<PathBuf>)>> {
-        let user_home = util::paths::home_dir();
+    /// Where an account loads skills from, `home` being its folder (`None` for the agent's
+    /// own, in `user_home`): the folder agentZ links its skills into, and the others, where
+    /// a skill is the agent's own. `None` without any to link into.
+    pub fn skill_folders(
+        &self,
+        user_home: &Path,
+        home: Option<&Path>,
+    ) -> Result<Option<(PathBuf, Vec<PathBuf>)>> {
         let mut folders = self
             .skills_folders
             .iter()
             .map(|path| match home {
                 Some(home) => inside(home, path),
-                None => self.external_path(path),
+                None => self.external_path(user_home, path),
             })
             .collect::<Result<Vec<_>>>()?;
         // agentZ never writes into the folder many agents read whatever their home.
@@ -221,6 +236,18 @@ impl AgentDescription {
             folders.push(inside(user_home, path)?);
         }
         Ok(Some((folder, folders)))
+    }
+
+    /// Where an account loads slash commands from, `home` being its folder (`None` for the
+    /// agent's own, in `user_home`), which Find Skills scans as [`skill_folders`] does.
+    pub fn commands_folders(&self, user_home: &Path, home: Option<&Path>) -> Result<Vec<PathBuf>> {
+        self.commands_folders
+            .iter()
+            .map(|path| match home {
+                Some(home) => inside(home, path),
+                None => self.external_path(user_home, path),
+            })
+            .collect()
     }
 
     /// Copy settings from: the settings files of the home `from` (none for Nothing) in place
@@ -273,7 +300,7 @@ impl AgentDescription {
     pub fn link_shared_folders(&self, home: &Path) -> Result<()> {
         for path in &self.external_links {
             let link = inside(home, path)?;
-            let target = self.external_path(path)?;
+            let target = self.external_path(util::paths::home_dir(), path)?;
             if std::fs::symlink_metadata(&link).is_ok() || !target.exists() {
                 continue;
             }
@@ -289,8 +316,7 @@ impl AgentDescription {
                 .home_variables
                 .iter()
                 .filter(|(_, moved)| moved.as_str() == path.as_str())
-                .find_map(|(variable, _)| std::env::var_os(variable))
-                .map(PathBuf::from)
+                .find_map(|(variable, _)| moved_folder(variable))
                 .unwrap_or_else(|| util::paths::home_dir().join(path));
             link_entries(&folder, &user_folder, own)?;
         }
@@ -347,6 +373,20 @@ impl AgentDescription {
                 .filter(|variable| !env.contains_key(*variable))
                 .cloned(),
         );
+    }
+}
+
+/// Where a home variable moves part of the agent's home to, from the server's environment.
+/// Homes a server was given (tests' own, or `agent_cli_home`'s) are never moved by it.
+fn moved_folder(variable: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        let _ = variable;
+        None
+    }
+    #[cfg(not(test))]
+    {
+        std::env::var_os(variable).map(PathBuf::from)
     }
 }
 
@@ -506,6 +546,8 @@ mod tests {
             acp_v2_variables: BTreeMap::from([("AGENT_ACP_V2".into(), "1".into())]),
             skills_folders: Vec::new(),
             outside_skills_folders: Vec::new(),
+            commands_folders: Vec::new(),
+            lists_skills_as_commands: false,
             login_check: LoginCheck::Session,
             reader: None,
             key_login: Some(KeyLogin {
@@ -608,16 +650,18 @@ mod tests {
         let normal_home = "/normal";
         #[cfg(windows)]
         let normal_home = r"C:\normal";
+        let user_home = Path::new("/user/home");
         let description = AgentDescription {
             normal_home: normal_home.into(),
             skills_folders: vec![".agent/skills".into(), ".agents/skills".into()],
             outside_skills_folders: vec![".claude/skills".into()],
             ..AgentDescription::default()
         };
-        let user_home = util::paths::home_dir();
         let home = Path::new("/data/accounts/agent/1");
         assert_eq!(
-            description.skill_folders(Some(home)).expect("folders"),
+            description
+                .skill_folders(user_home, Some(home))
+                .expect("folders"),
             Some((
                 home.join(".agent/skills"),
                 vec![
@@ -627,7 +671,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            description.skill_folders(None).expect("folders"),
+            description.skill_folders(user_home, None).expect("folders"),
             Some((
                 Path::new(normal_home).join(".agent/skills"),
                 vec![
@@ -644,7 +688,7 @@ mod tests {
             ..AgentDescription::default()
         };
         assert_eq!(
-            description.skill_folders(None).expect("folders"),
+            description.skill_folders(user_home, None).expect("folders"),
             Some((
                 user_home.join(".mock/skills"),
                 vec![user_home.join(".agents/skills")]
@@ -654,10 +698,13 @@ mod tests {
             skills_folders: vec![".agents/skills".into()],
             ..description
         };
-        assert_eq!(description.skill_folders(None).expect("folders"), None);
+        assert_eq!(
+            description.skill_folders(user_home, None).expect("folders"),
+            None
+        );
         assert_eq!(
             AgentDescription::default()
-                .skill_folders(Some(home))
+                .skill_folders(user_home, Some(home))
                 .expect("folders"),
             None
         );

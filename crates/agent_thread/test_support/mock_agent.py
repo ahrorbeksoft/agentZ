@@ -128,7 +128,14 @@ request on an "Approve Plan" tool call showing the plan, with its five choices; 
 Mode" once allowed, which moves it from plan mode to default) and replies "Plan: <option>",
 and "run-tests" asks to run `npm test` with
 Claude Agent's Yes, "Yes, and don't ask again for npm test commands" and No, replying "Ran:
-<option>". A No fails the tool call. "page" has an MCP tool ask the client to open a page
+<option>". A No fails the tool call. "make-skill <name>" writes a SKILL.md for a skill of
+that name in `.mock/skills` in MOCK_HOME, as an agent leaving a skill it made in its skills
+folder does, and replies "Made the skill <name>". With MOCK_LISTS_SKILLS set, each session's
+available commands name what `.mock/skills` in MOCK_HOME holds then, as Claude Agent lists
+the skills it loads among its commands, but never those in MOCK_LISTS_SKILLS_OMIT (a
+comma-separated list) or in a `skills-omit` file in `.mock` (whitespace-separated, read each
+session): agentZ sees those it linked but the agent doesn't list as not loaded.
+"page" has an MCP tool ask the client to open a page
 (a URL elicitation tied to its tool call) and replies "Page: <action>". "relogin" has its
 login run out mid-turn: it forgets the login, then opens a login page with `xdg-open` and waits
 on its callback (as "mock-browser-open-login" does), as `agy acp` does.
@@ -1485,12 +1492,22 @@ for message in incoming():
         if ANTIGRAVITY:
             result["modes"] = session_modes()
         send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+        commands = [
+            {"name": "review", "description": "Review the current changes"},
+            {"name": "init", "description": "Create an AGENTS.md for this project"},
+            {"name": "compact", "description": "Summarize the conversation to free up context",
+             "input": {"hint": "optional focus"}}]
+        if os.environ.get("MOCK_LISTS_SKILLS") and os.environ.get("MOCK_HOME"):
+            skills_folder = os.path.join(os.environ["MOCK_HOME"], ".mock", "skills")
+            omit = set(os.environ.get("MOCK_LISTS_SKILLS_OMIT", "").split(",")) - {""}
+            omit_file = os.path.join(os.environ["MOCK_HOME"], ".mock", "skills-omit")
+            if os.path.isfile(omit_file):
+                omit |= set(read_text(omit_file).split())
+            for entry in sorted(os.listdir(skills_folder)) if os.path.isdir(skills_folder) else []:
+                if entry not in omit and not entry.startswith("."):
+                    commands.append({"name": entry, "description": f"The skill {entry}"})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": new_session_id, "update": {
-            "sessionUpdate": "available_commands_update", "availableCommands": [
-                {"name": "review", "description": "Review the current changes"},
-                {"name": "init", "description": "Create an AGENTS.md for this project"},
-                {"name": "compact", "description": "Summarize the conversation to free up context",
-                 "input": {"hint": "optional focus"}}]}}})
+            "sessionUpdate": "available_commands_update", "availableCommands": commands}}})
     elif (method == "session/load" and not SESSIONS_FILE
           and read_text(HISTORY_LOGIN_PATH) not in (None, email())):
         send({"jsonrpc": "2.0", "id": message["id"],
@@ -1744,6 +1761,16 @@ for message in incoming():
                 update(params["sessionId"], {"sessionUpdate": "tool_call",
                                              "toolCallId": f"scripted-{message['id']}-{index}",
                                              "status": "completed", **call})
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("make-skill "):
+            name = prompt_text[len("make-skill "):]
+            folder = os.path.join(os.environ["MOCK_HOME"], ".mock", "skills", name)
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, "SKILL.md"), "w") as file:
+                file.write("---\nname: " + name + "\ndescription: Made by the mock.\n---\n\n"
+                           + "Do " + name + ".\n")
+            update(params["sessionId"], text_chunk("agent_message_chunk",
+                                                   "Made the skill " + name))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text.startswith("write ") or prompt_text.startswith("delete "):
             parts = prompt_text.split(" ", 2)

@@ -815,7 +815,10 @@ impl Server {
             request @ (Request::AddSkill(_)
             | Request::CreateSkill { .. }
             | Request::DeleteSkill(_)
-            | Request::SetSkillKeptOff { .. }) => self.skill_request(request),
+            | Request::SetSkillKeptOff { .. }
+            | Request::FindSkills
+            | Request::AdoptSkill { .. }
+            | Request::DismissSkill { .. }) => self.skill_request(request),
             request @ (Request::SaveMcpServer { .. }
             | Request::DeleteMcpServer(_)
             | Request::SetMcpServerEnabled { .. }

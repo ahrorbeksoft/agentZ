@@ -91,6 +91,7 @@ use rows::{
     render_section, render_section_with_actions, render_section_with_note,
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
+pub(crate) use skills::ImportSkillsDialog;
 
 const KEY_CONTEXT: &str = "SettingsPage";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
@@ -157,6 +158,8 @@ pub enum SettingsPageEvent {
     OpenThread(ThreadKey),
     /// Show an account's dialog, in the shell's modal layer.
     OpenDialog(Entity<AccountDialog>),
+    /// Show Add Skill's Import from Agents… dialog, in the shell's modal layer.
+    ImportDialog(Entity<skills::ImportSkillsDialog>),
     /// Show a project's Choose icon dialog, in the shell's modal layer.
     ChooseIcon(Entity<ProjectIconPicker>),
     /// Show a project's Choose file picker, in the shell's modal layer.

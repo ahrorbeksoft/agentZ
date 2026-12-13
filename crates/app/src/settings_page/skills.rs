@@ -5,6 +5,7 @@
 
 mod changes;
 mod form;
+mod import;
 
 use std::rc::Rc;
 
@@ -25,6 +26,7 @@ use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
 
 pub(super) use form::SkillForm;
+pub(crate) use import::ImportSkillsDialog;
 
 /// What Settings › Skills shows.
 pub(super) enum SkillsPage {
@@ -303,7 +305,16 @@ impl SettingsPage {
                         Label::new(reason)
                             .size(LabelSize::XSmall)
                             .color(Color::Warning)
-                    })),
+                    }))
+                    .children(
+                        self.not_loaded_reasons(skill, cx)
+                            .into_iter()
+                            .map(|reason| {
+                                Label::new(reason)
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Warning)
+                            }),
+                    ),
             )
             .child(
                 h_flex()
@@ -382,8 +393,37 @@ impl SettingsPage {
             .collect()
     }
 
+    /// The accounts whose agent didn't list the skill among its session commands, though it's
+    /// linked for them (design/skills-sharing topic 13 A): a line each, as the skip reasons.
+    fn not_loaded_reasons(&self, skill: &Skill, cx: &App) -> Vec<String> {
+        let client = self.agents_client(cx);
+        let registry = self.registry(cx);
+        skill
+            .not_loaded
+            .iter()
+            .map(|missing| {
+                let agent_name = registry
+                    .read(cx)
+                    .agent(&missing.account.agent_id)
+                    .map(|agent| agent.name().to_string())
+                    .unwrap_or_else(|| missing.account.agent_id.0.to_string());
+                let accounts = client.read(cx).accounts(&missing.account.agent_id);
+                let version = missing.version.as_str();
+                match missing.account.account {
+                    Some(account) => format!(
+                        "{agent_name} {version} on {} doesn't load agentZ's skills.",
+                        account_entry(&accounts, Some(account)).name
+                    ),
+                    None => format!("{agent_name} {version} doesn't load agentZ's skills."),
+                }
+            })
+            .collect()
+    }
+
     fn render_add_skill_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
+        // Import adopts on the machine the page shows: on Shared it wouldn't land anywhere.
+        let on_shared = self.lists_view(SharedSection::Skills, cx) == MachineScope::Shared;
         div()
             .debug_selector(|| "add-skill".into())
             .child(
@@ -391,15 +431,27 @@ impl SettingsPage {
                     .menu(move |window, cx| {
                         let page = page.clone();
                         Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                            menu.item(
+                            let menu = menu.item(
                                 ContextMenuEntry::new("Add from Folder…")
                                     .icon(IconName::Folder)
                                     .icon_color(Color::Muted)
                                     .handler(on_page(&page, |page, _, cx| {
                                         page.add_skill_from_folder(cx)
                                     })),
-                            )
-                            .item(
+                            );
+                            let menu = if on_shared {
+                                menu
+                            } else {
+                                menu.item(
+                                    ContextMenuEntry::new("Import from Agents…")
+                                        .icon(IconName::ArrowDown)
+                                        .icon_color(Color::Muted)
+                                        .handler(on_page(&page, |page, window, cx| {
+                                            page.open_import_skills(window, cx)
+                                        })),
+                                )
+                            };
+                            menu.item(
                                 ContextMenuEntry::new("Create a Skill")
                                     .icon(IconName::Plus)
                                     .icon_color(Color::Muted)

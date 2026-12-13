@@ -77,6 +77,8 @@ pub(super) fn description() -> AgentDescription {
             ".claude/skills".into(),
             ".cursor/skills".into(),
         ],
+        commands_folders: Vec::new(),
+        lists_skills_as_commands: false,
         // Logged out, `session/new` fails with "Authentication required".
         login_check: LoginCheck::Session,
         reader: Some(Reader::GrokExtensions),

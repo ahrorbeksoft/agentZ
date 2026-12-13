@@ -109,6 +109,9 @@ pub(super) fn description() -> AgentDescription {
         acp_v2_variables: BTreeMap::from([("CLAUDE_AGENT_ACP_EXPERIMENTAL_V2".into(), "1".into())]),
         skills_folders: vec!["skills".into()],
         outside_skills_folders: Vec::new(),
+        commands_folders: vec!["commands".into()],
+        // Its sessions list the skills they load among their commands.
+        lists_skills_as_commands: true,
         // Its sessions open while it's logged out. `loggedIn` is also true on an API key or
         // another cloud's credentials.
         login_check: LoginCheck::Command(StatusCommand {

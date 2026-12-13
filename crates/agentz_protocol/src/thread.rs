@@ -239,6 +239,19 @@ pub struct ThreadState {
     /// starts there.
     #[serde(default)]
     pub workspace_setup: Option<crate::workspace::WorkspaceSetup>,
+    /// Skills the agent left in its account's folder during turns, each with its "made the
+    /// skill" notice until it's adopted or dismissed (design/skills-sharing topic 2 B).
+    #[serde(default)]
+    pub made_skills: Vec<MadeSkill>,
+}
+
+/// A skill an agent made during a turn, and where its notice sits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MadeSkill {
+    /// The entries' count when the turn that made it ended: its notice anchors after the
+    /// turn's last entry.
+    pub entry: usize,
+    pub skill: crate::skills::FoundSkill,
 }
 
 /// A thread's state and entries, with the read API both the server's thread and the clients'

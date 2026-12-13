@@ -32,6 +32,45 @@ pub struct Skill {
     /// The accounts its accounts menu keeps it off, so an account added later loads it.
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
+    /// The accounts whose agent didn't list it among its commands, though it's linked for
+    /// them: it doesn't really load it (agents that list skills as commands).
+    #[serde(default)]
+    pub not_loaded: Vec<MissingSkill>,
+}
+
+/// An account whose agent's session commands left out a skill agentZ linked for it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MissingSkill {
+    pub account: AgentAccount,
+    /// The agent's version as `agentInfo` names it, which the row shows.
+    pub version: String,
+}
+
+/// A skill or command found in a folder an agent reads, offered to become one of agentZ's
+/// (design/skills-sharing topics 1 C, 7 A): [`crate::Request::FindSkills`]'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FoundSkill {
+    /// Its folder's name, or for a command the file's stem.
+    pub name: String,
+    pub description: String,
+    /// Where it was found, resolved: the folder for a skill, the file for a command.
+    /// [`crate::Request::AdoptSkill`] names this path.
+    pub path: PathBuf,
+    /// The agents whose folders hold it (a folder several read lists them all).
+    pub agents: Vec<AgentId>,
+    /// The account that owns it, or `None` when it's in the agents' own folders.
+    pub account: Option<AccountId>,
+    pub kind: FoundKind,
+    /// agentZ already has a skill of this name.
+    pub already_added: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FoundKind {
+    Skill,
+    /// An agent's command file (Claude's `commands/`, Codex's `prompts/`), which imports as a
+    /// skill only you call, as agents fold commands into skills.
+    Command,
 }
 
 /// An account that doesn't load one of agentZ's skills, since its agent has its own skill of

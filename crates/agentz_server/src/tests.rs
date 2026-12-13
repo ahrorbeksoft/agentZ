@@ -74,6 +74,7 @@ mod queued_messages;
 mod restarts;
 mod server;
 mod sessions;
+mod skills_found;
 mod spaces;
 mod storage;
 mod subagents;
@@ -431,6 +432,8 @@ fn mock_accounts() -> crate::AgentDescription {
         acp_v2_variables: BTreeMap::new(),
         skills_folders: Vec::new(),
         outside_skills_folders: Vec::new(),
+        commands_folders: Vec::new(),
+        lists_skills_as_commands: false,
         login_check: crate::LoginCheck::Session,
         reader: None,
         key_login: Some(crate::KeyLogin {

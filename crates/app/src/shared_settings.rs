@@ -462,6 +462,7 @@ mod tests {
             path: format!("/tmp/skills/{name}/SKILL.md").into(),
             skipped: Vec::new(),
             kept_off: Vec::new(),
+            not_loaded: Vec::new(),
         }
     }
 

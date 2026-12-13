@@ -8,13 +8,13 @@ use agentz_protocol::Request;
 use agentz_protocol::Response;
 use agentz_protocol::accounts::{AccountSupport, AgentAccount};
 use agentz_protocol::agents::{InstallState, RegistrySnapshot};
-use agentz_protocol::skills::SkippedSkill;
+use agentz_protocol::skills::{FoundKind, FoundSkill, SkippedSkill};
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Focusable, TestAppContext};
 
 use super::super::Section;
 use super::super::SettingsPageEvent;
-use super::super::tests::{account, listing};
+use super::super::tests::{account, listing, open_page_with_dialogs};
 use super::*;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::server_client::ServerClient;
@@ -223,6 +223,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
             path: "/tmp/agentz-test/skills/release-notes/SKILL.md".into(),
             skipped: Vec::new(),
             kept_off: Vec::new(),
+            not_loaded: Vec::new(),
         },
         Skill {
             name: "review".into(),
@@ -234,6 +235,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
                 own: "/tmp/agentz-test/accounts/mock/1/.mock/skills/review".into(),
             }],
             kept_off: Vec::new(),
+            not_loaded: Vec::new(),
         },
     ];
     client.update(cx, |client, cx| {
@@ -358,6 +360,7 @@ fn shared_skills_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCon
                 path: "/root/.agentz/skills/review/SKILL.md".into(),
                 skipped: Vec::new(),
                 kept_off: Vec::new(),
+                not_loaded: Vec::new(),
             }],
             cx,
         )
@@ -383,4 +386,155 @@ fn shared_skills_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(shared(cx).skills.is_empty());
     assert!(!folder.exists());
+}
+
+/// Add Skill's Import from Agents…: the dialog lists each skill and command the scan found,
+/// grouped by whose folder it sits in; agentZ's own stay greyed, one of a name can be
+/// checked, and Import copies the checked ones in (design/skills-sharing topic 1 C).
+#[gpui::test]
+fn importing_skills_from_the_agents(cx: &mut TestAppContext) {
+    let mock = AgentId::new("mock");
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let found = vec![
+        FoundSkill {
+            name: "design-board".into(),
+            description: "Run a design round.".into(),
+            path: "/home/alex/.mock/skills/design-board".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Skill,
+            already_added: false,
+        },
+        FoundSkill {
+            name: "pdf".into(),
+            description: "Make PDFs.".into(),
+            path: "/tmp/agentz-test/accounts/mock/1/.mock/skills/pdf".into(),
+            agents: vec![mock.clone()],
+            account: Some(AccountId(1)),
+            kind: FoundKind::Skill,
+            already_added: false,
+        },
+        // The same name in the agent's own folder imports to the same skills/pdf.
+        FoundSkill {
+            name: "pdf".into(),
+            description: "Make PDFs.".into(),
+            path: "/home/alex/.mock/skills/pdf".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Skill,
+            already_added: false,
+        },
+        FoundSkill {
+            name: "review".into(),
+            description: "Review a diff.".into(),
+            path: "/home/alex/.mock/skills/review".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Skill,
+            already_added: true,
+        },
+        FoundSkill {
+            name: "ship".into(),
+            description: "Ship the change.".into(),
+            path: "/home/alex/.mock/commands/ship.md".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Command,
+            already_added: false,
+        },
+    ];
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let registry = client.read(cx).registry().clone();
+        let mut mock_listing = listing(
+            "mock",
+            "Mock",
+            InstallState::Installed {
+                version: "2.0.0".into(),
+                update_available: false,
+            },
+        );
+        mock_listing.accounts = Some(AccountSupport {
+            loads_skills: true,
+            ..AccountSupport::default()
+        });
+        registry.update(cx, |registry, cx| {
+            registry.set_snapshot(
+                RegistrySnapshot {
+                    agents: vec![mock_listing],
+                    is_fetching: false,
+                    fetch_error: None,
+                },
+                cx,
+            )
+        });
+        let requests = requests.clone();
+        let found = found.clone();
+        client.update(cx, |client, cx| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::FindSkills => Some(Response::FoundSkills(found.clone())),
+                    Request::AdoptSkill { .. } => Some(Response::Ok),
+                    _ => None,
+                }
+            });
+            client.set_accounts_for_test([(mock.clone(), accounts())].into(), cx);
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+    });
+    let (page, cx) = open_page_with_dialogs(cx);
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx)
+    });
+    cx.run_until_parked();
+    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click("add-skill", cx);
+    click("MENU_ITEM-Import from Agents…", cx);
+    assert!(cx.debug_bounds("import-skills-dialog").is_some());
+    for selector in [
+        "import-skill-design-board",
+        "import-skill-review",
+        "import-skill-ship",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+
+    // The account's pdf starts checked, the agent's own copy of the same name doesn't, and
+    // checking it drops the account's: both would import to skills/pdf.
+    click("import-skill-check-2", cx);
+    // What agentZ already has can't be picked again.
+    click("import-skill-check-3", cx);
+    click("import-skills-import", cx);
+    let adopted: Vec<std::path::PathBuf> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::AdoptSkill { path } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        adopted,
+        vec![
+            found[4].path.clone(), // commands sorts before skills
+            found[0].path.clone(),
+            found[2].path.clone(),
+        ]
+    );
+    assert!(cx.debug_bounds("import-skills-dialog").is_none());
 }

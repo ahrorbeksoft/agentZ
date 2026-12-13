@@ -652,6 +652,19 @@ pub enum Request {
     },
     /// Deletes one of agentZ's skills, by its name, and its links from every account.
     DeleteSkill(String),
+    /// The skills and commands found in the folders the installed agents read
+    /// (design/skills-sharing topic 1 C): [`Response::FoundSkills`].
+    FindSkills,
+    /// Add to agentZ: a skill [`Request::FindSkills`] found becomes one of agentZ's, its
+    /// contents copied. `path` must be a path the last scan returned.
+    AdoptSkill {
+        path: PathBuf,
+    },
+    /// A thread's "made the skill" notice for `path`, dismissed.
+    DismissSkill {
+        thread_id: ThreadId,
+        path: PathBuf,
+    },
     /// Adds one of agentZ's MCP servers, or with `replacing`, changes the one of that name.
     /// Sessions opened from then on get it.
     SaveMcpServer {

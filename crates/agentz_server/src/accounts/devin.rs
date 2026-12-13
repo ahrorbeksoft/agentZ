@@ -68,6 +68,8 @@ pub(super) fn description() -> AgentDescription {
         acp_v2_variables: BTreeMap::new(),
         skills_folders: vec![".config/devin/skills".into()],
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into(), ".claude/skills".into()],
+        commands_folders: Vec::new(),
+        lists_skills_as_commands: false,
         // Its sessions open while it's logged out, with no models.
         login_check: LoginCheck::Command(StatusCommand {
             program: None,

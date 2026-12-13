@@ -59,10 +59,10 @@ use agent_client_protocol::v1::{ConnectionTo, Responder};
 pub use agentz_protocol::thread::{
     AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
     ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FileDiff, HandoffMark,
-    HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, ModeSwitch, PendingHandoff,
-    PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage, ReplacedPart,
-    SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState, ThreadView,
-    ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill, ModeSwitch,
+    PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage,
+    ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState,
+    ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
@@ -148,6 +148,9 @@ pub enum AgentThreadEvent {
         session: String,
         end: projects::TaskEnd,
     },
+    /// The session's commands changed (ACP's `available_commands_update`; an empty list is a
+    /// real update, which says the session lists none).
+    CommandsUpdated,
 }
 
 /// Work the owner does around every turn, such as taking checkpoints. The turn waits for it:
@@ -933,6 +936,26 @@ impl AgentThread {
     /// The events since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<AgentThreadEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Records a skill the agent left in its account's folder this turn: its notice anchors
+    /// after the turn's last entry (design/skills-sharing topic 2 B).
+    pub fn made_skill(&mut self, skill: agentz_protocol::skills::FoundSkill) {
+        self.view.state.made_skills.push(MadeSkill {
+            entry: self.view.entries.len(),
+            skill,
+        });
+    }
+
+    /// Removes the "made the skill" notices for the skill at `path` — adopted or dismissed.
+    /// `true` if any went.
+    pub fn remove_made_skill(&mut self, path: &std::path::Path) -> bool {
+        let had = self.view.state.made_skills.len();
+        self.view
+            .state
+            .made_skills
+            .retain(|made| made.skill.path != path);
+        had != self.view.state.made_skills.len()
     }
 
     fn emit(&mut self, event: AgentThreadEvent) {

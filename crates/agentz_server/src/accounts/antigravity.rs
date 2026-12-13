@@ -128,6 +128,8 @@ pub(super) fn description() -> AgentDescription {
         ],
         // It reads no skills outside its home but the project's.
         outside_skills_folders: Vec::new(),
+        commands_folders: Vec::new(),
+        lists_skills_as_commands: false,
         // Logged out, `session/new` fails with "Authentication required".
         login_check: LoginCheck::Session,
         // Nothing over ACP gives the quota: the Antigravity CLI's `usage` does.

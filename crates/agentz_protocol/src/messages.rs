@@ -15,7 +15,7 @@ use crate::attachments::{AttachmentData, AttachmentId};
 use crate::diff::ThreadDiff;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageMatch;
-use crate::skills::Skill;
+use crate::skills::{FoundSkill, Skill};
 use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
@@ -200,6 +200,8 @@ pub enum Response {
     AccountSync(crate::account_sync::AccountSyncResponse),
     /// [`Request::BrowserFiles`]'s answer.
     BrowserFiles(crate::browser_files::BrowserFilesResponse),
+    /// The skills and commands [`Request::FindSkills`] found in the agents' folders.
+    FoundSkills(Vec<FoundSkill>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

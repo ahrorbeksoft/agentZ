@@ -70,29 +70,44 @@ fn agent_page_id(page: &Entity<SettingsPage>, cx: &mut gpui::VisualTestContext) 
     })
 }
 
-/// The settings page under a modal layer like the shell's, which shows its account dialog.
+/// The settings page under a modal layer like the shell's, which shows its account and
+/// import-skills dialogs.
 struct DialogHost {
     page: Entity<SettingsPage>,
     dialog: Option<(Entity<AccountDialog>, Subscription)>,
+    import_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
     _subscription: Subscription,
 }
 
 impl DialogHost {
     fn new(cx: &mut Context<Self>) -> Self {
         let page = cx.new(SettingsPage::new);
-        let subscription = cx.subscribe(&page, |this, _, event: &SettingsPageEvent, cx| {
-            if let SettingsPageEvent::OpenDialog(dialog) = event {
-                let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
-                    this.dialog = None;
+        let subscription = cx.subscribe(
+            &page,
+            |this, _, event: &SettingsPageEvent, cx| match event {
+                SettingsPageEvent::OpenDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    });
+                    this.dialog = Some((dialog.clone(), dismissed));
                     cx.notify();
-                });
-                this.dialog = Some((dialog.clone(), dismissed));
-                cx.notify();
-            }
-        });
+                }
+                SettingsPageEvent::ImportDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.import_dialog = None;
+                        cx.notify();
+                    });
+                    this.import_dialog = Some((dialog.clone(), dismissed));
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
         Self {
             page,
             dialog: None,
+            import_dialog: None,
             _subscription: subscription,
         }
     }
@@ -100,6 +115,16 @@ impl DialogHost {
 
 impl Render for DialogHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let modal = |dialog: &Entity<ImportSkillsDialog>| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .occlude()
+                .child(dialog.clone())
+        };
         div()
             .size_full()
             .relative()
@@ -114,10 +139,11 @@ impl Render for DialogHost {
                     .occlude()
                     .child(dialog.clone())
             }))
+            .children(self.import_dialog.as_ref().map(|(dialog, _)| modal(dialog)))
     }
 }
 
-fn open_page_with_dialogs(
+pub(super) fn open_page_with_dialogs(
     cx: &mut TestAppContext,
 ) -> (Entity<SettingsPage>, &mut gpui::VisualTestContext) {
     let (host, cx) = cx.add_window_view(|_, cx| DialogHost::new(cx));

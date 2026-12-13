@@ -267,6 +267,7 @@ impl Server {
             registry_changed: false,
             changed_connections: HashSet::default(),
             taught_offers: HashMap::default(),
+            skill_baselines: HashMap::default(),
             draft_due: HashMap::default(),
             agents_idle_since: HashMap::default(),
             agent_sweep_at: None,

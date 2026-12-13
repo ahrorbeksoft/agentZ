@@ -1264,9 +1264,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a lane opens the account. A legend and a sentence on what a bar is close it.
   The tracks' width is measured each frame (a canvas) so labels know whether they fit.
 - **Settings › Skills** (`settings_page/skills.rs`, `settings_page/skills/form.rs`,
-  `settings_page/skills/changes.rs`, `agentz_server::skills`,
+  `settings_page/skills/changes.rs`, `settings_page/skills/import.rs`,
+  `agentz_server::skills`, `agentz_server::skills::found`,
   `server/skill_requests.rs`; Zed's Skills page and Create a Skill form, accounts topics 17
-  and 18): agentZ's own skills on the machine, folders with a `SKILL.md` in `skills/` in its
+  and 18, skills-sharing topics 1 C, 2 B, 7 A and 13 A): agentZ's own skills on the machine, folders with a `SKILL.md` in `skills/` in its
   data directory, which every agent and account loads in agentZ threads. Each row has the
   skill's name and description, Delete (asking first, `ConfirmRequest::delete_skill`) and
   Open ↗ (its `SKILL.md`, on this Mac only), and a warning line for each agent that keeps a
@@ -1280,13 +1281,30 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
-  into. The agent's own home gets none (its links there are removed), and the sync reruns as skills,
+  into. The agent's own home gets none — agentZ never writes into it — and the sync reruns as skills,
   installs or accounts change. Where an account's agent has a skill of that name in any folder
   it reads (`outside_skills_folders` too), agentZ's is skipped, and the skills are sent with
   the accounts skipping them (`Event::Skills`). Devin reads Claude's `~/.claude/skills`, so
   Claude's accounts are linked first and Devin skips a skill it finds linked there. Only links
   into `skills/` are ever removed. Each row's accounts menu keeps a skill off some accounts
-  (below). With more than one machine, a machine picker with Shared (above) sits in the header.
+  (below), and under it a line warns for each account whose agent lists its skills as
+  commands (`AgentDescription::lists_skills_as_commands`, Claude's among them) but left this
+  one out of a session's commands though it's linked for it — it doesn't really load it until
+  a session's commands name it again (`Skill::not_loaded`, from the agent's `CommandsUpdated`
+  and its `agentInfo` version). Add Skill's third item, Import from Agents…, opens a dialog
+  listing what the server finds in every installed agent's own skills and commands folders
+  and each account's (`Request::FindSkills`, `skills::found`; `skills_folders`,
+  `outside_skills_folders` and `commands_folders` in `AgentDescription`), grouped by folder
+  and account, agentZ's own greyed out and commands tagged Command. The checked skills'
+  folders — only one of a name, which would import to the same `skills/<name>` — are copied
+  in one `Request::AdoptSkill` at a time: a skill by its contents, a command file as a
+  `SKILL.md` with `disable-model-invocation`, and nothing outside the scanned folders or
+  under a linked one is adopted. A skill a turn leaves in its account's skills folder makes
+  a notice under the turn ("<Agent> made the skill <name>", `ThreadState::made_skills`,
+  anchored after the turn's last entry, `agent_view/notices.rs`), with Dismiss
+  (`Request::DismissSkill`) and the same Add to agentZ; adopting removes the notice
+  everywhere it was left. With more than one machine, a machine picker with Shared (above)
+  sits in the header.
 - **Settings › MCP Servers** (`settings_page/mcp_servers.rs`, its form in
   `settings_page/mcp_servers/form.rs`, `agentz_server::mcp_servers`,
   `server/mcp_server_requests.rs`; Zed's MCP Servers page and form, accounts topic 19):
@@ -2971,7 +2989,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   marked Use for New Threads, else the first one (`AccountChoice::Default`), unless the new
   thread screen's agent picker names one. The agent page without accounts says "Not logged
   in · Add an account to log <agent> in.", and its own session there (which the server
-  refuses) only names the agent; agentZ's skills are taken out of the agent's own home.
+  refuses) only names the agent; agentZ leaves the agent's own home untouched.
   Whether each account is logged in is its last login check (`server/login_checks.rs`): what
   its threads and login sessions found, or, where the agent's sessions open logged out too,
   its own status command (`accounts/login_checks.rs`), run as the agent's settings open and
