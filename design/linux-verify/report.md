@@ -1,7 +1,8 @@
 # Linux verification of main
 
 Run on Ubuntu 22.04.5 LTS x86_64 (kernel 6.8, glibc, `/bin/sh` is dash 0.5.11), Rust 1.100.0
-(the pinned toolchain), against `main` at `04196a4a` and rebased on `main` before each step.
+(the pinned toolchain), against `main` at `04196a4a`, then continued after rebasing on `789db9e3` (the
+pid-file handoff fix); it is rebased on `main` before each step and push.
 Every server, service and update test used a scratch `AGENTZ_DATA_DIR=$(mktemp -d)` and, for
 installs, a scratch `HOME`; nothing touched `~/.agentz`.
 
@@ -97,6 +98,10 @@ sudo loginctl disable-linger ubuntu
   newer than the running one.
 - `service uninstall` stops the server and removes the unit and its `default.target.wants`
   link; `status` then says "not running". No unit, process or linger file was left behind.
+- Rebased on `789db9e3`, the same real systemd run passed again: install, live handoff,
+  `kill -9` restart, a second handoff to a replaced binary and uninstall. After every handoff
+  and crash restart `server.pid` matched the new server (the race `789db9e3` fixes), systemd's
+  main pid stayed the launcher and exactly one `run` process was left.
 
 **Fixed:** `status` and `service install` said nothing about lingering for a user logind
 doesn't know (no session and no lingering, as for a server account whose manager was started
