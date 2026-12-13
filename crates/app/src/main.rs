@@ -12,6 +12,8 @@ mod attachment_image;
 mod background_tasks;
 mod boot_service;
 mod branch_picker;
+#[cfg(target_family = "wasm")]
+mod browser_files;
 mod clock;
 mod command_palette;
 mod confirm_dialog;

@@ -65,6 +65,7 @@ url.workspace = true
 util.workspace = true
 # GPUI's clock: std's natively, the browser's on the web, where std's panics.
 web-time.workspace = true
+window_pictures.workspace = true
 
 # What a browser lacks: processes, sockets and the native HTTP client.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -85,10 +86,25 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "Event",
+    "File",
+    "FileList",
     "History",
+    "HtmlAnchorElement",
+    "HtmlAudioElement",
+    "HtmlInputElement",
+    "HtmlMediaElement",
     "Location",
     "Navigator",
+    "SpeechSynthesis",
+    "SpeechSynthesisErrorCode",
+    "SpeechSynthesisErrorEvent",
+    "SpeechSynthesisUtterance",
     "Storage",
+    "Url",
     "Window",
 ] }
 

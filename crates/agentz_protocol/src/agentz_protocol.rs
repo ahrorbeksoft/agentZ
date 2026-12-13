@@ -18,6 +18,7 @@ pub mod agents;
 pub mod artifacts;
 pub mod attachments;
 pub mod bare;
+pub mod browser_files;
 pub mod diff;
 pub mod editors;
 mod framing;

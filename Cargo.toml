@@ -55,6 +55,7 @@ members = [
     "crates/settings_macros",
     "crates/text_input",
     "crates/theme_json",
+    "crates/window_pictures",
 ]
 default-members = ["crates/app", "crates/agentz_server"]
 
@@ -117,6 +118,7 @@ settings_macros = { path = "crates/settings_macros" }
 text_input = { path = "crates/text_input" }
 theme = { path = "crates/theme" }
 theme_json = { path = "crates/theme_json" }
+window_pictures = { path = "crates/window_pictures" }
 ui = { path = "crates/ui" }
 ui_macros = { path = "crates/ui_macros" }
 util = { path = "crates/util" }
