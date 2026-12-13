@@ -473,7 +473,10 @@ pub(in crate::server_client) fn runs_elsewhere(
 ) -> Option<PathBuf> {
     let executable = welcome.executable.clone()?;
     let own = server_binary().ok()?;
-    let own = std::fs::canonicalize(&own).unwrap_or(own);
+    // As the server canonicalizes its own path (`ServerWelcome::executable`): on Windows std's
+    // gives `\\?\C:\…`, which never matched, so the app always took its server for one
+    // running elsewhere and offered to update it to its own version.
+    let own = dunce::canonicalize(&own).unwrap_or(own);
     (executable != own).then_some(executable)
 }
 

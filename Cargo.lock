@@ -467,6 +467,7 @@ dependencies = [
  "chrono",
  "collections",
  "dirs",
+ "dunce",
  "env_logger",
  "futures",
  "gpui",

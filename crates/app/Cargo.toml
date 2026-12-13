@@ -70,6 +70,8 @@ window_pictures.workspace = true
 # What a browser lacks: processes, sockets and the native HTTP client.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 child_process.workspace = true
+# Compares this machine's server's path as the server gives it, without Windows' `\\?\`.
+dunce.workspace = true
 env_logger.workspace = true
 reqwest_client.workspace = true
 smol.workspace = true
