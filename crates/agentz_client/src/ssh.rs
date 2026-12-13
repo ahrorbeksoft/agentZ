@@ -19,7 +19,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub use connect::{Connected, UploadProgress, connect, connect_bare};
+pub use connect::{Connected, UploadProgress, connect, connect_bare, install};
 pub use forwards::{HeldForward, LocalForward};
 
 /// Printed before a remote command's own output, so whatever the user's shell startup files

@@ -1,0 +1,108 @@
+//! What discovery found ([`crate::discovery`]), given to the machines: a server whose machine
+//! id is a saved machine's becomes routes of that machine (round topic 1 A); the rest are
+//! Found under Settings › Machines (topic 2 A). Each saved machine's id is learned as it
+//! connects, and kept in its profile, so its routes are found before it's connected to.
+
+use gpui::{Context, Subscription};
+
+use crate::app_settings::AppSettingsStore;
+use crate::discovery::{Discovery, FoundMachine, split_found};
+
+use super::{MachineId, Machines};
+
+impl Machines {
+    /// Servers found that aren't added, by name.
+    pub fn found(&self) -> &[FoundMachine] {
+        &self.found
+    }
+
+    pub(super) fn observe_discovery(cx: &mut Context<Self>) -> Option<Subscription> {
+        let discovery = Discovery::try_global(cx)?;
+        Some(cx.observe(&discovery, |this, _, cx| this.sync_found(cx)))
+    }
+
+    /// Gives each machine the routes found for it, and keeps the rest as Found.
+    pub(super) fn sync_found(&mut self, cx: &mut Context<Self>) {
+        let Some(discovery) = Discovery::try_global(cx) else {
+            return;
+        };
+        let found = discovery.read(cx).found();
+        let mut known: Vec<(MachineId, String)> = self
+            .clients
+            .iter()
+            .filter_map(|client| {
+                let client = client.read(cx);
+                Some((client.machine(), client.machine_id()?))
+            })
+            .collect();
+        // A switched-off machine is still added.
+        known.extend(
+            AppSettingsStore::global(cx)
+                .read(cx)
+                .settings()
+                .machines
+                .iter()
+                .filter_map(|profile| {
+                    Some((MachineId::Remote(profile.id), profile.machine_id.clone()?))
+                }),
+        );
+        let (routes, unknown) = split_found(found, &known);
+        for client in self.clients.clone() {
+            let machine = client.read(cx).machine();
+            let found = routes
+                .iter()
+                .find(|(id, _)| *id == machine)
+                .map(|(_, routes)| routes.clone())
+                .unwrap_or_default();
+            client.update(cx, |client, cx| client.set_found_routes(found, cx));
+        }
+        if self.found != unknown {
+            self.found = unknown;
+            cx.notify();
+        }
+    }
+
+    /// Keeps the id each saved machine's server reports in its profile.
+    pub(super) fn sync_machine_ids(&mut self, cx: &mut Context<Self>) {
+        let store = AppSettingsStore::global(cx);
+        let learned: Vec<(u64, String)> = self
+            .clients
+            .iter()
+            .filter_map(|client| {
+                let client = client.read(cx);
+                let MachineId::Remote(id) = client.machine() else {
+                    return None;
+                };
+                let machine_id = client.connection()?.welcome().machine.id.clone();
+                let saved = store
+                    .read(cx)
+                    .settings()
+                    .machines
+                    .iter()
+                    .find(|profile| profile.id == id)?
+                    .machine_id
+                    .clone();
+                (saved.as_ref() != Some(&machine_id)).then_some((id, machine_id))
+            })
+            .collect();
+        if learned.is_empty() {
+            return;
+        }
+        store.update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    for (id, machine_id) in learned {
+                        if let Some(profile) = settings
+                            .machines
+                            .iter_mut()
+                            .find(|profile| profile.id == id)
+                        {
+                            profile.machine_id = Some(machine_id);
+                        }
+                    }
+                },
+                cx,
+            )
+        });
+    }
+}

@@ -2,7 +2,8 @@
 //! record starts with 0x16), then within it HTTP for a browser's WebSocket ("GET ") or the
 //! framed protocol for an app. Plain HTTP is let in from 127.0.0.1 only, where `tailscale
 //! serve` hands browsers over. Either way the device first proves who it is
-//! ([`agentz_protocol::network::NetworkHello`]), then runs the protocol as on the socket.
+//! ([`agentz_protocol::network::NetworkHello`]), then runs the protocol as on the socket. An app
+//! may first ask which server this is, to check it before it sends its token.
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -16,7 +17,7 @@ use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{Network, addresses, websocket};
+use super::{Network, websocket};
 
 /// How long a connection has to say who it is.
 pub(super) const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,10 +60,10 @@ async fn connection(
         .local_addr()
         .context("reading the connection's address")?;
     let loopback = local.ip().is_loopback();
-    if !loopback && !addresses::is_this_network(local.ip()) {
-        // A tailnet's, until Tailscale's switch is built.
+    let Some(route) = network.route_at(local.ip()) else {
+        // An address whose switch is off: the tailnet's while Tailscale is, say.
         bail!("refused: it came in at {}", local.ip());
-    }
+    };
     stream.set_nodelay(true).ok();
     let mut first = [0; 1];
     let peeked = tokio::time::timeout(HELLO_TIMEOUT, stream.peek(&mut first))
@@ -76,12 +77,7 @@ async fn connection(
             .await
             .context("its TLS handshake timed out")?
             .context("its TLS handshake failed")?;
-        let route = if loopback {
-            DeviceRoute::ThisMachine
-        } else {
-            DeviceRoute::ThisNetwork
-        };
-        after_tls(network, stream, route, loopback).await
+        after_tls(network, stream, route, peer, loopback).await
     } else if loopback {
         let (stream, is_http) = sniff_http(stream).await?;
         if !is_http {
@@ -97,13 +93,14 @@ async fn after_tls(
     network: Network,
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     route: DeviceRoute,
+    peer: SocketAddr,
     loopback: bool,
 ) -> Result<()> {
     let (stream, is_http) = sniff_http(stream).await?;
     if is_http {
         websocket::serve(network, stream, loopback).await
     } else {
-        framed(network, stream, route).await
+        framed(network, stream, route, peer).await
     }
 }
 
@@ -120,17 +117,35 @@ async fn sniff_http<S: AsyncRead + Unpin>(mut stream: S) -> Result<(Rewind<S>, b
     Ok((Rewind::new(prefix.to_vec(), stream), is_http))
 }
 
-/// An app: the device's hello and the answer as frames, then the protocol.
+/// An app: the device's hello and the answer as frames, then the protocol. Asked which server
+/// this is first, it says, and waits for the hello.
 async fn framed(
     network: Network,
     mut stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     route: DeviceRoute,
+    peer: SocketAddr,
 ) -> Result<()> {
-    let hello: NetworkHello = tokio::time::timeout(HELLO_TIMEOUT, read_message(&mut stream))
-        .await
-        .context("it didn't say who it is")??
-        .context("it closed the connection")?;
-    match network.admit(hello) {
+    let hello = loop {
+        let hello: NetworkHello = tokio::time::timeout(HELLO_TIMEOUT, read_message(&mut stream))
+            .await
+            .context("it didn't say who it is")??
+            .context("it closed the connection")?;
+        if hello != NetworkHello::Identify {
+            break hello;
+        }
+        let answer = match network.server_identity() {
+            Some(identity) => NetworkWelcome::Server(identity),
+            None => NetworkWelcome::Refused("The server is starting.".into()),
+        };
+        write_message(&mut stream, &answer).await?;
+    };
+    let admitted = match hello {
+        NetworkHello::Tailnet { name, kind } if route == DeviceRoute::Tailscale => {
+            network.admit_tailnet(peer.ip(), None, name, kind).await
+        }
+        hello => network.admit(hello),
+    };
+    match admitted {
         Ok((device, token)) => {
             write_message(
                 &mut stream,

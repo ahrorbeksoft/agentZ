@@ -23,9 +23,15 @@ libc.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# The mDNS responder and browser where there's no dns-sd (Linux).
+socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 agentz_server.workspace = true
@@ -34,4 +40,4 @@ http_client.workspace = true
 projects.workspace = true
 registry.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }

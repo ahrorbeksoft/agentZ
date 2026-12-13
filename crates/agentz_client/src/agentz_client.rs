@@ -5,8 +5,11 @@
 //! to date when it hears back.
 
 pub mod bare;
+pub mod bonjour;
 pub mod network;
+pub mod routes;
 pub mod ssh;
+pub mod tailscale;
 
 use std::path::Path;
 use std::sync::Arc;

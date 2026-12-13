@@ -1,7 +1,10 @@
 //! Settings › Machines' Add Machine and Edit… dialog (t3code's Add Environment dialog, SSH
 //! only): the target ssh is given and the name shown for it, and when editing, Keep running at
 //! boot (`design/standalone-server` topic 9 A), which installs the machine's boot service over
-//! SSH.
+//! SSH. Found's Add opens it for a server found on the network, asking for its code
+//! ([`pairing`]).
+
+mod pairing;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
@@ -34,6 +37,8 @@ pub struct MachineModal {
     /// The edited machine's name and SSH target as saved, for its boot service.
     machine: Option<(SharedString, String)>,
     keep_running: KeepRunning,
+    /// Adding a server found on the network: the code goes in `target_input`.
+    pairing: Option<pairing::Pairing>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -75,16 +80,35 @@ impl MachineModal {
             machine: editing
                 .map(|profile| (profile.display_label().into(), profile.target.clone())),
             keep_running: KeepRunning::default(),
+            pairing: None,
             _subscriptions: subscriptions,
         };
         modal.change_keep_running(None, cx);
         modal
     }
 
+    /// Adds `found`, pairing with the code it shows.
+    pub fn for_found(
+        found: crate::discovery::FoundMachine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut modal = Self::new(None, window, cx);
+        modal
+            .target_input
+            .update(cx, |input, cx| input.set_placeholder("482 913", cx));
+        modal.pairing = Some(pairing::Pairing { found, task: None });
+        modal
+    }
+
     /// Reads the machine's boot service over SSH, after installing (`Some(true)`) or removing
     /// it.
     fn change_keep_running(&mut self, enabled: Option<bool>, cx: &mut Context<Self>) {
-        let Some((_, target)) = &self.machine else {
+        let Some((_, target)) = self
+            .machine
+            .as_ref()
+            .filter(|(_, target)| !target.is_empty())
+        else {
             return;
         };
         let host = ServiceHost::Ssh(target.clone());
@@ -170,8 +194,18 @@ impl MachineModal {
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
         let target = self.target_input.read(cx).text().trim().to_string();
+        if self.pairing.is_some() {
+            self.pair(target, cx);
+            return;
+        }
         let label = self.label_input.read(cx).text().trim().to_string();
-        if let Err(error) = agentz_client::ssh::validate_target(&target) {
+        // A machine added from Found is reached over the network, and needs no SSH target.
+        let network_only = target.is_empty()
+            && self
+                .machine
+                .as_ref()
+                .is_some_and(|(_, saved)| saved.is_empty());
+        if !network_only && let Err(error) = agentz_client::ssh::validate_target(&target) {
             self.error = Some(format!("{error:#}").into());
             cx.notify();
             return;
@@ -183,7 +217,9 @@ impl MachineModal {
             .settings()
             .machines
             .iter()
-            .any(|profile| profile.target == target && Some(profile.id) != editing);
+            .any(|profile| {
+                !target.is_empty() && profile.target == target && Some(profile.id) != editing
+            });
         if is_taken {
             self.error = Some(format!("{target} is already saved.").into());
             cx.notify();
@@ -250,6 +286,9 @@ impl MachineModal {
 
 impl Render for MachineModal {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pairing.is_some() {
+            return self.render_pairing(cx).into_any_element();
+        }
         let keep_running = self.render_keep_running(cx);
         let divider = cx.theme().colors().border;
         let is_editing = self.editing.is_some();
@@ -342,6 +381,7 @@ impl Render for MachineModal {
                         })),
                     ),
             )
+            .into_any_element()
     }
 }
 

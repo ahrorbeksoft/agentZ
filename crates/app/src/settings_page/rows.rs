@@ -274,6 +274,25 @@ pub(super) fn render_row_with_status(
     )
 }
 
+/// A row with a line of its own under the description, such as a link or an address.
+pub(super) fn render_row_with_details(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    details: Option<AnyElement>,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    render_row_layout(
+        title.into(),
+        None,
+        None,
+        description.into(),
+        details,
+        control,
+        cx,
+    )
+}
+
 /// A row with Reset to Default after its title, given while the setting differs from its
 /// default.
 pub(super) fn render_row_with_reset(

@@ -29,7 +29,10 @@ impl Server {
                 // Answered once the listener has started or stopped, with how that went.
                 Ok(()) => {
                     self.spawn_then(
-                        async move { network.apply(false).await },
+                        async move {
+                            network.refresh_tailscale().await;
+                            network.apply(false).await
+                        },
                         move |server, ()| {
                             let status = server.network.status();
                             server.respond(

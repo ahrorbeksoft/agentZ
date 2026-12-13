@@ -48,11 +48,15 @@ async fn create_pairing(client: &mut TestClient) -> PairingOffer {
 
 const THIS_NETWORK: NetworkSettings = NetworkSettings {
     this_network: true,
+    tailscale: false,
     browsers: false,
+    trust_tailscale: true,
 };
 const BROWSERS: NetworkSettings = NetworkSettings {
     this_network: false,
+    tailscale: false,
     browsers: true,
+    trust_tailscale: true,
 };
 
 async fn connect_app(
@@ -506,3 +510,6 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
     .await
     .expect("timed out waiting for a response")
 }
+
+mod routes;
+mod tailscale;

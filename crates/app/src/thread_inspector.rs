@@ -256,6 +256,7 @@ impl ThreadInspector {
         let machines = Machines::global(cx).read(cx);
         let label = machines.label(machine, cx);
         let icon = machines.machine_icon(machine, cx);
+        let route_mark = machines.route_mark(machine, cx);
         let folder = self.store.read(cx).thread_folder(self.thread_id);
         let is_local = machine == MachineId::Local;
         rows::row_frame("inspector-machine")
@@ -263,10 +264,17 @@ impl ThreadInspector {
             .pr_1()
             .child(Icon::new(icon).size(IconSize::Medium).color(Color::Muted))
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(rows::row_label(label, cx).truncate()),
+                    .gap_1()
+                    .child(rows::row_label(label, cx).truncate())
+                    .children(route_mark.map(|mark| {
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "inspector-route-mark".into())
+                            .child(Icon::new(mark).size(IconSize::XSmall).color(Color::Muted))
+                    })),
             )
             .children(folder.map(|folder| {
                 let path: SharedString = folder.display().to_string().into();

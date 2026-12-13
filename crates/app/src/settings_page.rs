@@ -25,6 +25,7 @@ mod defaults;
 mod general;
 mod header;
 mod keep_running;
+mod machine_routes;
 mod machines_page;
 mod mcp_servers;
 mod nav;
@@ -143,6 +144,8 @@ pub enum SettingsPageEvent {
     Close,
     /// Open the Add Machine dialog, or Edit… for the machine given.
     EditMachine(Option<MachineProfile>),
+    /// Add a server found on the network, pairing with its code.
+    PairMachine(crate::discovery::FoundMachine),
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// Leave settings for the thread, as an agent's Threads tab opens one.

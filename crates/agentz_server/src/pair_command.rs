@@ -55,6 +55,7 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
     let wanted = NetworkSettings {
         this_network: status.settings.this_network || this_network,
         browsers: status.settings.browsers || browsers,
+        ..status.settings
     };
     if wanted != status.settings {
         status = match network(&connection, NetworkRequest::Set(wanted)).await? {
@@ -65,8 +66,8 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
     }
     if !status.settings.is_on() {
         bail!(
-            "network access is off on this machine. Turn on This network or Browsers in \
-             Settings › Sharing, or run `agentz-server pair --this-network` or `--browsers`."
+            "network access is off on this machine. Turn on This network, Tailscale or Browsers \
+             in Settings › Sharing, or run `agentz-server pair --this-network` or `--browsers`."
         );
     }
     if let Some(error) = &status.error {
