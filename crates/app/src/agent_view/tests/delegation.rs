@@ -721,3 +721,39 @@ fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
     assert!(confirms.borrow().is_empty());
     assert_eq!(stops(&requests), vec![Request::Cancel(parent)]);
 }
+
+/// A click on Stop stops the turn, as Escape does: the click mustn't take focus from the
+/// composer, whose Cancel the button dispatches.
+#[gpui::test]
+fn a_click_on_stop_stops_the_turn(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let (view, cx) = open_parent(subthreads_snapshot(&[]), cx);
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            Some(Response::Ok)
+        });
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+
+    let stop = cx.debug_bounds("stop-generation").expect("Stop");
+    cx.simulate_click(stop.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let parent = agentz_protocol::ConnectionId::Thread(ThreadId(2));
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| *request == Request::Cancel(parent)),
+        "{:?}",
+        requests.borrow()
+    );
+}
