@@ -743,6 +743,12 @@ pub enum Request {
     /// Since when the server runs, and what runs in it: [`Response::ServerStatus`], for
     /// `agentz-server status`.
     ServerStatus,
+    /// The shells found on the machine for its terminals, and the one chosen:
+    /// [`Response::TerminalShells`] (Settings › General › Shell, on Windows).
+    TerminalShells,
+    /// The shell new terminals start, `None` for the default. Running ones keep theirs.
+    /// Answered with [`Response::TerminalShells`].
+    SetTerminalShell(Option<crate::terminal::TerminalShell>),
 
     /// The agent-control tools, as MCP tool definitions: [`Response::Tools`]. With a caller,
     /// the design tool's description ends with its project's design defaults.

@@ -73,7 +73,7 @@ child_process.workspace = true
 env_logger.workspace = true
 reqwest_client.workspace = true
 smol.workspace = true
-tokio = { workspace = true, features = ["fs", "process"] }
+tokio = { workspace = true, features = ["fs", "process", "time"] }
 
 # The web app (design/network-access, "The browser"): GPUI's web platform, single-threaded so
 # the page needs no cross-origin isolation, and the browser's storage.
@@ -120,6 +120,7 @@ gpui = { workspace = true, features = ["wayland", "x11"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { workspace = true, features = [
     "Wdk_System_SystemServices",
+    "Win32_Media_Audio",
     "Win32_System_SystemInformation",
 ] }
 

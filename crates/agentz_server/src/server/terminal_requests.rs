@@ -249,11 +249,21 @@ impl Server {
         })
     }
 
-    /// The shell, or the shell running `command`.
+    /// The shell, or the shell running `command`. A plain shell is the one chosen in Settings
+    /// › General › Shell, if any; a command runs with the default rule, as agents' do.
     pub(super) fn terminal_program(
         &self,
         command: Option<String>,
     ) -> Option<(String, Vec<String>)> {
+        if self.terminal_shell.is_none()
+            && command.is_none()
+            && let Some(shell) = self.chosen_terminal_shell()
+        {
+            let program = shell.path.to_string_lossy().into_owned();
+            #[cfg(windows)]
+            let program = Self::windows_shell_program(&program);
+            return Some((program, shell.args.clone()));
+        }
         match (&self.terminal_shell, command) {
             #[cfg(unix)]
             (Some(shell), None) => Some((shell.clone(), Vec::new())),

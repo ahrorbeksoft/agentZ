@@ -148,7 +148,8 @@ actions!(
     ]
 );
 
-/// The app's id on Linux: its desktop entry's name, as the bundle id is on macOS.
+/// The app's id on Linux: its desktop entry's name, as the bundle id is on macOS; on Windows,
+/// its AppUserModelID.
 const APP_ID: &str = "dev.agentz.agentZ";
 
 const UI_FONT_FAMILY: &str = "IBM Plex Sans";
@@ -343,6 +344,10 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
         .with_assets(Assets)
         .with_http_client(http_client.clone())
         .run(move |cx: &mut App| {
+            // Windows shows a toast only for an app with an AppUserModelID, whose name it
+            // shows on it (decision: sounds and toast notifications on Windows).
+            #[cfg(target_os = "windows")]
+            cx.set_app_identity(APP_ID, "agentZ");
             if let Err(error) = Assets.load_fonts(cx) {
                 log::error!("failed to load fonts: {error:#}");
             }

@@ -24,9 +24,15 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        vec![
+        let mut sections = vec![
             self.render_updates(cx),
             render_section("Projects", self.render_grouping_rows(window, cx), cx),
+        ];
+        // Windows only: Macs and Linux follow the login shell.
+        if let Some(shell) = self.render_shell_row(window, cx) {
+            sections.push(render_section("Terminals", vec![shell], cx));
+        }
+        sections.extend([
             render_section(
                 "Server",
                 // A browser runs no server: Keep running is set on the machine itself.
@@ -48,7 +54,8 @@ impl SettingsPage {
                 ],
                 cx,
             ),
-        ]
+        ]);
+        sections
     }
 
     /// The threads' own settings, and Chats.

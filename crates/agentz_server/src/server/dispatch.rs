@@ -865,6 +865,10 @@ impl Server {
 
             Request::Ping => Ok(Response::Ok),
             Request::ServerStatus => Ok(Response::ServerStatus(self.server_status())),
+            Request::TerminalShells => Ok(Response::TerminalShells(self.terminal_shells())),
+            Request::SetTerminalShell(shell) => {
+                Ok(Response::TerminalShells(self.set_terminal_shell(shell)?))
+            }
             Request::Shutdown => {
                 self.stopping = true;
                 Ok(Response::Ok)

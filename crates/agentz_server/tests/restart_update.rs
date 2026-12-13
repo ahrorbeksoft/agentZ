@@ -1,12 +1,9 @@
 //! Updating a server that can't hand off (round topic 8 A in `design/windows/`), run as
-//! processes against scratch data directories: `AGENTZ_NO_HAND_OFF` makes a Unix server update
-//! by restarting, as a Windows server does. The new binary goes in with the running one
-//! renamed aside, the server stops and starts it at the same path, and the turns it cut short
-//! continue; a new binary that doesn't start is replaced by the one before, started again.
-//!
-//! Releases carry no Windows server yet, so there the new binary is put in by hand, as an
-//! install does (the running one renamed aside), before a plain `update`; and Windows starts
-//! the server at login with no launcher to follow it (topic 7 B).
+//! processes against scratch data directories: on Windows, and on Unix with
+//! `AGENTZ_NO_HAND_OFF`, which makes a server there update by restarting as a Windows server
+//! does. The new binary goes in with the running one renamed aside, the server stops and
+//! starts it at the same path, and the turns it cut short continue; a new binary that doesn't
+//! start is replaced by the one before, started again.
 
 #![allow(
     clippy::disallowed_methods,
@@ -14,7 +11,9 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use agentz_client::Connection;
@@ -27,20 +26,39 @@ use agentz_protocol::{
 use agentz_server::restart_update::NO_HAND_OFF_VARIABLE;
 use futures::StreamExt as _;
 
-#[path = "support/processes.rs"]
-mod processes;
-use processes::{is_running, servers_running_from};
-
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A data directory whose `server.sock` fits in `SUN_LEN`.
+#[cfg(unix)]
 fn data_dir() -> tempfile::TempDir {
-    let builder = tempfile::Builder::new().prefix("az").clone();
-    #[cfg(unix)]
-    return builder.tempdir_in("/tmp").expect("temp dir");
-    #[cfg(windows)]
-    builder.tempdir().expect("temp dir")
+    tempfile::Builder::new()
+        .prefix("az")
+        .tempdir_in("/tmp")
+        .expect("temp dir")
 }
+
+#[cfg(windows)]
+fn data_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("az")
+        .tempdir()
+        .expect("temp dir")
+}
+
+/// Where the server on the data directory listens: its `server.sock`, or on Windows the
+/// named pipe its folder names.
+fn socket(data_dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    return paths::server_pipe(data_dir);
+    #[cfg(not(windows))]
+    data_dir.join("server.sock")
+}
+
+const SERVER_FILE_NAME: &str = if cfg!(windows) {
+    "agentz-server.exe"
+} else {
+    "agentz-server"
+};
 
 /// `program` on the data directory, as a server that can't hand off.
 fn command(program: &Path, data_dir: &Path, arguments: &[&str]) -> Command {
@@ -108,6 +126,25 @@ fn pid(data_dir: &Path) -> String {
         .to_string()
 }
 
+#[cfg(unix)]
+fn is_running(pid: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("kill")
+        .success()
+}
+
+#[cfg(windows)]
+fn is_running(pid: &str) -> bool {
+    let output = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("tasklist");
+    String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+}
+
 fn wait_for_exit(pid: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while is_running(pid) {
@@ -116,9 +153,41 @@ fn wait_for_exit(pid: &str) {
     }
 }
 
+/// The servers running from the binaries in `bin_dir`.
+fn servers_running_from(bin_dir: &Path) -> Vec<String> {
+    #[cfg(unix)]
+    let output = Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .expect("ps");
+    #[cfg(windows)]
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='agentz-server.exe'\" | \
+             ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
+        ])
+        .output()
+        .expect("powershell");
+    let folder = bin_dir
+        .file_name()
+        .expect("a folder name")
+        .to_string_lossy()
+        .into_owned();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| {
+            let line = line.trim_end();
+            line.contains(&folder) && (line.ends_with(" run") || line.ends_with(" run --restarted"))
+        })
+        .map(|line| line.trim().to_string())
+        .collect()
+}
+
 /// What the server on the data directory says of itself.
 fn welcome(data_dir: &Path) -> ServerWelcome {
-    let socket = paths::server_socket_in(data_dir);
+    let socket = socket(data_dir);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -136,56 +205,15 @@ fn welcome(data_dir: &Path) -> ServerWelcome {
 /// A copy of the server in a folder of its own, and its bytes.
 fn server_copy() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
     let bin_dir = tempfile::tempdir().expect("temp dir");
-    let installed = bin_dir
-        .path()
-        .join(format!("agentz-server{}", std::env::consts::EXE_SUFFIX));
+    let installed = bin_dir.path().join(SERVER_FILE_NAME);
     std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
     let binary = std::fs::read(&installed).expect("reads the server");
     (bin_dir, installed, binary)
 }
 
-/// A release of version 99.0.0 with `binary` as this system's server, or under a name of its
-/// own where releases carry none (Windows), so the server never reads GitHub's.
-fn fake_release(binary: &[u8]) -> releases::test_support::FakeRelease {
-    let asset = match agentz_client::ssh::RemotePlatform::current() {
-        Some(platform) => releases::server_asset_name(platform.rust_target()),
-        None => "agentz-server-unreleased.gz".to_string(),
-    };
-    releases::test_support::FakeRelease::serve(
-        "99.0.0",
-        vec![(asset, releases::test_support::gzip(binary))],
-        None,
-    )
-}
-
-/// Has the server update to `binary`: from the release with `update --latest`, or on
-/// Windows put in by hand with the running binary renamed aside, then `update`.
-fn update_to(
-    installed: &Path,
-    data_dir: &Path,
-    release: &releases::test_support::FakeRelease,
-    binary: &[u8],
-) -> std::process::Output {
-    #[cfg(unix)]
-    {
-        eprintln!("updating to the release's {} bytes", binary.len());
-        run_with_releases(
-            installed,
-            data_dir,
-            release.url(),
-            &["update", "--latest", "99.0.0"],
-        )
-    }
-    #[cfg(windows)]
-    {
-        std::fs::rename(
-            installed,
-            agentz_server::previous_binary::previous_path(installed),
-        )
-        .expect("renames the running binary aside");
-        std::fs::write(installed, binary).expect("puts the new binary in");
-        run_with_releases(installed, data_dir, release.url(), &["update"])
-    }
+fn release_asset() -> String {
+    let platform = agentz_client::ssh::RemotePlatform::current().expect("a published platform");
+    releases::server_asset_name(platform.rust_target())
 }
 
 fn log_text(data_dir: &Path) -> String {
@@ -216,7 +244,12 @@ fn updates_by_restarting_into_the_new_binary() {
     let data_dir = data_dir();
     let _stops = StopsServer(data_dir.path());
     let (bin_dir, installed, binary) = server_copy();
-    let release = fake_release(&binary);
+    let digest = releases::test_support::sha256_hex(&binary);
+    let release = releases::test_support::FakeRelease::serve(
+        "99.0.0",
+        vec![(release_asset(), releases::test_support::gzip(&binary))],
+        None,
+    );
 
     // The server reads the release, so never GitHub's.
     let output = run_with_releases(&installed, data_dir.path(), release.url(), &["start"]);
@@ -231,10 +264,14 @@ fn updates_by_restarting_into_the_new_binary() {
     );
     assert_eq!(before.build, None);
 
-    let output = update_to(&installed, data_dir.path(), &release, &binary);
+    let output = run_with_releases(
+        &installed,
+        data_dir.path(),
+        release.url(),
+        &["update", "--latest", "99.0.0"],
+    );
     let text = output_text(&output);
     assert!(output.status.success(), "{text}");
-    #[cfg(unix)]
     assert!(text.contains("Restarting into it"), "{text}");
     assert!(
         text.contains(&format!("pid {old_pid} restarted as pid")),
@@ -244,14 +281,10 @@ fn updates_by_restarting_into_the_new_binary() {
     let new_pid = pid(data_dir.path());
     assert_ne!(new_pid, old_pid);
     wait_for_exit(&old_pid);
-    // The new binary: its build was recorded as it was downloaded, before it started.
+    // The new binary: its build was recorded as it was installed, before it started.
     let after = welcome(data_dir.path());
     assert_eq!(after.pid.to_string(), new_pid);
-    #[cfg(unix)]
-    assert_eq!(
-        after.build.as_deref(),
-        Some(releases::test_support::sha256_hex(&binary).as_str())
-    );
+    assert_eq!(after.build.as_deref(), Some(digest.as_str()));
     assert_eq!(std::fs::read(&installed).expect("reads the server"), binary);
     assert_eq!(servers_running_from(bin_dir.path()).len(), 1);
 
@@ -281,15 +314,28 @@ fn a_new_binary_that_doesnt_start_is_replaced_by_the_one_before() {
     let data_dir = data_dir();
     let _stops = StopsServer(data_dir.path());
     let (bin_dir, installed, binary) = server_copy();
-    // On Windows a file that isn't a program at all.
+    // A program that starts and exits 1: a script on Unix, and on Windows, which runs only
+    // `.exe`s, `where.exe`, which without arguments does.
+    #[cfg(unix)]
     let broken = b"#!/bin/sh\necho 'not a server' >&2\nexit 1\n".to_vec();
-    let release = fake_release(&broken);
+    #[cfg(windows)]
+    let broken = std::fs::read(r"C:\Windows\System32\where.exe").expect("reads where.exe");
+    let release = releases::test_support::FakeRelease::serve(
+        "99.0.0",
+        vec![(release_asset(), releases::test_support::gzip(&broken))],
+        None,
+    );
     // The server reads the release, so never GitHub's.
     let output = run_with_releases(&installed, data_dir.path(), release.url(), &["start"]);
     assert!(output.status.success(), "{}", output_text(&output));
     let old_pid = pid(data_dir.path());
 
-    let output = update_to(&installed, data_dir.path(), &release, &broken);
+    let output = run_with_releases(
+        &installed,
+        data_dir.path(),
+        release.url(),
+        &["update", "--latest", "99.0.0"],
+    );
     let text = output_text(&output);
     assert!(!output.status.success(), "{text}");
     assert!(
@@ -316,7 +362,8 @@ fn a_new_binary_that_doesnt_start_is_replaced_by_the_one_before() {
 }
 
 /// The boot service's launcher follows the server a restart started, as it follows a
-/// handoff, rather than starting another.
+/// handoff, rather than starting another. Windows has no launcher: its Run entry starts the
+/// server once.
 #[cfg(unix)]
 #[test]
 fn the_launcher_follows_a_restart() {
@@ -413,16 +460,19 @@ async fn wait_for_thread(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_the_restart_cut_short_continues() {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let python_name = if cfg!(windows) {
-        "python.exe"
+    let python_names: &[&str] = if cfg!(windows) {
+        &["python.exe", "python3.exe"]
     } else {
-        "python3"
+        &["python3"]
     };
     let Some(python) = std::env::split_paths(&path)
-        .map(|dir| dir.join(python_name))
-        .find(|candidate| candidate.is_file())
+        .flat_map(|dir| python_names.iter().map(move |name| dir.join(name)))
+        // Not the Microsoft Store's stand-in, which only offers to install Python.
+        .find(|candidate| {
+            candidate.is_file() && !candidate.to_string_lossy().contains("WindowsApps")
+        })
     else {
-        eprintln!("skipping: {python_name} not found");
+        eprintln!("skipping: python3 not found");
         return;
     };
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -446,7 +496,7 @@ async fn a_turn_the_restart_cut_short_continues() {
         serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
     )
     .expect("the mock's account");
-    let socket = paths::server_socket_in(data_dir.path());
+    let socket = socket(data_dir.path());
     let server = Path::new(env!("CARGO_BIN_EXE_agentz-server"));
     let output = run(server, data_dir.path(), &["start"]);
     assert!(output.status.success(), "{}", output_text(&output));

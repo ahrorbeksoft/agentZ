@@ -210,7 +210,11 @@ fn names_the_app_and_compares_versions() {
         app_asset_name("macos", "x86_64").as_deref(),
         Some("agentZ-macos-x86_64.dmg")
     );
-    assert_eq!(app_asset_name("windows", "x86_64"), None);
+    assert_eq!(
+        app_asset_name("windows", "x86_64").as_deref(),
+        Some("agentZ-windows-x86_64-setup.exe")
+    );
+    assert_eq!(app_asset_name("freebsd", "x86_64"), None);
     assert!(is_newer("0.5.1", "0.5.0"));
     assert!(is_newer("v0.10.0", "0.9.9"));
     assert!(!is_newer("0.5.0", "0.5.0"));

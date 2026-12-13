@@ -169,12 +169,14 @@ fn failed(step: FailedStep) -> impl FnOnce(anyhow::Error) -> DownloadError {
     move |error| DownloadError { step, error }
 }
 
-/// The app's download for a platform, as `release.yml` names it: the DMG for a Mac's chip, or
-/// Linux's tar.xz. `os` and `arch` are as Rust names them (`macos`, `aarch64`).
+/// The app's download for a platform, as `release.yml` names it: the DMG for a Mac's chip,
+/// Linux's tar.xz, or Windows' setup (round topic 4 A in `design/windows/`). `os` and `arch`
+/// are as Rust names them (`macos`, `aarch64`).
 pub fn app_asset_name(os: &str, arch: &str) -> Option<String> {
     match os {
         "macos" => Some(format!("agentZ-macos-{arch}.dmg")),
         "linux" => Some(format!("agentZ-linux-{arch}.tar.xz")),
+        "windows" => Some(format!("agentZ-windows-{arch}-setup.exe")),
         _ => None,
     }
 }

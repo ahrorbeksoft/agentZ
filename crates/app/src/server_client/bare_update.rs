@@ -132,6 +132,7 @@ pub(super) async fn update_to(
             let os = match machine.os.as_str() {
                 "macos" => "Darwin",
                 "linux" => "Linux",
+                "windows" => "Windows",
                 other => other,
             };
             let platform = RemotePlatform::from_uname(os, &machine.arch).ok();

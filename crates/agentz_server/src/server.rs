@@ -51,6 +51,7 @@ mod storage_reads;
 mod subagents;
 mod subthread_limit;
 mod terminal_requests;
+mod terminal_shells;
 mod thread_changes;
 mod thread_markdown;
 mod thread_watching;
@@ -209,6 +210,8 @@ pub(crate) struct Server {
     /// Agents' login pages go to the clients: this machine is reached over SSH.
     hands_pages_to_clients: bool,
     terminal_shell: Option<String>,
+    /// The shell new terminals start, from Settings › General › Shell ([`terminal_shells`]).
+    chosen_shell: Option<agentz_protocol::terminal::TerminalShell>,
     agent_cli_home: Option<PathBuf>,
     /// Commands wait for it to have the user's `PATH`.
     shell_environment_ready: registry::ShellEnvironmentReady,

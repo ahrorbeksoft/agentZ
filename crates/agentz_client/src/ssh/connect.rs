@@ -147,6 +147,8 @@ pub async fn connect_bare(
 ) -> Result<BareConnection, SshError> {
     let connect = async {
         ssh.prepare_shared_connection().await?;
+        // Which shell the proxy is started in.
+        ssh.is_windows_host().await?;
         let stream = ssh.proxy().await?;
         BareConnection::new(
             stream,

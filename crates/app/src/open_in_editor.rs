@@ -158,10 +158,10 @@ impl Choices {
             let folder = folder.to_path_buf();
             let machine = self.machine;
             menu = menu.item(
-                ContextMenuEntry::new(if cx.platform_info().is_mac() {
-                    "Show in Finder"
-                } else {
-                    "Show in Files"
+                ContextMenuEntry::new(match cx.platform_info().os {
+                    gpui::OperatingSystem::Mac => "Show in Finder",
+                    gpui::OperatingSystem::Windows => "Show in File Explorer",
+                    _ => "Show in Files",
                 })
                 .icon(IconName::FolderOpen)
                 .icon_color(Color::Muted)

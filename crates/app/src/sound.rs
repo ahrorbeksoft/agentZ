@@ -3,8 +3,9 @@
 //! −8 dB), and t3code's `notification-input.mp3` for input. A turn that ends with the agent
 //! still waiting on its background work gets a soft wooden tap (`agent_waiting.wav`, made by
 //! `design/sounds-2/synth.py`), so the finish sound means it's done. Played with AppKit's
-//! `NSSound` on macOS, the desktop's own player on Linux, where Zed brings in rodio, and the
-//! page's audio in the web app (`web_media.rs`), at the settings' volume.
+//! `NSSound` on macOS, the desktop's own player on Linux, where Zed brings in rodio, Windows'
+//! `PlaySound` on Windows, and the page's audio in the web app (`web_media.rs`), at the
+//! settings' volume.
 
 use gpui::App;
 
@@ -33,7 +34,7 @@ impl Sound {
         match self {
             Self::Finished => "sounds/agent_finished.wav",
             Self::Waiting => "sounds/agent_waiting.wav",
-            Self::NeedsInput => "sounds/agent_needs_input.mp3",
+            Self::NeedsInput => "sounds/agent_needs_input.wav",
         }
     }
 }
@@ -74,8 +75,15 @@ pub fn play(sound: Sound, cx: &mut App) {
     cx.default_global::<PlayedForTest>().0.push(sound);
     #[cfg(all(target_os = "macos", not(test)))]
     macos::play(sound, volume, cx);
-    #[cfg(all(not(target_os = "macos"), not(target_family = "wasm"), not(test)))]
+    #[cfg(all(
+        not(target_os = "macos"),
+        not(target_os = "windows"),
+        not(target_family = "wasm"),
+        not(test)
+    ))]
     linux::play(sound, volume, cx);
+    #[cfg(all(target_os = "windows", not(test)))]
+    windows::play(sound, volume, cx);
     #[cfg(all(target_family = "wasm", not(test)))]
     {
         let path = sound.asset_path();
@@ -169,7 +177,12 @@ mod macos {
 
 /// The desktop's own player, as no audio library is linked: PipeWire's `pw-play`, which takes
 /// the MP3 too, else PulseAudio's `paplay`. It plays a copy of the sound in the cache folder.
-#[cfg(all(not(target_os = "macos"), not(target_family = "wasm"), not(test)))]
+#[cfg(all(
+    not(target_os = "macos"),
+    not(target_os = "windows"),
+    not(target_family = "wasm"),
+    not(test)
+))]
 mod linux {
     use std::path::PathBuf;
 
@@ -226,6 +239,120 @@ mod linux {
             std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
         }
         Ok(path)
+    }
+}
+
+/// Windows' `PlaySound`, which plays a WAV from memory but has no volume of its own, so the
+/// samples are scaled to it first ([`scaled_wav`]). Played to its end on a thread of its own,
+/// which keeps the bytes for as long as it plays; a new sound stops the one before.
+#[cfg(all(target_os = "windows", not(test)))]
+mod windows {
+    use anyhow::Context as _;
+    use gpui::App;
+    use util::ResultExt as _;
+    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+
+    use super::Sound;
+
+    pub(super) fn play(sound: Sound, volume: f32, cx: &mut App) {
+        let path = sound.asset_path();
+        let Some(bytes) = cx
+            .asset_source()
+            .load(path)
+            .and_then(|bytes| bytes.with_context(|| format!("no asset at {path}")))
+            .log_err()
+        else {
+            return;
+        };
+        let wav = super::scaled_wav(&bytes, volume).unwrap_or_else(|| bytes.into_owned());
+        let spawned = std::thread::Builder::new()
+            .name("play-sound".into())
+            .spawn(move || {
+                // SAFETY: `wav` is a whole WAV file, kept until the call returns, which with
+                // `SND_SYNC` is once the sound has played or another stopped it.
+                let played = unsafe {
+                    PlaySoundW(
+                        wav.as_ptr().cast(),
+                        std::ptr::null_mut(),
+                        SND_MEMORY | SND_NODEFAULT | SND_SYNC,
+                    )
+                };
+                if played == 0 {
+                    log::error!("couldn't play {path}");
+                }
+            });
+        if let Err(error) = spawned {
+            log::error!("couldn't play {path}: {error}");
+        }
+    }
+}
+
+/// The WAV with its 16-bit PCM samples scaled to `volume` (0 to 1), for a player without a
+/// volume of its own. None for anything else, which plays as it is.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn scaled_wav(bytes: &[u8], volume: f32) -> Option<Vec<u8>> {
+    let read_u16 = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let read_u32 = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let mut is_pcm16 = false;
+    let mut chunk = 12;
+    while chunk + 8 <= bytes.len() {
+        let id = &bytes[chunk..chunk + 4];
+        let size = read_u32(chunk + 4)? as usize;
+        let body = chunk + 8;
+        if id == b"fmt " {
+            // Format 1 is integer PCM.
+            is_pcm16 = read_u16(body)? == 1 && read_u16(body + 14)? == 16;
+        } else if id == b"data" {
+            if !is_pcm16 {
+                return None;
+            }
+            let end = body.checked_add(size)?.min(bytes.len());
+            let mut scaled = bytes.to_vec();
+            let volume = volume.clamp(0., 1.);
+            for sample in scaled[body..end].chunks_exact_mut(2) {
+                let value = i16::from_le_bytes([sample[0], sample[1]]);
+                let value = (f32::from(value) * volume).round() as i16;
+                sample.copy_from_slice(&value.to_le_bytes());
+            }
+            return Some(scaled);
+        }
+        chunk = body.checked_add(size)?.checked_add(size & 1)?;
+    }
+    None
+}
+
+#[cfg(test)]
+mod wav_tests {
+    use gpui::AssetSource as _;
+
+    use super::{Sound, scaled_wav};
+
+    #[test]
+    fn the_bundled_sounds_scale_to_the_volume() {
+        for sound in [Sound::Finished, Sound::Waiting, Sound::NeedsInput] {
+            let bytes = assets::Assets
+                .load(sound.asset_path())
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| panic!("{} is bundled", sound.asset_path()));
+            let full = scaled_wav(&bytes, 1.).unwrap_or_else(|| panic!("{sound:?} is 16-bit PCM"));
+            assert_eq!(full, bytes.as_ref(), "{sound:?} at full volume is as it is");
+            let half = scaled_wav(&bytes, 0.5).expect("scales");
+            assert_eq!(half.len(), bytes.len());
+            let loudest = |wav: &[u8]| {
+                wav[wav.len() / 2..]
+                    .chunks_exact(2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs())
+                    .max()
+                    .unwrap_or_default()
+            };
+            let (full, half) = (loudest(&full), loudest(&half));
+            assert!(full > 0 && half.abs_diff(full / 2) <= 1, "{full} {half}");
+        }
+        assert!(scaled_wav(b"ID3 not a wav", 0.5).is_none());
     }
 }
 

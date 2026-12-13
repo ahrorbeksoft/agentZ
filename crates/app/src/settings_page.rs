@@ -42,6 +42,7 @@ mod sharing;
 mod skills;
 mod storage;
 mod subthread_open;
+mod terminal_shell;
 mod thread_titles;
 mod updates;
 
@@ -228,6 +229,8 @@ pub struct SettingsPage {
     updating: HashSet<MachineId>,
     /// This Mac's boot service, General's Keep running.
     keep_running: crate::boot_service::KeepRunning,
+    /// This computer's terminals' shell, General's Shell (on Windows).
+    shell: terminal_shell::ShellSetting,
     agents_page: AgentsPage,
     registry_filter: RegistryFilter,
     skills_page: skills::SkillsPage,
@@ -354,6 +357,7 @@ impl SettingsPage {
             search: search::SearchState::default(),
             updating: Default::default(),
             keep_running: Default::default(),
+            shell: Default::default(),
             agents_page: AgentsPage::Installed,
             registry_filter: RegistryFilter::All,
             skills_page: skills::SkillsPage::List,
@@ -374,6 +378,7 @@ impl SettingsPage {
         };
         // It opens on General.
         page.read_keep_running(cx);
+        page.read_terminal_shells(cx);
         page
     }
 
@@ -484,6 +489,7 @@ impl SettingsPage {
         }
         if section == Section::General {
             self.read_keep_running(cx);
+            self.read_terminal_shells(cx);
         }
         self.sync_storage_watch(cx);
         self.sync_network_watch(cx);

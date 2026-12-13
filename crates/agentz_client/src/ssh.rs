@@ -1,7 +1,8 @@
 //! Reaching `agentz-server` on another machine over SSH, the way herdr reaches its remote
 //! hosts: OpenSSH in batch mode with a shared control master, the server binary uploaded to
 //! `~/.agentz/server/`, and `agentz-server proxy` carrying the connection over the session's
-//! stdin and stdout.
+//! stdin and stdout. A Windows machine gets the same in PowerShell (`windows_host`,
+//! `design/windows` decision 15 A), and the Windows app has no shared master (decision 16 A).
 //!
 //! Nothing secret is stored. Authentication stays with OpenSSH: keys, the agent and
 //! `~/.ssh/config`.
@@ -20,6 +21,7 @@ mod session;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod windows_host;
 
 pub use connect::{Connected, UploadProgress, connect, connect_bare, install};
 pub use forwards::{HeldForward, LocalForward};
@@ -68,6 +70,8 @@ const CONTROL_PATH_EXPANSION: usize = 40 + 17;
 pub enum RemoteOs {
     Linux,
     Macos,
+    /// Found by PowerShell when `uname` isn't there or names MSYS (`windows_host`).
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,11 +88,13 @@ pub struct RemotePlatform {
 }
 
 impl RemotePlatform {
-    /// herdr's `RemotePlatform::from_uname`.
+    /// herdr's `RemotePlatform::from_uname`. `Windows`, which `uname` never prints, is how a
+    /// server's welcome and `windows_host`'s probe name Windows here.
     pub fn from_uname(os: &str, arch: &str) -> Result<Self> {
         let parsed_os = match os.trim() {
             "Linux" => Some(RemoteOs::Linux),
             "Darwin" => Some(RemoteOs::Macos),
+            "Windows" => Some(RemoteOs::Windows),
             _ => None,
         };
         let parsed_arch = match arch.trim() {
@@ -107,6 +113,7 @@ impl RemotePlatform {
         let os = match std::env::consts::OS {
             "linux" => RemoteOs::Linux,
             "macos" => RemoteOs::Macos,
+            "windows" => RemoteOs::Windows,
             _ => return None,
         };
         let arch = match std::env::consts::ARCH {
@@ -125,6 +132,8 @@ impl RemotePlatform {
             (RemoteOs::Linux, RemoteArch::Aarch64) => "aarch64-unknown-linux-musl",
             (RemoteOs::Macos, RemoteArch::X86_64) => "x86_64-apple-darwin",
             (RemoteOs::Macos, RemoteArch::Aarch64) => "aarch64-apple-darwin",
+            (RemoteOs::Windows, RemoteArch::X86_64) => "x86_64-pc-windows-msvc",
+            (RemoteOs::Windows, RemoteArch::Aarch64) => "aarch64-pc-windows-msvc",
         }
     }
 }
@@ -134,6 +143,7 @@ impl std::fmt::Display for RemotePlatform {
         let os = match self.os {
             RemoteOs::Linux => "Linux",
             RemoteOs::Macos => "macOS",
+            RemoteOs::Windows => "Windows",
         };
         let arch = match self.arch {
             RemoteArch::X86_64 => "x86_64",
@@ -199,7 +209,7 @@ impl SshError {
         } else if lowercase.contains("unsupported remote platform")
             || lowercase.contains("no agentz-server for")
         {
-            Some("agentZ runs on Macs and on Linux, on x86_64 and aarch64.".to_string())
+            Some("agentZ runs on Macs, on Linux and on Windows, on x86_64 and aarch64.".to_string())
         } else {
             None
         };
@@ -318,16 +328,26 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// `/tmp/agentz-ssh-<uid>`, private to this user, for the control sockets. It's `/tmp` rather
-/// than the temp directory because macOS's is too long for a socket path (herdr's
-/// `shared_ssh_control_path`).
+/// OpenSSH's `ssh`. On Windows, Windows' own `ssh.exe` (decision 16 A), which reads
+/// `~\.ssh\config` and uses Windows' ssh-agent service, rather than whichever `ssh` is first
+/// on `PATH` (Git's, whose agent is another).
 fn ssh_program() -> PathBuf {
-    std::env::var_os(SSH_PROGRAM_ENV_VAR)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("ssh"))
+    if let Some(program) = std::env::var_os(SSH_PROGRAM_ENV_VAR) {
+        return PathBuf::from(program);
+    }
+    #[cfg(windows)]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        let windows_ssh = PathBuf::from(system_root).join(r"System32\OpenSSH\ssh.exe");
+        if windows_ssh.is_file() {
+            return windows_ssh;
+        }
+    }
+    PathBuf::from("ssh")
 }
 
-/// The control socket, `%C` being the hash of the host, port and user ssh ends up with, so
+/// `/tmp/agentz-ssh-<uid>`, private to this user, for the control sockets. It's `/tmp` rather
+/// than the temp directory because macOS's is too long for a socket path (herdr's
+/// `shared_ssh_control_path`). The control socket, `%C` being the hash of the host, port and user ssh ends up with, so
 /// machines behind one gateway each get their own. Windows' OpenSSH has no ControlMaster.
 #[cfg(unix)]
 fn shared_control_path() -> Option<PathBuf> {
@@ -374,7 +394,15 @@ fn control_directory() -> Result<PathBuf> {
 }
 
 /// Where a server binary for another machine comes from: `agentz-server-<rust target>` in
-/// `directory` (next to the app, or in a bundle's resources).
+/// `directory` (next to the app, or in a bundle's resources), with `.exe` for Windows.
 pub fn bundled_server_binary(directory: &Path, platform: RemotePlatform) -> PathBuf {
-    directory.join(format!("agentz-server-{}", platform.rust_target()))
+    let extension = if platform.os == RemoteOs::Windows {
+        ".exe"
+    } else {
+        ""
+    };
+    directory.join(format!(
+        "agentz-server-{}{extension}",
+        platform.rust_target()
+    ))
 }
