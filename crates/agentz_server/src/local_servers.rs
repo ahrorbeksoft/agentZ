@@ -576,6 +576,7 @@ mod tests {
         assert_eq!(stat_parent("123 (my server) S 77 123 123 0"), Some(77));
     }
 
+    #[cfg(unix)]
     #[test]
     fn stops_a_job_but_never_agentzs_own_group() {
         let table = parse_process_table(

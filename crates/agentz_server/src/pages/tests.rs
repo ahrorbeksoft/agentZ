@@ -37,6 +37,7 @@ fn markdown_escapes_raw_html() {
 
 /// A server that took over serves on the socket handed to it, on the port the links name,
 /// which it couldn't bind while the server before held it.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn serves_on_a_handed_over_socket() {
     use std::io::{Read as _, Write as _};

@@ -402,7 +402,12 @@ mod tests {
         // Its build output, which git ignores, and a link named as build output isn't.
         std::fs::write(pasture.join(".git/info/exclude"), "target/\n.build\n").expect("write");
         write(&pasture.join("target/debug/app"), 200_000);
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&project, pasture.join(".build")).expect("symbolic link");
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_dir(&project, pasture.join(".build")) {
+            eprintln!("creating the directory symlink needs privilege: {error}");
+        }
 
         let plan = StoragePlan {
             data_dir: data_dir.clone(),

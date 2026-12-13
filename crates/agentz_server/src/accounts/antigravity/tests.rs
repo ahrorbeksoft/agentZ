@@ -344,10 +344,13 @@ async fn an_account_reads_a_copy_of_its_login() {
         )
     );
     let copy = usage_login_file(&home);
-    let mode = std::os::unix::fs::PermissionsExt::mode(
-        &std::fs::metadata(&copy).expect("the copy").permissions(),
-    );
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&copy).expect("the copy").permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     // What the CLI writes is its copy's, never the agent's login. The next read copies
     // the agent's login again, as it is then.

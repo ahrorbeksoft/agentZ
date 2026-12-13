@@ -78,6 +78,7 @@ mod task_scheduling;
 mod task_waiting;
 mod tasks;
 mod terminal_threads;
+#[cfg(unix)]
 mod terminals;
 mod thread_tools;
 mod thread_watching;
