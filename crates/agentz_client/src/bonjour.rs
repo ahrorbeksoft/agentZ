@@ -38,9 +38,33 @@ pub struct Announcement {
 }
 
 impl Announcement {
-    /// The instance's name: the host's, as one DNS label.
+    /// The instance's name: the host's, as one DNS label. agentZ's own mDNS responder
+    /// adds the machine id's start, since it doesn't probe and rename on a conflict as
+    /// mDNSResponder does: two machines can share a host name, and two scratch servers
+    /// share one machine's.
     pub fn instance(&self) -> String {
-        instance_name(&self.identity.name)
+        let base = instance_name(&self.identity.name);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let suffix: String = self
+                .identity
+                .machine_id
+                .chars()
+                .filter(|character| character.is_ascii_alphanumeric())
+                .take(8)
+                .collect();
+            if suffix.is_empty() {
+                return base;
+            }
+            let suffix = format!("-{suffix}");
+            let mut base = base;
+            while base.len() + suffix.len() > 63 {
+                base.pop();
+            }
+            return format!("{base}{suffix}");
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        base
     }
 
     /// The TXT record's strings, each a length and `key=value`.
@@ -182,6 +206,9 @@ mod tests {
         assert_eq!(found.identity, announcement.identity);
         assert_eq!(found.fingerprint, announcement.fingerprint);
         assert_eq!(found.address(), "192.168.1.40:7400");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(announcement.instance(), "studio-0b8f6c1e");
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
         assert_eq!(announcement.instance(), "studio");
         assert_eq!(
             FoundServer::from_txt(&packets::txt_record(&[("name", "x")]), "h".into(), 1),

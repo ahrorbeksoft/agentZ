@@ -426,7 +426,10 @@ mod tests {
         let servers = servers_in(&response, sender());
         assert_eq!(servers.len(), 1);
         let (instance, found) = &servers[0];
-        assert_eq!(instance, "studio._agentz._tcp.local");
+        assert_eq!(
+            instance,
+            &format!("{}._agentz._tcp.local", announcement().instance())
+        );
         let found = found.as_ref().expect("a server");
         assert_eq!(found.identity.machine_id, "machine-1");
         assert_eq!(found.identity.version, "0.5.0");
@@ -449,7 +452,7 @@ mod tests {
         let query = Message::query(
             2,
             vec![Question {
-                name: "studio.local".into(),
+                name: format!("{}.local", announcement().instance()),
                 kind: TYPE_A,
                 unicast: true,
             }],
@@ -468,7 +471,10 @@ mod tests {
         let goodbye = Message::decode(&goodbye.encode()).expect("decodes");
         assert_eq!(
             servers_in(&goodbye, sender()),
-            [("studio._agentz._tcp.local".to_string(), None)]
+            [(
+                format!("{}._agentz._tcp.local", announcement().instance()),
+                None,
+            )]
         );
 
         // A PTR whose target points back into the question's name, as responders compress.
