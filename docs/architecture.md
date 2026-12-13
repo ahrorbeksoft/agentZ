@@ -187,6 +187,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
+| `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
 | `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
 | `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
@@ -373,6 +374,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `settings.json` | app | Theme, the window's picture, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
+| `backgrounds/web-<time>.jpg`, `shared-skills/<name>/` | server | A browser's picture behind the window, and its Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
 | `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
@@ -970,7 +972,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   Skills, MCP Servers and Storage starts with Shared (the layers icon) over a line, then each
   machine. Shared is what every machine that doesn't set its own takes, kept in the app's
   settings (`AppSettings::shared`), its skills' files in `shared-skills/` in the app's data
-  directory. Thread titles open on Shared, the others on a machine; with only this Mac, the
+  directory (`shared_settings/skill_files.rs`; in a browser, in `shared-skills/` in the first
+  paired machine's data directory, through `Request::BrowserFiles`, and a skill's folder is
+  picked with the browser's folder picker). Thread titles open on Shared, the others on a machine; with only this Mac, the
   picker goes, and Skills and MCP Servers offer Shared only while it has some. On a machine,
   each section starts with "Use shared settings" (`render_use_shared_row`): off, the machine
   keeps what it has as its own to change; back on, Shared's replace it. On Shared, a row some
@@ -1319,6 +1323,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `see_through_color` to show through as the theme's own surfaces do; so the plan's current
   item is cut short with an ellipsis before "N left" rather than faded under a cover as Zed's.
   The artifacts pages in the browser show the picture the same way (see Artifacts' theme).
+  Copying is `window_pictures`'s, which the server uses too: the web app has no files, so
+  its Choose… picks a picture with the browser's file picker and sends it to the first
+  paired machine (`Request::BrowserFiles`, `server/browser_file_requests.rs`), which keeps it
+  in its `backgrounds/` as `web-<time>` (the desktop app leaves those be) and gives the
+  copies back to draw (`window_background/browser.rs`).
 
 ### Agent threads
 
@@ -3343,6 +3352,13 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   machine (`Request::Artifact`, `Machines::relay_artifact`) and answers
   (`Request::ArtifactRelayed`). Links to them are `/m/<machine>/a/<id>`. Picks and Submit go
   the same way, and the home page lists every machine's.
+- **In a browser** (`network/pages_proxy.rs`, `Machines::artifact_link` on wasm): the web app
+  can't reach a machine's `127.0.0.1`, so a machine with Browsers on serves its pages on its
+  network listener too: any HTTP request there but the WebSocket at `/connect` is passed to
+  the pages server unchanged, token and all (`ArtifactPages::address` may be a full origin).
+  The browser's links are at the origin of the route it's connected by (`https://<name>`
+  for `wss://<name>`, `web_address::page_origin`), with that server's token. Its home page
+  lists the other machines' artifacts through the browser app, as through the desktop app.
 - **The theme** (`Shell::push_page_theme`, `page_theme`): the app's colors and fonts as CSS
   variables (`--background`, `--text`, `--accent`, `--selected`, `--success`, …), sent to
   every machine's server as the theme changes and as the server connects
@@ -4273,7 +4289,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   `route_at` names the route a connection came by). Without This network, Tailscale listens
   on the tailnet address alone, and Browsers on `127.0.0.1` too, for `tailscale serve`. The first byte tells TLS
   (`0x16`) from plain, and after TLS the first bytes tell HTTP (`GET `) from the framed
-  protocol. Plain connections are taken only from `127.0.0.1`, and only for HTTP.
+  protocol. Plain connections are taken only from `127.0.0.1`, and only for HTTP. HTTP at
+  `/connect` is the browsers' WebSocket; any other path is the pages server's (Artifacts).
 - **TLS** (`network/identity.rs`): the server's own Ed25519 key (`network/identity.key`,
   made once) and a self-signed certificate built from it, the same each start. Apps pin its
   SHA-256 at pairing (`agentz_client/src/network.rs`, `PinnedCertificate`), so a changed
@@ -4371,16 +4388,36 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   network-only machine (no SSH target, its machine id and the addresses it was paired at), and
   `Machines::local` gives the first of them, or a placeholder client that never connects.
 - **What a browser lacks** is behind `cfg(not(target_family = "wasm"))`, split wasm against
-  native only: the local server and its binary, SSH and its forwarded ports, bare
-  connections (so Update Server only hands off; a server too old for the app is updated from
-  its machine), routes and their probing, Bonjour and `tailscale` (Found, `discovery/native.rs`),
-  the machine modal, the self-updater (`updates/install_web.rs`: the page is the update, and
-  Settings hides Download updates automatically), sounds, read aloud, Keep running (hidden in
-  Settings), the hang monitor and the editor opener. The tree-sitter grammars
-  are C and don't build for wasm, so code blocks aren't highlighted there
-  (`markdown/src/language/languages.rs`). Times: std's clocks panic on wasm, so `Instant` is `web_time`'s
+  native only: the local server and its binary, SSH and its forwarded ports, routes and
+  their probing, Bonjour and `tailscale` (Found, `discovery/native.rs`), the machine modal,
+  the self-updater (`updates/install_web.rs`: the page is the update, and Settings hides
+  Download updates automatically), Keep running (hidden in Settings), the hang monitor and
+  the editor opener. Times: std's clocks panic on wasm, so `Instant` is `web_time`'s
   (std's own natively) and the wall clock `projects::clock::now()` (`clock::now()` in the
   app).
+- **Files** (`browser_files.rs`): what picks or saves files on the desktop uses the
+  browser's: a hidden `<input type=file>` picks images to attach, a background picture or a
+  skill's folder (`webkitdirectory`), and an artifact's Export… is a download. A browser has
+  no folders of its own, so Open Folder and Add Project browse the first paired machine's,
+  as a remote machine's are, and a project's icon is one of its own files.
+- **Sounds and reading aloud** (`web_media.rs`): the same sounds through an `<audio>`
+  element, and Read aloud with the browser's `speechSynthesis`.
+- **Updating a server** (`server_client/web.rs`, `agentz_client/src/web/bare.rs`): the bare
+  protocol over a WebSocket (`ClientHello` with `bare`). Update moves every machine to the
+  page's version, the server downloading that release itself (`BareRequest::UpdateTo`; a
+  browser has no binary to upload), and a server older than the app hands off to one
+  already installed.
+- **Highlighting**: the tree-sitter grammars are C and build for wasm with clang against
+  `tree-sitter-language`'s wasm headers (its libc stand-ins); `build-web.sh` points the
+  crate's `links` metadata at those headers and at empty C files for its `wasm-src`, which
+  older grammars compile, and force-includes `tooling/web/wasm-libc.h` for what the headers
+  lack (`isdigit`, `wchar_t`, `static_assert`).
+- **Drawing**: WebGPU where the browser has it, else WebGL2 (`gpui_web`'s
+  `initialize_graphics`, through wgpu's `webgl` backend).
+- **What it can't do**: keep a server running or download updates (the page is the update),
+  open a machine's files or folders with the system (Open In…, a skill's Open, revealing a
+  file), or draw a glyph its bundled fonts lack: a browser gives a page no system fonts to
+  fall back on, so a shell prompt's symbols (oh-my-zsh's ➜) show as boxes in terminals.
 - **Storage** (`storage.rs`, `web_storage.rs`): what the app keeps in files (settings,
   saved machines, layout, theme, viewed threads) goes to `localStorage` under
   `agentZ:<path>`, and each paired machine's device token under `agentZ:device-tokens`, by
@@ -4416,9 +4453,11 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   its tokens. Machines reached only over SSH can't be
   added from a browser.
 - **Building and serving** (`tooling/build-web.sh`, `site/web/`): `cargo build` of `app`
-  for wasm with `release` (or `--profile release-fast`; a dev profile reads its fonts,
-  icons and themes from the checkout), `wasm-bindgen --target web` of the version in
-  `Cargo.lock`, and `site/web/index.html` with the icon, into `target/web`. tree-sitter's C
+  for wasm with `release-web` (`release` with fat LTO and no debug info; or `--profile
+  release-fast`; a dev profile reads its fonts, icons and themes from the checkout),
+  `wasm-bindgen --target web` of the version in `Cargo.lock`, `wasm-opt -O` (binaryen,
+  required for `release-web`; never `-Os` or `-Oz`, speed before size), and
+  `site/web/index.html` with the icon, into `target/web`. tree-sitter's C
   core is compiled for wasm by clang (Apple's targets wasm32) and archived with LLVM's `ar`
   (`rustup component add llvm-tools`): Apple's `ar` writes no symbol index for wasm objects,
   and the link then finds none of its functions.
