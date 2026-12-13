@@ -136,12 +136,20 @@ pub(super) async fn install(definition: &ServiceDefinition) -> Result<Vec<Proble
 async fn linger() -> Option<bool> {
     // SAFETY: getuid can't fail.
     let uid = unsafe { libc::getuid() }.to_string();
-    let output = run(
+    let output = match run(
         "loginctl",
         &["show-user", &uid, "--property=Linger", "--value"],
     )
     .await
-    .ok()?;
+    {
+        Ok(output) => output,
+        // logind knows only users with a session or lingering, so it can't show one who
+        // has neither, such as a service account whose manager was started by hand.
+        Err(error) if error.to_string().contains("not logged in or lingering") => {
+            return Some(false);
+        }
+        Err(_) => return None,
+    };
     match output.trim() {
         "yes" => Some(true),
         "no" => Some(false),

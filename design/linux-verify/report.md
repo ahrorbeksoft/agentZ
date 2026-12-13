@@ -56,3 +56,56 @@ pass with `GIT_CONFIG_GLOBAL=/dev/null`.
 **Still open:** a user whose login shell is dash gets the same undetected `-c` agent as the
 tests did (agentZ runs a thread's command with `$SHELL -l -i -c`). Rare, and fixing it would
 change detection for every platform, so left as is.
+
+## 2. Boot service
+
+The machine had no login session, so the user manager was started by hand
+(`sudo systemctl start user@1000.service`, with `XDG_RUNTIME_DIR=/run/user/1000` and
+`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`), and the server was copied to a
+scratch folder so `update` had a binary of its own to hand off to.
+
+```sh
+S=$(mktemp -d /tmp/az-svc.XXXX); mkdir -p "$S/bin" && cp target/debug/agentz-server "$S/bin/"
+export AGENTZ_DATA_DIR=$S/data
+"$S/bin/agentz-server" service install
+cat ~/.config/systemd/user/agentz-server-tmp-az-svc-ujaj-data.service
+"$S/bin/agentz-server" status
+"$S/bin/agentz-server" update
+systemctl --user status agentz-server-tmp-az-svc-ujaj-data.service
+kill -9 <server pid>            # once after a handoff, once on the launcher's own child
+cp <new build> "$S/bin/agentz-server" && "$S/bin/agentz-server" update
+"$S/bin/agentz-server" service install       # again, with a server running
+sudo loginctl enable-linger ubuntu && "$S/bin/agentz-server" status
+"$S/bin/agentz-server" service uninstall
+sudo loginctl disable-linger ubuntu
+```
+
+**Passes:**
+
+- The unit is named after the data folder (`agentz-server-tmp-az-svc-ujaj-data.service`),
+  runs `"$S/bin/agentz-server" service run` with `AGENTZ_DATA_DIR` set, `Restart=always`,
+  `KillMode=mixed`, `WantedBy=default.target`. It starts at install; `status` shows the
+  server, the binary, the service (enabled, running, launcher pid) and the log.
+- `update` hands off live, twice (once to the same binary, once to a new build): systemd's
+  main PID stays the launcher, the new `run --handoff` server is in the unit's cgroup,
+  `NRestarts=0`, the journal says "the server (pid …) handed off to pid …", and 20 s later
+  there's still exactly one server.
+- `kill -9` of the handed-off server (a grandchild the subreaper adopted) and of the
+  launcher's own child: the launcher logs "exited; starting it again in 5 seconds" and starts
+  one new server each time; systemd never restarts the launcher.
+- `service install` again keeps the running server. `status` warns of an installed binary
+  newer than the running one.
+- `service uninstall` stops the server and removes the unit and its `default.target.wants`
+  link; `status` then says "not running". No unit, process or linger file was left behind.
+
+**Fixed:** `status` and `service install` said nothing about lingering for a user logind
+doesn't know (no session and no lingering, as for a server account whose manager was started
+by hand): `loginctl show-user` fails for such a user, and that failure was read as "can't
+tell". It now counts as not lingering, so install tries `loginctl enable-linger` and, when
+that's refused, both report `linger-disabled` with its fix (`sudo loginctl enable-linger
+ubuntu`). With lingering on, `status` says "lingering (runs from boot)".
+
+**Still open:** `loginctl enable-linger --no-ask-password` from install is refused without a
+login session ("Could not enable linger: No such device or address"); that's logind's policy,
+and the problem it reports says what to run. A reboot wasn't tried (it would end this
+session), so starting at boot is shown only by the unit and lingering being on.
