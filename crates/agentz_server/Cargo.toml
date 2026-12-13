@@ -79,13 +79,16 @@ nix = { workspace = true, features = ["fs", "hostname", "net", "signal", "socket
 core-foundation.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+gpui_util.workspace = true
 interprocess = { version = "2.4.11", features = ["tokio"] }
 widestring = "1.2.1"
+which.workspace = true
 windows-registry.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Console",
+    "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
 

@@ -120,6 +120,7 @@ gpui = { workspace = true, features = ["wayland", "x11"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { workspace = true, features = [
     "Wdk_System_SystemServices",
+    "Win32_Media_Audio",
     "Win32_System_SystemInformation",
 ] }
 

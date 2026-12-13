@@ -645,3 +645,93 @@ fn settings_steppers_share_their_frame_and_buttons(cx: &mut TestAppContext) {
     assert_eq!(smaller.size, fewer.size);
     assert_eq!(larger.size, more.size);
 }
+
+/// Settings › General › Shell (`design/windows` decision 10 A) lists the shells this
+/// computer's server found, with Default, and a pick goes to the server; with none found (a Mac
+/// or Linux), there's no row.
+#[gpui::test]
+fn the_shell_row_picks_from_the_shells_the_server_found(cx: &mut TestAppContext) {
+    use std::rc::Rc;
+
+    use agentz_protocol::terminal::{TerminalShell, TerminalShells};
+
+    let shell = |label: &str, path: &str| TerminalShell {
+        label: label.into(),
+        path: path.into(),
+        args: Vec::new(),
+    };
+    let found = vec![
+        shell(
+            "Windows PowerShell",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        ),
+        shell("Command Prompt", r"C:\Windows\System32\cmd.exe"),
+        TerminalShell {
+            args: vec!["-i".into(), "-l".into()],
+            ..shell("Git Bash", r"C:\Program Files\Git\bin\bash.exe")
+        },
+    ];
+    let shells = Rc::new(RefCell::new(TerminalShells {
+        found: found.clone(),
+        chosen: None,
+    }));
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This PC".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let answered = shells.clone();
+        client.update(cx, |client, _| {
+            client.answer_for_test(move |request| {
+                let mut shells = answered.borrow_mut();
+                match request {
+                    Request::TerminalShells => {}
+                    Request::SetTerminalShell(chosen) => shells.chosen = chosen.clone(),
+                    _ => return None,
+                }
+                Some(Response::TerminalShells(shells.clone()))
+            })
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.run_until_parked();
+    let click = |name: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click("terminal-shell", cx);
+    assert!(cx.debug_bounds("terminal-shell-default").is_some());
+    click("terminal-shell-git-bash", cx);
+    assert_eq!(shells.borrow().chosen, Some(found[2].clone()));
+    page.read_with(cx, |page, _| {
+        assert_eq!(
+            page.shell
+                .shells
+                .as_ref()
+                .and_then(|shells| shells.chosen.clone()),
+            Some(found[2].clone())
+        )
+    });
+
+    click("terminal-shell", cx);
+    click("terminal-shell-default", cx);
+    assert_eq!(shells.borrow().chosen, None);
+
+    // A server that finds none, as a Mac's or Linux's, has no row.
+    shells.borrow_mut().found.clear();
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::General, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("terminal-shell").is_none());
+    drop(client);
+}

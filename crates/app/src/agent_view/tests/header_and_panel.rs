@@ -151,6 +151,8 @@ fn an_archived_thread_keeps_its_branch_in_the_details_card(cx: &mut TestAppConte
 
 const SHOW_FOLDER: &str = if cfg!(target_os = "macos") {
     "MENU_ITEM-Show in Finder"
+} else if cfg!(target_os = "windows") {
+    "MENU_ITEM-Show in File Explorer"
 } else {
     "MENU_ITEM-Show in Files"
 };

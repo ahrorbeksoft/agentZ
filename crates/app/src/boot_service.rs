@@ -14,10 +14,6 @@ use gpui::{App, SharedString, Task};
 #[cfg(not(target_family = "wasm"))]
 use crate::server_client::server_binary;
 
-#[cfg(not(target_family = "wasm"))]
-/// Where the server binary is on a machine reached over SSH.
-const REMOTE_SERVER: &str = "\"$HOME\"/.agentz/server/agentz-server";
-
 /// The machine whose service it is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServiceHost {
@@ -166,9 +162,10 @@ async fn run(host: &ServiceHost, arguments: &str) -> Result<String> {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         }
         ServiceHost::Ssh(target) => {
-            Ssh::new(target)?
-                .run(&format!("{REMOTE_SERVER} service {arguments}"))
-                .await
+            let arguments: Vec<&str> = std::iter::once("service")
+                .chain(arguments.split(' '))
+                .collect();
+            Ssh::new(target)?.run_server(&arguments).await
         }
     }
 }

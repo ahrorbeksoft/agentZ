@@ -853,6 +853,8 @@ impl Render for ProjectImagePicker {
             "Choose from This Device…".to_string()
         } else if cx.platform_info().is_mac() {
             "Open in Finder".to_string()
+        } else if cx.platform_info().os == gpui::OperatingSystem::Windows {
+            "Open in File Explorer".to_string()
         } else {
             "Open in Files".to_string()
         };

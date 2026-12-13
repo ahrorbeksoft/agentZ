@@ -192,6 +192,8 @@ pub enum Response {
     MessageMatches(Vec<MessageMatch>),
     /// [`Request::ServerStatus`]'s answer.
     ServerStatus(crate::server_status::ServerStatus),
+    /// [`Request::TerminalShells`]' and [`Request::SetTerminalShell`]'s answer.
+    TerminalShells(crate::terminal::TerminalShells),
     /// [`Request::Network`]'s answer.
     Network(crate::network::NetworkResponse),
     /// [`Request::AccountSync`]'s answer.

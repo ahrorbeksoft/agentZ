@@ -16,8 +16,9 @@ source there first and keep agentZ's behavior and wording the same.
 Code or data ported from herdr keeps its Apache-2.0 notice (`crates/agentz_server/src/detect/`).
 The sounds in `assets/sounds/` (picked in `design/sounds-2/`) are t3code's
 `notification-completion.mp3` (`agent_finished.wav`, at −8 dB, from "Notification Sound 1" by
-deadrobotmusic on freesound.org, CC0) and `notification-input.mp3` (`agent_needs_input.mp3`,
-from "Notification Sound 3" by deadrobotmusic on freesound.org, CC0), and agentZ's own soft
+deadrobotmusic on freesound.org, CC0) and `notification-input.mp3` (`agent_needs_input.wav`,
+decoded to WAV for Windows' `PlaySound`, from "Notification Sound 3" by deadrobotmusic on
+freesound.org, CC0), and agentZ's own soft
 wooden tap (`agent_waiting.wav`, made by `design/sounds-2/synth.py`) for a turn that ends with
 its agent waiting on background work (`Sound::Waiting`), so the finish sound means it's done.
 
@@ -451,6 +452,34 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `compression` (#64260), and leaves share-generics off, which Zed turned off again (#64335).
   A panic's backtrace in a published build has addresses only: rebuild the commit with
   `CARGO_PROFILE_RELEASE_STRIP=debuginfo` to read it.
+
+### Windows
+
+The app and the server run natively on Windows (`design/windows/`, its decisions the spec, its
+`progress.md` what's built and checked). The app's parts that differ from Linux:
+
+- **Shell** (`settings_page/terminal_shell.rs`, `server/terminal_shells.rs`; decision 10 A):
+  Settings › General › Terminals › Shell lists the shells the computer's server finds
+  (`Request::TerminalShells`: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash from
+  Git for Windows' `bin\bash.exe` with `-i -l`, and WSL once a distribution is installed) with
+  their paths, and Default (PowerShell 7, else Windows PowerShell, else `%ComSpec%`, decision 9
+  A). The pick (`Request::SetTerminalShell`, only one of those found) is kept in
+  `terminal-shell.json` and starts new plain terminals; running ones keep theirs, and commands
+  (agent CLIs in terminals, a pane's command, agents' own) keep the default rule. A server
+  that finds none (Macs, Linux) has no row.
+- **Sounds** (`sound.rs`): `PlaySound` from memory on a thread of its own, the WAV's 16-bit
+  samples scaled to the settings' volume first (`scaled_wav`), since `PlaySound` has none.
+- **Notifications**: GPUI's Windows toasts (`gpui_windows/src/system_notifications.rs`),
+  shown once the app sets its AppUserModelID, `dev.agentz.agentZ` (`App::set_app_identity` in
+  `main.rs`, which registers its name under `HKCU\Software\Classes\AppUserModelId`).
+- **File Explorer**: folders are revealed and shown "in File Explorer"
+  (`ui::utils::reveal_in_file_manager_label`, Open In's menu, account folders, project icons),
+  through GPUI's `explorer /select`. Open In finds editors as t3code does on Windows
+  (`agentz_server/src/editors.rs`): `.exe`, `.cmd` or `.bat` on `PATH`, a JetBrains IDE's
+  `<name>64.exe` beside its `.bat`, and the installers' folders in `%LOCALAPPDATA%\Programs`
+  and Program Files (`Microsoft VS Code\bin\code.cmd`, `Zed\bin\zed.exe`, JetBrains' and its
+  Toolbox's scripts).
+- **SSH** (Machines over SSH): Windows' own `ssh.exe`, one connection per use.
 
 ### Window, sidebar and settings
 
@@ -4145,6 +4174,23 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   When the Mac wakes (`Machines::observe_wake`, `ServerClient::system_woke`), a machine
   over SSH waiting to reconnect is tried at once and for 30 seconds every 2 seconds at most,
   and a connected one must answer a `Request::Ping` within 10 seconds or is reconnected.
+- **Windows machines** (`ssh/windows_host.rs`, `outside_job.rs`; `design/windows` decision
+  15 A, herdr's `remote/attach.rs`): when `/bin/sh -c` fails (cmd or PowerShell as the
+  account's shell) or `uname` names MSYS, MinGW or Cygwin (Git Bash), the machine is asked
+  again in Windows PowerShell, every command then given as `powershell.exe -EncodedCommand`,
+  which cmd, PowerShell and Git Bash all run as it is; which machines are Windows is kept per
+  target for the app's run. The server goes to `~\.agentz\server\agentz-server.exe` through
+  ssh's input as elsewhere (`[Console]::OpenStandardInput`, checked with `Get-FileHash`), the
+  binary there renamed aside to `.agentz-server.exe.previous` first; ConPTY's files come
+  inside it. `proxy` runs through `Start-Process -NoNewWindow`, so it has ssh's own pipes
+  rather than PowerShell's lines of text, and the service commands through `&`
+  (`Ssh::run_server`). sshd ends every process of a session with it (a kill-on-close job), so
+  a `proxy` or `start` running in such a job starts `agentz-server start` through WMI's
+  `Win32_Process.Create`, with its environment, which starts the server outside the job.
+- **From the Windows app** (decision 16 A): `%SystemRoot%\System32\OpenSSH\ssh.exe`, which
+  reads `~\.ssh\config` and uses Windows' ssh-agent. It has no ControlMaster, so each command,
+  upload and the proxy is a connection of its own, and a forwarded port is an
+  `ssh -N -L` of its own (`ExitOnForwardFailure`), held as the master's would be.
 - **Linux servers**: static musl from `cargo zigbuild`, stripped (about 7 MB; 48 MB unstripped).
 - **Other machines' servers** (`server_client::server_binary::remote_server_binary`): a machine of this
   computer's kind gets the app's own server. For others, the app looks in

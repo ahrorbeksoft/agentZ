@@ -20,9 +20,9 @@ use super::connect::UploadProgress;
 use super::stream::{AbortOnDrop, SshOutput, SshStream};
 use super::{
     BATCH_OPTIONS, COMMAND_TIMEOUT, INSTALL_DIRECTORY, OUTPUT_READY_MARKER, PROXY_READY_TIMEOUT,
-    RemotePlatform, STDERR_LIMIT, Ssh, UPLOAD_CHUNK_SIZE, UPLOAD_STALL_TIMEOUT, failure_message,
-    finished_output, remote_script, shared_control_path, shell_quote, ssh_program,
-    trim_carriage_return, validate_target,
+    RemotePlatform, STDERR_LIMIT, Ssh, UPLOAD_CHUNK_SIZE, UPLOAD_STALL_TIMEOUT, discard_preamble,
+    failure_message, finished_output, remote_script, shared_control_path, shell_quote, ssh_program,
+    trim_carriage_return, validate_target, windows_host,
 };
 
 impl Ssh {
@@ -242,14 +242,25 @@ impl Ssh {
     /// Runs the script under `/bin/sh` on the machine, whatever the user's login shell, and
     /// returns what it printed.
     pub async fn run(&self, script: &str) -> Result<String> {
+        self.run_command(&remote_script(script)).await
+    }
+
+    /// Runs `remote_command` as it is and returns what it printed after the marker.
+    async fn run_command(&self, remote_command: &str) -> Result<String> {
+        let output = finished_output(self.run_output(remote_command).await?)?;
+        String::from_utf8(output).context("the remote command printed invalid UTF-8")
+    }
+
+    /// Runs `remote_command` and returns how it ended, whether or not it succeeded.
+    async fn run_output(&self, remote_command: &str) -> Result<std::process::Output> {
         let child = self
-            .command(&remote_script(script))
+            .command(remote_command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("running {}", self.program.display()))?;
-        let output = tokio::time::timeout(COMMAND_TIMEOUT, child_process::wait_with_output(child))
+        tokio::time::timeout(COMMAND_TIMEOUT, child_process::wait_with_output(child))
             .await
             .map_err(|_| {
                 anyhow!(
@@ -258,30 +269,85 @@ impl Ssh {
                     COMMAND_TIMEOUT.as_secs()
                 )
             })?
-            .context("waiting for ssh")?;
-        let output = finished_output(output)?;
-        String::from_utf8(output).context("the remote command printed invalid UTF-8")
+            .context("waiting for ssh")
+    }
+
+    /// Runs the installed `agentz-server` with `arguments` on the machine, in PowerShell on
+    /// Windows, and returns what it printed.
+    pub async fn run_server(&self, arguments: &[&str]) -> Result<String> {
+        if self.is_windows_host().await? {
+            return self
+                .run_command(&windows_host::command(&windows_host::server_script(
+                    arguments,
+                )))
+                .await;
+        }
+        let arguments: Vec<String> = arguments
+            .iter()
+            .map(|argument| shell_quote(argument))
+            .collect();
+        self.run(&format!(
+            "{INSTALL_DIRECTORY}/agentz-server {}",
+            arguments.join(" ")
+        ))
+        .await
+    }
+
+    /// Whether the machine is Windows, asked once per target.
+    pub(super) async fn is_windows_host(&self) -> Result<bool> {
+        if let Some(is_windows) = windows_host::known(&self.target) {
+            return Ok(is_windows);
+        }
+        let (platform, _) = self.probe().await?;
+        Ok(platform.os == super::RemoteOs::Windows)
     }
 
     /// The machine's platform, and the hash and size of the server installed there, in one
-    /// round trip.
+    /// round trip on Macs and Linux, and in a second, in PowerShell, on Windows (herdr's
+    /// `detect_remote_platform`): when `/bin/sh` isn't there, or `uname` names MSYS.
     pub(super) async fn probe(&self) -> Result<(RemotePlatform, Option<(String, u64)>)> {
         let directory = INSTALL_DIRECTORY;
-        let output = self
-            .run(&format!(
-                "uname -s; uname -m\n\
-                 cat {directory}/agentz-server.sha256 2>/dev/null || echo\n\
-                 wc -c 2>/dev/null < {directory}/agentz-server || echo"
-            ))
-            .await?;
-        let mut lines = output.lines();
-        let os = lines.next().unwrap_or_default();
-        let arch = lines.next().unwrap_or_default();
-        let platform = RemotePlatform::from_uname(os, arch)?;
-        let hash = lines.next().map(str::trim).filter(|hash| !hash.is_empty());
-        let size = lines.next().and_then(|size| size.trim().parse().ok());
-        let installed = hash.zip(size).map(|(hash, size)| (hash.to_string(), size));
-        Ok((platform, installed))
+        let script = format!(
+            "uname -s; uname -m\n\
+             cat {directory}/agentz-server.sha256 2>/dev/null || echo\n\
+             wc -c 2>/dev/null < {directory}/agentz-server || echo"
+        );
+        let output = self.run_output(&remote_script(&script)).await?;
+        let unix_failure = if output.status.success() {
+            let printed = String::from_utf8(discard_preamble(&output.stdout)?)
+                .context("the remote command printed invalid UTF-8")?;
+            let mut lines = printed.lines();
+            let os = lines.next().unwrap_or_default();
+            let arch = lines.next().unwrap_or_default();
+            if !windows_host::looks_like_windows_uname(os) {
+                let platform = RemotePlatform::from_uname(os, arch)?;
+                windows_host::remember(&self.target, false);
+                return Ok((platform, installed(lines)));
+            }
+            None
+        } else if output.status.code() == Some(255) {
+            // Ssh itself failed: PowerShell would fail the same way.
+            bail!("{}", failure_message(&output.status, &output.stderr));
+        } else {
+            Some(failure_message(&output.status, &output.stderr))
+        };
+        let printed = match self
+            .run_command(&windows_host::command(&windows_host::probe_script()))
+            .await
+        {
+            Ok(printed) => printed,
+            Err(error) => match unix_failure {
+                Some(unix_failure) => bail!("{unix_failure}"),
+                None => return Err(error),
+            },
+        };
+        let mut lines = printed.lines();
+        if lines.next().map(str::trim) != Some("Windows") {
+            bail!("the machine answered neither as Unix nor as Windows");
+        }
+        let platform = windows_host::platform(lines.next().unwrap_or_default())?;
+        windows_host::remember(&self.target, true);
+        Ok((platform, installed(lines)))
     }
 
     /// Copies the binary into place through ssh's stdin, as herdr does, then records its hash.
@@ -293,43 +359,13 @@ impl Ssh {
         hash: &str,
         on_progress: &(dyn Fn(UploadProgress) + Send + Sync),
     ) -> Result<()> {
-        let directory = INSTALL_DIRECTORY;
-        // `head -c` takes the binary's size, not waiting for the end of ssh's input, which a
-        // process that inherited the pipe here can keep from it. It ends the same way when ssh
-        // is cut off as when the upload is done, so what arrived is checked before it's put in
-        // place.
-        let script = format!(
-            "set -eu\n\
-             dir={directory}\n\
-             mkdir -p \"$dir\"\n\
-             tmp=\"$dir/agentz-server.tmp.$$\"\n\
-             head -c {size} > \"$tmp\"\n\
-             size=$(wc -c < \"$tmp\" | tr -d ' ')\n\
-             if [ \"$size\" != {size} ]; then\n\
-               rm -f \"$tmp\"\n\
-               echo \"the upload was cut short ($size of {size} bytes)\" >&2\n\
-               exit 1\n\
-             fi\n\
-             if command -v sha256sum >/dev/null 2>&1; then\n\
-               sum=$(sha256sum \"$tmp\" | cut -d ' ' -f 1)\n\
-             elif command -v shasum >/dev/null 2>&1; then\n\
-               sum=$(shasum -a 256 \"$tmp\" | cut -d ' ' -f 1)\n\
-             else\n\
-               sum={hash}\n\
-             fi\n\
-             if [ \"$sum\" != {hash} ]; then\n\
-               rm -f \"$tmp\"\n\
-               echo \"the upload arrived damaged\" >&2\n\
-               exit 1\n\
-             fi\n\
-             chmod 755 \"$tmp\"\n\
-             mv \"$tmp\" \"$dir/agentz-server\"\n\
-             printf '%s\\n' {hash} > \"$dir/agentz-server.sha256\"\n",
-            hash = shell_quote(hash),
-            size = binary.len(),
-        );
+        let remote_command = if self.is_windows_host().await? {
+            windows_host::command(&windows_host::install_script(binary.len(), hash))
+        } else {
+            remote_script(&install_script(binary.len(), hash))
+        };
         let mut child = self
-            .command(&remote_script(&script))
+            .command(&remote_command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -378,9 +414,15 @@ impl Ssh {
     /// Starts `agentz-server proxy` on the machine, which starts the server if it isn't
     /// running, and returns the session as a byte stream once the proxy is about to run.
     pub(super) async fn proxy(&self) -> Result<SshStream> {
-        let script = format!("exec {INSTALL_DIRECTORY}/agentz-server proxy");
+        // Known from the probe that comes first ([`connect`](super::connect),
+        // [`connect_bare`](super::connect_bare)); a machine never probed is taken for Unix.
+        let remote_command = if windows_host::known(&self.target) == Some(true) {
+            windows_host::command(&windows_host::proxy_script())
+        } else {
+            remote_script(&format!("exec {INSTALL_DIRECTORY}/agentz-server proxy"))
+        };
         let mut child = self
-            .command(&remote_script(&script))
+            .command(&remote_command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -436,6 +478,50 @@ impl Ssh {
             writer: stdin,
         })
     }
+}
+
+/// The installed server's hash and size, from the probe's last two lines.
+fn installed<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<(String, u64)> {
+    let hash = lines.next().map(str::trim).filter(|hash| !hash.is_empty());
+    let size = lines.next().and_then(|size| size.trim().parse().ok());
+    hash.zip(size).map(|(hash, size)| (hash.to_string(), size))
+}
+
+/// Takes the binary from ssh's input into place. `head -c` takes the binary's size, not
+/// waiting for the end of ssh's input, which a process that inherited the pipe here can keep
+/// from it. It ends the same way when ssh is cut off as when the upload is done, so what
+/// arrived is checked before it's put in place.
+fn install_script(size: usize, hash: &str) -> String {
+    let directory = INSTALL_DIRECTORY;
+    format!(
+        "set -eu\n\
+         dir={directory}\n\
+         mkdir -p \"$dir\"\n\
+         tmp=\"$dir/agentz-server.tmp.$$\"\n\
+         head -c {size} > \"$tmp\"\n\
+         size=$(wc -c < \"$tmp\" | tr -d ' ')\n\
+         if [ \"$size\" != {size} ]; then\n\
+           rm -f \"$tmp\"\n\
+           echo \"the upload was cut short ($size of {size} bytes)\" >&2\n\
+           exit 1\n\
+         fi\n\
+         if command -v sha256sum >/dev/null 2>&1; then\n\
+           sum=$(sha256sum \"$tmp\" | cut -d ' ' -f 1)\n\
+         elif command -v shasum >/dev/null 2>&1; then\n\
+           sum=$(shasum -a 256 \"$tmp\" | cut -d ' ' -f 1)\n\
+         else\n\
+           sum={hash}\n\
+         fi\n\
+         if [ \"$sum\" != {hash} ]; then\n\
+           rm -f \"$tmp\"\n\
+           echo \"the upload arrived damaged\" >&2\n\
+           exit 1\n\
+         fi\n\
+         chmod 755 \"$tmp\"\n\
+         mv \"$tmp\" \"$dir/agentz-server\"\n\
+         printf '%s\\n' {hash} > \"$dir/agentz-server.sha256\"\n",
+        hash = shell_quote(hash),
+    )
 }
 
 /// A second name for a master's socket (herdr's `PinnedSshControlSocket`). A command sent to

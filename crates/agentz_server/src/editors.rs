@@ -17,13 +17,22 @@ pub struct Environment {
     home: Option<PathBuf>,
     data_home: Option<PathBuf>,
     /// The machine's own folders that installers put editors in: `/Applications` on macOS,
-    /// `/usr/bin` and the like elsewhere.
+    /// `%LOCALAPPDATA%\Programs` and Program Files on Windows, `/usr/bin` and the like
+    /// elsewhere.
     system: Vec<PathBuf>,
+    /// Windows' `%LOCALAPPDATA%`, where JetBrains' Toolbox keeps its scripts.
+    local_app_data: Option<PathBuf>,
 }
 
 impl Environment {
     pub fn current() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let home = if cfg!(windows) {
+            std::env::var_os("USERPROFILE")
+        } else {
+            std::env::var_os("HOME")
+        }
+        .map(PathBuf::from);
         let data_home = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .or_else(|| Some(home.as_ref()?.join(".local/share")));
@@ -35,12 +44,24 @@ impl Environment {
             data_home,
             system: if cfg!(target_os = "macos") {
                 vec![PathBuf::from("/Applications")]
+            } else if cfg!(windows) {
+                local_app_data
+                    .iter()
+                    .map(|local| local.join("Programs"))
+                    .chain(
+                        ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+                            .into_iter()
+                            .filter_map(std::env::var_os)
+                            .map(PathBuf::from),
+                    )
+                    .collect()
             } else {
                 ["/usr/local/bin", "/usr/bin", "/snap/bin"]
                     .into_iter()
                     .map(PathBuf::from)
                     .collect()
             },
+            local_app_data,
         }
     }
 }
@@ -86,12 +107,40 @@ pub fn launch(env: &Environment, editor_id: &str, path: &Path, line: Option<u32>
     Ok(())
 }
 
+/// What a command's file is called on `PATH`: as it is, or on Windows with the extensions
+/// a command there has (`code.cmd`, `zed.exe`).
+fn command_files(command: &str) -> Vec<String> {
+    if cfg!(windows) {
+        [".exe", ".cmd", ".bat"]
+            .into_iter()
+            .map(|extension| format!("{command}{extension}"))
+            .collect()
+    } else {
+        vec![command.to_string()]
+    }
+}
+
 /// The command that starts the editor: on `PATH`, or where its installer puts it.
 fn resolve(editor: &Editor, env: &Environment) -> Option<PathBuf> {
+    let is_jetbrains = editor.launch == agentz_protocol::editors::LaunchStyle::LineColumn;
     for command in editor.commands {
         for directory in &env.path {
-            let candidate = directory.join(command);
-            if is_executable(&candidate) {
+            for file in command_files(command) {
+                let candidate = directory.join(file);
+                if !is_executable(&candidate) {
+                    continue;
+                }
+                // A JetBrains IDE's `bin` has `idea.bat` beside `idea64.exe`; started from a
+                // program, each line of the `.bat` opens a console window (t3code's
+                // `resolveJetBrainsWindowsLauncher`).
+                if cfg!(windows) && is_jetbrains && is_batch(&candidate) {
+                    for executable in [format!("{command}64.exe"), format!("{command}.exe")] {
+                        let executable = directory.join(executable);
+                        if is_executable(&executable) {
+                            return Some(executable);
+                        }
+                    }
+                }
                 return Some(candidate);
             }
         }
@@ -114,14 +163,7 @@ fn installed_commands(editor: &Editor, env: &Environment) -> Vec<PathBuf> {
             .map(|home| home.join("Applications"))
             .chain(env.system.iter().cloned());
         for root in roots {
-            let entries: Vec<String> = std::fs::read_dir(&root)
-                .map(|entries| {
-                    entries
-                        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                        .collect()
-                })
-                .unwrap_or_default();
-            for entry in entries {
+            for entry in entries(&root) {
                 if !editor
                     .mac_apps
                     .iter()
@@ -147,6 +189,55 @@ fn installed_commands(editor: &Editor, env: &Environment) -> Vec<PathBuf> {
                     .join(command),
             );
         }
+    } else if cfg!(windows) {
+        if is_jetbrains {
+            if let Some(local) = &env.local_app_data {
+                candidates.push(
+                    local
+                        .join(r"JetBrains\Toolbox\scripts")
+                        .join(format!("{command}.cmd")),
+                );
+            }
+            let directories = env
+                .system
+                .iter()
+                .flat_map(|root| [root.clone(), root.join("JetBrains")]);
+            for directory in directories {
+                for entry in entries(&directory) {
+                    if editor.mac_apps.iter().any(|name| {
+                        entry == *name
+                            || entry
+                                .strip_prefix(name)
+                                .is_some_and(|rest| rest.starts_with(' '))
+                    }) {
+                        let bin = directory.join(entry).join("bin");
+                        candidates.push(bin.join(format!("{command}64.exe")));
+                        candidates.push(bin.join(format!("{command}.exe")));
+                    }
+                }
+            }
+        } else {
+            let name = match editor.id {
+                "vscode" => "Microsoft VS Code",
+                "vscode-insiders" => "Microsoft VS Code Insiders",
+                _ => editor.label,
+            };
+            for root in &env.system {
+                let folder = root.join(name);
+                candidates.push(
+                    folder
+                        .join(r"resources\app\bin")
+                        .join(format!("{command}.cmd")),
+                );
+                candidates.push(folder.join(r"resources\app\bin\code.cmd"));
+                candidates.push(folder.join("bin").join(format!("{command}.cmd")));
+                candidates.push(folder.join(r"bin\code.cmd"));
+                if editor.id == "zed" {
+                    candidates.push(folder.join(r"bin\zed.exe"));
+                    candidates.push(folder.join("zed.exe"));
+                }
+            }
+        }
     } else {
         let mut directories: Vec<PathBuf> = env
             .home
@@ -164,6 +255,23 @@ fn installed_commands(editor: &Editor, env: &Environment) -> Vec<PathBuf> {
         }
     }
     candidates
+}
+
+/// The names of what's in `directory`, none when it can't be read.
+fn entries(directory: &Path) -> Vec<String> {
+    std::fs::read_dir(directory)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_batch(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")
+    })
 }
 
 /// Whether the application folder `entry` is `<name>.app`, or `<name> <version>.app` as
@@ -207,7 +315,45 @@ impl Environment {
             home: None,
             data_home: None,
             system: Vec::new(),
+            local_app_data: None,
         }
+    }
+}
+
+/// Windows' lookup, with stand-ins for the installed editors' files.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_commands_windows_installers_leave() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let root = directory.path();
+        let touch = |path: &Path| {
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("creates");
+            std::fs::write(path, "").expect("writes");
+        };
+        touch(&root.join(r"path\cursor.cmd"));
+        touch(&root.join(r"Programs\Microsoft VS Code\bin\code.cmd"));
+        touch(&root.join(r"Programs\Zed\bin\zed.exe"));
+        touch(&root.join(r"path\idea.bat"));
+        touch(&root.join(r"path\idea64.exe"));
+        let env = Environment {
+            system: vec![root.join("Programs")],
+            ..Environment::only(vec![root.join("path")])
+        };
+        let resolved = |id: &str| find(id).and_then(|editor| resolve(editor, &env));
+        assert_eq!(resolved("cursor"), Some(root.join(r"path\cursor.cmd")));
+        assert_eq!(
+            resolved("vscode"),
+            Some(root.join(r"Programs\Microsoft VS Code\bin\code.cmd"))
+        );
+        assert_eq!(
+            resolved("zed"),
+            Some(root.join(r"Programs\Zed\bin\zed.exe"))
+        );
+        assert_eq!(resolved("idea"), Some(root.join(r"path\idea64.exe")));
+        assert_eq!(resolved("webstorm"), None);
     }
 }
 
