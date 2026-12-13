@@ -163,6 +163,8 @@ impl Server {
                         self.remove_sync_target(&agent_id, account, &machine_id)?;
                     }
                 }
+                // Sharing's one list: its Revoke closes the exit to the machine too.
+                self.network.release_exit(&machine_id)?;
                 Ok(Response::Ok)
             }
             AccountSyncRequest::MakeLongLivedLogin { agent_id, account } => {
@@ -473,9 +475,12 @@ impl Server {
             return;
         };
         let renew = match pull {
-            SyncPull::Stop => {
+            SyncPull::Stop { release_exit } => {
                 log::info!("{machine_id} stopped syncing {agent_id} account {account}");
-                let stopped = self.remove_sync_target(&agent_id, account, &machine_id);
+                let mut stopped = self.remove_sync_target(&agent_id, account, &machine_id);
+                if release_exit && stopped.is_ok() {
+                    stopped = self.network.release_exit(&machine_id).map(|_| ());
+                }
                 self.send_changes();
                 answer
                     .send(match stopped {

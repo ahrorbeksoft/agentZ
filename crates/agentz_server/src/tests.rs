@@ -76,6 +76,7 @@ mod sessions;
 mod spaces;
 mod storage;
 mod subagents;
+mod synced_exits;
 mod task_results;
 mod task_scheduling;
 mod task_waiting;

@@ -331,6 +331,15 @@ impl Network {
         Ok(())
     }
 
+    /// Drops the machine's credential if it has one, as Revoke does; false if it had none.
+    pub(crate) fn release_exit(&self, machine_id: &str) -> Result<bool> {
+        if !self.inner.exit.lock().machines.contains(machine_id) {
+            return Ok(false);
+        }
+        self.revoke_exit(machine_id)?;
+        Ok(true)
+    }
+
     /// The machine whose credential this is.
     fn exit_machine(&self, username: &str, password: &str) -> Option<String> {
         self.inner

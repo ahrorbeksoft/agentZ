@@ -3069,7 +3069,7 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   `server/account_sync.rs` with `account_sync/{targets, renewals, long_lived_logins}.rs`,
   `network/synced_logins.rs`, `agentz_client::network::pull_synced_login`, the app's
   `machines/login_pushes.rs` and `settings_page/account_sync.rs` with
-  `account_sync/{targets_picker, synced_machines}.rs`): a local account's login runs on the
+  `account_sync/targets_picker.rs`): a local account's login runs on the
   user's other machines, each keeping its own account folder for sessions, transcripts,
   skills, MCP servers and Stats; only the login syncs. What each agent sends is its
   description's `login_sync`: Claude's long-lived token (`Token`: the first sync runs
@@ -3095,17 +3095,35 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   15 seconds), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
   renewal), when the vendor refuses the copy (a login check or usage read finds it logged
   out), and on Sync Now. A target's Remove from <machine>… removes its account and tells the
-  source to stop; Stop syncing (unchecking in the picker) and Sharing's Revoke drop the
-  target's token, delete the copy there at once while the app has that machine
-  (`SourceStopped`), and else at its next pull, which the source refuses. The card: “Synced
-  to” over “When a limit is reached” with the picker (a checkbox per other machine, the
-  route switch under a checked one), none for Antigravity or a synced account; a synced
-  account's “Synced from <machine>” tag, its row with when it last synced or why it couldn't
-  and Sync Now, and Remove from <machine>… in place of Log Out and Remove Account…; the list's
-  lines carry the target machines' tags. Settings › Sharing lists “Your machines using this
-  Mac”: each machine the accounts are synced to, with Revoke (`RevokeMachine`). The route
-  switch's value (`SyncTarget::route_through_source`, `SyncedFrom::route_through_source` on the
-  target) is the network exit's to act on.
+  source to stop (`SyncPull::Stop`, and `RemoveTarget` while the app has the source); when it
+  was the target's only account going out through the source's exit, the source revokes the
+  target's exit credential too (`release_exit`, and `RevokeExit` from the app), and the target
+  forgets its copy, as it does any credential no account uses. Stop syncing (unchecking in
+  the picker) and Sharing's Revoke drop the target's token, delete the copy there at once
+  while the app has that machine (`SourceStopped`), and else at its next pull, which the
+  source refuses. The card: “Synced to” over “When a limit is reached” with the picker (a
+  checkbox per other machine, the route switch under a checked one), none for Antigravity or
+  a synced account; a synced account's “Synced from <machine>” tag, its row with when it last
+  synced or why it couldn't and Sync Now, the Network exit row every account has with its one
+  “via <machine> IP” tag, and Remove from <machine>… in place of Log Out and Remove
+  Account…; the list's lines carry the target machines' tags. Settings › Sharing's one “Your
+  machines using this Mac” list has the machines accounts sync to beside those using the
+  exit (Agent HTTPS exit, under Network access).
+- **The route switch** (topics 1 B, 3 C and 6 B; `account_sync/targets_picker.rs`,
+  `machines/network_exits.rs`): the picker's “Route AI traffic through <source>” under a
+  target is that synced account's Network exit there, one setting shown in two places. On,
+  the app keeps it on the source (`SetRoute`, `SyncTarget::route_through_source`, which the
+  login carries to the target's `SyncedFrom::route_through_source`) and sets the exit the way
+  the Network exit row does: the source's server grants the target a credential
+  (`GrantExit`) and the target's server gets it with the account (`SetNetworkExit`). With the
+  source's Agent HTTPS exit off it asks first (`ConfirmRequest::turn_on_https_exit`): Turn On
+  turns it on, then routes; Cancel leaves it off. Off, the exit goes back to Direct. Before
+  the target has the account (Claude's long-lived login still being made), the push that adds
+  it sets the exit (`Machines::sync_logins`). The switch shows the exit the target has while
+  the app has the target, and is disabled while it doesn't. Changing the synced card's
+  Network exit row on the target sets the source's switch to match while the app has the
+  source. A newly checked machine starts routed when the source's exit is on already, and
+  direct otherwise, so checking one never asks to open the exit.
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a
   thread's "…" menu first asks in a dialog in the shell's modal layer, since it stops every
   thread that shares the login. Uninstall asks in the same dialog.
@@ -4567,16 +4585,22 @@ pointed at agentZ, or rotating accounts on a 429.
   machine's server with the account (`Request::SetNetworkExit`), which keeps it in
   `exit-routes.json` (0600) by the exit's machine id. Its addresses are the ones it listened
   on then; picking it again refreshes them.
-- **Sharing** (`settings_page/network_access/https_exit.rs`): the Agent HTTPS exit switch,
-  greyed while This network and Tailscale are both off, with where it listens and the hosts
-  on hover, and "Your machines using <machine>" with each machine's accounts, when it last
-  used the exit, and Revoke (topic 5 A). Each server tells its apps whether its exit is on
+- **Sharing** (`settings_page/network_access/https_exit.rs`,
+  `network_access/machines_using.rs`): the Agent HTTPS exit switch, greyed while This network
+  and Tailscale are both off, with where it listens and the hosts on hover, and one “Your
+  machines using this Mac” list (topic 5 A): each machine with the accounts synced to it and
+  those going out through the exit, and when it last synced or used it, the most recent
+  first. Its Revoke (`RevokeMachine`) stops syncing those accounts there, deletes their login
+  on that machine (`SourceStopped` while the app has it, else at its next pull), and revokes
+  the machine's exit credential. Each server tells its apps whether its exit is on
   (`SessionSnapshot::https_exit`, `Event::HttpsExit`).
 - **Network exit** (`settings_page/network_exit.rs`): a row on every account's card,
   Antigravity's included (topic 4 A): Direct (this machine) and each of your other machines,
   offline ones and those whose exit is off marked; a "via <machine> IP" tag on the card's
   head. A machine whose exit is off asks first, and Turn On turns it on there (topic 6 B,
-  `ConfirmRequest::turn_on_https_exit`).
+  `ConfirmRequest::turn_on_https_exit`). The app's two steps (`GrantExit`, then
+  `SetNetworkExit`) are `machines/network_exits.rs`, which account sync's route switch uses
+  too: a synced account's row is its source's route switch (Account sync).
 
 ### Web app
 

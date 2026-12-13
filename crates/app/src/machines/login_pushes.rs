@@ -3,6 +3,10 @@
 //! app already has, as soon as both are connected. The source's server exports it for that
 //! machine, and the target's stores it. With the app closed, the target's server pulls it
 //! itself (`agentz_server`'s account sync).
+//!
+//! The push that adds the synced account to its target also sets its Network exit there when
+//! the source's route switch for that machine is on (topic 3 C): the switch may have been
+//! turned on before the target had the account, as while Claude's long-lived login was made.
 
 use agentz_protocol::account_sync::{AccountSyncRequest, AccountSyncResponse};
 use agentz_protocol::accounts::AccountId;
@@ -12,7 +16,7 @@ use anyhow::{Result, anyhow};
 use gpui::{Context, Entity, Task};
 use util::ResultExt as _;
 
-use super::{MachineId, Machines};
+use super::{MachineId, Machines, network_exits};
 use crate::server_client::ServerClient;
 
 /// A source account's login on its way to one machine.
@@ -142,6 +146,17 @@ impl Machines {
         target: Entity<ServerClient>,
         cx: &mut Context<Self>,
     ) {
+        // Whether this push adds the account there.
+        let adds = target
+            .read(cx)
+            .agent_accounts(&key.agent_id)
+            .is_none_or(|accounts| {
+                !accounts.accounts.iter().any(|held| {
+                    held.synced_from.as_ref().is_some_and(|from| {
+                        from.machine_id == key.source && from.account == key.account
+                    })
+                })
+            });
         let export = source
             .read(cx)
             .request(Request::AccountSync(AccountSyncRequest::Export {
@@ -155,10 +170,20 @@ impl Machines {
                     Response::AccountSync(AccountSyncResponse::Login(login)) => login,
                     response => return Err(anyhow!("unexpected response: {response:?}")),
                 };
+                let routed = login.route_through_source;
+                let agent_id = login.agent_id.clone();
                 let store = target.read_with(cx, |target, _| {
                     target.request(Request::AccountSync(AccountSyncRequest::Store(login)))
                 });
-                store.await?;
+                let stored = store.await?;
+                if let (true, true, Response::AccountSync(AccountSyncResponse::Stored(id))) =
+                    (adds, routed, stored)
+                {
+                    let set = cx.update(|cx| {
+                        network_exits::exit_through(&source, &target, agent_id, id, cx)
+                    });
+                    set.await?;
+                }
                 Ok(())
             }
             .await;

@@ -2,6 +2,13 @@
 //! machine, and under each checked one the switch to route the agent's traffic through this
 //! machine. It reads the account from its machine's client as it draws, so a change shows as
 //! soon as the server has it.
+//!
+//! The route switch is the synced account's Network exit on that machine (topic 3 C): on, it's
+//! set to this machine through the same two steps as the card's Network exit row, after asking
+//! to turn this machine's Agent HTTPS exit on if it's off (topic 6 B); off, it's Direct again.
+//! While the app has that machine, the switch shows the exit it has there. A new target starts
+//! routed when this machine's exit is on already, and direct otherwise, so checking a machine
+//! never asks to open the exit.
 
 use agentz_protocol::Request;
 use agentz_protocol::account_sync::AccountSyncRequest;
@@ -9,15 +16,20 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    Subscription, Window,
+    Subscription, WeakEntity, Window,
 };
 use ui::{Checkbox, Switch, ToggleState, prelude::*};
+use util::ResultExt as _;
 
-use crate::machines::{MachineId, Machines};
+use crate::confirm_dialog::ConfirmRequest;
+use crate::machines::{MachineId, Machines, network_exits};
 use crate::server_client::ServerClient;
+use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::sidebar::format_relative_time;
 
 pub(crate) struct SyncTargetsPicker {
+    /// The page, for the dialog that asks to turn the exit on, and what failed.
+    page: WeakEntity<SettingsPage>,
     /// The account's machine.
     source: Entity<ServerClient>,
     agent_id: AgentId,
@@ -40,6 +52,7 @@ struct TargetMachine {
 
 impl SyncTargetsPicker {
     pub(crate) fn new(
+        page: WeakEntity<SettingsPage>,
         source: Entity<ServerClient>,
         agent_id: AgentId,
         agent_name: SharedString,
@@ -52,8 +65,20 @@ impl SyncTargetsPicker {
         let mut subscriptions = vec![cx.observe(&source, |_, _, cx| cx.notify())];
         if let Some(machines) = Machines::try_global(cx) {
             subscriptions.push(cx.observe(&machines, |_, _, cx| cx.notify()));
+            // The route switch shows each target's exit as its machine has it.
+            let others: Vec<Entity<ServerClient>> = machines
+                .read(cx)
+                .clients()
+                .iter()
+                .filter(|client| **client != source)
+                .cloned()
+                .collect();
+            for client in others {
+                subscriptions.push(cx.observe(&client, |_, _, cx| cx.notify()));
+            }
         }
         Self {
+            page,
             source,
             agent_id,
             agent_name,
@@ -94,8 +119,8 @@ impl SyncTargetsPicker {
                 account: self.account,
                 machine_id,
                 machine_name: target.label.to_string(),
-                // Direct until it's asked for: routing needs the source's exit.
-                route_through_source: false,
+                // Routed when this machine already lets others out through it.
+                route_through_source: self.source.read(cx).https_exit(),
             }
         } else {
             // Its login there goes now while it's connected, else at its next pull.
@@ -121,39 +146,48 @@ impl SyncTargetsPicker {
         self.source.read(cx).send(Request::AccountSync(request), cx);
     }
 
+    /// The route switch: through this machine at once if its exit is on, else after asking.
     fn set_route(&mut self, target: &TargetMachine, on: bool, cx: &mut Context<Self>) {
-        let Some(machine_id) = target.machine_id.clone() else {
-            return;
+        let route = Route {
+            page: self.page.clone(),
+            source: self.source.clone(),
+            agent_id: self.agent_id.clone(),
+            account: self.account,
+            target: target.machine,
         };
-        let request =
-            self.source
-                .read(cx)
-                .request(Request::AccountSync(AccountSyncRequest::SetRoute {
-                    agent_id: self.agent_id.clone(),
-                    account: self.account,
-                    machine_id,
-                    on,
-                }));
-        // The machine learns of it with the login, which goes again at once while the app
-        // has both.
-        let (agent_id, account, machine) = (self.agent_id.clone(), self.account, target.machine);
-        cx.spawn(async move |this, cx| {
-            if util::ResultExt::log_err(request.await).is_none() {
-                return;
-            }
-            this.update(cx, |this, cx| {
-                let Some(source_id) = this.source.read(cx).machine_id() else {
-                    return;
-                };
-                if let Some(machines) = Machines::try_global(cx) {
-                    machines.update(cx, |machines, cx| {
-                        machines.push_login_now(&source_id, &agent_id, account, machine, cx)
-                    });
-                }
+        if !on || self.source.read(cx).https_exit() {
+            route.set(on, cx);
+            return;
+        }
+        // The dialog outlives the dropdown, which closes as it opens.
+        let name = self.source.read(cx).label().to_string();
+        let request = ConfirmRequest::turn_on_https_exit(&name, move |_, cx| {
+            let route = route.clone();
+            let turned_on = network_exits::turn_on_exit(&route.source, cx);
+            cx.spawn(async move |cx| match turned_on.await {
+                Ok(()) => cx.update(|cx| route.set(true, cx)),
+                Err(error) => cx.update(|cx| route.failed(&error, cx)),
             })
-            .ok();
-        })
-        .detach();
+            .detach();
+        });
+        self.page
+            .update(cx, |_, cx| cx.emit(SettingsPageEvent::Confirm(request)))
+            .log_err();
+    }
+
+    /// The synced account on the target, while the app has the target.
+    fn synced_there(
+        &self,
+        target: &TargetMachine,
+        cx: &App,
+    ) -> Option<agentz_protocol::accounts::Account> {
+        synced_account(
+            &self.source,
+            &self.agent_id,
+            self.account,
+            target.machine,
+            cx,
+        )
     }
 
     fn render_target(
@@ -175,6 +209,13 @@ impl SyncTargetsPicker {
         let checked = synced.is_some();
         // A machine that isn't connected can still be unchecked.
         let disabled = target.machine_id.is_none() || (!target.online && !checked);
+        // Its exit there, while the app has it; else what this machine last asked for.
+        let exits_here = self.synced_there(&target, cx).map(|found| {
+            found
+                .choices
+                .network_exit
+                .is_some_and(|exit| Some(exit.machine_id) == self.source.read(cx).machine_id())
+        });
         let line = match &synced {
             Some(synced) => synced.last_synced.map(|at| {
                 match format_relative_time(at, crate::clock::now()).as_str() {
@@ -187,7 +228,9 @@ impl SyncTargetsPicker {
         };
         let route = synced.as_ref().map(|synced| {
             let target = target.clone();
-            let on = synced.route_through_source;
+            let on = exits_here.unwrap_or(synced.route_through_source);
+            // Its exit is set on that machine, so only while the app has it.
+            let route_disabled = !target.online;
             h_flex()
                 .pl(px(46.))
                 .pt_1()
@@ -214,11 +257,13 @@ impl SyncTargetsPicker {
                 .child(
                     div()
                         .debug_selector(move || format!("sync-route-{index}"))
-                        .child(Switch::new(("sync-route", index), on.into()).on_click(
-                            cx.listener(move |this, state: &ToggleState, _, cx| {
-                                this.set_route(&target, *state == ToggleState::Selected, cx)
-                            }),
-                        )),
+                        .child(
+                            Switch::new(("sync-route", index), on.into())
+                                .disabled(route_disabled)
+                                .on_click(cx.listener(move |this, state: &ToggleState, _, cx| {
+                                    this.set_route(&target, *state == ToggleState::Selected, cx)
+                                })),
+                        ),
                 )
         });
         let toggled = target.clone();
@@ -317,4 +362,123 @@ impl Render for SyncTargetsPicker {
                     .child(row)
             }))
     }
+}
+
+/// What the route switch changes, kept apart from the dropdown, which closes when the dialog
+/// that asks first opens.
+#[derive(Clone)]
+struct Route {
+    page: WeakEntity<SettingsPage>,
+    source: Entity<ServerClient>,
+    agent_id: AgentId,
+    account: AccountId,
+    target: MachineId,
+}
+
+impl Route {
+    /// The source keeps the switch for the login it sends, then the synced account's exit on
+    /// the target is set: through the source, or Direct. Before the target has the account,
+    /// the login push that adds it sets the exit ([`Machines::sync_logins`]).
+    fn set(self, on: bool, cx: &mut App) {
+        let Some(machines) = Machines::try_global(cx) else {
+            return;
+        };
+        let Some(target) = machines.read(cx).client(self.target, cx) else {
+            return;
+        };
+        let Some(machine_id) = target.read(cx).machine_id() else {
+            return;
+        };
+        let request =
+            self.source
+                .read(cx)
+                .request(Request::AccountSync(AccountSyncRequest::SetRoute {
+                    agent_id: self.agent_id.clone(),
+                    account: self.account,
+                    machine_id,
+                    on,
+                }));
+        cx.spawn(async move |cx| {
+            if let Err(error) = request.await {
+                cx.update(|cx| self.failed(&error, cx));
+                return;
+            }
+            let set = cx.update(|cx| {
+                let found =
+                    synced_account(&self.source, &self.agent_id, self.account, self.target, cx);
+                let source_id = self.source.read(cx).machine_id();
+                if let Some(source_id) = &source_id {
+                    machines.update(cx, |machines, cx| {
+                        machines.push_login_now(
+                            source_id,
+                            &self.agent_id,
+                            self.account,
+                            self.target,
+                            cx,
+                        )
+                    });
+                }
+                let found = found?;
+                let exits_here = found
+                    .choices
+                    .network_exit
+                    .as_ref()
+                    .is_some_and(|exit| Some(&exit.machine_id) == source_id.as_ref());
+                Some(match (on, exits_here) {
+                    (true, _) => network_exits::exit_through(
+                        &self.source,
+                        &target,
+                        self.agent_id.clone(),
+                        found.id,
+                        cx,
+                    ),
+                    (false, true) => {
+                        network_exits::exit_direct(&target, self.agent_id.clone(), found.id, cx)
+                    }
+                    (false, false) => return None,
+                })
+            });
+            if let Some(set) = set
+                && let Err(error) = set.await
+            {
+                cx.update(|cx| self.failed(&error, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn failed(&self, error: &anyhow::Error, cx: &mut App) {
+        log::info!(
+            "routing through {}: {error:#}",
+            self.source.read(cx).label()
+        );
+        self.page
+            .update(cx, |page, cx| page.show_network_exit_error(error, cx))
+            .log_err();
+    }
+}
+
+/// `account` of `source`'s machine as synced to `target`, if that machine has it.
+fn synced_account(
+    source: &Entity<ServerClient>,
+    agent_id: &AgentId,
+    account: AccountId,
+    target: MachineId,
+    cx: &App,
+) -> Option<agentz_protocol::accounts::Account> {
+    let source_id = source.read(cx).machine_id()?;
+    let machines = Machines::try_global(cx)?;
+    let target = machines.read(cx).client(target, cx)?;
+    target
+        .read(cx)
+        .agent_accounts(agent_id)?
+        .accounts
+        .iter()
+        .find(|found| {
+            found
+                .synced_from
+                .as_ref()
+                .is_some_and(|from| from.machine_id == source_id && from.account == account)
+        })
+        .cloned()
 }

@@ -117,8 +117,7 @@ impl SettingsPage {
             self.render_who_can_connect(&client, &status, cx),
             self.render_devices(&client, &status, cx),
         ];
-        sections.extend(self.render_exit_machines(&client, &status, cx));
-        sections.extend(self.render_synced_machines(&client, cx));
+        sections.extend(self.render_machines_using(&client, &status, cx));
         sections
     }
 
@@ -627,6 +626,7 @@ fn render_qr_code(text: &str) -> AnyElement {
 }
 
 mod https_exit;
+mod machines_using;
 mod tailscale;
 #[cfg(test)]
 mod tests;

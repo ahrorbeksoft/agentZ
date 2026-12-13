@@ -1,15 +1,16 @@
 //! Account sync on an account's card (design/account-sync): on a local account, the “Synced
 //! to” row with its picker (topic 1 B, in `targets_picker`) and Claude's long-lived login while
 //! agentZ makes it (topic 2); on a synced one, its “Synced from” tag and row with Sync Now, and
-//! Remove from <machine>… (topic 3 C). Settings › Sharing's machines using this one, with
-//! Revoke, are in `synced_machines`.
+//! Remove from <machine>… (topic 3 C). Settings › Sharing lists the machines using this one
+//! (`network_access::machines_using`).
 
-mod synced_machines;
 mod targets_picker;
 
 use agentz_protocol::Request;
 use agentz_protocol::account_sync::{AccountSyncRequest, LongLivedLogin, SyncedFrom};
 use agentz_protocol::accounts::{Account, AccountId, AccountSupport, AgentAccounts};
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::network::NetworkRequest;
 use agentz_protocol::terminal::TerminalKey;
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Window};
 use ui::{PopoverMenu, prelude::*};
@@ -46,7 +47,7 @@ pub(super) fn machine_label(machine_id: &str, fallback: &str, cx: &App) -> Share
 }
 
 /// The machine's client in the app while it's connected, by its server's id.
-fn connected_client(machine_id: &str, cx: &App) -> Option<Entity<ServerClient>> {
+pub(super) fn connected_client(machine_id: &str, cx: &App) -> Option<Entity<ServerClient>> {
     let machines = Machines::try_global(cx)?;
     machines
         .read(cx)
@@ -152,6 +153,7 @@ impl SettingsPage {
             account.id,
         );
         let selector = format!("synced-to-{}", account.id);
+        let page = cx.weak_entity();
         card_row(
             Label::new("Synced to")
                 .size(LabelSize::Small)
@@ -166,8 +168,11 @@ impl SettingsPage {
                         .menu(move |window, cx| {
                             let (source, agent_id, agent_name) =
                                 (source.clone(), agent_id.clone(), agent_name.clone());
+                            let page = page.clone();
                             Some(cx.new(|cx| {
-                                SyncTargetsPicker::new(source, agent_id, agent_name, id, window, cx)
+                                SyncTargetsPicker::new(
+                                    page, source, agent_id, agent_name, id, window, cx,
+                                )
                             }))
                         })
                         .trigger(
@@ -387,27 +392,60 @@ impl SettingsPage {
         let request =
             ConfirmRequest::remove_synced_account(&name, &machine, &source, move |_, cx| {
                 // The source stops at once while the app has it, else when this machine's
-                // server tells it.
+                // server tells it, and so does its exit for this machine when nothing else
+                // here goes out through it.
                 if let Some(from) = &from
                     && let Some(client) = connected_client(&from.machine_id, cx)
-                    && let Some(target) = page
-                        .upgrade()
-                        .and_then(|page| page.read(cx).agents_client(cx).read(cx).machine_id())
+                    && let Some(here) = page.upgrade().map(|page| page.read(cx).agents_client(cx))
+                    && let Some(target) = here.read(cx).machine_id()
                 {
                     client.read(cx).send(
                         Request::AccountSync(AccountSyncRequest::RemoveTarget {
                             agent_id: agent_id.clone(),
                             account: from.account,
-                            machine_id: target,
+                            machine_id: target.clone(),
                         }),
                         cx,
                     );
+                    if only_one_through(here.read(cx), &agent_id, account, &from.machine_id) {
+                        client
+                            .read(cx)
+                            .network_request(NetworkRequest::RevokeExit(target), cx)
+                            .detach_and_log_err(cx);
+                    }
                 }
                 page.update(cx, |page, cx| page.remove_account(account, cx))
                     .ok();
             });
         cx.emit(super::SettingsPageEvent::Confirm(request));
     }
+}
+
+/// Whether the account is the only one on `client`'s machine going out through
+/// `machine_id`'s exit.
+fn only_one_through(
+    client: &ServerClient,
+    agent_id: &AgentId,
+    account: AccountId,
+    machine_id: &str,
+) -> bool {
+    let mut through = client
+        .all_accounts()
+        .iter()
+        .flat_map(|(found_agent, accounts)| {
+            accounts
+                .accounts
+                .iter()
+                .filter(|found| {
+                    found
+                        .choices
+                        .network_exit
+                        .as_ref()
+                        .is_some_and(|exit| exit.machine_id == machine_id)
+                })
+                .map(move |found| (found_agent, found.id))
+        });
+    through.next() == Some((agent_id, account)) && through.next().is_none()
 }
 
 /// A row of the card's settings, past the avatar: what it is, and its control.

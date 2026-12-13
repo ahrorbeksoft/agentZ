@@ -385,7 +385,7 @@ fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppCont
 
     // With This network and Tailscale off it's greyed, saying why, and has no machines' list.
     assert!(cx.debug_bounds("sharing-exit-line").is_some());
-    assert!(cx.debug_bounds("sharing-exit-machine-0").is_none());
+    assert!(cx.debug_bounds("sharing-machine-0").is_none());
     let sent = requests.borrow().len();
     click("sharing-https-exit", cx);
     assert_eq!(
@@ -432,39 +432,42 @@ fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppCont
     cx.run_until_parked();
     // It says where it listens, and lists the machine given a credential.
     assert!(cx.debug_bounds("sharing-exit-line").is_some());
-    assert!(cx.debug_bounds("sharing-exit-machine-0").is_some());
-    click("sharing-exit-revoke-0", cx);
-    assert_eq!(
-        requests.borrow().last(),
-        Some(&NetworkRequest::RevokeExit("devbox".into()))
-    );
+    assert!(cx.debug_bounds("sharing-machine-0").is_some());
 }
 
 #[test]
-fn an_exit_machine_says_which_accounts_went_through_and_when() {
-    let used = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
-    let machine = ExitMachine {
-        machine_id: "devbox".into(),
-        name: "devbox1".into(),
-        granted_at: 0,
-        last_used: Some(1_000_000 - 120_000),
-        accounts: vec![ExitAccount {
-            label: "Claude Agent · Work".into(),
-            last_used: 1,
-        }],
+fn a_machine_using_this_one_says_which_accounts_and_when_it_last_did() {
+    use super::machines_using::UsingMachine;
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    let ago = |seconds| Some(now - std::time::Duration::from_secs(seconds));
+    let machine = UsingMachine {
+        label: "devbox1".into(),
+        accounts: vec![
+            "Claude Agent dana@northwind.dev (synced)".into(),
+            "Claude Agent · Work (exits here)".into(),
+        ],
+        last_synced: ago(600),
+        last_used: ago(120),
     };
-    let line = super::https_exit::exit_machine_line(&machine, used);
+    let line = machine.line(now);
     assert!(
-        line.starts_with("Claude Agent · Work (exits here) · used 2"),
+        line.starts_with(
+            "Claude Agent dana@northwind.dev (synced) · Claude Agent · Work (exits here) · used 2"
+        ),
         "{line}"
     );
-    let unused = ExitMachine {
+    let synced_last = UsingMachine {
         last_used: None,
-        accounts: Vec::new(),
         ..machine
     };
-    assert_eq!(
-        super::https_exit::exit_machine_line(&unused, used),
-        "Not used yet"
+    assert!(
+        synced_last.line(now).ends_with("· synced 10m ago"),
+        "{}",
+        synced_last.line(now)
     );
+    let unused = UsingMachine {
+        label: "devbox1".into(),
+        ..UsingMachine::default()
+    };
+    assert_eq!(unused.line(now), "Not used yet");
 }
