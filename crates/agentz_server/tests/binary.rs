@@ -187,12 +187,14 @@ fn a_failed_update_keeps_the_old_server() {
     let bin_dir = tempfile::tempdir().expect("temp dir");
     let installed = bin_dir.path().join("agentz-server");
     std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
-    let status = Command::new(&installed)
-        .arg("start")
-        .env("AGENTZ_DATA_DIR", data_dir.path())
-        .env("RUST_LOG", "warn")
-        .status()
-        .expect("start");
+    let status = when_not_busy(|| {
+        Command::new(&installed)
+            .arg("start")
+            .env("AGENTZ_DATA_DIR", data_dir.path())
+            .env("RUST_LOG", "warn")
+            .status()
+    })
+    .expect("start");
     assert!(status.success());
     let old_pid = pid(data_dir.path());
     std::fs::remove_file(&installed).expect("removes the server");
@@ -244,13 +246,33 @@ fn run_installed(
     releases_url: &str,
     arguments: &[&str],
 ) -> std::process::Output {
-    Command::new(installed)
-        .args(arguments)
-        .env("AGENTZ_DATA_DIR", data_dir)
-        .env(releases::RELEASES_URL_VARIABLE, releases_url)
-        .env("RUST_LOG", "warn")
-        .output()
-        .expect("runs")
+    when_not_busy(|| {
+        Command::new(installed)
+            .args(arguments)
+            .env("AGENTZ_DATA_DIR", data_dir)
+            .env(releases::RELEASES_URL_VARIABLE, releases_url)
+            .env("RUST_LOG", "warn")
+            .output()
+    })
+    .expect("runs")
+}
+
+/// Runs a binary a test just wrote. On Linux a child another test's thread forks while the
+/// file is still open for writing keeps that descriptor until it execs, and running the file
+/// meanwhile fails with "Text file busy".
+fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match run() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// `update --latest <version>` has the server download that release's server from a fake
