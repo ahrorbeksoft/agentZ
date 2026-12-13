@@ -1,0 +1,14 @@
+// agent.1lc.uz (design/network-access, decision 8 A): the web app as static assets, with no
+// Worker code. The page talks to each machine directly, so nothing here sees an address, a
+// code or a token. `tooling/build-web.sh` writes the assets to target/web, and
+// `wrangler deploy` (from this folder) publishes them.
+{
+  "name": "agentz-web",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "agent.1lc.uz", "custom_domain": true }],
+  "assets": {
+    "directory": "../../target/web",
+    // A pairing link (`/pair#<address>/<secret>`) loads the app, which reads the fragment.
+    "not_found_handling": "single-page-application"
+  }
+}

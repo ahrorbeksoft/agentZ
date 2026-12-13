@@ -180,7 +180,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
 | `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update` (in `update_command.rs`), `mcp-bridge`, `tools`, `call`, and the hidden `open-url`); `self_update.rs` puts a downloaded or uploaded server at its path. `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
 | `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
-| `agentz_client` | A connection to a server, and starting a local one; `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`). |
+| `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` reaches one over the network listener with TLS. In the web app, `web.rs` reaches one over a browser WebSocket instead, and the rest is native-only. |
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.8.0 (ACP schema 1.24.0) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
@@ -4260,8 +4260,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 
 Step 1 of `design/network-access/plan.md`, built as `design/network-access/decisions.md`
 picked (topics 3 A, 4 B, 9 A, 10 A and B, and the agent.1lc.uz picks); t3code's remote access
-is the model for pairing. Routes and Bonjour (step 2), Tailscale (step 3) and the web app
-(step 4) come later: the listener already tells their connections apart.
+is the model for pairing. Routes and Bonjour (step 2) and Tailscale (step 3) come later: the
+listener already tells their connections apart. The web app (step 4) is under Web app below.
 
 - **Listener** (`agentz_server/src/network.rs`, `network/listener.rs`): off by default, per
   machine (`network/settings.json`: This network, Browsers, and the port). One port, 7400 or
@@ -4307,6 +4307,58 @@ is the model for pairing. Routes and Bonjour (step 2), Tailscale (step 3) and th
   token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
   `machine-tokens.json`, by machine id, so it can reach the machine on the network later. The
   device shows as an app over SSH.
+
+### Web app
+
+Step 4 of `design/network-access/plan.md` (decisions 7 A, 8 A, 9 A and 13 B): the whole app in
+a browser, served from agent.1lc.uz, built from the same `app` crate for
+`wasm32-unknown-unknown` on GPUI's web platform (`gpui_web`, through `gpui_platform`'s wasm
+backend), single-threaded, so the page needs no cross-origin isolation.
+
+- **Start** (`main.rs`): natively `main` runs the app on the platform's application with
+  reqwest; in a browser `start` (`#[wasm_bindgen(start)]`) runs the same `run` on
+  `WebPlatform` with its `fetch` HTTP client. A browser has no machine of its own: Machines
+  are only the paired ones (`machines.rs`, "This Browser" where the app says This Mac), and
+  `Machines::local` gives the first of them, or a placeholder client that never connects.
+- **What a browser lacks** is behind `cfg(not(target_family = "wasm"))`, split wasm against
+  native only: the local server and its binary, SSH and its forwarded ports, bare
+  connections (so Update Server only hands off; a server too old for the app is updated from
+  its machine), the self-updater (`updates/install_web.rs`: the page is the update), sounds,
+  read aloud, Keep running, the hang monitor and the editor opener. The tree-sitter grammars
+  are C and don't build for wasm, so code blocks aren't highlighted there
+  (`markdown/src/language/languages.rs`). Times: std's clocks panic on wasm, so `Instant` is `web_time`'s
+  (std's own natively) and the wall clock `projects::clock::now()` (`clock::now()` in the
+  app).
+- **Storage** (`storage.rs`, `web_storage.rs`): what the app keeps in files (settings,
+  saved machines, layout, theme, viewed threads) goes to `localStorage` under
+  `agentZ:<path>`, and each paired machine's device token under `agentZ:device-tokens`, by
+  address. agent.1lc.uz keeps nothing.
+- **Connecting** (`agentz_client/src/web.rs`, `web_address.rs`, `server_client/web.rs`): a
+  WebSocket to `wss://<address>/connect`, or `ws://` for `127.0.0.1` (which `agentz-server
+  pair` prints with Browsers alone, and where the server takes plain WebSockets; browsers
+  trust loopback from an https page), or as typed with `http://` or `ws://`;
+  `NetworkHello` with the device token, then the normal handshake and protocol, one JSON
+  message per text frame (`network/websocket.rs` on the server). A refused token shows the
+  machine as needing attention, with how to pair again; a machine whose server is older than
+  the app needs an update. `Connection::from_parts` and `check_welcome` are shared with the
+  native transports.
+- **Pairing** (`pair_modal.rs`, `pairing.rs`): Add Machine in a browser asks for the
+  machine's address and its code (`agentz-server pair`, or Settings › Sharing there); pasting
+  the pairing link or the printed line into either field fills both. Opening the app from a
+  pairing link (`/pair#<address>/<secret>`) opens it filled in and takes the secret out of
+  the address bar. The browser redeems the code with `NetworkHello::Pair` (kind Browser,
+  named from its user agent, "Chrome on macOS"), keeps the token, and saves the machine under
+  its hostname. Removing a machine forgets its token. Machines reached only over SSH can't be
+  added from a browser.
+- **Building and serving** (`tooling/build-web.sh`, `site/web/`): `cargo build` of `app`
+  for wasm with `release` (or `--profile release-fast`; a dev profile reads its fonts,
+  icons and themes from the checkout), `wasm-bindgen --target web` of the version in
+  `Cargo.lock`, and `site/web/index.html` with the icon, into `target/web`. tree-sitter's C
+  core is compiled for wasm by clang (Apple's targets wasm32) and archived with LLVM's `ar`
+  (`rustup component add llvm-tools`): Apple's `ar` writes no symbol index for wasm objects,
+  and the link then finds none of its functions.
+  `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
+  agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app.
 
 ### Workspaces view
 
