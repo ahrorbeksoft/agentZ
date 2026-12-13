@@ -83,6 +83,8 @@ mod web_storage;
 mod welcome;
 mod window_background;
 mod window_decorations;
+#[cfg(windows)]
+mod windows_window_controls;
 mod worktree_modal;
 
 use std::sync::Arc;

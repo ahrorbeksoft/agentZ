@@ -230,6 +230,10 @@ impl Shell {
 
         let decorations = window_decorations::frame(window);
         let supported_controls = window.window_controls();
+        #[cfg(windows)]
+        let right_controls = (!window.is_fullscreen())
+            .then(|| crate::windows_window_controls::window_controls(TITLE_BAR_HEIGHT, window, cx));
+        #[cfg(not(windows))]
         let right_controls = (!window.is_fullscreen())
             .then(|| window_decorations::window_controls(Side::Right, window, cx))
             .flatten();

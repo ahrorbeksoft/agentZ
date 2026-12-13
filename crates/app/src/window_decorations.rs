@@ -47,6 +47,8 @@ const OPAQUE_GRIP: Pixels = px(5.0);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Left,
+    // Windows uses its own caption buttons rather than these Linux frame controls.
+    #[cfg_attr(windows, allow(dead_code))]
     Right,
 }
 

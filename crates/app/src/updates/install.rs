@@ -328,8 +328,18 @@ pub(crate) async fn relaunch(app: &Path) -> Result<()> {
         command.arg("-n").arg(app);
         command
     } else {
-        let mut command = Command::new(app.join("bin").join("agentz"));
-        // A session of its own, so it outlives this app.
+        let executable = if cfg!(windows) {
+            app.join("agentz.exe")
+        } else {
+            app.join("bin").join("agentz")
+        };
+        #[cfg(unix)]
+        let mut command = Command::new(executable);
+        #[cfg(windows)]
+        let command = Command::new(executable);
+        // A session of its own, so it outlives this app. Windows processes already outlive
+        // the updating app; nothing like a process group needs detaching there.
+        #[cfg(unix)]
         command.process_group(0);
         command
     };

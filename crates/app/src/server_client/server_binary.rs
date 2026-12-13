@@ -17,7 +17,12 @@ pub(crate) fn server_binary() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os(SERVER_BINARY_ENV_VAR) {
         return Ok(PathBuf::from(path));
     }
-    let path = executable_directory()?.join("agentz-server");
+    let file_name = if cfg!(windows) {
+        "agentz-server.exe"
+    } else {
+        "agentz-server"
+    };
+    let path = executable_directory()?.join(file_name);
     anyhow::ensure!(
         path.exists(),
         "{} is missing; build it with `cargo build`",
