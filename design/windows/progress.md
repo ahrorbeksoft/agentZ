@@ -342,8 +342,8 @@ Left:
 - `cargo fmt --all`
 - `cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input
   -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets`
-  (passes; Windows builds still emit dead-code/unused warnings from Unix-only handoff and
-  service code)
+  (passes; the Windows dead-code warnings this note named were gated in w-server's round,
+  below)
 - `cargo test -p app -p agent_thread -p projects -p registry -p releases -p agentz_protocol
   -p agentz_server -p agentz_client -p child_process` passed after the final rebase: app 710
   passed/1 ignored, server library 390, `agent_thread` 99, `agentz_protocol` 95,
@@ -352,3 +352,11 @@ Left:
   Windows.
 - `cargo check -p agentz_server --bin agentz-server` and `cargo check -p app --bin agentz`
   after the final rebase
+- w-server's round (December 13, on main at `05200434` merged): `cargo clippy -p app -p
+  agent_thread -p agentz_server -p agentz_client -p paths --all-targets` has no warnings in
+  the server's crates; `app` has two, in `updates/install.rs` and its tests (task 421's).
+  `cargo test -p agent_thread -p agentz_server -p agentz_client -p paths` passed:
+  `agent_thread` 102, `agentz_client` 26 (+ the ignored mDNS test, run by itself),
+  `agentz_server` library 434 (with `AGENTZ_TEST_REFS` on the scratch ReFS volume), its
+  binary 3, `binary.rs` 3, `restart_update.rs` 3, `restarts.rs` 1, `paths` 3; the other
+  four integration binaries run 0 on Windows (section 2).
