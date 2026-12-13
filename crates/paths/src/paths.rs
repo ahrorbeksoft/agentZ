@@ -59,7 +59,7 @@ pub fn registry_dir() -> PathBuf {
 pub fn server_socket() -> PathBuf {
     #[cfg(windows)]
     {
-        windows::server_pipe()
+        windows::server_pipe(data_dir())
     }
     #[cfg(not(windows))]
     {
