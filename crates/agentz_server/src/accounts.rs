@@ -118,6 +118,7 @@ impl AccountStore {
     }
 
     /// Stops writing, dropping what's pending: another server owns the file now.
+    #[cfg(unix)]
     pub fn stop_saving(&mut self) {
         if let Some(saver) = self.saver.take() {
             saver.discard();

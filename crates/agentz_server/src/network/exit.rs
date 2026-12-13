@@ -254,6 +254,7 @@ impl Network {
     }
 
     /// The server this one handed off to accepts on the exit's sockets now.
+    #[cfg(unix)]
     pub(crate) fn exit_handed_off(&self) {
         let mut exit = self.inner.exit.lock();
         for listening in exit.listening.drain(..) {

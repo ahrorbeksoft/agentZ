@@ -23,7 +23,9 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, SEMANTIC_ESCAPE_CHARS, Term};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Processor, Rgb};
-use anyhow::{Context as _, Result, anyhow};
+#[cfg(unix)]
+use anyhow::anyhow;
+use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +33,7 @@ mod input;
 mod links;
 #[cfg(unix)]
 mod pty;
+#[cfg(unix)]
 mod replay;
 mod screen;
 // The process tests use Unix shells, PTY inheritance and signal exit statuses. Windows'
@@ -42,6 +45,7 @@ mod tests;
 use pty::{AdoptedPty, PtyFile, PtyKind, TerminalPty, set_nonblocking};
 #[cfg(windows)]
 type TerminalPty = tty::Pty;
+#[cfg(unix)]
 use replay::screen_replay;
 pub(crate) use screen::frame_changes;
 use screen::modes_from_alacritty;
@@ -65,6 +69,7 @@ pub(crate) struct TerminalSpawn {
 
 /// `program` with `args`, run without the variables `removed`: a terminal only adds to the
 /// server's environment, so `env` leaves these out.
+#[cfg(unix)]
 pub(crate) fn without_variables(
     program: String,
     args: Vec<String>,
@@ -147,6 +152,7 @@ impl EventListener for Listener {
 
 /// A terminal as it's handed to the server taking over: enough to show the same screen and
 /// keep using the same process, whose PTY goes alongside.
+#[cfg(unix)]
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct TerminalHandoff {
     pub spawn: TerminalSpawn,
@@ -371,6 +377,7 @@ impl Terminal {
     /// Stops reading the PTY, so the process's output waits for the server taking over, and
     /// describes the terminal for it. [`Self::resume`] undoes it, and [`Self::detach`] lets the
     /// terminal go.
+    #[cfg(unix)]
     pub(crate) fn pause(&mut self) -> Result<TerminalHandoff> {
         if self.exit.is_some() {
             return Err(anyhow!("the terminal's process has ended"));
@@ -394,6 +401,7 @@ impl Terminal {
         })
     }
 
+    #[cfg(unix)]
     pub(crate) fn resume(&mut self) {
         if let Some(event_loop) = self.paused.take() {
             self.event_loop = Some(event_loop.spawn());
@@ -401,6 +409,7 @@ impl Terminal {
     }
 
     /// Lets a paused terminal go without ending its process, which another server runs now.
+    #[cfg(unix)]
     pub(crate) fn detach(mut self) {
         // Dropping the PTY would hang up on the process.
         if let Some(event_loop) = self.paused.take() {
@@ -555,6 +564,7 @@ impl Terminal {
     /// everything else the session started, as herdr ends a closed pane's: a program that
     /// ignores the hangup, or one started with `nohup`, would otherwise outlive its terminal.
     fn end(&mut self) {
+        #[cfg(unix)]
         let session = self.session_processes();
         self.send(Msg::Shutdown);
         self.sender.take();
@@ -596,28 +606,24 @@ impl Terminal {
     }
 
     /// The processes in the terminal's session: everything started in it that didn't leave.
+    #[cfg(unix)]
     fn session_processes(&self) -> Vec<u32> {
-        #[cfg(unix)]
-        {
-            // SAFETY: the descriptor is the PTY's, open while the terminal runs.
-            let from_terminal = (self.exit.is_none())
-                .then(|| unsafe { libc::tcgetsid(self.pty_fd) })
-                .filter(|session| *session > 0);
-            // SAFETY: `getsid` only reads.
-            let session = from_terminal.or_else(|| {
-                let pid = self.child_pid? as libc::pid_t;
-                Some(unsafe { libc::getsid(pid) }).filter(|session| *session > 0)
-            });
-            // Never the server's own session.
-            // SAFETY: as above.
-            let own_session = unsafe { libc::getsid(0) };
-            match session.filter(|session| *session != own_session) {
-                Some(session) => crate::detect::process::session_processes(session as u32),
-                None => Vec::new(),
-            }
+        // SAFETY: the descriptor is the PTY's, open while the terminal runs.
+        let from_terminal = (self.exit.is_none())
+            .then(|| unsafe { libc::tcgetsid(self.pty_fd) })
+            .filter(|session| *session > 0);
+        // SAFETY: `getsid` only reads.
+        let session = from_terminal.or_else(|| {
+            let pid = self.child_pid? as libc::pid_t;
+            Some(unsafe { libc::getsid(pid) }).filter(|session| *session > 0)
+        });
+        // Never the server's own session.
+        // SAFETY: as above.
+        let own_session = unsafe { libc::getsid(0) };
+        match session.filter(|session| *session != own_session) {
+            Some(session) => crate::detect::process::session_processes(session as u32),
+            None => Vec::new(),
         }
-        #[cfg(not(unix))]
-        Vec::new()
     }
 
     /// The process group in front, which gets the keyboard. Asked of the terminal itself, as

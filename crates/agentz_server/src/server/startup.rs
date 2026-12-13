@@ -51,6 +51,10 @@ const GIT_HEAD_INTERVAL: Duration = Duration::from_secs(5);
 impl Server {
     pub(crate) fn new(
         runtime: tokio::runtime::Handle,
+        #[cfg_attr(
+            not(unix),
+            allow(unused_mut, reason = "only a Unix handoff hands sockets over")
+        )]
         mut config: ServerConfig,
         machine: MachineInfo,
         inputs: mpsc::UnboundedSender<Input>,

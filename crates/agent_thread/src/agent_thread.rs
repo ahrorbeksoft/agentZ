@@ -256,6 +256,10 @@ enum MessageKind {
     /// A pause that was called off finished; the connection resumes.
     PauseCalledOff(Parked),
     /// An adopted agent's new connection is ready.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "agents are adopted only through a Unix handoff")
+    )]
     Reconnected(ConnectionTo<Agent>),
     /// The agent says the URL elicitation is done (`elicitation/complete`).
     ElicitationCompleted(acp::ElicitationId),

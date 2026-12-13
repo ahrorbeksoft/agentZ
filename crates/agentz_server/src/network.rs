@@ -735,6 +735,7 @@ impl Network {
     /// Runs `cli` for `tailscale`, and takes connections on 127.0.0.1 as come over the
     /// tailnet.
     #[cfg(test)]
+    #[cfg(unix)]
     pub(crate) fn use_tailscale_for_test(&self, cli: agentz_client::tailscale::Tailscale) {
         *self.inner.tailscale_cli.lock() = Some(cli);
         self.inner.state.lock().loopback_is_tailnet = true;

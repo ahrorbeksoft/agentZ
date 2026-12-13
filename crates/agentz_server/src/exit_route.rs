@@ -119,6 +119,7 @@ struct State {
 
 struct Listening {
     address: SocketAddr,
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only a Unix handoff uses it"))]
     accept: tokio::task::AbortHandle,
     #[cfg_attr(not(unix), allow(dead_code))]
     socket: std::net::TcpListener,
@@ -281,6 +282,7 @@ impl ExitRoutes {
     }
 
     /// The server this one handed off to accepts on the socket now.
+    #[cfg(unix)]
     pub(crate) fn handed_off(&self) {
         if let Some(listening) = self.inner.state.lock().listening.take() {
             listening.accept.abort();

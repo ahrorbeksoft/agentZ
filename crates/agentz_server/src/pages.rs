@@ -130,6 +130,7 @@ impl Pages {
     }
 
     /// The server this one handed off to accepts on the socket now.
+    #[cfg(unix)]
     pub fn stop_listening(&self) {
         self.handed_off.notify_one();
     }

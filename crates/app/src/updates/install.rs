@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use http_client::HttpClient;
 use releases::{DownloadError, DownloadStep, FailedStep, Release};
 use tokio::process::Command;
@@ -354,7 +354,7 @@ pub(crate) async fn swap(app: &Path, new: &Path) -> Result<()> {
         tokio::fs::rename(&previous, app)
             .await
             .with_context(|| format!("putting {} back", app.display()))?;
-        return Err(anyhow!(error).context(format!("installing {}", app.display())));
+        return Err(anyhow::anyhow!(error).context(format!("installing {}", app.display())));
     }
     Ok(())
 }

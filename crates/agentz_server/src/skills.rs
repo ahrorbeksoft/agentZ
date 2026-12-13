@@ -440,6 +440,7 @@ mod tests {
     }
 
     /// The agents skipping the skill `name`, with their own skill of the name.
+    #[cfg(unix)]
     fn skipped_by(skills: &[Skill], name: &str) -> Vec<(String, PathBuf)> {
         skills
             .iter()

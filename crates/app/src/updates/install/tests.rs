@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+#[cfg(not(windows))]
 use anyhow::Result;
 #[cfg(unix)]
 use releases::test_support::FakeRelease;
@@ -44,6 +45,7 @@ fn packaged_app(version: &str, scratch: &Path) -> Result<(String, Vec<u8>)> {
     Ok((name, std::fs::read(&package)?))
 }
 
+#[cfg(not(windows))]
 fn installed(version: &str, folder: &Path) -> Result<PathBuf> {
     let app = folder.join(APP_NAME);
     std::fs::create_dir_all(&app)?;

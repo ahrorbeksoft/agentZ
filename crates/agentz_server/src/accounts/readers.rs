@@ -283,19 +283,24 @@ pub(super) fn format_number(amount: f64, decimals: usize, fixed: bool) -> String
 
 #[cfg(test)]
 mod tests {
-    use http_client::{BlockedHttpClient, FakeHttpClient};
+    #[cfg(unix)]
+    use http_client::BlockedHttpClient;
+    use http_client::FakeHttpClient;
 
     use super::*;
 
+    #[cfg(unix)]
     fn no_http() -> Arc<dyn HttpClient> {
         Arc::new(BlockedHttpClient)
     }
 
     /// Commands and HTTP readers run nothing in the reader's folder.
+    #[cfg(unix)]
     fn unused_folder() -> &'static Path {
         Path::new("/nonexistent")
     }
 
+    #[cfg(unix)]
     fn shell(script: &str) -> Reader {
         Reader::Command(ReaderCommand {
             program: Some("/bin/sh".into()),

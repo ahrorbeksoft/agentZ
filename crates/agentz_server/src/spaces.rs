@@ -510,6 +510,7 @@ impl SpaceStore {
     }
 
     /// Writes the spaces now, and returns once they're written.
+    #[cfg(unix)]
     pub(crate) fn flush_saves(&self) {
         if let Some(saver) = &self.saver {
             saver.flush();
@@ -517,6 +518,7 @@ impl SpaceStore {
     }
 
     /// Stops writing the spaces: another process owns them now.
+    #[cfg(unix)]
     pub(crate) fn stop_saving(&mut self) {
         if let Some(saver) = self.saver.take() {
             saver.discard();

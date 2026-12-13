@@ -175,13 +175,12 @@ async fn hold(command: KeepAwakeCommand, released: oneshot::Receiver<()>) -> Res
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A command that can't hold gives way to the next, as `systemd-inhibit` blocking sleep,
     /// refused over SSH, gives way to the idle inhibitor alone.
-    #[cfg(unix)]
     #[tokio::test]
     async fn falls_back_to_the_next_command() {
         let refused = KeepAwakeCommand::new(

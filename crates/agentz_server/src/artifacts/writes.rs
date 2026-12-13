@@ -17,6 +17,7 @@ enum WriteMessage {
     },
     RemoveDir(PathBuf),
     Flush(mpsc::Sender<()>),
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only a Unix handoff uses it"))]
     Discard,
 }
 
@@ -95,6 +96,7 @@ impl ArtifactWrites {
     }
 
     /// Stops writing, dropping what's pending: another server owns the files now.
+    #[cfg(unix)]
     pub(crate) fn stop_writing(&mut self) {
         if let Some(sender) = self.sender.take() {
             sender.send(WriteMessage::Discard).log_err();
