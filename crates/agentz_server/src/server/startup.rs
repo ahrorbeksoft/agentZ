@@ -222,6 +222,7 @@ impl Server {
             agent_settings,
             accounts,
             reading_accounts: HashSet::default(),
+            accounts_to_read_again: HashSet::default(),
             account_locks: HashMap::default(),
             account_sync: Default::default(),
             limit_reset_attempts: HashMap::default(),

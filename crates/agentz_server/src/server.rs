@@ -299,6 +299,8 @@ pub(crate) struct Server {
     accounts: AccountStore,
     /// The accounts whose identity and limits are being read.
     reading_accounts: HashSet<(AgentId, Option<AccountId>)>,
+    /// The accounts asked to be read while a read of them ran, read again once it ends.
+    accounts_to_read_again: HashSet<(AgentId, Option<AccountId>)>,
     /// Held by each read of an account and each change to it, so two never run its agent's
     /// reader at once.
     account_locks: HashMap<(AgentId, Option<AccountId>), Arc<tokio::sync::Mutex<()>>>,
