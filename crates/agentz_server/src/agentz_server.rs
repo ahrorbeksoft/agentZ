@@ -39,6 +39,9 @@ pub mod self_update;
 mod server;
 #[cfg(unix)]
 pub mod service;
+#[cfg(windows)]
+#[path = "service_windows.rs"]
+pub mod service;
 mod skills;
 mod spaces;
 mod storage;

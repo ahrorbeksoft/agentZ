@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 mod input;
 mod links;
+#[cfg(unix)]
 mod pty;
 mod replay;
 mod screen;
@@ -36,8 +37,9 @@ mod screen;
 mod tests;
 
 #[cfg(unix)]
-use pty::{AdoptedPty, set_nonblocking};
-use pty::{PtyFile, PtyKind, TerminalPty};
+use pty::{AdoptedPty, PtyFile, PtyKind, TerminalPty, set_nonblocking};
+#[cfg(windows)]
+type TerminalPty = tty::Pty;
 use replay::screen_replay;
 pub(crate) use screen::frame_changes;
 use screen::modes_from_alacritty;
@@ -216,16 +218,19 @@ impl Terminal {
         let child_pid = Some(pty.child().id());
         #[cfg(not(unix))]
         let child_pid = None;
-        let file = pty
-            .file()
-            .try_clone()
-            .context("opening the terminal's PTY")?;
-        let pty = TerminalPty {
-            file: PtyFile {
-                file,
-                hang_up: None,
-            },
-            kind: PtyKind::Started(pty),
+        #[cfg(unix)]
+        let pty = {
+            let file = pty
+                .file()
+                .try_clone()
+                .context("opening the terminal's PTY")?;
+            TerminalPty {
+                file: PtyFile {
+                    file,
+                    hang_up: None,
+                },
+                kind: PtyKind::Started(pty),
+            }
         };
         Self::run(spawn, size, palette, None, child_pid, pty, None, on_event)
     }

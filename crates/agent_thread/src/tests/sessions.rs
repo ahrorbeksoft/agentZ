@@ -46,20 +46,45 @@ async fn stops_what_the_agent_started_with_it() {
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
-    let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+    let pid: u32 = std::fs::read_to_string(&pid_file)
         .expect("the worker's pid")
         .parse()
         .expect("a pid");
-    // SAFETY: signal 0 only checks that the process exists.
-    let is_running = || unsafe { libc::kill(pid, 0) } == 0;
-    assert!(is_running());
+    #[cfg(unix)]
+    fn process_running(pid: u32) -> bool {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only checks that the process exists.
+        (unsafe { libc::kill(pid, 0) }) == 0
+    }
+    #[cfg(windows)]
+    fn process_running(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return false;
+        }
+        let mut exit_code = 0;
+        let running = unsafe { GetExitCodeProcess(process, &mut exit_code) } != 0
+            && exit_code as i32 == STILL_ACTIVE;
+        if unsafe { CloseHandle(process) } == 0 {
+            log::warn!("failed to close the worker process handle");
+        }
+        running
+    }
+    assert!(process_running(pid));
 
     drop(thread);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while is_running() && std::time::Instant::now() < deadline {
+    while process_running(pid) && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert!(!is_running(), "the worker outlived its agent");
+    assert!(!process_running(pid), "the worker outlived its agent");
 }
 
 /// New sessions start with the agent's saved defaults, against `test_support/mock_agent.py`.

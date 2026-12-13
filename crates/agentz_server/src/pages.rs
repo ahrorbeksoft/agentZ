@@ -14,6 +14,7 @@
 //! publishes, picks, deletions and theme changes over `/events` (SSE). The pages themselves
 //! are in `pages/`.
 
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -89,6 +90,7 @@ pub(crate) struct Pages {
     /// directory it shares with this server.
     backgrounds: PathBuf,
     /// The listening socket, kept to hand over to the next server.
+    #[cfg(unix)]
     listener: Arc<OwnedFd>,
     /// Stops accepting once the next server has taken the socket over.
     handed_off: Arc<tokio::sync::Notify>,
@@ -122,6 +124,7 @@ impl Pages {
     }
 
     /// A copy of the listening socket, for the server this one hands off to.
+    #[cfg(unix)]
     pub fn listener(&self) -> std::io::Result<OwnedFd> {
         self.listener.try_clone()
     }
@@ -138,6 +141,7 @@ pub(crate) enum PagesListener {
     Bind,
     /// Takes over the socket of the server before; `None` when it had none, so its port isn't
     /// waited for.
+    #[cfg(unix)]
     HandedOver(Option<OwnedFd>),
 }
 
@@ -158,6 +162,7 @@ pub(crate) fn start(
     };
     let (mut listener, attempts) = match socket {
         PagesListener::Bind => (None, BIND_ATTEMPTS),
+        #[cfg(unix)]
         PagesListener::HandedOver(listener) => (listener.map(std::net::TcpListener::from), 1),
     };
     if listener.is_none() && config.port != 0 {
@@ -189,6 +194,7 @@ pub(crate) fn start(
         log::error!("couldn't ready the pages listener: {error}");
         return None;
     }
+    #[cfg(unix)]
     let kept = match listener.try_clone() {
         Ok(kept) => Arc::new(OwnedFd::from(kept)),
         Err(error) => {
@@ -223,6 +229,7 @@ pub(crate) fn start(
         theme: Arc::new(RwLock::new(artifacts::load_theme(data_dir))),
         events,
         backgrounds: data_dir.join("backgrounds"),
+        #[cfg(unix)]
         listener: kept,
         handed_off: Arc::new(tokio::sync::Notify::new()),
     };

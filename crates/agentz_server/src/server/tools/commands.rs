@@ -4,13 +4,13 @@
 //! and a read. The command runs without a terminal and ends with the call: once its time is up,
 //! it's stopped along with what it started.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use futures::FutureExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use tokio::io::AsyncReadExt as _;
 
 use super::{Arguments, Caller, Failure, MAX_WAIT, Outcome, Server, Step, failure, invalid};
 
@@ -65,16 +65,17 @@ impl Server {
             .terminal_shell
             .clone()
             .unwrap_or_else(util::shell::get_system_shell);
+        let shell_kind = util::shell::ShellKind::new(&shell, cfg!(windows));
         let mut process = tokio::process::Command::new(shell);
         process
-            .arg("-c")
-            .arg(command)
+            .args(shell_kind.args_for_shell(false, command))
             .current_dir(&folder)
             .envs(self.terminal_env(caller.thread_id))
             .stdin(Stdio::null())
-            .kill_on_drop(true)
-            // Its own group, so stopping it stops what it started.
-            .process_group(0);
+            .kill_on_drop(true);
+        // Its own group, so stopping it stops what it started.
+        #[cfg(unix)]
+        process.process_group(0);
         let shell_environment_ready = self.shell_environment_ready.clone();
         Ok(Step::Background(
             async move {
@@ -87,7 +88,7 @@ impl Server {
 }
 
 enum Happened {
-    Read(std::io::Result<usize>),
+    Read(Option<std::io::Result<Vec<u8>>>),
     Exited(std::io::Result<std::process::ExitStatus>),
     TimeUp,
 }
@@ -104,17 +105,51 @@ async fn run(
         )
     };
     // One pipe for both, so the output reads in the order it was written, as in a terminal.
-    let (reader, writer) = std::io::pipe().map_err(could_not_run)?;
+    let (pipe_reader, writer) = std::io::pipe().map_err(could_not_run)?;
     process
         .stdout(writer.try_clone().map_err(could_not_run)?)
         .stderr(writer);
     let mut child = process.spawn().map_err(could_not_run)?;
     // Its copies of the pipe's end would keep the output open after the command ends.
     drop(process);
-    let mut reader =
-        tokio::net::unix::pipe::Receiver::from_owned_fd(reader.into()).map_err(could_not_run)?;
+    let (output_sender, mut output_reader) = futures::channel::mpsc::unbounded();
+    std::thread::Builder::new()
+        .name("command-output".into())
+        .spawn(move || {
+            let mut reader = pipe_reader;
+            let mut buffer = vec![0; 8192];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if output_sender
+                            .unbounded_send(Ok(buffer[..read].to_vec()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        output_sender.unbounded_send(Err(error)).ok();
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(could_not_run)?;
     let group = child.id();
-    let mut buffer = vec![0; 8192];
+    #[cfg(windows)]
+    let job = group.and_then(|pid| {
+        util::process::JobObject::new()
+            .and_then(|job| {
+                job.assign_process(pid)?;
+                Ok(job)
+            })
+            .map_err(|error| {
+                log::error!("failed to assign the command (pid {pid}) to a job object: {error:#}");
+            })
+            .ok()
+    });
     let mut output = Tail::default();
     let mut reading = true;
     let mut status = None;
@@ -122,12 +157,16 @@ async fn run(
     let mut ends_at = tokio::time::Instant::now() + timeout;
     while status.is_none() || reading {
         let happened = tokio::select! {
-            read = reader.read(&mut buffer), if reading => Happened::Read(read),
+            read = output_reader.next(), if reading => Happened::Read(read),
             exited = child.wait(), if status.is_none() => Happened::Exited(exited),
             () = tokio::time::sleep_until(ends_at) => Happened::TimeUp,
         };
         match happened {
-            Happened::Read(Ok(read @ 1..)) => output.push(&buffer[..read]),
+            Happened::Read(Some(Ok(bytes))) if !bytes.is_empty() => output.push(&bytes),
+            Happened::Read(Some(Err(error))) => {
+                log::warn!("failed to read a command's output: {error}");
+                reading = false;
+            }
             Happened::Read(_) => reading = false,
             Happened::Exited(exited) => {
                 status = Some(exited.map_err(|error| {
@@ -143,8 +182,13 @@ async fn run(
             Happened::TimeUp if !timed_out => {
                 timed_out = true;
                 if let Some(group) = group {
+                    #[cfg(unix)]
                     // SAFETY: only sends a signal, to the group the command leads.
-                    unsafe { libc::kill(-(group as libc::pid_t), libc::SIGKILL) };
+                    unsafe {
+                        libc::kill(-(group as libc::pid_t), libc::SIGKILL)
+                    };
+                    #[cfg(windows)]
+                    stop_process_tree(group, job.as_ref()).await;
                 }
                 ends_at = tokio::time::Instant::now() + STOP_WAIT;
             }
@@ -166,18 +210,48 @@ async fn run(
     }))
 }
 
+/// Stops a command and what it started through its job object; taskkill is only the
+/// fallback when the process couldn't be assigned to one as it spawned.
+#[cfg(windows)]
+async fn stop_process_tree(pid: u32, job: Option<&util::process::JobObject>) {
+    if let Some(job) = job {
+        match job.terminate() {
+            Ok(()) => return,
+            Err(error) => {
+                log::warn!("failed to stop the command's job (pid {pid}): {error:#}")
+            }
+        }
+    }
+    match child_process::output(
+        tokio::process::Command::new("taskkill")
+            .arg("/PID")
+            .arg(pid.to_string())
+            .args(["/T", "/F"]),
+    )
+    .await
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => log::warn!(
+            "failed to stop the command (pid {pid}): {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => log::warn!("failed to stop the command (pid {pid}): {error}"),
+    }
+}
+
 /// The exit code, or the signal that ended the command.
 fn exit_of(status: std::process::ExitStatus) -> (Option<i32>, Option<String>) {
-    use std::os::unix::process::ExitStatusExt as _;
-    match status.signal() {
-        Some(signal) => {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(signal) = status.signal() {
             let name = nix::sys::signal::Signal::try_from(signal)
                 .map(|signal| signal.as_str().to_string())
                 .unwrap_or_else(|_| format!("Signal {signal}"));
-            (None, Some(name))
+            return (None, Some(name));
         }
-        None => (status.code(), None),
     }
+    (status.code(), None)
 }
 
 /// The end of the command's output, stdout and stderr together.

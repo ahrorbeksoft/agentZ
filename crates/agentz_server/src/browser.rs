@@ -58,10 +58,18 @@ pub fn install(directory: &Path, executable: &Path) -> Result<()> {
 
 pub(crate) fn write_executable(path: &Path, contents: &str) -> Result<()> {
     use std::io::Write as _;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
     projects::write_durably(path, &path.with_extension("tmp"), |file| {
         file.write_all(contents.as_bytes())?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+        #[cfg(unix)]
+        {
+            file.set_permissions(std::fs::Permissions::from_mode(0o755))
+        }
+        #[cfg(windows)]
+        {
+            Ok(())
+        }
     })
 }
 

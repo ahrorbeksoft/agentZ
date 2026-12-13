@@ -27,6 +27,9 @@ sha2.workspace = true
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "time"] }
 
+[target.'cfg(windows)'.dependencies]
+interprocess = { version = "2.4.11", features = ["tokio"] }
+
 [dev-dependencies]
 agentz_server.workspace = true
 futures.workspace = true

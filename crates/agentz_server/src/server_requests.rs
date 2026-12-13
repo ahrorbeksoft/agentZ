@@ -10,21 +10,20 @@ use agentz_protocol::{
 };
 use agentz_server::service::{self, ServiceDefinition};
 use anyhow::{Context as _, Result, anyhow, bail};
-use tokio::net::UnixStream;
 
 use crate::VERSION;
 
-pub(crate) type Reader = tokio::net::unix::OwnedReadHalf;
-pub(crate) type Writer = tokio::net::unix::OwnedWriteHalf;
+pub(crate) type Reader = tokio::io::ReadHalf<agentz_client::BoxedByteStream>;
+pub(crate) type Writer = tokio::io::WriteHalf<agentz_client::BoxedByteStream>;
 
 /// Connects to the server on this data directory as a command-line client; `None` when none is
 /// running. Done by hand rather than with `agentz_client`, so a server refusing the connection
 /// (one on another protocol version) can be told apart.
 pub(crate) async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer, ServerWelcome)>> {
-    let Ok(stream) = UnixStream::connect(socket).await else {
+    let Ok(stream) = agentz_client::connect_local_stream(socket).await else {
         return Ok(None);
     };
-    let (mut reader, mut writer) = stream.into_split();
+    let (mut reader, mut writer) = tokio::io::split(stream);
     let hello = ClientHello {
         protocol_version: PROTOCOL_VERSION,
         client_version: VERSION.to_string(),
@@ -92,25 +91,74 @@ pub(crate) async fn stop() -> Result<()> {
         // It takes no requests from this binary, but stops for SIGTERM as for a request.
         log::info!("the server refused the connection ({error}), so it's sent SIGTERM");
         drop((reader, writer));
-        let pid = libc::pid_t::try_from(welcome.pid).context("the server's pid")?;
-        // SAFETY: only sends a signal.
-        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-            return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("stopping pid {pid}"));
+        #[cfg(unix)]
+        {
+            let pid = libc::pid_t::try_from(welcome.pid).context("the server's pid")?;
+            // SAFETY: only sends a signal.
+            if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+                return Err(std::io::Error::last_os_error())
+                    .with_context(|| format!("stopping pid {pid}"));
+            }
         }
+        #[cfg(windows)]
+        terminate_process(welcome.pid)?;
     } else if let Some(result) = request_once(&mut reader, &mut writer, Request::Shutdown).await? {
         result.map_err(|error| anyhow!("the server refused to stop: {}", error.message))?;
         // The server closes the connection once it has stopped.
         while read_message::<ServerMessage>(&mut reader).await?.is_some() {}
     }
-    // It removes its socket just after.
+    // It removes its socket or exits just after.
     let deadline = Instant::now() + service::STOP_TIMEOUT;
-    while socket.exists() {
+    while server_still_up(&socket, welcome.pid) {
         if Instant::now() >= deadline {
             bail!("the server didn't exit (pid {})", welcome.pid);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     log::info!("stopped the server (pid {})", welcome.pid);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn server_still_up(socket: &Path, _pid: u32) -> bool {
+    socket.exists()
+}
+
+#[cfg(windows)]
+fn server_still_up(_socket: &Path, pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return false;
+    }
+    let mut exit_code = 0;
+    let running = unsafe { GetExitCodeProcess(process, &mut exit_code) } != 0
+        && exit_code as i32 == STILL_ACTIVE;
+    if unsafe { CloseHandle(process) } == 0 {
+        log::warn!("failed to close the server process handle");
+    }
+    running
+}
+
+#[cfg(windows)]
+fn terminate_process(pid: u32) -> Result<()> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+
+    let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if process.is_null() {
+        return Err(std::io::Error::last_os_error()).context("opening the server");
+    }
+    let terminated = unsafe { TerminateProcess(process, 1) };
+    if unsafe { CloseHandle(process) } == 0 {
+        log::warn!("failed to close the server process handle");
+    }
+    if terminated == 0 {
+        return Err(std::io::Error::last_os_error()).context("stopping the server");
+    }
     Ok(())
 }

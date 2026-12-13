@@ -2,27 +2,37 @@
 //! and adopting one that was handed over. Apart because it carries the thread's state across
 //! servers, which nothing else does.
 
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::ConnectionTo;
 use agentz_protocol::thread::ConnectionStatus;
+#[cfg(unix)]
 use anyhow::{Context as _, Result};
+#[cfg(unix)]
 use futures::channel::mpsc;
+#[cfg(unix)]
 use tokio::task::JoinSet;
 
+#[cfg(unix)]
 use crate::client_handlers::{client_connection, stderr_reporter};
+#[cfg(unix)]
 use crate::connection::transport;
+#[cfg(unix)]
 use crate::modes::{
     antigravity_steers_with_prompt, has_synthetic_yolo_entry, is_antigravity, is_showing_yolo,
 };
 use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
+#[cfg(unix)]
 use crate::{
-    AgentProcess, AgentSnapshot, AgentThread, AgentThreadEvent, HandedOffAgent, McpHost,
-    MessageKind, PauseSlot, ProcessGuard, Session, TerminalHost, ThreadInbox,
+    AgentProcess, AgentSnapshot, HandedOffAgent, McpHost, ProcessGuard, TerminalHost, ThreadInbox,
 };
+use crate::{AgentThread, AgentThreadEvent, MessageKind, PauseSlot, Session};
 
 impl AgentThread {
     /// Pauses the connection between messages, to hand the agent to another server with
@@ -97,6 +107,7 @@ impl AgentThread {
     /// What another server needs to take over the paused agent with [`Self::adopt`]. Fails
     /// when the thread can't be handed off as it is; then [`Self::resume`] it. Until
     /// [`Self::release`], this thread still runs the agent.
+    #[cfg(unix)]
     pub fn hand_off(&mut self) -> Result<HandedOffAgent> {
         anyhow::ensure!(self.can_hand_off(), "the agent is busy with something else");
         let session_id = self
@@ -182,6 +193,7 @@ impl AgentThread {
     /// Takes over an agent another server handed off (see [`Self::hand_off`]): a new
     /// connection on its pipes goes on with the open session and the turn in progress, without
     /// starting the agent again.
+    #[cfg(unix)]
     pub fn adopt(
         runtime: tokio::runtime::Handle,
         snapshot: AgentSnapshot,
@@ -259,9 +271,9 @@ impl AgentThread {
         };
         let mut wire = Wire::new(
             &runtime,
-            stdin,
-            stdout,
-            stderr,
+            crate::wire::OutputPipe::from_fd(stdin)?,
+            crate::wire::InputPipe::from_fd(stdout)?,
+            crate::wire::InputPipe::from_fd(stderr)?,
             (snapshot.stdout_rest, snapshot.stderr_rest),
             incoming,
             outgoing,
