@@ -5,7 +5,7 @@
 use agentz_protocol::bare::{
     BareClientMessage, BareRequest, BareResult, BareServerMessage, UpdateStep,
 };
-use agentz_protocol::network::NetworkHello;
+use agentz_protocol::network::{DeviceId, NetworkHello};
 use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
 use anyhow::{Result, anyhow};
 
@@ -27,7 +27,47 @@ pub async fn connect_bare(
     client_version: String,
     machine: Option<String>,
 ) -> Result<WebBareConnection> {
-    let (mut socket, _, _) = open_as_device(address, hello).await?;
+    let (socket, _, _, welcome) = open_bare(address, hello, client_version, machine).await?;
+    Ok(WebBareConnection {
+        socket,
+        welcome,
+        next_id: 1,
+    })
+}
+
+/// A browser just paired with a machine: its device and token there, and how its server
+/// described itself.
+pub struct WebPairing {
+    pub device: DeviceId,
+    pub token: Option<String>,
+    pub welcome: ServerWelcome,
+}
+
+/// Pairs with the machine at `address` by `hello` (`NetworkHello::Pair`) over a bare
+/// connection, which a server of any protocol version answers: a browser paired with a server
+/// older than the page can then update it, as the desktop app updates one it reaches by SSH.
+pub async fn pair(
+    address: &str,
+    hello: NetworkHello,
+    client_version: String,
+    machine: Option<String>,
+) -> Result<WebPairing> {
+    // Dropping the socket closes it: the machine is connected to as any other from now on.
+    let (_, device, token, welcome) = open_bare(address, hello, client_version, machine).await?;
+    Ok(WebPairing {
+        device,
+        token,
+        welcome,
+    })
+}
+
+async fn open_bare(
+    address: &str,
+    hello: NetworkHello,
+    client_version: String,
+    machine: Option<String>,
+) -> Result<(Socket, DeviceId, Option<String>, ServerWelcome)> {
+    let (mut socket, device, token) = open_as_device(address, hello).await?;
     let handshake = async {
         socket.send(&ClientHello {
             protocol_version: PROTOCOL_VERSION,
@@ -41,11 +81,7 @@ pub async fn connect_bare(
     let welcome = with_timeout(REMOTE_WELCOME_TIMEOUT, handshake)
         .await
         .ok_or_else(|| anyhow!("{address} didn't answer in time"))??;
-    Ok(WebBareConnection {
-        socket,
-        welcome,
-        next_id: 1,
-    })
+    Ok((socket, device, token, welcome))
 }
 
 impl WebBareConnection {

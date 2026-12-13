@@ -22,7 +22,7 @@ use wasm_bindgen::prelude::*;
 
 mod bare;
 
-pub use bare::{WebBareConnection, connect_bare};
+pub use bare::{WebBareConnection, WebPairing, connect_bare, pair};
 
 use crate::web_address::connect_url;
 use crate::{Connection, Events, Parts, REMOTE_WELCOME_TIMEOUT, check_welcome};
