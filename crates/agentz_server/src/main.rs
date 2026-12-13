@@ -703,6 +703,8 @@ async fn call(tool: String, arguments: Option<String>, thread: Option<u64>) -> R
     }
 }
 
+// A browser shim is a short-lived synchronous command here, before any async runtime runs.
+#[cfg_attr(windows, allow(clippy::disallowed_methods))]
 fn open_url(program: &str, skip: &Path, arguments: Vec<String>) -> Result<()> {
     if let Some(url) = agentz_server::browser::page_to_hand_over(&arguments) {
         let connection = std::env::var(agentz_server::browser::CONNECTION_ENV_VAR)
