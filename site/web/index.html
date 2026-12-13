@@ -48,7 +48,18 @@
       import start from "/agentz.js";
 
       const status = document.querySelector("#status");
-      start({ module_or_path: "/agentz_bg.wasm" }).catch((error) => {
+      // The module is stored gzipped (tooling/build-web.sh): Cloudflare serves files of up to
+      // 25 MiB, and it's larger. It's unpacked as it downloads and compiled as it arrives.
+      async function module() {
+        const response = await fetch("/agentz_bg.wasm.gz");
+        if (!response.ok) {
+          throw new Error(`agentz_bg.wasm.gz: ${response.status}`);
+        }
+        return new Response(response.body.pipeThrough(new DecompressionStream("gzip")), {
+          headers: { "Content-Type": "application/wasm" },
+        });
+      }
+      start({ module_or_path: module() }).catch((error) => {
         console.error(error);
         status.textContent = "agentZ couldn't start in this browser.";
       });

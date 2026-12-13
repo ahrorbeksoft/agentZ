@@ -102,6 +102,9 @@ if command -v wasm-opt >/dev/null; then
         --enable-nontrapping-float-to-int --enable-reference-types --enable-multivalue \
         "$out/agentz_bg.wasm" -o "$out/agentz_bg.wasm"
 fi
+# Cloudflare serves static files of up to 25 MiB, and the module is larger, so it's stored gzipped
+# and the page unpacks it as it downloads; that's also what a browser would have fetched.
+gzip -9 -n "$out/agentz_bg.wasm"
 cp site/web/index.html "$out/index.html"
 cp site/web/manifest.webmanifest "$out/manifest.webmanifest"
 cp site/icon.svg "$out/icon.svg"
