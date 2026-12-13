@@ -267,6 +267,9 @@ server's designated requirement, so it survives updates as the app's does.
   delete as they start. Uninstalling runs `agentz-server service uninstall` (stops the server
   and removes its Run entry) and leaves `~\.agentz`. Not signed: a browser download gets
   SmartScreen's warning; `install.ps1` doesn't.
+  `bundle-windows.ps1 -Profile release-fast` builds both binaries with that profile, as
+  `bundle-mac.sh` does by default, to try a setup on a Windows machine in minutes; with
+  `AGENTZ_RELEASE_TAG` set it is still a published app, one that updates itself.
 - **Installing** (`site/install.sh`, served at `https://ahrorbeksoft.github.io/agentZ/install.sh`):
   takes the latest release (or `AGENTZ_VERSION`) and checks it against `SHA256SUMS`. It installs
   the app, or with `--server` (chosen by itself on Linux without `DISPLAY` or

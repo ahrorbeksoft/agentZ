@@ -3,14 +3,22 @@
 # beside it, put together by Inno Setup 6 from crates\app\resources\windows\agentZ.iss.
 # site\install.ps1 and the app's own update run it silently.
 #
-#   tooling\bundle-windows.ps1 [-Target x86_64-pc-windows-msvc]
+#   tooling\bundle-windows.ps1 [-Target x86_64-pc-windows-msvc] [-Profile release-fast]
 #
 # The server is the release build in target\remote-servers that
-# tooling/build-remote-servers.sh makes, built here when it's missing. Both link the C runtime
+# tooling/build-remote-servers.sh makes, built here when it's missing. -Profile builds both the
+# app and the server with that profile instead (the server always, beside the app in
+# target\<target>\<profile>): `release-fast` rebuilds in minutes where `release`'s single
+# codegen unit and `release-server`'s fat LTO take a quarter of an hour each, for trying a
+# setup on a Windows machine. release.yml keeps the default. Both link the C runtime
 # in, as Zed's Windows builds do, so they run where the Visual C++ runtime isn't installed.
 # Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). AGENTZ_RELEASE_TAG, as
 # release.yml sets it, makes a published app, one that updates itself.
-param([string]$Target = "x86_64-pc-windows-msvc")
+param(
+    [string]$Target = "x86_64-pc-windows-msvc",
+    # Empty for the published profiles: `release` for the app, `release-server` for the server.
+    [string]$Profile = ""
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -59,16 +67,25 @@ if (-not $version) {
     throw "Cargo.toml has no [workspace.package] version"
 }
 $innoSetup = Find-InnoSetup
+$appProfile = if ($Profile) { $Profile } else { "release" }
+# Cargo reads a profile's settings from CARGO_PROFILE_<NAME>_..., its name in capitals with
+# underscores for dashes.
+$stripVariable = "CARGO_PROFILE_$($appProfile.ToUpperInvariant().Replace('-', '_'))_STRIP"
 
 $previousRustFlags = $env:RUSTFLAGS
 $env:RUSTFLAGS = "-C target-feature=+crt-static"
 try {
     # Without symbols, as bundle-linux.sh builds it; rebuild the same commit with
     # CARGO_PROFILE_RELEASE_STRIP=debuginfo to read a panic's backtrace.
-    $env:CARGO_PROFILE_RELEASE_STRIP = "symbols"
-    Invoke-Native cargo @("build", "--release", "-p", "app", "--bin", "agentz", "--target", $Target)
+    Set-Item -Path "Env:\$stripVariable" -Value "symbols"
+    Invoke-Native cargo @("build", "--profile", $appProfile, "-p", "app", "--bin", "agentz",
+        "--target", $Target)
     $server = "target\remote-servers\agentz-server-$Target"
-    if (-not (Test-Path -LiteralPath $server)) {
+    if ($Profile) {
+        Invoke-Native cargo @("build", "--profile", $Profile, "-p", "agentz_server",
+            "--bin", "agentz-server", "--target", $Target)
+        $server = "target\$Target\$Profile\agentz-server.exe"
+    } elseif (-not (Test-Path -LiteralPath $server)) {
         Invoke-Native cargo @("build", "--profile", "release-server", "-p", "agentz_server",
             "--bin", "agentz-server", "--target", $Target)
         New-Item -ItemType Directory -Force -Path "target\remote-servers" | Out-Null
@@ -76,7 +93,7 @@ try {
     }
 } finally {
     $env:RUSTFLAGS = $previousRustFlags
-    Remove-Item Env:\CARGO_PROFILE_RELEASE_STRIP -ErrorAction SilentlyContinue
+    Remove-Item -Path "Env:\$stripVariable" -ErrorAction SilentlyContinue
 }
 
 $stage = Join-Path $root "target\bundle\windows"
@@ -85,7 +102,7 @@ if (Test-Path -LiteralPath $stage) {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item -LiteralPath "target\$Target\release\agentz.exe" -Destination (Join-Path $stage "agentz.exe")
+Copy-Item -LiteralPath "target\$Target\$appProfile\agentz.exe" -Destination (Join-Path $stage "agentz.exe")
 Copy-Item -LiteralPath $server -Destination (Join-Path $stage "agentz-server.exe")
 Copy-Item -LiteralPath "crates\app\resources\windows\agentZ.ico" -Destination (Join-Path $stage "agentZ.ico")
 
