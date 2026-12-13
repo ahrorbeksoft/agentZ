@@ -374,6 +374,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
 | `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches, port and served port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
+| `network/exit-machines.json`, `network/exit-routes.json` | server | The Agent HTTPS exit's machines with their credentials' hashes (Settings › Sharing), and the exits this machine's accounts go through, with their credentials and the loopback route's port (Agent HTTPS exit) |
 | `settings.json` | app | Theme, the window's picture, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
@@ -3036,6 +3037,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   current picks, since the account's sessions can each offer others (a Devin session started
   before its catalog changed lists the older one) and teaching whichever spoke last swapped
   Settings' Models list with every message its threads streamed.
+- **Network exit**: each account's card has a Network exit row, Direct or through another of
+  your machines' Agent HTTPS exit, with its agent, logins and usage reads given the proxy
+  variables (Agent HTTPS exit, under Network access).
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a
   thread's "…" menu first asks in a dialog in the shell's modal layer, since it stops every
   thread that shares the login. Uninstall asks in the same dialog.
@@ -4134,7 +4138,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   sends a JSON manifest (each terminal's key, spawn, size, title and its screen and scrollback
   as escape sequences, `screen_replay`), then the listening socket, the pages server's
   listening socket (`pages.rs`: the old server holds its kept port until it exits, so the new
-  one couldn't bind it, and links would break) and the PTYs over `SCM_RIGHTS`. The new server
+  one couldn't bind it, and links would break), the Agent HTTPS exit's listening sockets and
+  its loopback route's (the same reason) and the PTYs over `SCM_RIGHTS`. The new server
   adopts them (`Terminal::adopt`: the process isn't its child, so its end is seen by the PTY
   hanging up or the pid disappearing), sends SIGWINCH so full-screen programs redraw, and says
   it's ready; the old one commits, stops saving and accepting pages, and exits without hanging
@@ -4430,6 +4435,61 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   serve --bg --https=443 http://127.0.0.1:<port>`, and turns it off (`serve --https=443 off`)
   when Browsers go off. Sharing shows where it's served, or says why not with a link to
   install Tailscale or to the tailnet's DNS settings (`settings_page/network_access/tailscale.rs`).
+
+### Agent HTTPS exit
+
+The HTTPS exit half of `design/account-sync` (`spec.md`, `decisions.md` topics 4 A, 5 A, 6 B,
+9 A, 10 B and 11 A): an account's agent on one of your machines reaches its vendor through
+another of your machines, so its requests leave from that machine's address, while git,
+npm and the rest go direct. It's an authenticated HTTP CONNECT tunnel, so TLS runs end to
+end between the unmodified CLI and its vendor: never a reverse proxy, a vendor base URL
+pointed at agentZ, or rotating accounts on a 429.
+
+- **Hosts** (`agentz_protocol/src/https_exit.rs`): `EXIT_HOSTS`, the fixed per-agent list
+  from the spec (Claude's with its Datadog intake, topic 10 B), and `exits_through`, an exact
+  name or a real subdomain of a `*.` entry. Only port 443.
+- **The exit** (`agentz_server/src/network/exit.rs`, `network/exit_machines.rs`): Sharing's
+  fourth switch (`NetworkSettings::https_exit`), off by default. On, it listens on its own
+  port (7401 or the next free, saved as `exit_port`) on the addresses This network and
+  Tailscale use (the tailnet's while Tailscale is on, this network's while it's on), never
+  `0.0.0.0`, rebinding as they change (`keep_up_with_tailscale`). It takes CONNECT alone
+  (405 otherwise), with `Proxy-Authorization` Basic credentials (407 without or with unknown
+  ones), to a listed host on 443 (403 otherwise), dials it (502 if it can't) and copies bytes
+  both ways. Credentials are per machine (`NetworkRequest::GrantExit`: a new random username
+  and password, only its SHA-256 kept in `exit-machines.json`, replacing that machine's
+  earlier one); Revoke (`RevokeExit`) drops it and closes its tunnels. The route's
+  `X-Agentz-Account` header names the account, for Sharing's list. Its listening sockets
+  are handed over in a live handoff on Unix, like the pages server's.
+- **The route** (`agentz_server/src/exit_route.rs`, `server/network_exits.rs`): on the
+  target, an account with a Network exit (`AccountChoices::network_exit`) gets a loopback
+  split-routing CONNECT proxy, one per server on its kept port, with credentials per account
+  (derived from a secret in `exit-routes.json`) so other local processes can't use it.
+  `Server::agent_command` gives the account's agent, its login sessions and status command,
+  and its usage readers `HTTPS_PROXY`, `HTTP_PROXY`, `https_proxy` and `http_proxy`; readers
+  that send HTTP themselves use a client with the proxy (`account_http_client`). A listed host
+  is chained through the exit with its grant (each address in turn, the tailnet's first);
+  anything else connects directly, and plain HTTP is forwarded directly (a listed host over
+  plain HTTP is refused). It never falls back to direct for a listed host: while the exit
+  can't be reached the account's working turns fail with "<Machine>'s exit isn't reachable"
+  and Try Again (`AgentThread::fail_turn`), and the card says the same (`Account::exit_error`)
+  until a tunnel opens. Setting or clearing the exit restarts the account's threads and login
+  sessions with the new variables (`restart_on_network_exit`).
+- **How the target learns the exit**: servers never talk to each other; the app talks to
+  both. Picking a machine asks its server for a credential for this machine (`GrantExit`,
+  answered with `ExitGrant`: addresses, username and password) and gives it to this
+  machine's server with the account (`Request::SetNetworkExit`), which keeps it in
+  `exit-routes.json` (0600) by the exit's machine id. Its addresses are the ones it listened
+  on then; picking it again refreshes them.
+- **Sharing** (`settings_page/network_access/https_exit.rs`): the Agent HTTPS exit switch,
+  greyed while This network and Tailscale are both off, with where it listens and the hosts
+  on hover, and "Your machines using <machine>" with each machine's accounts, when it last
+  used the exit, and Revoke (topic 5 A). Each server tells its apps whether its exit is on
+  (`SessionSnapshot::https_exit`, `Event::HttpsExit`).
+- **Network exit** (`settings_page/network_exit.rs`): a row on every account's card,
+  Antigravity's included (topic 4 A): Direct (this machine) and each of your other machines,
+  offline ones and those whose exit is off marked; a "via <machine> IP" tag on the card's
+  head. A machine whose exit is off asks first, and Turn On turns it on there (topic 6 B,
+  `ConfirmRequest::turn_on_https_exit`).
 
 ### Web app
 
