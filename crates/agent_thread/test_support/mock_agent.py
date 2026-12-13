@@ -46,7 +46,10 @@ and replies "Terminal <exit code>: <output>", then releases it. "tool-call <json
 the tool call (or array of them) in the JSON as completed, as given (title, kind, rawInput,
 content, locations), and ends the turn. "running" starts a command ("sleep 60") that runs
 until the turn is cancelled, which it then answers as cancelled, without ending the command's
-tool call. "network-error" starts a reply, then fails as a turn
+tool call. "ignore-cancel" starts a command the same way, but ignores `session/cancel`, as an
+agent retrying a request it can't make may; it answers its prompt only once the next prompt
+comes, as having ended. "hang" does the same without sending anything, as an agent whose
+requests fail and retry. "network-error" starts a reply, then fails as a turn
 does once an agent gives up on a lost connection; sent again, it's echoed. "late-shell" answers its prompt,
 then starts a command with a tool call update and completes it two seconds later, ending with
 a usage update with its cost, as OpenCode's shell runs after its turn.
@@ -384,6 +387,8 @@ next_request_id = 1000
 pending = {}
 # The "running" prompt, which ends only when it's cancelled.
 running_turn = None
+# The "ignore-cancel" prompt, which a cancel doesn't end: the next prompt does.
+ignoring_turn = None
 mcp_servers = []
 session_cwd = os.getcwd()
 settings = {"model": "sonnet", "effort": "medium", "mode": "default", "fast": False}
@@ -1508,6 +1513,10 @@ for message in incoming():
             suggesting = False
             update(params["sessionId"],
                    {"sessionUpdate": "prompt_suggestions_update", "suggestions": []})
+        if ignoring_turn is not None:
+            # It ended at last, long after it was asked to stop.
+            send({"jsonrpc": "2.0", "id": ignoring_turn, "result": {"stopReason": "end_turn"}})
+            ignoring_turn = None
         if running_turn is not None and ANTIGRAVITY and antigravity_steers():
             # `agy acp` carries the running turn on under the new prompt.
             update(params["sessionId"], {"sessionUpdate": "tool_call_update",
@@ -1587,6 +1596,13 @@ for message in incoming():
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
             threading.Thread(target=run_late_shell, args=(params["sessionId"],),
                              daemon=True).start()
+        elif prompt_text == "hang":
+            ignoring_turn = message["id"]
+        elif prompt_text == "ignore-cancel":
+            update(params["sessionId"], {"sessionUpdate": "tool_call", "toolCallId": "ignoring-1",
+                                         "title": "sleep 60", "kind": "execute",
+                                         "status": "in_progress"})
+            ignoring_turn = message["id"]
         elif prompt_text == "running":
             update(params["sessionId"], {"sessionUpdate": "tool_call", "toolCallId": "running-1",
                                          "title": "sleep 60", "kind": "execute",

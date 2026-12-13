@@ -1447,9 +1447,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   each once the one before
   is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
   a quick change's answer (effort) came before Claude Agent's slower model change and showed
-  the model as it was, and the turn ran on it. A change of the user's ends that and goes as
-  they pick it. The context ring's last fill is kept there too, to show while the session
-  loads again.
+  the model as it was, and the turn ran on it. A turn whose prompt waited for them (sent
+  while the session opened, or once it was ready but the settings were still going back, as
+  the server's continuation after a restart is) is named by what the session has as its
+  prompt goes (`name_waiting_turn`), not by the agent's defaults it started on: those showed
+  as a "High → Default" divider before a continued turn that ran on High. A change of the
+  user's ends that and goes as they pick it. The context ring's last fill is kept there too,
+  to show while the session loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
   `render_lost_history_notice`; feedback entry 23, option B): a thread whose session doesn't
@@ -2259,9 +2263,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   until then. Claude takes it in at its next step, at once while a command runs, which goes
   on in the background (see Steer); one cancelled before goes after the turn. A handoff carries the translator's state with the wire.
   `mock_agent.py` speaks v2 with `MOCK_ACP_V2`.
-- **Stop** (`AgentThread::cancel`; Zed's `cancel_inner`): Stop sends `session/cancel` and the
-  turn ends when the agent answers its prompt as cancelled. Stopping work of the agent's own
-  (no prompt in flight) ends it as stopped at once, and the agent reports what it does next.
+- **Stop** (`AgentThread::cancel`, `agent_thread/src/prompt_answers.rs`; Zed's
+  `cancel_inner`): Stop sends `session/cancel` and the turn ends when the agent answers its
+  prompt as cancelled. An agent that doesn't answer within `STOP_TIMEOUT` (5 seconds; Claude
+  Agent retrying a request it can't make while the network is down kept a turn running
+  through every Stop) has its turn end as stopped without the answer, as Zed ends a stopped
+  turn at once; each prompt is numbered, and an answer that comes after its turn ended ends
+  nothing, nor takes a checkpoint of its own. A prompt still waiting for the session's
+  settings never goes, and its turn ends at once. Stopping work of the agent's own (no prompt
+  in flight) ends it as stopped at once, and the agent reports what it does next.
 - **Images** (`attachment_image.rs`, `attachment_image/image_viewer.rs`, `agent_view/images.rs`,
   `server/attachment_requests.rs`; t3code's attachments and
   `ExpandedImageDialog`): every image in a thread is kept by its server, so every client sees
@@ -3780,7 +3790,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   result, and for several "4 subthreads finished · 1 failed" (the failures in red), which
   opens to a row each, the first 6, then "Show 12 more". A row has the task's end
   ("Subthread finished: <title>"), the lines it changed, how long it ran and Open, and opens
-  to its summary.
+  to its summary. The end is the one the notice told (`projects::announced_end`, from its
+  "[failed, …]"), so a task sent more work since, which runs again or ended otherwise, still
+  shows how it ended then.
 - **Working while they work** (`subthreads_at_work`, `render_thinking_row`;
   `design/subthreads-3` topic 1 B): once the parent's turn ends while subthreads it started
   still work, its conversation goes on ending with the thinking row, "Waiting on 3
@@ -4179,7 +4191,14 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
   the user, or an ended task, nor one whose turns three continuations within five minutes
   didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
-  continuation's turn and starts over with the user's. A continued task stays open and reports
+  continuation's turn and starts over with the user's. A continuation a restart cut short
+  before the agent produced anything (the thread's last message is still it,
+  `UnfinishedWork::unanswered_continuation`) goes to the agent again as that message
+  (`AgentThread::send_again_from`), shown once, and still counts. The continued session gets
+  the thread's model, effort and mode back before the continuation goes (Session settings).
+  The server sends no `session/cancel` as it stops: an agent that resumes a session whose
+  last message got no answer adds its own (Claude Code's "No response requested."). A
+  continued task stays open and reports
   to its parent; agents' queued messages are sent again (word of tasks' ends and questions is
   made again from the tasks). Off in Settings, cut-short turns stay ended and unfinished tasks
   end as Interrupted.

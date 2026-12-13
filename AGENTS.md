@@ -205,7 +205,8 @@ From Zed's guidelines, which this code follows:
   `tool-call <json>` (tool calls as given, as any agent would send them) script different
   turns (see its docstring), and `network-error` fails its first turn as a lost connection
   does, `refuse` and `max-tokens` end a turn refused or at the output limit, and `running` leaves a
-  command running until the turn is stopped. `relogin` has its login
+  command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
+  and answers only with the next prompt; `hang` does so sending nothing at all). `relogin` has its login
   run out mid-turn and opens a login page with `xdg-open`, as `agy acp` does. `question` and
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open

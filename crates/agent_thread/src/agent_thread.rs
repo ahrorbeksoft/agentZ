@@ -22,6 +22,7 @@ mod modes;
 mod own_work;
 mod permissions;
 mod process;
+mod prompt_answers;
 mod session_listing;
 mod sessions;
 mod steering;
@@ -86,6 +87,11 @@ const AUTH_STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// How long an agent may take to close its session before it's stopped anyway.
 const CLOSE_SESSION_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long an agent may take to answer its prompt once asked to stop the turn, before the
+/// turn ends without the answer. Zed ends it at once; an agent that's still retrying a request
+/// it can't make (Claude Agent while the network is down) may not answer at all.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long after background work the agent waited for ended it may take to go on with
 /// its result, as Claude Agent does once it's woken, before the thread counts as done.
@@ -229,7 +235,20 @@ enum MessageKind {
         result: std::result::Result<(), agent_client_protocol::Error>,
     },
     TitleSet(std::result::Result<acp::SetSessionTitleResponse, agent_client_protocol::Error>),
-    PromptFinished(std::result::Result<acp::PromptResponse, agent_client_protocol::Error>),
+    /// The answer to the prompt numbered `prompt` ([`AgentThread::prompt_in_flight`]).
+    PromptFinished {
+        prompt: u64,
+        result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+    },
+    /// The agent hasn't answered the prompt `prompt` [`STOP_TIMEOUT`] after it was asked to
+    /// stop its turn.
+    StopOverdue {
+        prompt: u64,
+    },
+    /// The turn of the prompt `prompt` ends as stopped, without the agent's answer.
+    PromptAbandoned {
+        prompt: u64,
+    },
     /// The pause's marker made it through the SDK.
     PauseMarker,
     /// The answer to an adopted agent's prompt arrived, after what the agent sent before it.
@@ -423,6 +442,17 @@ pub struct AgentThread {
     turn_hook: Option<TurnHook>,
     /// Set by [`Self::cancel`] for the turn in flight, in case its prompt hasn't gone out yet.
     turn_cancelled: Option<Arc<AtomicBool>>,
+    /// The turn started while its prompt waited for the session or its settings
+    /// ([`Self::name_waiting_turn`]).
+    turn_waits_for_session: bool,
+    /// The number of the last prompt sent. An adopted agent's prompt in flight is 0.
+    prompts_sent: u64,
+    /// The prompt whose answer ends the turn, until it's answered or its turn was ended
+    /// without it ([`Self::cancel`]): an answer to any other is too late to count.
+    prompt_in_flight: Option<u64>,
+    /// Set once the prompt in flight's turn ended without its answer, so the answer, if it
+    /// ever comes, takes no checkpoint of its own.
+    prompt_abandoned: Option<Arc<AtomicBool>>,
     stderr_lines: VecDeque<String>,
     /// False for a connection made only to log in or out (from settings), which never opens a
     /// session.
@@ -799,6 +829,10 @@ impl AgentThread {
             mcp_host: None,
             turn_hook: None,
             turn_cancelled: None,
+            turn_waits_for_session: false,
+            prompts_sent: 0,
+            prompt_in_flight: None,
+            prompt_abandoned: None,
             stderr_lines: VecDeque::new(),
             opens_session: true,
             session_proves_login: true,
