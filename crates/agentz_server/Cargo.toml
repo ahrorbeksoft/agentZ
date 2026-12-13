@@ -35,6 +35,7 @@ futures.workspace = true
 globset.workspace = true
 gpui_shared_string.workspace = true
 http_client.workspace = true
+http_client_tls.workspace = true
 image.workspace = true
 jiff.workspace = true
 log.workspace = true
@@ -74,6 +75,15 @@ nix = { workspace = true, features = ["fs", "hostname", "net", "signal", "socket
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+interprocess = { version = "2.4.11", features = ["tokio"] }
+widestring = "1.2.1"
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 http_client = { workspace = true, features = ["test-support"] }

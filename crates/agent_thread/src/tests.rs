@@ -4,6 +4,7 @@
 mod answers;
 mod choices;
 mod entries;
+#[cfg(unix)]
 mod hand_off;
 mod instructions;
 mod logins;

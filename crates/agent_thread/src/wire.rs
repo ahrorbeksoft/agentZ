@@ -6,15 +6,21 @@
 //! lines are translated to and from the SDK's v1 as they pass ([`Translator`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(unix)]
 use std::os::fd::{AsFd as _, OwnedFd};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
-use anyhow::{Context as _, Result};
+#[cfg(unix)]
+use anyhow::Context as _;
+use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::Value;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
+#[cfg(unix)]
 use tokio::net::unix::pipe;
 use tokio::task::JoinHandle;
 
@@ -156,15 +162,110 @@ impl WireState {
     }
 }
 
+/// A pipe the agent writes to. Unix's is a file descriptor so a handoff can pass it on;
+/// Windows has no fd handoff, so the child process's pipe stays in this server.
+pub(crate) enum InputPipe {
+    #[cfg(unix)]
+    Unix(pipe::Receiver),
+    #[cfg(windows)]
+    Windows(Box<dyn AsyncRead + Send + Unpin>),
+}
+
+/// A pipe the agent reads from.
+pub(crate) enum OutputPipe {
+    #[cfg(unix)]
+    Unix(pipe::Sender),
+    #[cfg(windows)]
+    Windows(Box<dyn AsyncWrite + Send + Unpin>),
+}
+
+impl InputPipe {
+    #[cfg(unix)]
+    pub(crate) fn from_fd(fd: OwnedFd) -> std::io::Result<Self> {
+        pipe::Receiver::from_owned_fd(fd).map(Self::Unix)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn from_stdio(pipe: impl AsyncRead + Send + Unpin + 'static) -> Self {
+        Self::Windows(Box::new(pipe))
+    }
+}
+
+impl OutputPipe {
+    #[cfg(unix)]
+    pub(crate) fn from_fd(fd: OwnedFd) -> std::io::Result<Self> {
+        pipe::Sender::from_owned_fd(fd).map(Self::Unix)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn from_stdio(pipe: impl AsyncWrite + Send + Unpin + 'static) -> Self {
+        Self::Windows(Box::new(pipe))
+    }
+}
+
+impl AsyncRead for InputPipe {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            #[cfg(unix)]
+            Self::Unix(pipe) => Pin::new(pipe).poll_read(context, buffer),
+            #[cfg(windows)]
+            Self::Windows(pipe) => Pin::new(pipe).poll_read(context, buffer),
+        }
+    }
+}
+
+impl AsyncWrite for OutputPipe {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match &mut *self {
+            #[cfg(unix)]
+            Self::Unix(pipe) => Pin::new(pipe).poll_write(context, bytes),
+            #[cfg(windows)]
+            Self::Windows(pipe) => Pin::new(pipe).poll_write(context, bytes),
+        }
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            #[cfg(unix)]
+            Self::Unix(pipe) => Pin::new(pipe).poll_flush(context),
+            #[cfg(windows)]
+            Self::Windows(pipe) => Pin::new(pipe).poll_flush(context),
+        }
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            #[cfg(unix)]
+            Self::Unix(pipe) => Pin::new(pipe).poll_shutdown(context),
+            #[cfg(windows)]
+            Self::Windows(pipe) => Pin::new(pipe).poll_shutdown(context),
+        }
+    }
+}
+
 /// The agent's stdout or stderr, with what was read past the last full line.
 pub(crate) struct LineReader {
-    pipe: pipe::Receiver,
+    pipe: InputPipe,
     rest: Vec<u8>,
 }
 
 /// The agent's stdin, with the SDK's lines not yet written to it.
 pub(crate) struct LineWriter {
-    pipe: pipe::Sender,
+    pipe: OutputPipe,
     lines: OutgoingLines,
     queued: VecDeque<String>,
 }
@@ -187,6 +288,7 @@ impl Parked {
 }
 
 /// What [`Wire::hand_off`] gives another server: the pipes, and the state to go with them.
+#[cfg(unix)]
 pub struct WireHandoff {
     pub stdin: OwnedFd,
     pub stdout: OwnedFd,
@@ -224,9 +326,9 @@ impl Wire {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         runtime: &tokio::runtime::Handle,
-        stdin: OwnedFd,
-        stdout: OwnedFd,
-        stderr: OwnedFd,
+        stdin: OutputPipe,
+        stdout: InputPipe,
+        stderr: InputPipe,
         rests: (Vec<u8>, Vec<u8>),
         incoming: IncomingLines,
         outgoing: OutgoingLines,
@@ -238,18 +340,16 @@ impl Wire {
         let _guard = runtime.enter();
         let parked = Parked {
             stdin: LineWriter {
-                pipe: pipe::Sender::from_owned_fd(stdin).context("opening the agent's stdin")?,
+                pipe: stdin,
                 lines: outgoing,
                 queued: VecDeque::new(),
             },
             stdout: LineReader {
-                pipe: pipe::Receiver::from_owned_fd(stdout)
-                    .context("opening the agent's stdout")?,
+                pipe: stdout,
                 rest: rests.0,
             },
             stderr: LineReader {
-                pipe: pipe::Receiver::from_owned_fd(stderr)
-                    .context("opening the agent's stderr")?,
+                pipe: stderr,
                 rest: rests.1,
             },
             incoming,
@@ -401,6 +501,7 @@ impl Wire {
     /// Copies what a paused connection is handed over with. Fails when the SDK wrote anything
     /// since it paused, or a request other than the prompt is in flight: then the connection
     /// should resume here.
+    #[cfg(unix)]
     pub(crate) fn hand_off(&mut self) -> Result<WireHandoff> {
         let parked = self
             .parked
@@ -423,10 +524,13 @@ impl Wire {
             .iter()
             .map(|(_, line)| line.clone())
             .collect();
+        let OutputPipe::Unix(stdin) = &parked.stdin.pipe;
+        let InputPipe::Unix(stdout) = &parked.stdout.pipe;
+        let InputPipe::Unix(stderr) = &parked.stderr.pipe;
         Ok(WireHandoff {
-            stdin: parked.stdin.pipe.as_fd().try_clone_to_owned()?,
-            stdout: parked.stdout.pipe.as_fd().try_clone_to_owned()?,
-            stderr: parked.stderr.pipe.as_fd().try_clone_to_owned()?,
+            stdin: stdin.as_fd().try_clone_to_owned()?,
+            stdout: stdout.as_fd().try_clone_to_owned()?,
+            stderr: stderr.as_fd().try_clone_to_owned()?,
             stdout_rest: parked.stdout.rest.clone(),
             stderr_rest: parked.stderr.rest.clone(),
             prompt_id,

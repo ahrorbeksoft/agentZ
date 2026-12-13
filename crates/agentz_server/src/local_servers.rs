@@ -114,7 +114,7 @@ async fn read_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Own
     Ok((listeners, owners))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 async fn read_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> {
     let socket = socket.to_string();
     tokio::task::spawn_blocking(move || proc_listeners(&socket))
@@ -308,7 +308,15 @@ fn parse_proc_net_tcp(table: &str) -> HashMap<String, u16> {
         .collect()
 }
 
+/// Local-server discovery is not implemented on Windows yet; nothing is reported rather
+/// than a server being attributed to the wrong thread.
+#[cfg(windows)]
+async fn read_listeners(_socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>)> {
+    Ok((Vec::new(), HashMap::new()))
+}
+
 /// A process: its parent and group.
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug)]
 struct ProcessRow {
     pid: u32,
@@ -318,6 +326,7 @@ struct ProcessRow {
 
 /// Stops the server `pid`: its job, unless that holds agentZ's own processes, then the
 /// process alone. It's killed if it hasn't ended after a grace.
+#[cfg(unix)]
 pub(crate) async fn stop(pid: u32, server_pid: u32) -> Result<()> {
     let table = process_table().await?;
     let Some(row) = table.get(&pid) else {
@@ -338,6 +347,52 @@ pub(crate) async fn stop(pid: u32, server_pid: u32) -> Result<()> {
     signal(target, nix::sys::signal::Signal::SIGKILL)
 }
 
+#[cfg(windows)]
+pub(crate) async fn stop(pid: u32, _server_pid: u32) -> Result<()> {
+    taskkill(pid, false).await?;
+    let deadline = Instant::now() + STOP_GRACE;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if !windows_process_running(pid).await? {
+            return Ok(());
+        }
+    }
+    taskkill(pid, true).await
+}
+
+#[cfg(windows)]
+async fn taskkill(pid: u32, force: bool) -> Result<()> {
+    let mut command = tokio::process::Command::new("taskkill");
+    command.args(["/PID", &pid.to_string(), "/T"]);
+    if force {
+        command.arg("/F");
+    }
+    let output = child_process::output(&mut command)
+        .await
+        .context("running taskkill")?;
+    let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+    if output.status.success() || stderr.contains("not found") {
+        Ok(())
+    } else {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+}
+
+#[cfg(windows)]
+async fn windows_process_running(pid: u32) -> Result<bool> {
+    let output = child_process::output(tokio::process::Command::new("tasklist").args([
+        "/FI",
+        &format!("PID eq {pid}"),
+        "/FO",
+        "CSV",
+        "/NH",
+    ]))
+    .await
+    .context("running tasklist")?;
+    Ok(String::from_utf8_lossy(&output.stdout).contains(&format!(",\"{pid}\",")))
+}
+
+#[cfg(unix)]
 fn signal(target: nix::unistd::Pid, signal: nix::sys::signal::Signal) -> Result<()> {
     match nix::sys::signal::kill(target, signal) {
         Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
@@ -345,10 +400,12 @@ fn signal(target: nix::unistd::Pid, signal: nix::sys::signal::Signal) -> Result<
     }
 }
 
+#[cfg(unix)]
 fn is_running(pid: u32) -> bool {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), None).is_ok()
 }
 
+#[cfg(unix)]
 async fn process_table() -> Result<HashMap<u32, ProcessRow>> {
     let output = child_process::output(tokio::process::Command::new("ps").args([
         "-A",
@@ -362,6 +419,7 @@ async fn process_table() -> Result<HashMap<u32, ProcessRow>> {
     )))
 }
 
+#[cfg(unix)]
 fn parse_process_table(output: &str) -> HashMap<u32, ProcessRow> {
     output
         .lines()
@@ -375,6 +433,7 @@ fn parse_process_table(output: &str) -> HashMap<u32, ProcessRow> {
 
 /// The group stopping `row` signals, unless it holds the server, an ancestor of it, or a child
 /// of it (an agent, a terminal's shell).
+#[cfg(unix)]
 fn stoppable_group(
     table: &HashMap<u32, ProcessRow>,
     row: &ProcessRow,

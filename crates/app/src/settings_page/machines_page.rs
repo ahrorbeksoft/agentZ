@@ -1,11 +1,15 @@
-//! Settings › Machines: this Mac and each SSH machine, how its connection is doing, and its
-//! server's update, restart and removal.
+//! Settings › Machines: this Mac and each saved machine, the route it's connected over and how
+//! its connection is doing ([`super::machine_routes`]), its server's update, restart and
+//! removal, and the servers found that aren't added.
 
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use agentz_client::routes::{Route, RouteKind};
+
 use super::header::PageHeader;
+use super::machine_routes::{render_route, render_route_part};
 use super::rows::render_section;
 use super::{SettingsPage, SettingsPageEvent};
 use crate::app_settings::MachineProfile;
@@ -172,7 +176,9 @@ impl SettingsPage {
                 .iter()
                 .map(|profile| self.render_machine_row(Some(profile), cx)),
         );
-        vec![render_section("Machines", rows, cx)]
+        let mut sections = vec![render_section("Machines", rows, cx)];
+        sections.extend(self.render_found(cx));
+        sections
     }
 
     /// The page's header, with t3code's actions: Update All for the outdated servers, and Add.
@@ -233,13 +239,16 @@ impl SettingsPage {
             Some(profile) => profile.display_label().into(),
             None => crate::machines::LOCAL_MACHINE_NAME.into(),
         };
-        let transport = match profile {
-            #[cfg(not(target_family = "wasm"))]
-            Some(profile) => format!("SSH {}", profile.target),
-            #[cfg(target_family = "wasm")]
-            Some(profile) => profile.target.clone(),
-            None => "Local".to_string(),
-        };
+        // Its route, with every route on hover (round topic 1 A); a switched-off machine's SSH
+        // target, as it has no client.
+        let route = render_route_part(machine, client.as_ref(), cx).or_else(|| {
+            profile
+                .filter(|profile| !profile.target.is_empty())
+                .map(|profile| {
+                    let route = Route::new(RouteKind::Ssh, &profile.target, &profile.target);
+                    render_route(&route, None, None, Color::Muted, cx)
+                })
+        });
         let connection = match &client {
             None => ConnectionLine {
                 status: "Off".into(),
@@ -260,12 +269,16 @@ impl SettingsPage {
                 .as_ref()
                 .is_some_and(|client| client.read(cx).runs_as_service()))
         .then(|| "Service".to_string());
-        let subtitle: SharedString = [Some(transport), service, Some(status), server_version]
+        let rest = [service, Some(status), server_version]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(" · ")
-            .into();
+            .join(" · ");
+        let subtitle: SharedString = if route.is_some() {
+            format!("· {rest}").into()
+        } else {
+            rest.into()
+        };
         let is_online = client
             .as_ref()
             .is_some_and(|client| client.read(cx).is_online());
@@ -378,6 +391,8 @@ impl SettingsPage {
                     .child(
                         h_flex()
                             .min_w_0()
+                            .gap_1()
+                            .children(route)
                             .child(
                                 Label::new(subtitle)
                                     .size(LabelSize::Small)
@@ -460,7 +475,9 @@ impl SettingsPage {
                                 if let Some(profile) =
                                     settings.machines.iter().find(|profile| profile.id == id)
                                 {
-                                    crate::web_storage::forget_token(&profile.target).log_err();
+                                    for address in &profile.addresses {
+                                        crate::web_storage::forget_token(address).log_err();
+                                    }
                                 }
                                 settings.machines.retain(|profile| profile.id != id)
                             },

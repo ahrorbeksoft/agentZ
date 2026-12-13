@@ -2,20 +2,34 @@
 //! `agentz-server pair` or Settings › Sharing shows there. Pasting the pairing link, or the
 //! line `agentz-server pair` prints, into either field fills both (the user's comment on 9 A).
 //! The browser connects to the address itself and the machine checks the code; agent.1lc.uz
-//! never sees either.
+//! never sees either. Above the fields are the servers its machines found on their tailnets
+//! (`discovery/web.rs`): one picked fills its `tailscale serve` name, so only the code is left
+//! (decision 13 B). A browser pairs only at such a name (decisions 11 D and 12 A), or at
+//! 127.0.0.1, where it runs on the machine itself.
 
 // The desktop app adds machines over SSH (`machine_modal`); only its tests use this there.
 #![cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 
-use gpui::{App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Task};
+use gpui::{
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Task,
+};
 use text_input::{TextInput, TextInputEvent};
-use ui::prelude::*;
+use ui::{ListItem, ListItemSpacing, prelude::*};
 
+use crate::discovery::FoundMachine;
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
+use crate::machines::Machines;
 use crate::pairing;
 
-/// The machine modal's keys (Enter, Escape, Tab) work here too.
-const KEY_CONTEXT: &str = "MachineModal";
+const KEY_CONTEXT: &str = "PairModal";
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+    ]);
+    form_fields::bind_keys(KEY_CONTEXT, cx);
+}
 
 pub struct PairModal {
     address_input: Entity<TextInput>,
@@ -37,7 +51,7 @@ impl PairModal {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let address_input = cx.new(|cx| TextInput::new("devbox1.tail4c2e.ts.net", cx));
         let code_input = cx.new(|cx| TextInput::new("482 913", cx));
-        let subscriptions = [&address_input, &code_input]
+        let mut subscriptions: Vec<_> = [&address_input, &code_input]
             .map(|input| {
                 cx.subscribe(input, |this, input, event: &TextInputEvent, cx| {
                     if matches!(event, TextInputEvent::Changed) {
@@ -46,6 +60,12 @@ impl PairModal {
                 })
             })
             .into();
+        // The found servers show as the machines hear of them.
+        if let Some(machines) = Machines::try_global(cx) {
+            subscriptions.push(cx.observe(&machines, |_, _, cx| cx.notify()));
+        }
+        #[cfg(target_family = "wasm")]
+        crate::discovery::Discovery::ask_again(cx);
         window.focus(&address_input.focus_handle(cx), cx);
         Self {
             address_input,
@@ -63,6 +83,74 @@ impl PairModal {
         self.code_input
             .update(cx, |input, cx| input.set_text(found.code, cx));
         self
+    }
+
+    /// A found server's name in the address, and the code next.
+    fn pick_found(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.address_input
+            .update(cx, |input, cx| input.set_text(address, cx));
+        window.focus(&self.code_input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// The servers found on the tailnet that aren't paired yet, at their `tailscale serve`
+    /// names.
+    fn found(&self, cx: &App) -> Vec<(String, String)> {
+        let Some(machines) = Machines::try_global(cx) else {
+            return Vec::new();
+        };
+        machines
+            .read(cx)
+            .found()
+            .iter()
+            .filter_map(|found: &FoundMachine| {
+                let route = found
+                    .routes
+                    .iter()
+                    .find(|route| route.kind == agentz_client::routes::RouteKind::Tailscale)?;
+                Some((found.name(), route.address.clone()))
+            })
+            .collect()
+    }
+
+    fn render_found(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let found = self.found(cx);
+        if found.is_empty() {
+            return None;
+        }
+        let picked = self.address_input.read(cx).text().trim().to_string();
+        Some(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Found on your tailnet").size(LabelSize::Small))
+                .children(
+                    found
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (name, address))| {
+                            let is_picked = picked == address;
+                            ListItem::new(("pair-found", index))
+                                .spacing(ListItemSpacing::Sparse)
+                                .toggle_state(is_picked)
+                                .start_slot(
+                                    Icon::new(IconName::Server)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .child(
+                                    h_flex().gap_2().child(Label::new(name)).child(
+                                        Label::new(address.clone())
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted),
+                                    ),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pick_found(address.clone(), window, cx)
+                                }))
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// A pasted link or `agentz-server pair` line goes into both fields.
@@ -93,7 +181,9 @@ impl PairModal {
         if address.is_empty() || code.is_empty() || self.pairing.is_some() {
             return;
         }
-        if let Err(error) = agentz_client::web_address::connect_url(&address) {
+        if let Err(error) = pairing::check_browser_address(&address)
+            .and_then(|()| agentz_client::web_address::connect_url(&address).map(drop))
+        {
             self.error = Some(format!("{error:#}").into());
             cx.notify();
             return;
@@ -111,7 +201,7 @@ impl PairModal {
                 this.pairing = None;
                 match paired {
                     Ok(paired) => {
-                        add_paired_machine(address, paired.hostname, cx);
+                        add_paired_machine(address, paired, cx);
                         cx.emit(DismissEvent);
                     }
                     Err(error) => {
@@ -185,13 +275,13 @@ pub fn take_pairing_link() -> Option<pairing::Pairing> {
     found
 }
 
-/// Saves the machine just paired with, by its address, or connects to it again when it's
-/// saved already (paired anew after its token was revoked).
+/// Saves the machine just paired with as one reached over the network alone, at the address
+/// it was paired at, or connects to it again when it's saved already (paired anew after its
+/// token was revoked).
 #[cfg(target_family = "wasm")]
-fn add_paired_machine(address: String, hostname: String, cx: &mut App) {
+fn add_paired_machine(address: String, paired: crate::server_client::web::Paired, cx: &mut App) {
     use crate::app_settings::AppSettingsStore;
     use crate::machines::MachineId;
-    use crate::machines::Machines;
 
     let store = AppSettingsStore::global(cx);
     let saved = store
@@ -199,25 +289,37 @@ fn add_paired_machine(address: String, hostname: String, cx: &mut App) {
         .settings()
         .machines
         .iter()
-        .find(|profile| profile.target == address)
+        .find(|profile| {
+            profile.addresses.contains(&address)
+                || profile.machine_id.as_ref() == Some(&paired.machine_id)
+        })
         .map(|profile| profile.id);
-    match saved {
-        Some(id) => {
-            let client = Machines::global(cx)
-                .read(cx)
-                .client(MachineId::Remote(id), cx);
-            if let Some(client) = client {
-                client.update(cx, |client, _| client.retry());
-            }
+    store.update(cx, |store, cx| {
+        store.update(
+            |settings| {
+                let id =
+                    saved.unwrap_or_else(|| settings.add_machine(paired.hostname, String::new()));
+                if let Some(profile) = settings
+                    .machines
+                    .iter_mut()
+                    .find(|profile| profile.id == id)
+                {
+                    profile.machine_id = Some(paired.machine_id);
+                    if !profile.addresses.contains(&address) {
+                        profile.addresses.insert(0, address);
+                    }
+                }
+            },
+            cx,
+        )
+    });
+    if let Some(id) = saved {
+        let client = Machines::global(cx)
+            .read(cx)
+            .client(MachineId::Remote(id), cx);
+        if let Some(client) = client {
+            client.update(cx, |client, _| client.retry());
         }
-        None => store.update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings.add_machine(hostname, address);
-                },
-                cx,
-            )
-        }),
     }
 }
 
@@ -265,9 +367,11 @@ impl Render for PairModal {
                     .px_4()
                     .py_2()
                     .gap_3()
+                    .children(self.render_found(cx))
                     .child(self.render_field(
                         "Address",
-                        "As the machine shows it. Pasting its pairing link fills both fields.",
+                        "Its Tailscale name, as Sharing shows it. Pasting its pairing link fills \
+                         both fields.",
                         self.address_input.clone(),
                         cx,
                     ))
@@ -329,7 +433,7 @@ mod tests {
     fn a_pasted_link_fills_both_fields(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
-            crate::machine_modal::init(cx);
+            init(cx);
         });
         let (modal, cx) = cx.add_window_view(PairModal::new);
         cx.run_until_parked();

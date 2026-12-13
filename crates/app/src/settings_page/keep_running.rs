@@ -14,7 +14,8 @@ use crate::machines::MachineId;
 impl SettingsPage {
     /// Reads the service's state, and since when this Mac's server runs.
     pub(super) fn read_keep_running(&mut self, cx: &mut Context<Self>) {
-        if self.keep_running.changing_to.is_some() {
+        // A browser has no server of its own, and doesn't show the row.
+        if cfg!(target_family = "wasm") || self.keep_running.changing_to.is_some() {
             return;
         }
         let read = boot_service::read(ServiceHost::Local, cx);

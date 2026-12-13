@@ -26,20 +26,42 @@ pub const DEFAULT_PORT: u16 = 7400;
 pub struct DeviceId(pub String);
 
 /// Sharing's switches for one machine.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkSettings {
-    /// Listen on this network's addresses (TLS, for apps).
+    /// Listen on this network's addresses (TLS, for apps), and announce it over Bonjour.
     #[serde(default)]
     pub this_network: bool,
+    /// Listen on the tailnet address too, where Tailscale runs.
+    #[serde(default)]
+    pub tailscale: bool,
     /// Let WebSockets from [`WEB_APP_ORIGIN`] in, and serve them on 127.0.0.1 for
-    /// `tailscale serve`.
+    /// `tailscale serve`, which this turns on.
     #[serde(default)]
     pub browsers: bool,
+    /// Over Tailscale, devices of the same Tailscale user as this machine come in without a
+    /// code (round topic 3 C). On by default.
+    #[serde(default = "default_true")]
+    pub trust_tailscale: bool,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            this_network: false,
+            tailscale: false,
+            browsers: false,
+            trust_tailscale: true,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl NetworkSettings {
     pub fn is_on(&self) -> bool {
-        self.this_network || self.browsers
+        self.this_network || self.tailscale || self.browsers
     }
 }
 
@@ -108,6 +130,47 @@ pub struct NetworkStatus {
     pub fingerprint: String,
     /// The devices let in, the most recently seen first.
     pub devices: Vec<Device>,
+    /// Tailscale on this machine, as `tailscale status` last said.
+    #[serde(default)]
+    pub tailscale: TailscaleStatus,
+}
+
+/// Where Sharing sends someone without Tailscale (in the app and the web app alike).
+pub const TAILSCALE_INSTALL_URL: &str = "https://tailscale.com/download";
+/// Where MagicDNS and HTTPS certificates are turned on.
+pub const TAILSCALE_DNS_ADMIN_URL: &str = "https://login.tailscale.com/admin/dns";
+
+/// Whether Tailscale runs on a machine, and what Sharing says of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TailscaleState {
+    /// No `tailscale` CLI here.
+    #[default]
+    NotInstalled,
+    /// Installed, but stopped or not answering.
+    Stopped,
+    /// Running, and needs someone to sign in.
+    SignedOut,
+    Running,
+}
+
+/// Tailscale on a machine (round topic 6 A), for Settings › Sharing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TailscaleStatus {
+    pub state: TailscaleState,
+    /// Who it's signed in as: "dana@northwind.dev".
+    pub login: Option<String>,
+    /// This machine's name on the tailnet: "devbox1.tail4c2e.ts.net".
+    pub dns_name: Option<String>,
+    /// This machine's tailnet IPv4 address.
+    pub address: Option<String>,
+    /// MagicDNS is on in the tailnet, which HTTPS for browsers needs.
+    pub magic_dns: bool,
+    /// HTTPS certificates are on in the tailnet's admin, which `tailscale serve` needs.
+    pub https: bool,
+    /// Where `tailscale serve` serves browsers, while it does: "https://devbox1.tail4c2e.ts.net".
+    pub serve_url: Option<String>,
+    /// Why `tailscale serve` couldn't be turned on or off.
+    pub serve_error: Option<String>,
 }
 
 /// A one-time way in, good for [`PAIRING_LIFETIME_MS`]: the code to type, or the link.
@@ -183,6 +246,10 @@ pub enum NetworkRequest {
         name: String,
         current: Option<String>,
     },
+    /// The agentZ servers on this machine's tailnet that serve browsers, for a browser,
+    /// which can't ask Tailscale itself (decision 13 B):
+    /// [`NetworkResponse::BrowserServers`].
+    BrowserServers,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -191,13 +258,30 @@ pub enum NetworkResponse {
     Pairing(PairingOffer),
     Paired(Device),
     Granted(DeviceGrant),
+    BrowserServers(Vec<BrowserServer>),
+}
+
+/// An agentZ server on the tailnet that a browser can pair with: one that answers at its
+/// `tailscale serve` name (decisions 11 D and 12 A).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserServer {
+    pub identity: ServerIdentity,
+    /// Where browsers reach it, as a browser's machine address: "devbox1.tail4c2e.ts.net".
+    pub address: String,
 }
 
 /// What a device says first on the network listener.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NetworkHello {
+    /// Which server this is, answered with [`NetworkWelcome::Server`] before the hello that
+    /// lets the device in: an app checks the machine id before it sends its token, and finds
+    /// servers on the tailnet with it.
+    Identify,
     /// A device paired before.
     Token(String),
+    /// Over Tailscale, a device of the same Tailscale user as the server's machine, let in
+    /// with no code while Trust my Tailscale account is on; it's given a token.
+    Tailnet { name: String, kind: DeviceKind },
     /// A pairing code or a link's secret, with what the device calls itself.
     Pair {
         code: String,
@@ -215,6 +299,19 @@ pub enum NetworkWelcome {
     },
     /// The connection closes after it.
     Refused(String),
+    /// The answer to [`NetworkHello::Identify`]; another hello follows.
+    Server(ServerIdentity),
+}
+
+/// Who a server on the network is, before a device is let in: what Bonjour's record says too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerIdentity {
+    /// [`crate::MachineInfo::id`].
+    pub machine_id: String,
+    /// Its host name.
+    pub name: String,
+    /// The agentZ version it runs.
+    pub version: String,
 }
 
 #[cfg(test)]

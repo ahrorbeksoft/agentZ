@@ -10,6 +10,7 @@ use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
+#[cfg(target_os = "macos")]
 use super::title_bar::TRAFFIC_LIGHTS_WIDTH;
 use super::*;
 use crate::ToggleDiff;

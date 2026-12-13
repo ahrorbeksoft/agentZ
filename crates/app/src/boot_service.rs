@@ -22,7 +22,8 @@ const REMOTE_SERVER: &str = "\"$HOME\"/.agentz/server/agentz-server";
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServiceHost {
     Local,
-    /// Reached with this SSH target, through its shared connection.
+    /// Reached with this SSH target, through its shared connection; never from a browser.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     Ssh(String),
 }
 

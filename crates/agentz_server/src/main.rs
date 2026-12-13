@@ -3,16 +3,23 @@
 //! through `proxy` over SSH, and `service install` has the system start it at boot.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::IsTerminal as _;
+#[cfg(unix)]
 use std::os::fd::{AsFd as _, AsRawFd as _};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt as _;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{ClientKind, Request, Response, ToolCaller};
+#[cfg(unix)]
 use agentz_server::handoff::{HandedOver, Takeover};
 use agentz_server::service::launcher::RESTART_DELAY;
 use agentz_server::service::{self, ServiceDefinition};
@@ -22,9 +29,12 @@ use clap::{Parser, Subcommand};
 use futures::FutureExt as _;
 use projects::ThreadId;
 use reqwest_client::ReqwestClient;
-use tokio::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use tokio::net::UnixListener;
 use util::ResultExt as _;
 
+#[cfg(windows)]
+mod local_ipc;
 mod mcp_bridge;
 mod pair_command;
 mod server_requests;
@@ -206,10 +216,48 @@ pub(crate) fn block_on(future: impl Future<Output = Result<()>>) -> Result<()> {
 }
 
 /// What the server before this one handed over.
+#[cfg(unix)]
 struct Handoff {
     listener: std::os::unix::net::UnixListener,
     handed_over: HandedOver,
     takeover: Takeover,
+}
+
+#[cfg(windows)]
+type Handoff = ();
+
+/// The local endpoint clients connect to: a Unix socket there, a Windows named pipe here.
+enum LocalListener {
+    #[cfg(unix)]
+    Unix(UnixListener),
+    #[cfg(windows)]
+    Windows(local_ipc::LocalListener),
+}
+
+impl LocalListener {
+    #[cfg(unix)]
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        match self {
+            Self::Unix(listener) => listener.as_raw_fd(),
+        }
+    }
+
+    async fn accept(&self) -> std::io::Result<agentz_client::BoxedByteStream> {
+        #[cfg(unix)]
+        match self {
+            Self::Unix(listener) => listener
+                .accept()
+                .await
+                .map(|(stream, _)| Box::new(stream) as agentz_client::BoxedByteStream),
+        }
+        #[cfg(windows)]
+        match self {
+            Self::Windows(listener) => listener
+                .accept()
+                .await
+                .map(|stream| Box::new(stream) as agentz_client::BoxedByteStream),
+        }
+    }
 }
 
 fn run(handoff: bool) -> Result<()> {
@@ -224,6 +272,11 @@ fn run(handoff: bool) -> Result<()> {
         unsafe { std::env::remove_var(&variable) };
     }
     let socket = paths::server_socket();
+    #[cfg(windows)]
+    if handoff {
+        bail!("Windows servers restart instead of taking over a live handoff");
+    }
+    #[cfg(unix)]
     let handoff = if handoff {
         let connection = std::io::stdin()
             .as_fd()
@@ -240,6 +293,11 @@ fn run(handoff: bool) -> Result<()> {
         prepare_socket_path(&socket)?;
         None
     };
+    #[cfg(windows)]
+    let handoff = {
+        prepare_socket_path(&socket)?;
+        None
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -252,6 +310,7 @@ async fn serve(
     handoff: Option<Handoff>,
     custom_agents: BTreeMap<AgentId, CustomAgent>,
 ) -> Result<()> {
+    #[cfg(unix)]
     let (listener, handed_over, takeover) = match handoff {
         Some(handoff) => {
             handoff
@@ -260,7 +319,11 @@ async fn serve(
                 .context("taking over the socket")?;
             let listener =
                 UnixListener::from_std(handoff.listener).context("taking over the socket")?;
-            (listener, Some(handoff.handed_over), Some(handoff.takeover))
+            (
+                LocalListener::Unix(listener),
+                Some(handoff.handed_over),
+                Some(handoff.takeover),
+            )
         }
         None => {
             let listener = UnixListener::bind(socket)
@@ -268,13 +331,26 @@ async fn serve(
             std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
                 .with_context(|| format!("restricting {}", socket.display()))?;
             write_pid_file()?;
-            (listener, None, None)
+            (LocalListener::Unix(listener), None, None)
         }
+    };
+    #[cfg(windows)]
+    if handoff.is_some() {
+        bail!("Windows servers restart instead of taking over a live handoff");
+    }
+    #[cfg(windows)]
+    let (listener, _takeover) = {
+        let listener = local_ipc::LocalListener::bind(socket)
+            .with_context(|| format!("listening on {}", socket.display()))?;
+        write_pid_file()?;
+        (LocalListener::Windows(listener), None::<()>)
     };
 
     // Started from the app or by SSH, the environment lacks the user's `PATH`.
+    #[cfg(unix)]
     let started_from_terminal = std::io::stdout().is_terminal();
     let shell_environment_ready = tokio::spawn(async move {
+        #[cfg(unix)]
         if !started_from_terminal && let Err(error) = util::load_login_shell_environment().await {
             log::error!("failed to load the login shell environment: {error:#}");
         }
@@ -307,10 +383,13 @@ async fn serve(
             agent_cli_home: None,
             title_generation_path: None,
             keep_awake: agentz_server::KeepAwakeCommand::system(),
+            #[cfg(unix)]
             listener: Some(listener.as_raw_fd()),
+            #[cfg(unix)]
             handed_over,
         },
     )?;
+    #[cfg(unix)]
     if let Some(takeover) = takeover {
         let ready = tokio::task::spawn_blocking(move || takeover.ready())
             .await
@@ -333,26 +412,40 @@ async fn serve(
         std::process::id()
     );
 
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .context("handling SIGTERM")?;
+    #[cfg(unix)]
+    let mut terminate = {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .context("handling SIGTERM")?;
+        async move {
+            terminate.recv().await;
+        }
+        .boxed()
+    };
+    #[cfg(windows)]
+    let mut terminate = futures::future::pending::<()>().boxed();
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => server.serve(stream),
+                Ok(stream) => server.serve(stream),
                 Err(error) => log::error!("failed to accept a connection: {error}"),
             },
             _ = server.stopped() => break,
             _ = tokio::signal::ctrl_c() => server.shut_down(),
-            _ = terminate.recv() => server.shut_down(),
+            _ = &mut terminate => server.shut_down(),
         }
     }
 
-    // A server that took over listens on it now.
+    // A server that took over listens on it now, and writes its own pid file: checking the
+    // file's pid before removing it would race with that write and remove the new one's.
     if !server.handed_off() {
+        #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
-    }
-    if std::fs::read_to_string(&pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
-        std::fs::remove_file(&pid_file).log_err();
+        if std::fs::read_to_string(&pid_file).ok().as_deref()
+            == Some(&std::process::id().to_string())
+        {
+            std::fs::remove_file(&pid_file).log_err();
+        }
     }
     log::info!("stopped");
     Ok(())
@@ -367,6 +460,7 @@ fn write_pid_file() -> Result<()> {
 
 /// Removes a socket left behind by a server that died, and refuses to start next to a live one
 /// (herdr's `prepare_socket_path`).
+#[cfg(unix)]
 fn prepare_socket_path(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -395,6 +489,28 @@ fn prepare_socket_path(path: &Path) -> Result<()> {
     }
 }
 
+/// A named pipe disappears with its server, so there is no stale endpoint to remove. The data
+/// directory is still created for the pid and log files.
+#[cfg(windows)]
+fn prepare_socket_path(path: &Path) -> Result<()> {
+    std::fs::create_dir_all(paths::data_dir())
+        .with_context(|| format!("creating {}", paths::data_dir().display()))?;
+    if local_ipc::probe(path) {
+        bail!("a server is already listening on {}", path.display());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn server_listening(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_ok()
+}
+
+#[cfg(windows)]
+fn server_listening(socket: &Path) -> bool {
+    local_ipc::probe(socket)
+}
+
 /// Starts the server in the background unless one is listening, and waits until it is. With
 /// the boot service installed, the service starts it, so it's kept running.
 #[allow(
@@ -403,7 +519,7 @@ fn prepare_socket_path(path: &Path) -> Result<()> {
 )]
 fn start() -> Result<()> {
     let socket = paths::server_socket();
-    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+    if server_listening(&socket) {
         return Ok(());
     }
     let log_path = paths::server_log_file();
@@ -421,15 +537,22 @@ fn start() -> Result<()> {
     }
     let log = service::open_log(&log_path)?;
     let executable = std::env::current_exe().context("finding this executable")?;
-    let mut child = std::process::Command::new(executable)
+    let mut command = std::process::Command::new(executable);
+    command
         .arg("run")
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone().context("opening the log")?)
-        .stderr(log)
-        // Its own process group, so signals for the app's or the terminal's don't reach it.
-        .process_group(0)
-        .spawn()
-        .context("starting the server")?;
+        .stderr(log);
+    // Its own process group, so signals for the app's or the terminal's don't reach it. On
+    // Windows it is detached from the console, so Ctrl+C and console closing don't reach it.
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    command.creation_flags(
+        windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
+            | windows_sys::Win32::System::Threading::DETACHED_PROCESS,
+    );
+    let mut child = command.spawn().context("starting the server")?;
     wait_for_socket(&socket, START_TIMEOUT, || {
         match child.try_wait().context("waiting for the server")? {
             Some(status) => bail!("the server exited ({status}); see {}", log_path.display()),
@@ -446,7 +569,7 @@ fn wait_for_socket(
 ) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
+        if server_listening(socket) {
             return Ok(());
         }
         check()?;
@@ -476,10 +599,10 @@ fn run_proxy() -> Result<()> {
 /// Copies stdin to the server and the server's messages to stdout.
 async fn proxy() -> Result<()> {
     let socket = paths::server_socket();
-    let stream = UnixStream::connect(&socket)
+    let stream = agentz_client::connect_local_stream(&socket)
         .await
         .with_context(|| format!("connecting to {}", socket.display()))?;
-    let (mut from_server, mut to_server) = stream.into_split();
+    let (mut from_server, mut to_server) = tokio::io::split(stream);
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     tokio::select! {
@@ -607,11 +730,23 @@ fn open_url(program: &str, skip: &Path, arguments: Vec<String>) -> Result<()> {
         // xdg-open's code for a missing tool.
         std::process::exit(3);
     };
-    let error = std::process::Command::new(&real)
-        .arg0(program)
-        .args(&arguments)
-        .exec();
-    Err(error).with_context(|| format!("running {}", real.display()))
+    #[cfg(unix)]
+    {
+        let error = std::process::Command::new(&real)
+            .arg0(program)
+            .args(&arguments)
+            .exec();
+        Err(error).with_context(|| format!("running {}", real.display()))
+    }
+    #[cfg(windows)]
+    {
+        log::debug!("running {program} as {}", real.display());
+        let status = std::process::Command::new(&real)
+            .args(&arguments)
+            .status()
+            .with_context(|| format!("running {}", real.display()))?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }
 
 fn print_json(value: &serde_json::Value) -> Result<()> {

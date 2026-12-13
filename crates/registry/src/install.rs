@@ -286,6 +286,9 @@ pub(super) async fn agent_command(
             })
         }
         RegistryAgent::Npx(agent) => {
+            // npm creates `.cmd` and `.ps1` shims on Windows, but the package's own `bin`
+            // entry names the JavaScript file they forward to; running that with node.exe is
+            // what decision 12 A requires.
             let (package_name, _) = bounded_npm_package_spec(&agent.package);
             let package_dir = npx_agent_dir(registry_dir, &agent.metadata.id)
                 .join("node_modules")
@@ -339,6 +342,9 @@ pub(super) fn runs_with_node(executable: &Path) -> bool {
         [0xcf, 0xfa, 0xed, 0xfe],
         [0xca, 0xfe, 0xba, 0xbe],
     ];
+    if head.starts_with(b"MZ") {
+        return false;
+    }
     !NATIVE_MAGIC.iter().any(|magic| head.starts_with(magic))
 }
 

@@ -10,11 +10,16 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod bare;
 #[cfg(not(target_family = "wasm"))]
+pub mod bonjour;
+#[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
 pub mod network;
+pub mod routes;
 #[cfg(not(target_family = "wasm"))]
 pub mod ssh;
+#[cfg(not(target_family = "wasm"))]
+pub mod tailscale;
 #[cfg(target_family = "wasm")]
 pub mod web;
 pub mod web_address;
@@ -34,7 +39,9 @@ use futures::{FutureExt as _, StreamExt as _};
 use parking_lot::Mutex;
 
 #[cfg(not(target_family = "wasm"))]
-pub use native::{connect_local, hostname, start_local_server};
+pub use native::{
+    BoxedByteStream, ByteStream, connect_local, connect_local_stream, hostname, start_local_server,
+};
 
 /// How long a server has to answer hello, as herdr bounds its handshakes. One on this machine
 /// is already listening; one over SSH may first be started, which loads the login shell's

@@ -91,7 +91,10 @@ linked into them), then add one in Settings › Agents › Mock, or write it to
   `agentz-server devices` lists the paired devices and `devices revoke <name>` removes one
   (Network access in `docs/architecture.md`). Don't turn network access on in the user's
   data directory to try them: use a scratch one, with `{"port": 0}` in its
-  `network/settings.json`, as `tests/binary.rs` does.
+  `network/settings.json`, as `tests/binary.rs` does. The server runs the `tailscale` CLI for
+  Tailscale (`AGENTZ_TAILSCALE`, empty for none): tests give it a fake script
+  (`tests/network/tailscale.rs`) or none (`tests/binary.rs`), never the real one, and never
+  run `tailscale serve` or change Tailscale's settings on this Mac.
 - **The user's own app is `/Applications/agentZ.app`**, and its server is the one your session
   runs on. Update it after each change you ship too: `tooling/bundle-mac.sh` (about a minute
   for a change), then swap the bundle in and relaunch it the same way:

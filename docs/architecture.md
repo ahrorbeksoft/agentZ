@@ -180,7 +180,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
 | `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update` (in `update_command.rs`), `mcp-bridge`, `tools`, `call`, and the hidden `open-url`); `self_update.rs` puts a downloaded or uploaded server at its path. `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
 | `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
-| `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` reaches one over the network listener with TLS. In the web app, `web.rs` reaches one over a browser WebSocket instead, and the rest is native-only. |
+| `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` connects over the network, `routes.rs` picks a machine's route, `bonjour.rs` announces and browses `_agentz._tcp`, and `tailscale.rs` runs the `tailscale` CLI. In the web app, `web.rs` reaches one over a browser WebSocket instead, and only `routes.rs`'s types and `web_address.rs` build besides. |
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.8.0 (ACP schema 1.24.0) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
@@ -369,12 +369,12 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
-| `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches and port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
-| `settings.json` | app | Theme, the window's picture, saved machines, the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
+| `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches, port and served port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
+| `settings.json` | app | Theme, the window's picture, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
 | `viewed.json` | app | Completions this client has displayed |
-| `machine-tokens.json` | app | Device tokens machines reached over SSH issued this app, with their certificates' fingerprints, by machine id |
+| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
 | `remote-servers/<tag>/agentz-server-<rust target>` | app | Servers for other kinds of machine that a published app downloaded from its release |
 | `updates/<version>/`, `updates/updated-to` | app | The app's update while it downloads and unpacks (removed once installed), and the version it installed, which that version's first launch reads to say so |
@@ -4258,18 +4258,20 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 
 ### Network access
 
-Step 1 of `design/network-access/plan.md`, built as `design/network-access/decisions.md`
-picked (topics 3 A, 4 B, 9 A, 10 A and B, and the agent.1lc.uz picks); t3code's remote access
-is the model for pairing. Routes and Bonjour (step 2) and Tailscale (step 3) come later: the
-listener already tells their connections apart. The web app (step 4) is under Web app below.
+Steps 1 to 3 of `design/network-access/plan.md`, built as `design/network-access/decisions.md`
+picked (topics 1 A, 2 A, 3 A, C and D, 4 B, 5 C, 6 A, 9 A, 10 A and B, and the agent.1lc.uz
+picks); t3code's remote access is the model for pairing, routes and discovery. The web app
+(step 4) is under Web app below.
 
 - **Listener** (`agentz_server/src/network.rs`, `network/listener.rs`): off by default, per
-  machine (`network/settings.json`: This network, Browsers, and the port). One port, 7400 or
+  machine (`network/settings.json`: This network, Tailscale, Browsers, Trust my Tailscale
+  account, the port, and the port `tailscale serve` was turned on for). One port, 7400 or
   the next free one, saved so it stays the same; after a handoff the new server waits up to
   10 seconds for the old one to let it go. This network listens on every IPv4 address
-  (`0.0.0.0`) and lets in only connections from this network's addresses or this machine
-  (`network/addresses.rs`, from `getifaddrs`; tailnet addresses are refused until step 3);
-  Browsers alone listens on `127.0.0.1`, for `tailscale serve`. The first byte tells TLS
+  (`0.0.0.0`) and lets in only connections from this network's addresses, the tailnet's
+  while Tailscale is on, or this machine (`network/addresses.rs`, from `getifaddrs`;
+  `route_at` names the route a connection came by). Without This network, Tailscale listens
+  on the tailnet address alone, and Browsers on `127.0.0.1` too, for `tailscale serve`. The first byte tells TLS
   (`0x16`) from plain, and after TLS the first bytes tell HTTP (`GET `) from the framed
   protocol. Plain connections are taken only from `127.0.0.1`, and only for HTTP.
 - **TLS** (`network/identity.rs`): the server's own Ed25519 key (`network/identity.key`,
@@ -4277,7 +4279,10 @@ listener already tells their connections apart. The web app (step 4) is under We
   SHA-256 at pairing (`agentz_client/src/network.rs`, `PinnedCertificate`), so a changed
   certificate is refused rather than trusted.
 - **Devices** (`network/pairing.rs`): before `ClientHello`, a device sends `NetworkHello`:
-  its token, or a pairing code with its name and kind; the server answers `NetworkWelcome`
+  its token, or a pairing code with its name and kind, or (over Tailscale) its name to be let
+  in as the same Tailscale user; `Identify` first asks the server who it is
+  (`NetworkWelcome::Server`: machine id, name, version), with no token, and may be followed
+  by the real hello on the same connection; the server answers `NetworkWelcome`
   (`agentz_protocol/src/network.rs`), with a new token after pairing. `network/devices.json`
   keeps each device's name, kind, route, when it paired and was last seen, and only its
   token's SHA-256. A device unused for 30 days is dropped and pairs again; Revoke drops it
@@ -4299,14 +4304,58 @@ listener already tells their connections apart. The web app (step 4) is under We
   `--browsers` turns that on. `agentz-server devices` lists the devices (`<name>  <kind> ·
   <route> · <last seen>`), and `devices revoke <name>` removes one.
 - **Sharing** (`settings_page/network_access.rs`, `server_client/network.rs`): Settings ›
-  Sharing, beside Machines, with the machine picker at the top: This network and Browsers
-  switches with where it listens, Pair a Device (the code, link and QR code inline, until a
+  Sharing, beside Machines, with the machine picker at the top: This network, Tailscale and
+  Browsers switches with where it listens, Pair a Device (the code, link and QR code inline, until a
   device pairs or it's withdrawn), who can connect, and the devices with Revoke. It watches
   the picked machine's status only while shown.
 - **Trust over SSH** (topic 3 A): an app connected over SSH asks that server for a device
   token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
-  `machine-tokens.json`, by machine id, so it can reach the machine on the network later. The
-  device shows as an app over SSH.
+  `machine-tokens.json`, by machine id, so its network routes connect with no code (below).
+  The device shows as an app over SSH.
+- **Routes** (topic 1 A; `agentz_client/src/routes.rs`, `server_client/routes.rs`,
+  `server_client/connection.rs`): a machine's routes are its socket (This Mac), this network
+  and Tailscale (found by discovery for its machine id, or where it was paired, kept in its
+  profile's `addresses`), and SSH (its target). Connecting tries them in that order, this
+  network within 3 seconds and Tailscale within 5, and keeps the first that works. A network
+  route pins the certificate, asks `Identify` and checks the machine id before it sends the
+  token (`agentz_client::network::connect_route`), so a token never reaches another machine
+  that took the address. Every 30 seconds, on wake and as a higher route is found, the
+  connection tries the routes above the one in use and moves up by itself; the move
+  reconnects as Reconnecting does (subscriptions made again) without showing it. A machine
+  added over SSH that's on a network route still has its server installed and updated over
+  SSH, in the background. A machine added by pairing (Found) has no SSH target
+  (`Transport::Network`). Settings › Machines' line names the route in use and its round
+  trip ("This network · 192.168.1.40 · 3 ms · Connected"), and hovering it lists every route
+  with its round trip or "Not reachable" (`settings_page/machine_routes.rs`).
+- **Route mark** (topic 5 C; `Machines::route_mark`): beside a machine's name in New
+  Thread's machine picker (`project_copies.rs`) and the thread's details
+  (`thread_inspector.rs`): Wi-Fi for this network, the network mark for Tailscale, a terminal
+  for SSH, none for This Mac.
+- **Bonjour** (topic 2 A; `agentz_client/src/bonjour.rs`, `network/announce.rs`): while This
+  network is on, the server announces `_agentz._tcp` with its machine id, name, version and
+  certificate fingerprint in its TXT record. On macOS through the system's dns-sd API
+  (`bonjour/dns_sd.rs`); on Linux with agentZ's own small mDNS responder and browser
+  (`bonjour/mdns.rs`, `bonjour/packets.rs`), not Avahi, which headless machines (devbox1, a
+  VPS) often lack: it shares port 5353 with Avahi where it runs, and browses with one-shot
+  queries from its own port.
+- **Found** (topic 2 A; `discovery.rs`, `machines/found.rs`): the app browses Bonjour and,
+  where Tailscale runs, asks every online tailnet peer on port 7400 who it is (every 60
+  seconds and on wake). Servers whose machine id is a saved machine's become routes of that
+  machine; the rest show under Settings › Machines' Found with where they are and their
+  version, and Add pairs with a code (`machine_modal/pairing.rs`) and saves a machine with
+  its id and the addresses it paired at.
+- **Tailscale** (topic 6 A; `agentz_client/src/tailscale.rs`, `network/tailscale.rs`): the
+  server runs the `tailscale` CLI (`AGENTZ_TAILSCALE`, else `PATH`, else the app's path on
+  macOS; empty for none, as tests set it) for `status --json` (running, signed in as whom,
+  this machine's name and address, MagicDNS and HTTPS certificates) every 30 seconds. With
+  Tailscale on, it listens on the tailnet address. With Trust my Tailscale account on (the
+  default, topic 3 C), a device over Tailscale that `tailscale whois` names as this
+  machine's Tailscale user (never a tagged device) gets a token with no code; through
+  `tailscale serve`, its `Tailscale-User-Login` header says who. With Browsers on and
+  Tailscale running with MagicDNS and HTTPS certificates, the server turns on `tailscale
+  serve --bg --https=443 http://127.0.0.1:<port>`, and turns it off (`serve --https=443 off`)
+  when Browsers go off. Sharing shows where it's served, or says why not with a link to
+  install Tailscale or to the tailnet's DNS settings (`settings_page/network_access/tailscale.rs`).
 
 ### Web app
 
@@ -4318,13 +4367,16 @@ backend), single-threaded, so the page needs no cross-origin isolation.
 - **Start** (`main.rs`): natively `main` runs the app on the platform's application with
   reqwest; in a browser `start` (`#[wasm_bindgen(start)]`) runs the same `run` on
   `WebPlatform` with its `fetch` HTTP client. A browser has no machine of its own: Machines
-  are only the paired ones (`machines.rs`, "This Browser" where the app says This Mac), and
+  are only the paired ones (`machines.rs`, "This Browser" where the app says This Mac), each a
+  network-only machine (no SSH target, its machine id and the addresses it was paired at), and
   `Machines::local` gives the first of them, or a placeholder client that never connects.
 - **What a browser lacks** is behind `cfg(not(target_family = "wasm"))`, split wasm against
   native only: the local server and its binary, SSH and its forwarded ports, bare
   connections (so Update Server only hands off; a server too old for the app is updated from
-  its machine), the self-updater (`updates/install_web.rs`: the page is the update), sounds,
-  read aloud, Keep running, the hang monitor and the editor opener. The tree-sitter grammars
+  its machine), routes and their probing, Bonjour and `tailscale` (Found, `discovery/native.rs`),
+  the machine modal, the self-updater (`updates/install_web.rs`: the page is the update, and
+  Settings hides Download updates automatically), sounds, read aloud, Keep running (hidden in
+  Settings), the hang monitor and the editor opener. The tree-sitter grammars
   are C and don't build for wasm, so code blocks aren't highlighted there
   (`markdown/src/language/languages.rs`). Times: std's clocks panic on wasm, so `Instant` is `web_time`'s
   (std's own natively) and the wall clock `projects::clock::now()` (`clock::now()` in the
@@ -4333,8 +4385,10 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   saved machines, layout, theme, viewed threads) goes to `localStorage` under
   `agentZ:<path>`, and each paired machine's device token under `agentZ:device-tokens`, by
   address. agent.1lc.uz keeps nothing.
-- **Connecting** (`agentz_client/src/web.rs`, `web_address.rs`, `server_client/web.rs`): a
-  WebSocket to `wss://<address>/connect`, or `ws://` for `127.0.0.1` (which `agentz-server
+- **Connecting** (`agentz_client/src/web.rs`, `web_address.rs`, `server_client/web.rs`): the
+  connection loop is the native one (`server_client/connection.rs`) with a browser's
+  `Connector`: the first network route of the machine's plan that this browser holds a token
+  for, over a to `wss://<address>/connect`, or `ws://` for `127.0.0.1` (which `agentz-server
   pair` prints with Browsers alone, and where the server takes plain WebSockets; browsers
   trust loopback from an https page), or as typed with `http://` or `ws://`;
   `NetworkHello` with the device token, then the normal handshake and protocol, one JSON
@@ -4342,13 +4396,24 @@ backend), single-threaded, so the page needs no cross-origin isolation.
   machine as needing attention, with how to pair again; a machine whose server is older than
   the app needs an update. `Connection::from_parts` and `check_welcome` are shared with the
   native transports.
+- **Found on your tailnet** (decision 13 B; `discovery/web.rs`,
+  `agentz_server/src/network/browser_servers.rs`): a browser can't run `tailscale status`,
+  so it asks each machine it's connected to (`NetworkRequest::BrowserServers`, when Add
+  Machine opens and every minute). That server reads its peers from `tailscale status` and
+  asks each online one who it is at its `tailscale serve` name, as a browser would
+  (`wss://<name>/connect` with agent.1lc.uz's origin, `NetworkHello::Identify`), so only
+  servers with Browsers on are listed, by that name. Add Machine lists them, and picking one
+  fills its address, so pairing needs only the code.
 - **Pairing** (`pair_modal.rs`, `pairing.rs`): Add Machine in a browser asks for the
-  machine's address and its code (`agentz-server pair`, or Settings › Sharing there); pasting
+  machine's Tailscale name (`*.ts.net`, decisions 11 D and 12 A; `127.0.0.1` for a server on
+  the same computer; `pairing::check_browser_address` refuses addresses on this network) and
+  its code (`agentz-server pair`, or Settings › Sharing there); pasting
   the pairing link or the printed line into either field fills both. Opening the app from a
   pairing link (`/pair#<address>/<secret>`) opens it filled in and takes the secret out of
   the address bar. The browser redeems the code with `NetworkHello::Pair` (kind Browser,
   named from its user agent, "Chrome on macOS"), keeps the token, and saves the machine under
-  its hostname. Removing a machine forgets its token. Machines reached only over SSH can't be
+  its hostname, or adds the address to the machine of the same id. Removing a machine forgets
+  its tokens. Machines reached only over SSH can't be
   added from a browser.
 - **Building and serving** (`tooling/build-web.sh`, `site/web/`): `cargo build` of `app`
   for wasm with `release` (or `--profile release-fast`; a dev profile reads its fonts,

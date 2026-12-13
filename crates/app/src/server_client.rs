@@ -1,5 +1,5 @@
 //! The app's connection to one machine's `agentz-server`: this Mac's, started if it isn't
-//! running, or another machine's over SSH. It keeps the app's copies of that server's session
+//! running, or another machine's over its routes (this network, Tailscale, SSH). It keeps the app's copies of that server's session
 //! (projects, registry, agent settings) and of its open threads and terminals up to date, and
 //! reconnects when the connection drops. While it's down, the copies stay as they were.
 
@@ -45,6 +45,7 @@ mod bare_update;
 mod connection;
 mod machine_load;
 mod network;
+mod routes;
 #[cfg(not(target_family = "wasm"))]
 mod server_binary;
 mod session_state;
@@ -55,6 +56,9 @@ pub(crate) mod web;
 pub use bare_update::ServerFallback;
 use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use network::{keep_token, this_mac_name};
+pub use routes::{FoundRoute, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
 use session_state::panes;
@@ -90,13 +94,11 @@ pub(crate) const RELEASE_TAG: Option<&str> = option_env!("AGENTZ_RELEASE_TAG");
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Transport {
     Local,
-    /// An SSH target, which a browser can't reach.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    /// An SSH target, and the routes found on the network for the machine.
     Ssh(String),
-    /// A machine paired with this browser, at its address (`devbox1.tail4c2e.ts.net`),
-    /// reached over a WebSocket (design/network-access, "The browser").
-    #[cfg(target_family = "wasm")]
-    Web(String),
+    /// Only the routes found on the network, or where it was paired: a machine added from
+    /// Found.
+    Network,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +246,8 @@ pub struct ServerClient {
     watches_storage_sent: bool,
     /// The machine's network access, for Settings › Sharing.
     network: network::NetworkState,
+    /// The ways the machine is reached, and how each did when last tried.
+    routes: routes::RouteState,
     #[cfg(test)]
     sent_for_test: std::cell::RefCell<Vec<Request>>,
     /// Answers requests as the server would, for a test client.
@@ -322,6 +326,7 @@ impl ServerClient {
                 watches_storage: false,
                 watches_storage_sent: false,
                 network: Default::default(),
+                routes: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),
                 #[cfg(test)]
@@ -358,7 +363,7 @@ impl ServerClient {
     /// `ssh` to the machine, for forwarding its ports.
     pub fn ssh(&self) -> Option<Ssh> {
         match &self.transport {
-            Transport::Local => None,
+            Transport::Local | Transport::Network => None,
             Transport::Ssh(target) => Ssh::new(target).log_err(),
         }
     }
@@ -594,7 +599,12 @@ impl ServerClient {
             #[cfg(not(target_family = "wasm"))]
             {
                 let transport = self.transport.clone();
-                return cx.background_spawn(bare_update::hand_off(transport, stop_running_turns));
+                let plan = self.connection_plan();
+                return cx.background_spawn(bare_update::hand_off(
+                    transport,
+                    plan,
+                    stop_running_turns,
+                ));
             }
         }
         // This Mac's server goes over to the app's binary, wherever it runs from now.
@@ -630,8 +640,10 @@ impl ServerClient {
         cx: &App,
     ) -> Task<Result<agentz_client::bare::BareResult>> {
         let transport = self.transport.clone();
+        let plan = self.connection_plan();
         cx.background_spawn(bare_update::update_to(
             transport,
+            plan,
             version,
             stop_running_turns,
             fallback,
@@ -667,6 +679,10 @@ impl ServerClient {
         self.woke_at = Some(Instant::now());
         if let Some(check_connection) = &self.check_connection {
             check_connection.unbounded_send(()).ok();
+        }
+        // Home again after the Mac slept elsewhere: a better route may answer now.
+        if let Some(probe_now) = &self.routes.probe_now {
+            probe_now.unbounded_send(()).ok();
         }
         if let Some(retry_now) = self.retry_now.take() {
             retry_now.send(Retry::Woke).ok();

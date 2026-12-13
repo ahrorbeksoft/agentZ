@@ -146,6 +146,9 @@ impl Child {
 }
 
 #[cfg(windows)]
+pub use windows_job::JobObject;
+
+#[cfg(windows)]
 mod windows_job {
     use crate::ResultExt as _;
     use anyhow::{Context as _, Result};
@@ -167,14 +170,14 @@ mod windows_job {
     /// when the last handle to the job is closed, which happens when this struct
     /// is dropped, or when the OS closes the owning process's handles after it
     /// exits for any reason.
-    pub(crate) struct JobObject(HANDLE);
+    pub struct JobObject(HANDLE);
 
     // SAFETY: Job object handles can be used from any thread.
     unsafe impl Send for JobObject {}
     unsafe impl Sync for JobObject {}
 
     impl JobObject {
-        pub(crate) fn new() -> Result<Self> {
+        pub fn new() -> Result<Self> {
             unsafe {
                 let job =
                     Self(CreateJobObjectW(None, None).context("failed to create job object")?);
@@ -191,7 +194,7 @@ mod windows_job {
             }
         }
 
-        pub(crate) fn assign_process(&self, pid: u32) -> Result<()> {
+        pub fn assign_process(&self, pid: u32) -> Result<()> {
             unsafe {
                 let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid)
                     .context("failed to open process")?;
@@ -202,11 +205,11 @@ mod windows_job {
             }
         }
 
-        pub(crate) fn terminate(&self) -> Result<()> {
+        pub fn terminate(&self) -> Result<()> {
             unsafe { TerminateJobObject(self.0, 1).context("failed to terminate job object") }
         }
 
-        pub(crate) fn has_running_processes(&self) -> Result<bool> {
+        pub fn has_running_processes(&self) -> Result<bool> {
             let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
             // SAFETY: self owns a valid job handle, and accounting is writable
             // for the exact buffer size passed to this synchronous query.

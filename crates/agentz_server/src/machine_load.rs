@@ -89,6 +89,8 @@ impl Sampler {
 
 /// The free and total bytes of the disk `path` is on.
 #[cfg(target_os = "linux")]
+// statvfs's fields are u64 on some libcs and targets, and narrower on others.
+#[allow(clippy::useless_conversion)]
 fn disk_space(path: &Path) -> Option<(u64, u64)> {
     let stats = nix::sys::statvfs::statvfs(path).ok()?;
     let unit = u64::from(stats.fragment_size());

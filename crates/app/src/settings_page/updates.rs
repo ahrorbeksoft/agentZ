@@ -16,10 +16,15 @@ impl SettingsPage {
     pub(super) fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
         render_section(
             "Updates",
-            vec![
-                self.render_app_version_row(cx),
-                self.render_download_updates_row(cx),
-            ],
+            // The web app is updated where it's served, so it downloads nothing.
+            if cfg!(target_family = "wasm") {
+                vec![self.render_app_version_row(cx)]
+            } else {
+                vec![
+                    self.render_app_version_row(cx),
+                    self.render_download_updates_row(cx),
+                ]
+            },
             cx,
         )
     }

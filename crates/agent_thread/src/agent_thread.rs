@@ -45,6 +45,7 @@ pub use transcripts::{Transcript, TranscriptRef};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+#[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -570,6 +571,9 @@ pub struct AgentThread {
 struct AgentProcess {
     pid: u32,
     armed: Arc<AtomicBool>,
+    /// Keeps the job object alive for as long as the process can be stopped through it.
+    #[cfg(windows)]
+    job: Option<Arc<util::process::JobObject>>,
 }
 
 /// Kills the agent when dropped, unless disarmed: once it exited (its id may be reused) or
@@ -579,15 +583,16 @@ struct ProcessGuard(AgentProcess);
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
         if self.0.armed.swap(false, Ordering::SeqCst) {
-            kill(self.0.pid);
+            kill(&self.0);
         }
     }
 }
 
 /// Kills the agent with what it started (Zed's `util::process::Child::kill`): agents start
 /// tools and MCP servers.
-fn kill(pid: u32) {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
+#[cfg(unix)]
+fn kill(process: &AgentProcess) {
+    let Ok(pid) = libc::pid_t::try_from(process.pid) else {
         return;
     };
     // SAFETY: only sends a signal to the agent's process group, which it leads.
@@ -602,6 +607,47 @@ fn kill(pid: u32) {
             std::io::Error::last_os_error()
         );
     }
+}
+
+/// Stops the agent's process tree through its job object; taskkill is only the fallback
+/// when the process couldn't be assigned to one as it spawned.
+#[cfg(windows)]
+fn kill(process: &AgentProcess) {
+    if let Some(job) = &process.job {
+        match job.terminate() {
+            Ok(()) => return,
+            Err(error) => {
+                log::warn!(
+                    "failed to stop the agent's job (pid {}): {error:#}",
+                    process.pid
+                )
+            }
+        }
+    }
+    let pid = process.pid;
+    match run_taskkill(pid) {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => log::warn!(
+            "failed to stop the agent (pid {pid}): {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => log::warn!("failed to stop the agent (pid {pid}): {error}"),
+    }
+}
+
+/// The fallback runs in a drop, where there is no async runtime to wait on; it is reachable
+/// only when job-object assignment already failed.
+#[cfg(windows)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a drop can't await a child process"
+)]
+fn run_taskkill(pid: u32) -> std::io::Result<std::process::Output> {
+    std::process::Command::new("taskkill")
+        .arg("/PID")
+        .arg(pid.to_string())
+        .args(["/T", "/F"])
+        .output()
 }
 
 #[derive(Default)]
@@ -679,6 +725,7 @@ pub struct AgentSnapshot {
 }
 
 /// A thread's agent, handed to another server: the snapshot and the agent's pipes.
+#[cfg(unix)]
 pub struct HandedOffAgent {
     pub snapshot: AgentSnapshot,
     pub stdin: OwnedFd,

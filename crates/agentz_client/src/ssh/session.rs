@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -116,60 +117,67 @@ impl Ssh {
     /// `-O exit` would also cut those it still carries), and the next command starts a new
     /// one. True when it will.
     pub(super) async fn prepare_shared_connection(&self) -> Result<bool> {
-        let Some(control_path) = &self.control_path else {
-            return Ok(false);
-        };
-        let Some(socket) = self.expanded_control_path(control_path).await else {
-            return Ok(false);
-        };
-        if socket.parent() != control_path.parent() {
+        #[cfg(windows)]
+        {
             return Ok(false);
         }
-        let pinned = match PinnedControlSocket::new(&socket) {
-            Ok(pinned) => pinned,
-            // No master: the next command starts one.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-            Err(error) => {
-                log::warn!(
-                    "couldn't check the shared SSH connection to {}: {error}",
-                    self.target
-                );
+        #[cfg(unix)]
+        {
+            let Some(control_path) = &self.control_path else {
+                return Ok(false);
+            };
+            let Some(socket) = self.expanded_control_path(control_path).await else {
+                return Ok(false);
+            };
+            if socket.parent() != control_path.parent() {
                 return Ok(false);
             }
-        };
-        if self.check(&pinned.alias, true).await.is_ok() {
-            return Ok(false);
-        }
-        if !pinned.is_current()? {
-            return Ok(true);
-        }
-        // The same allowance as the master's check, so a slow login shell doesn't count
-        // against the master.
-        let fresh = self.check(Path::new("none"), false).await;
-        if !pinned.is_current()? {
-            return Ok(true);
-        }
-        fresh?;
-        log::info!(
-            "stopping the shared SSH connection to {}, which stopped answering",
-            self.target
-        );
-        let mut command = self.control_command(&pinned.alias);
-        command.args(["-O", "stop"]);
-        self.destination(&mut command);
-        let output = self.output(command, CONTROL_TIMEOUT).await;
-        if !pinned.is_current()? {
-            return Ok(true);
-        }
-        let output = output?;
-        if !output.status.success() {
-            bail!(
-                "couldn't stop the shared SSH connection to {}: {}",
-                self.target,
-                failure_message(&output.status, &output.stderr)
+            let pinned = match PinnedControlSocket::new(&socket) {
+                Ok(pinned) => pinned,
+                // No master: the next command starts one.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+                Err(error) => {
+                    log::warn!(
+                        "couldn't check the shared SSH connection to {}: {error}",
+                        self.target
+                    );
+                    return Ok(false);
+                }
+            };
+            if self.check(&pinned.alias, true).await.is_ok() {
+                return Ok(false);
+            }
+            if !pinned.is_current()? {
+                return Ok(true);
+            }
+            // The same allowance as the master's check, so a slow login shell doesn't count
+            // against the master.
+            let fresh = self.check(Path::new("none"), false).await;
+            if !pinned.is_current()? {
+                return Ok(true);
+            }
+            fresh?;
+            log::info!(
+                "stopping the shared SSH connection to {}, which stopped answering",
+                self.target
             );
+            let mut command = self.control_command(&pinned.alias);
+            command.args(["-O", "stop"]);
+            self.destination(&mut command);
+            let output = self.output(command, CONTROL_TIMEOUT).await;
+            if !pinned.is_current()? {
+                return Ok(true);
+            }
+            let output = output?;
+            if !output.status.success() {
+                bail!(
+                    "couldn't stop the shared SSH connection to {}: {}",
+                    self.target,
+                    failure_message(&output.status, &output.stderr)
+                );
+            }
+            Ok(true)
         }
-        Ok(true)
     }
 
     /// Runs `exit` on the machine through the control socket. With `master_only`, a master
@@ -421,6 +429,7 @@ impl Ssh {
 /// A second name for a master's socket (herdr's `PinnedSshControlSocket`). A command sent to
 /// it reaches the master that was checked even once a new master has taken the socket's
 /// name, so stopping a stale master can't stop its replacement.
+#[cfg(unix)]
 struct PinnedControlSocket {
     alias: PathBuf,
     original: PathBuf,
@@ -428,6 +437,7 @@ struct PinnedControlSocket {
     inode: u64,
 }
 
+#[cfg(unix)]
 impl PinnedControlSocket {
     fn new(path: &Path) -> std::io::Result<Self> {
         use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, MetadataExt as _};
@@ -475,6 +485,7 @@ impl PinnedControlSocket {
     }
 }
 
+#[cfg(unix)]
 impl Drop for PinnedControlSocket {
     fn drop(&mut self) {
         match std::fs::remove_file(&self.alias) {

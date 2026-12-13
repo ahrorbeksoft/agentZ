@@ -68,6 +68,8 @@ pub async fn connect(
         let (device, token) = match socket.receive::<NetworkWelcome>().await? {
             NetworkWelcome::Accepted { device, token } => (device, token),
             NetworkWelcome::Refused(reason) => return Err(Refused(reason).into()),
+            // Only the answer to `Identify`, which this never sends.
+            NetworkWelcome::Server(_) => anyhow::bail!("the machine answered out of turn"),
         };
         socket.send(&ClientHello {
             protocol_version: PROTOCOL_VERSION,

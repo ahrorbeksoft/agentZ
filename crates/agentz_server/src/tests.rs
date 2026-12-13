@@ -61,6 +61,8 @@ mod message_search;
 mod mid_turn;
 mod network;
 mod orchestration_instructions;
+// Its tests make pastures, which are APFS clones.
+#[cfg(target_os = "macos")]
 mod pasture_cleanup;
 mod project_details;
 mod project_tools;

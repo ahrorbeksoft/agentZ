@@ -240,18 +240,28 @@ pub struct MachineProfile {
     #[serde(default)]
     pub label: String,
     /// What to give `ssh`: a host, an alias from `~/.ssh/config`, `user@host`, or
-    /// `ssh://user@host:port`.
+    /// `ssh://user@host:port`. Empty for a machine added from Found, reached over the network
+    /// alone.
     pub target: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// The id its server reports, learned as it connects: routes found on the network are
+    /// matched to it by this (design/network-access, round topic 1 A).
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    /// Where it was paired over the network (`host:port`), tried when nothing finds it there.
+    #[serde(default)]
+    pub addresses: Vec<String>,
 }
 
 impl MachineProfile {
     pub fn display_label(&self) -> String {
-        if self.label.trim().is_empty() {
-            self.target.clone()
-        } else {
+        if !self.label.trim().is_empty() {
             self.label.trim().to_string()
+        } else if self.target.is_empty() {
+            self.addresses.first().cloned().unwrap_or_default()
+        } else {
+            self.target.clone()
         }
     }
 }
@@ -465,6 +475,8 @@ impl AppSettings {
             label,
             target,
             enabled: true,
+            machine_id: None,
+            addresses: Vec::new(),
         });
         // A machine added now takes Shared's, as it would have from the start.
         *self.shared.sharing_mut(MachineId::Remote(id)) = MachineSharing::following();
@@ -771,12 +783,16 @@ mod tests {
                     label: "proton-cloud".into(),
                     target: "proton".into(),
                     enabled: true,
+                    machine_id: None,
+                    addresses: Vec::new(),
                 },
                 MachineProfile {
                     id: 2,
                     label: String::new(),
                     target: "devbox1".into(),
                     enabled: false,
+                    machine_id: None,
+                    addresses: Vec::new(),
                 },
             ]
         );

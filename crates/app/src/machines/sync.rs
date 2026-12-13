@@ -46,10 +46,13 @@ impl Machines {
             .retain(|machine, _| kept.contains(machine));
         for profile in &profiles {
             let machine = MachineId::Remote(profile.id);
-            match self.client(machine, cx) {
-                Some(client) => client.update(cx, |client, cx| {
-                    client.set_label(profile.display_label().into(), cx)
-                }),
+            let client = match self.client(machine, cx) {
+                Some(client) => {
+                    client.update(cx, |client, cx| {
+                        client.set_label(profile.display_label().into(), cx)
+                    });
+                    client
+                }
                 None => {
                     let client = ServerClient::new(
                         machine,
@@ -57,10 +60,15 @@ impl Machines {
                         transport_of(profile),
                         cx,
                     );
-                    self.add(client, cx);
+                    self.add(client.clone(), cx);
                     changed = true;
+                    client
                 }
-            }
+            };
+            client.update(cx, |client, _| {
+                client.set_machine_id(profile.machine_id.clone());
+                client.set_saved_addresses(&profile.addresses);
+            });
         }
         // Saved order, after this Mac.
         let order = |machine: MachineId| match machine {
@@ -78,6 +86,7 @@ impl Machines {
             cx.notify();
         }
         self.sync_servers(cx);
+        self.sync_found(cx);
     }
 
     /// What each server is told of the app's state, as it changes and as it connects.

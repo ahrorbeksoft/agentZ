@@ -18,6 +18,7 @@ mod confirm_dialog;
 mod controls;
 mod diagnostics;
 mod diff_panel;
+mod discovery;
 mod elicitation_card;
 mod file_urls;
 mod form_fields;
@@ -25,6 +26,7 @@ mod go_to_picker;
 mod image_assets;
 mod image_markup;
 mod machine_icon_picker;
+#[cfg(not(target_family = "wasm"))]
 mod machine_modal;
 mod machines;
 mod markdown_text;
@@ -341,7 +343,9 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             spaces_view::init(cx);
             add_project_modal::init(cx);
             worktree_modal::init(cx);
+            #[cfg(not(target_family = "wasm"))]
             machine_modal::init(cx);
+            pair_modal::init(cx);
             confirm_dialog::init(cx);
             shortcut_sheet::init(cx);
             command_palette::init(cx);
@@ -361,6 +365,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             sheet_header::init(cx);
             stats_view::init(cx);
             agent_icons::init(cx);
+            discovery::Discovery::init(cx);
             machines::init(cx);
             updates::init(http_client, cx);
             init_actions(cx);
@@ -392,7 +397,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                     #[cfg(target_family = "wasm")]
                     if let Some(found) = pair_modal::take_pairing_link() {
                         shell.update(cx, |shell, cx| {
-                            shell.open_pair_modal(Some(found), window, cx)
+                            shell.open_browser_pairing(Some(found), window, cx)
                         });
                     }
                     shell

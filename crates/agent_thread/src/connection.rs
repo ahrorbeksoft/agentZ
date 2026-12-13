@@ -114,19 +114,34 @@ async fn connect_with(
     for variable in &command.env_remove {
         process_command.env_remove(variable);
     }
+    #[cfg(unix)]
+    process_command.process_group(0);
     let mut child = process_command
         .args(&command.args)
         .envs(&command.env)
         .current_dir(cwd)
-        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("starting {}", command.path.display()))?;
+    let pid = child.id().context("the agent exited at once")?;
+    #[cfg(windows)]
+    let job = util::process::JobObject::new()
+        .and_then(|job| {
+            job.assign_process(pid)?;
+            Ok(job)
+        })
+        .map_err(|error| {
+            log::error!("failed to assign the agent (pid {pid}) to a job object: {error:#}");
+        })
+        .ok()
+        .map(Arc::new);
     let process = AgentProcess {
-        pid: child.id().context("the agent exited at once")?,
+        pid,
         armed: Arc::new(AtomicBool::new(true)),
+        #[cfg(windows)]
+        job,
     };
     let guard = ProcessGuard(process.clone());
     let stdin = child.stdin.take().context("agent has no stdin")?;
@@ -150,11 +165,23 @@ async fn connect_with(
     let (incoming, incoming_lines) = mpsc::unbounded();
     let (outgoing_lines, outgoing) = mpsc::unbounded();
     let runtime = tokio::runtime::Handle::current();
+    #[cfg(unix)]
+    let (stdin, stdout, stderr) = (
+        crate::wire::OutputPipe::from_fd(stdin.into_owned_fd()?)?,
+        crate::wire::InputPipe::from_fd(stdout.into_owned_fd()?)?,
+        crate::wire::InputPipe::from_fd(stderr.into_owned_fd()?)?,
+    );
+    #[cfg(windows)]
+    let (stdin, stdout, stderr) = (
+        crate::wire::OutputPipe::from_stdio(stdin),
+        crate::wire::InputPipe::from_stdio(stdout),
+        crate::wire::InputPipe::from_stdio(stderr),
+    );
     let mut wire = Wire::new(
         &runtime,
-        stdin.into_owned_fd()?,
-        stdout.into_owned_fd()?,
-        stderr.into_owned_fd()?,
+        stdin,
+        stdout,
+        stderr,
         (Vec::new(), Vec::new()),
         incoming,
         outgoing,

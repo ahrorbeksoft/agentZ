@@ -319,7 +319,24 @@ impl Drop for AdoptedPty {
 pub(super) fn process_exists(pid: u32) -> bool {
     // SAFETY: signal 0 only checks.
     let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    let exists = result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    exists && !is_zombie(pid)
+}
+
+/// An ended process its parent hasn't waited for yet. On Linux `alacritty_terminal` doesn't
+/// read a PTY that hung up, so an adopted terminal learns of its end only from this.
+#[cfg(target_os = "linux")]
+fn is_zombie(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            == Some("Z")
+    })
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_zombie(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(unix)]

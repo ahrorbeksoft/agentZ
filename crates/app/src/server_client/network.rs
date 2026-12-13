@@ -15,7 +15,9 @@ use anyhow::{Context as _, Result, anyhow};
 use gpui::{App, AppContext as _, Context, Task, TaskExt as _};
 use serde::{Deserialize, Serialize};
 
-use super::{ServerClient, Transport};
+use agentz_client::routes::RouteKind;
+
+use super::ServerClient;
 
 /// What the client keeps of the machine's network access.
 #[derive(Default)]
@@ -88,7 +90,12 @@ impl ServerClient {
     /// Over SSH, asks for a device token for this Mac, or has the one kept confirmed, so the
     /// machine's other routes can let it in without pairing.
     pub(super) fn ask_for_device_token(&self, cx: &mut Context<Self>) {
-        if !matches!(self.transport, Transport::Ssh(_)) {
+        let over_ssh = self
+            .routes
+            .in_use
+            .as_ref()
+            .is_some_and(|route| route.kind == RouteKind::Ssh);
+        if !over_ssh {
             return;
         }
         let Some(machine_id) = self
@@ -127,7 +134,7 @@ impl ServerClient {
 
 /// A token a machine gave this Mac, with the certificate to pin there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct KeptToken {
+pub(crate) struct KeptToken {
     pub(super) device: DeviceId,
     pub(super) token: String,
     pub(super) fingerprint: String,
@@ -138,7 +145,7 @@ fn tokens_path() -> PathBuf {
 }
 
 /// The tokens kept, by the machine id each server reports.
-pub(super) fn load_tokens() -> Result<BTreeMap<String, KeptToken>> {
+pub(crate) fn load_tokens() -> Result<BTreeMap<String, KeptToken>> {
     let path = tokens_path();
     match std::fs::read(&path) {
         Ok(bytes) => {
@@ -149,7 +156,12 @@ pub(super) fn load_tokens() -> Result<BTreeMap<String, KeptToken>> {
     }
 }
 
-fn keep_token(machine_id: &str, grant: DeviceGrant, current: Option<String>) -> Result<()> {
+/// Keeps the token a machine gave this Mac, over SSH, by pairing or as its Tailscale user.
+pub(crate) fn keep_token(
+    machine_id: &str,
+    grant: DeviceGrant,
+    current: Option<String>,
+) -> Result<()> {
     let Some(token) = grant.token.or(current) else {
         return Ok(());
     };
@@ -178,7 +190,7 @@ fn keep_token(machine_id: &str, grant: DeviceGrant, current: Option<String>) -> 
 }
 
 /// What this Mac is called in a machine's devices: its host name, without `.local`.
-fn this_mac_name() -> String {
+pub(crate) fn this_mac_name() -> String {
     #[cfg(target_family = "wasm")]
     return crate::web_storage::browser_name();
     #[cfg(not(target_family = "wasm"))]

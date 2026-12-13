@@ -29,10 +29,15 @@ impl SettingsPage {
             render_section("Projects", self.render_grouping_rows(window, cx), cx),
             render_section(
                 "Server",
-                vec![
-                    self.render_keep_running_row(cx),
-                    self.render_continue_after_restarts_row(cx),
-                ],
+                // A browser runs no server: Keep running is set on the machine itself.
+                if cfg!(target_family = "wasm") {
+                    vec![self.render_continue_after_restarts_row(cx)]
+                } else {
+                    vec![
+                        self.render_keep_running_row(cx),
+                        self.render_continue_after_restarts_row(cx),
+                    ]
+                },
                 cx,
             ),
             render_section(

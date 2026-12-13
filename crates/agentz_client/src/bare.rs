@@ -202,7 +202,7 @@ pub async fn connect_local(
     client_kind: ClientKind,
     client_version: String,
 ) -> Result<Option<BareConnection>> {
-    let Ok(stream) = tokio::net::UnixStream::connect(socket).await else {
+    let Ok(stream) = crate::connect_local_stream(socket).await else {
         return Ok(None);
     };
     BareConnection::new(

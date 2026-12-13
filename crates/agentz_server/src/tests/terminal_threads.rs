@@ -331,7 +331,9 @@ async fn terminal_threads_show_their_agents_state() {
         .ok(Request::CreateTerminalThread {
             project_id,
             command: TerminalCommand {
-                command: Some(codex.display().to_string()),
+                // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it, and
+                // the agent must lead the group to be seen.
+                command: Some(format!("exec {}", codex.display())),
             },
             workspace: Default::default(),
         })
@@ -433,7 +435,9 @@ async fn terminal_agents_turns_are_checkpointed() {
         .ok(Request::CreateTerminalThread {
             project_id,
             command: TerminalCommand {
-                command: Some(codex.display().to_string()),
+                // dash, Linux's `/bin/sh`, waits on a `-c` command rather than becoming it, and
+                // the agent must lead the group to be seen.
+                command: Some(format!("exec {}", codex.display())),
             },
             workspace: Default::default(),
         })

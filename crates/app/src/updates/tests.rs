@@ -80,12 +80,16 @@ fn open_shell(
                             label: "devbox1".into(),
                             target: "root@devbox1".into(),
                             enabled: true,
+                            machine_id: None,
+                            addresses: Vec::new(),
                         },
                         MachineProfile {
                             id: 2,
                             label: "studio".into(),
                             target: "studio.local".into(),
                             enabled: false,
+                            machine_id: None,
+                            addresses: Vec::new(),
                         },
                     ]
                 },

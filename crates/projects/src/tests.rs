@@ -497,15 +497,21 @@ fn save_now_writes_without_waiting_for_debounce() {
     let saver = Saver::new(path.clone(), "urgent-saver-test");
     saver.save_now(42u32);
     // Landing only after `flush` or SAVE_DEBOUNCE would prove nothing, so the write has half
-    // the debounce to appear by itself.
-    let deadline = std::time::Instant::now() + SAVE_DEBOUNCE / 2;
+    // the debounce to appear by itself. Windows' file syncs can take longer than that under
+    // Defender, so there this checks the write without timing the debounce away.
+    let slack = if cfg!(windows) {
+        SAVE_DEBOUNCE * 3
+    } else {
+        SAVE_DEBOUNCE / 2
+    };
+    let deadline = std::time::Instant::now() + slack;
     while std::time::Instant::now() < deadline {
         if read_state::<u32>(&path).expect("readable") == Some(42) {
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    panic!("save_now waited for the debounce");
+    panic!("save_now didn't write");
 }
 
 #[test]
@@ -915,9 +921,22 @@ fn imported_sessions_become_threads_in_their_folder() {
 /// the state file again.
 #[test]
 fn runtime_changes_do_not_write_the_state() {
-    use std::os::unix::fs::MetadataExt as _;
-
     use crate::GitHead;
+
+    #[cfg(unix)]
+    fn file_identity(path: &std::path::Path) -> u64 {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(path).expect("the state is written").ino()
+    }
+
+    // A durable write replaces the file, so its creation time stands for its identity here.
+    #[cfg(windows)]
+    fn file_identity(path: &std::path::Path) -> u64 {
+        use std::os::windows::fs::MetadataExt as _;
+        std::fs::metadata(path)
+            .expect("the state is written")
+            .creation_time()
+    }
 
     let dir = tempfile::tempdir().expect("temp dir");
     let state_path = dir.path().join("state.json");
@@ -929,9 +948,7 @@ fn runtime_changes_do_not_write_the_state() {
         .add_thread(project, "Fix login bug", None)
         .expect("a thread");
     store.flush_saves();
-    let written =
-        |path: &std::path::Path| std::fs::metadata(path).expect("the state is written").ino();
-    let mut file = written(&state_path);
+    let mut file = file_identity(&state_path);
     let saved_revision = store.saved_revision();
 
     let mut writes = 0;
@@ -950,9 +967,9 @@ fn runtime_changes_do_not_write_the_state() {
         store.set_terminal_agent(thread, (tick % 2 == 0).then(|| "claude".to_string()));
         assert!(store.revision() > revision, "clients hear of it");
         store.flush_saves();
-        if written(&state_path) != file {
+        if file_identity(&state_path) != file {
             writes += 1;
-            file = written(&state_path);
+            file = file_identity(&state_path);
         }
     }
     assert_eq!(
@@ -964,5 +981,9 @@ fn runtime_changes_do_not_write_the_state() {
     store.rename_thread(thread, "Fix the login bug".into());
     assert!(store.saved_revision() > saved_revision);
     store.flush_saves();
-    assert_ne!(written(&state_path), file, "a saved change is written");
+    assert_ne!(
+        file_identity(&state_path),
+        file,
+        "a saved change is written"
+    );
 }

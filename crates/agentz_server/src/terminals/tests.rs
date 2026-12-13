@@ -163,6 +163,11 @@ async fn paused_terminals_are_adopted_with_their_process_and_screen() {
 #[tokio::test]
 async fn runs_commands_and_reports_their_output_and_exit() {
     let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
+    // Typed before the prompt, the command's echo lands above it and its output beside it.
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with("$")
+    })
+    .await;
     terminal.input(TerminalInput::Bytes(
         b"printf 'one\\n\\033[1;31mred\\033[0m\\n'\n".to_vec(),
     ));

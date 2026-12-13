@@ -306,10 +306,17 @@ fn copy_login(home: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(home.join(USAGE_HOME)))
 }
 
+#[cfg(unix)]
 fn restrict(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .with_context(|| format!("restricting {}", path.display()))
+}
+
+#[cfg(windows)]
+fn restrict(_path: &Path, _mode: u32) -> Result<()> {
+    // Windows profiles already inherit user-only ACLs; POSIX modes don't exist there.
+    Ok(())
 }
 
 /// Forgets the copy of the login the usage reads in the account's `home`, as the account logs

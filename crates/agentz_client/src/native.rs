@@ -98,14 +98,53 @@ impl Connection {
 
 /// This machine's name, which the client gives the server in its hello.
 pub fn hostname() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer is as long as the length given.
-    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
-        return None;
+    #[cfg(unix)]
+    {
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is as long as the length given.
+        if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+            return None;
+        }
+        let length = buffer.iter().position(|byte| *byte == 0)?;
+        let name = String::from_utf8_lossy(&buffer[..length]).into_owned();
+        return Some(name).filter(|name| !name.is_empty());
     }
-    let length = buffer.iter().position(|byte| *byte == 0)?;
-    let name = String::from_utf8_lossy(&buffer[..length]).into_owned();
-    Some(name).filter(|name| !name.is_empty())
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .filter(|name| !name.is_empty())
+    }
+}
+
+#[doc(hidden)]
+pub trait ByteStream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> ByteStream for T {}
+
+#[doc(hidden)]
+pub type BoxedByteStream = Box<dyn ByteStream>;
+
+/// Opens the server's local IPC endpoint as a byte stream.
+#[doc(hidden)]
+pub async fn connect_local_stream(socket: &Path) -> std::io::Result<BoxedByteStream> {
+    #[cfg(unix)]
+    {
+        return tokio::net::UnixStream::connect(socket)
+            .await
+            .map(|stream| Box::new(stream) as BoxedByteStream);
+    }
+    #[cfg(windows)]
+    {
+        use interprocess::ConnectWaitMode;
+        use interprocess::os::windows::named_pipe::{pipe_mode, tokio::DuplexPipeStream};
+
+        return DuplexPipeStream::<pipe_mode::Bytes>::connect_by_path_with_wait_mode(
+            socket,
+            ConnectWaitMode::Timeout(Duration::from_secs(1)),
+        )
+        .await
+        .map(|stream| Box::new(stream) as BoxedByteStream);
+    }
 }
 
 /// Connects to the server listening on `socket`.
@@ -117,7 +156,7 @@ pub async fn connect_local(
 ) -> Result<(Connection, Events)> {
     let path = socket.to_path_buf();
     let stream = runtime
-        .spawn(async move { tokio::net::UnixStream::connect(&path).await })
+        .spawn(async move { connect_local_stream(&path).await })
         .await
         .context("the connection task ended")?
         .with_context(|| format!("connecting to {}", socket.display()))?;

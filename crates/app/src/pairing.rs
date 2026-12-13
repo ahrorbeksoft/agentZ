@@ -49,6 +49,28 @@ fn parse_line(line: &str) -> Option<Pairing> {
     })
 }
 
+/// Whether a browser may pair at `address`: a Tailscale name, as `tailscale serve` serves
+/// the machine's listener at (decisions 11 D and 12 A), or 127.0.0.1, the machine the browser
+/// runs on, which `agentz-server pair` prints with Browsers alone. Never an address on this
+/// network: agent.1lc.uz's page can't reach the listener's TLS there.
+pub fn check_browser_address(address: &str) -> anyhow::Result<()> {
+    let host = address.trim().trim_end_matches('/');
+    let host = host.split_once("://").map_or(host, |(_, rest)| rest);
+    let host = host.strip_suffix("/connect").unwrap_or(host);
+    let host = match host.rsplit_once(':') {
+        Some((host, port)) if port.chars().all(|character| character.is_ascii_digit()) => host,
+        _ => host,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.ends_with(".ts.net") || matches!(host.as_str(), "127.0.0.1" | "localhost") {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "A browser reaches a machine at its Tailscale name (devbox1.tail4c2e.ts.net), as its \
+         Settings › Sharing shows with Browsers on."
+    )
+}
+
 /// A code as typed: "482 913" is "482913"; a link's secret stays as it is.
 pub fn normalize_code(code: &str) -> String {
     let code = code.trim();
@@ -135,6 +157,25 @@ mod tests {
         assert_eq!(parse("https://agent.1lc.uz/"), None);
         assert_eq!(normalize_code(" 482 913 "), "482913");
         assert_eq!(normalize_code("Zq9-secret"), "Zq9-secret");
+    }
+
+    #[test]
+    fn browsers_pair_only_at_tailscale_names() {
+        for address in [
+            "devbox1.tail4c2e.ts.net",
+            "https://devbox1.tail4c2e.ts.net/",
+            "devbox1.tail4c2e.ts.net:443",
+            "127.0.0.1:7400",
+        ] {
+            assert!(check_browser_address(address).is_ok(), "{address}");
+        }
+        for address in [
+            "192.168.1.40:7400",
+            "devbox1.lan.1lc.uz",
+            "100.101.7.12:7400",
+        ] {
+            assert!(check_browser_address(address).is_err(), "{address}");
+        }
     }
 
     #[test]

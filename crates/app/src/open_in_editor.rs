@@ -88,7 +88,7 @@ impl Choices {
                         target: target.clone(),
                         label: client.label().clone(),
                     }),
-                    _ => None,
+                    Transport::Local | Transport::Network => None,
                 }
             });
         let editors = order(

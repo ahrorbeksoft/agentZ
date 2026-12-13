@@ -114,6 +114,9 @@ impl Command {
         self.0.spawn()
     }
 
+    // The wrapper mirrors darwin's `output`; Linux opens pipes close-on-exec atomically, so no
+    // unrelated child inherits one and holds its end open past the command's exit.
+    #[allow(clippy::disallowed_methods)]
     pub async fn output(&mut self) -> std::io::Result<std::process::Output> {
         self.0.output().await
     }

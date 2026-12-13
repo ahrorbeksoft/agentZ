@@ -1,43 +1,39 @@
-//! Keeping the connection up: connecting to this Mac's server or over SSH, taking in the
-//! session and the server's events, and reconnecting with herdr's backoff when it drops.
+//! Keeping the connection up: connecting to this Mac's server, or to another machine over its
+//! routes (this network, Tailscale, SSH, in that order), taking in the session and the
+//! server's events, moving up to a better route as one answers, and reconnecting with
+//! herdr's backoff when it drops. How a machine is reached is [`native`]'s, or in a browser,
+//! `server_client/web.rs`'s: a WebSocket to the address it paired with.
 
 #[cfg(not(target_family = "wasm"))]
-use std::path::PathBuf;
-#[cfg(not(target_family = "wasm"))]
-use std::sync::Arc;
-use web_time::Instant;
+mod native;
+
+use std::time::Duration;
 
 use agentz_client::Connection;
-#[cfg(not(target_family = "wasm"))]
-use agentz_client::ssh::{Ssh, SshError, UploadProgress};
-#[cfg(not(target_family = "wasm"))]
-use agentz_protocol::ClientKind;
+use agentz_client::routes::Route;
 use agentz_protocol::agents::RegistrySnapshot;
 use agentz_protocol::artifacts::Artifact;
 use agentz_protocol::{Event, Request, Response};
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
-use futures::future::{Fuse, LocalBoxFuture};
+use futures::future::{Fuse, FusedFuture as _, LocalBoxFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{AsyncApp, Context, WeakEntity};
-#[cfg(not(target_family = "wasm"))]
-use http_client::HttpClient;
-#[cfg(not(target_family = "wasm"))]
-use ui::SharedString;
+use web_time::Instant;
 
 use crate::agent_icons::AgentIconStore;
 
-#[cfg(not(target_family = "wasm"))]
-use super::VERSION;
-#[cfg(not(target_family = "wasm"))]
-use super::server_binary::{remote_server_binary, server_binary};
 #[cfg(target_family = "wasm")]
-use super::web::{connect_prepared, prepare_connection};
+use super::web::{Connector, InstallOver};
 use super::{
     ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, PING_TIMEOUT,
     REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
     ServerClientEvent, Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
 };
+#[cfg(not(target_family = "wasm"))]
+use native::{Connector, InstallOver};
+#[cfg(not(target_family = "wasm"))]
+pub(super) use native::{runs_elsewhere, with_token};
 
 impl ServerClient {
     fn connected(&mut self, connection: Connection, is_outdated: bool, cx: &mut Context<Self>) {
@@ -255,42 +251,54 @@ impl ServerClient {
     }
 }
 
+/// How often, while connected, the round trip is measured and the routes above the one in
+/// use are tried (t3code moves back up as a route answers).
+const PROBE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// A connection over one of the machine's routes.
+pub(super) struct Connected {
+    pub(super) connection: Connection,
+    pub(super) events: agentz_client::Events,
+    pub(super) is_outdated: bool,
+    pub(super) route: Route,
+    /// On a network route of a machine with SSH: where its server is installed, as SSH
+    /// connecting would, which then tells whether the one running is outdated.
+    pub(super) install_over: Option<InstallOver>,
+}
+
+/// What trying the routes again while connected found.
+pub(super) struct Probe {
+    pub(super) notes: Vec<(Route, bool, Option<Duration>)>,
+    /// A higher route that connected, to move to.
+    pub(super) moved: Option<Connected>,
+}
+
 pub(super) async fn maintain_connection(
     this: WeakEntity<ServerClient>,
     transport: Transport,
     cx: &mut AsyncApp,
 ) {
-    #[cfg(not(target_family = "wasm"))]
-    let runtime = reqwest_client::runtime().handle().clone();
-    #[cfg(not(target_family = "wasm"))]
-    let http_client = cx.update(|cx| cx.http_client());
+    let connector = Connector::new(cx);
     let (min_delay, max_delay) = match transport {
         Transport::Local => (MIN_RETRY_DELAY, MAX_RETRY_DELAY),
-        _ => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
+        Transport::Ssh(_) | Transport::Network => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
     };
+    let (probe_now, mut probe_requests) = mpsc::unbounded();
+    if this
+        .update(cx, |this, _| this.routes.probe_now = Some(probe_now))
+        .is_err()
+    {
+        return;
+    }
     let mut delay = min_delay;
+    // A better route that connected, taken over without the user seeing a reconnect.
+    let mut moved: Option<Connected> = None;
     loop {
         // Shown while installing the server on the machine takes a while.
-        #[cfg(not(target_family = "wasm"))]
-        let (upload_progress, mut upload_updates) = mpsc::unbounded();
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let shows_progress = this.clone();
-            cx.spawn(async move |cx| {
-                while let Some(update) = upload_updates.next().await {
-                    let shown = shows_progress.update(cx, |this, cx| {
-                        this.upload_progress = Some(update);
-                        cx.notify();
-                    });
-                    if shown.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-        let connected = match prepare_connection(&transport) {
-            Ok(prepared) => {
+        let upload_progress = connector.show_upload_progress(&this, cx);
+        let connected = match moved.take() {
+            Some(connected) => Ok(connected),
+            None => {
                 let shown = this.update(cx, |this, cx| {
                     if this.status != MachineStatus::Connecting {
                         this.status = MachineStatus::Connecting;
@@ -300,25 +308,28 @@ pub(super) async fn maintain_connection(
                 if shown.is_err() {
                     return;
                 }
-                #[cfg(not(target_family = "wasm"))]
-                let prepared = Prepared {
-                    ssh: prepared,
-                    runtime: runtime.clone(),
-                    http_client: http_client.clone(),
-                    upload_progress,
+                let Some(connected) = connector.connect(&this, &upload_progress, cx).await else {
+                    return;
                 };
-                connect_prepared(prepared).await
+                connected
             }
-            Err(status) => Err(status),
         };
         let status = match connected {
-            Ok((connection, mut events, is_outdated)) => {
+            Ok(Connected {
+                connection,
+                mut events,
+                is_outdated,
+                route,
+                install_over,
+            }) => {
                 let connected_at = Instant::now();
                 let session = connection.request(Request::SubscribeSession);
                 let (check_connection, mut check_requests) = mpsc::unbounded();
                 if this
                     .update(cx, |this, cx| {
                         this.check_connection = Some(check_connection);
+                        this.routes.in_use = Some(route.clone());
+                        this.note_route(&route, true, None, cx);
                         this.connected(connection.clone(), is_outdated, cx)
                     })
                     .is_err()
@@ -333,7 +344,13 @@ pub(super) async fn maintain_connection(
                         .ok();
                 })
                 .detach();
+                if let Some(install_over) = install_over {
+                    connector.install_over(&this, install_over, &connection, upload_progress, cx);
+                }
                 let mut ping: Fuse<LocalBoxFuture<'static, bool>> = Fuse::terminated();
+                // The first measures the round trip at once.
+                let mut probing = connector.probe(&this, &connection, &route, cx);
+                let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                 let status = loop {
                     // The ping's answer arrives through the events, so they're taken meanwhile.
                     futures::select_biased! {
@@ -366,8 +383,38 @@ pub(super) async fn maintain_connection(
                                 break "agentz-server stopped answering";
                             }
                         }
+                        _ = probe_requests.next() => {
+                            if probing.is_terminated() {
+                                probing = connector.probe(&this, &connection, &route, cx);
+                            }
+                        }
+                        _ = probe_timer => {
+                            probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
+                            if probing.is_terminated() {
+                                probing = connector.probe(&this, &connection, &route, cx);
+                            }
+                        }
+                        probe = probing => {
+                            let applied = this.update(cx, |this, cx| {
+                                for (route, answers, round_trip) in &probe.notes {
+                                    this.note_route(route, *answers, *round_trip, cx);
+                                }
+                            });
+                            if applied.is_err() {
+                                return;
+                            }
+                            if let Some(better) = probe.moved {
+                                log::info!("moving to {} {}", better.route.kind.label(), better.route.shown);
+                                connection.close();
+                                moved = Some(better);
+                                break "moved to a better route";
+                            }
+                        }
                     }
                 };
+                if moved.is_some() {
+                    continue;
+                }
                 // Brief connections don't reset the backoff, so a server that keeps dropping
                 // isn't hammered.
                 if connected_at.elapsed() >= STABLE_CONNECTION_PERIOD
@@ -416,161 +463,4 @@ pub(super) async fn maintain_connection(
             return;
         }
     }
-}
-
-/// What connecting needs, besides `ssh` for another machine.
-#[cfg(not(target_family = "wasm"))]
-struct Prepared {
-    ssh: Option<Ssh>,
-    runtime: tokio::runtime::Handle,
-    http_client: Arc<dyn HttpClient>,
-    upload_progress: mpsc::UnboundedSender<UploadProgress>,
-}
-
-/// The session, and whether the server is older than the one installed.
-#[cfg(not(target_family = "wasm"))]
-async fn connect_prepared(
-    prepared: Prepared,
-) -> Result<(Connection, agentz_client::Events, bool), MachineStatus> {
-    connect(
-        &prepared.runtime,
-        prepared.ssh,
-        prepared.http_client,
-        prepared.upload_progress,
-    )
-    .await
-    .map_err(status_after)
-}
-
-/// What a failed connection leaves the machine as.
-#[cfg(not(target_family = "wasm"))]
-fn status_after(error: SshError) -> MachineStatus {
-    if let Some(mismatch) = error
-        .protocol_mismatch
-        .as_ref()
-        .filter(|mismatch| mismatch.server_is_older())
-    {
-        MachineStatus::NeedsUpdate {
-            server_version: mismatch.server_version.clone().into(),
-        }
-    } else if error.needs_attention {
-        MachineStatus::Attention {
-            error: error.message.into(),
-            hint: error.hint.map(SharedString::from),
-        }
-    } else {
-        MachineStatus::Reconnecting(error.message.into())
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-/// What reaches the machine: nothing for this Mac, `ssh` for another.
-fn prepare_connection(transport: &Transport) -> Result<Option<Ssh>, MachineStatus> {
-    match transport {
-        Transport::Local => Ok(None),
-        Transport::Ssh(target) => {
-            Ssh::new(target)
-                .map(Some)
-                .map_err(|error| MachineStatus::Attention {
-                    error: format!("{error:#}").into(),
-                    hint: None,
-                })
-        }
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-/// The session, and whether the server is older than the one installed.
-async fn connect(
-    runtime: &tokio::runtime::Handle,
-    ssh: Option<Ssh>,
-    http_client: Arc<dyn HttpClient>,
-    upload_progress: mpsc::UnboundedSender<UploadProgress>,
-) -> Result<(Connection, agentz_client::Events, bool), SshError> {
-    match ssh {
-        None => connect_local(runtime)
-            .await
-            .map(|(connection, events)| {
-                let is_outdated = local_server_is_outdated(&connection);
-                (connection, events, is_outdated)
-            })
-            .map_err(|error| SshError {
-                message: format!("{error:#}"),
-                needs_attention: false,
-                hint: None,
-                protocol_mismatch: error
-                    .downcast_ref::<agentz_client::ProtocolMismatch>()
-                    .cloned(),
-            }),
-        Some(ssh) => runtime
-            .spawn(async move {
-                agentz_client::ssh::connect(
-                    &ssh,
-                    VERSION,
-                    move |platform| remote_server_binary(http_client, platform),
-                    ClientKind::App,
-                    move |update| {
-                        upload_progress.unbounded_send(update).ok();
-                    },
-                )
-                .await
-            })
-            .await
-            .map_err(|error| SshError {
-                message: format!("the connection task ended: {error}"),
-                needs_attention: false,
-                hint: None,
-                protocol_mismatch: None,
-            })?
-            .map(|connected| {
-                (
-                    connected.connection,
-                    connected.events,
-                    connected.is_outdated,
-                )
-            }),
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-/// Whether the binary next to the app changed since the server started from it, as after
-/// `cargo build` or installing a new version, or the server runs another binary.
-fn local_server_is_outdated(connection: &Connection) -> bool {
-    if runs_elsewhere(connection.welcome()).is_some() {
-        return true;
-    }
-    let Some(started_from) = connection.welcome().binary_modified else {
-        return false;
-    };
-    let installed = server_binary()
-        .ok()
-        .and_then(|path| std::fs::metadata(path).ok())
-        .and_then(|metadata| metadata.modified().ok())
-        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|modified| u64::try_from(modified.as_millis()).ok());
-    installed.is_some_and(|installed| installed != started_from)
-}
-
-#[cfg(not(target_family = "wasm"))]
-/// The binary this Mac's server runs, when it isn't the app's own.
-pub(super) fn runs_elsewhere(welcome: &agentz_protocol::ServerWelcome) -> Option<PathBuf> {
-    let executable = welcome.executable.clone()?;
-    let own = server_binary().ok()?;
-    let own = std::fs::canonicalize(&own).unwrap_or(own);
-    (executable != own).then_some(executable)
-}
-
-#[cfg(not(target_family = "wasm"))]
-/// Connects to this Mac's server, starting it first if nothing is listening.
-async fn connect_local(
-    runtime: &tokio::runtime::Handle,
-) -> Result<(Connection, agentz_client::Events)> {
-    let socket = paths::server_socket();
-    let version = VERSION.to_string();
-    match agentz_client::connect_local(runtime, &socket, ClientKind::App, version.clone()).await {
-        Ok(connected) => return Ok(connected),
-        Err(error) => log::info!("starting agentz-server ({error:#})"),
-    }
-    agentz_client::start_local_server(runtime, &server_binary()?).await?;
-    agentz_client::connect_local(runtime, &socket, ClientKind::App, version).await
 }

@@ -133,6 +133,9 @@ impl Shell {
                         SettingsPageEvent::EditMachine(profile) => {
                             this.open_machine_modal(profile.as_ref(), window, cx)
                         }
+                        SettingsPageEvent::PairMachine(found) => {
+                            this.open_pair_modal(found.clone(), window, cx)
+                        }
 
                         SettingsPageEvent::Confirm(request) => {
                             this.open_confirm_dialog(request.clone(), window, cx)

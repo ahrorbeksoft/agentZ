@@ -23,6 +23,7 @@ use crate::spaces_view::PaneKey;
 use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::{Artifact, PageTheme};
 
+mod found;
 mod project_groups;
 mod relay;
 mod sync;
@@ -217,8 +218,11 @@ pub struct Machines {
     /// In a browser, what [`Machines::local`] gives before any machine is paired.
     #[cfg(target_family = "wasm")]
     no_machine: Entity<ServerClient>,
+    /// Servers found on this network or the tailnet that aren't added.
+    found: Vec<crate::discovery::FoundMachine>,
     _settings_subscription: Subscription,
     _wake_subscription: Subscription,
+    _discovery_subscription: Option<Subscription>,
 }
 
 impl EventEmitter<MachinesEvent> for Machines {}
@@ -227,13 +231,14 @@ struct GlobalMachines(Entity<Machines>);
 
 impl Global for GlobalMachines {}
 
-/// How the app reaches a saved machine: over SSH, or from a browser, at the address it
-/// paired with.
+/// How the app reaches a saved machine: over SSH and the routes found for it, or, added from
+/// Found, over the network alone.
 pub fn transport_of(profile: &MachineProfile) -> Transport {
-    #[cfg(target_family = "wasm")]
-    return Transport::Web(profile.target.clone());
-    #[cfg(not(target_family = "wasm"))]
-    Transport::Ssh(profile.target.clone())
+    if profile.target.trim().is_empty() {
+        Transport::Network
+    } else {
+        Transport::Ssh(profile.target.clone())
+    }
 }
 
 /// What the machine the app runs on is called.
@@ -257,9 +262,11 @@ pub fn init(cx: &mut App) {
             project_groups_cache: RefCell::new(None),
             #[cfg(target_family = "wasm")]
             no_machine: ServerClient::new_unconnected(LOCAL_MACHINE_NAME.into(), cx),
+            found: Vec::new(),
             _settings_subscription: cx
                 .observe(&settings, |this: &mut Machines, _, cx| this.sync(cx)),
             _wake_subscription: Machines::observe_wake(cx),
+            _discovery_subscription: Machines::observe_discovery(cx),
         };
         // A browser runs no server: it has only the machines it paired with.
         #[cfg(not(target_family = "wasm"))]
@@ -290,22 +297,31 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             shared_list_attempts: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
+            found: Vec::new(),
             _settings_subscription: cx.observe(&settings, |this: &mut Machines, _, cx| {
                 this.sync_servers(cx)
             }),
             _wake_subscription: Machines::observe_wake(cx),
+            _discovery_subscription: Machines::observe_discovery(cx),
         };
         for client in clients {
             this.add(client, cx);
         }
         // As a connection would, so the views' tests start from what's already been sent.
         this.sync_servers(cx);
+        this.sync_found(cx);
         this
     });
     cx.set_global(GlobalMachines(machines));
 }
 
 impl Machines {
+    /// The app's, when it was started (a dialog's tests may have none).
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<GlobalMachines>()
+            .map(|global| global.0.clone())
+    }
+
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalMachines>().0.clone()
     }
@@ -360,6 +376,14 @@ impl Machines {
                 client.read(cx).machine_icon().kind()
             });
         machine_kind_icon(&kind)
+    }
+
+    /// The mark of the route the machine's server is reached by (Wi-Fi for this network, the
+    /// network for Tailscale, a terminal for SSH), shown beside its name; none for This Mac.
+    pub fn route_mark(&self, machine: MachineId, cx: &App) -> Option<IconName> {
+        let client = self.client(machine, cx)?;
+        let route = client.read(cx).route_in_use()?;
+        crate::server_client::route_mark(route.kind)
     }
 
     pub fn has_remotes(&self) -> bool {
@@ -439,6 +463,8 @@ impl Machines {
             vec![
                 cx.observe(&client, |this, _, cx| {
                     this.sync_servers(cx);
+                    this.sync_machine_ids(cx);
+                    this.sync_found(cx);
                     cx.notify()
                 }),
                 cx.observe(&projects, |this, _, cx| {

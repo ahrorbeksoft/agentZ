@@ -39,6 +39,9 @@ pub mod self_update;
 mod server;
 #[cfg(unix)]
 pub mod service;
+#[cfg(windows)]
+#[path = "service_windows.rs"]
+pub mod service;
 mod skills;
 mod spaces;
 mod storage;
@@ -287,6 +290,11 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
 impl ServerHandle {
     pub fn machine(&self) -> &MachineInfo {
         &self.welcome.machine
+    }
+
+    /// The agentZ version the server runs.
+    pub fn version(&self) -> &str {
+        &self.welcome.server_version
     }
 
     /// Serves one client on the stream until either side closes it.

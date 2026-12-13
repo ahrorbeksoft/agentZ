@@ -33,9 +33,13 @@ pub(super) async fn serve(
     loopback: bool,
 ) -> Result<()> {
     let browsers = network.settings().browsers;
-    let mut through_tailscale = false;
+    let mut tailscale_user: Option<String> = None;
     let check = |request: &Request, response: Response| {
-        through_tailscale = request.headers().contains_key(TAILSCALE_USER_HEADER);
+        tailscale_user = request
+            .headers()
+            .get(TAILSCALE_USER_HEADER)
+            .and_then(|login| login.to_str().ok())
+            .map(str::to_string);
         check_request(request, browsers).map(|()| response)
     };
     let config = WebSocketConfig::default()
@@ -48,18 +52,39 @@ pub(super) async fn serve(
     .await
     .context("its request timed out")?
     .context("refused its request")?;
-    let route = match (loopback, through_tailscale) {
+    // `tailscale serve` names the tailnet user only on what it hands over to 127.0.0.1.
+    let tailscale_user = tailscale_user.filter(|_| loopback);
+    let route = match (loopback, tailscale_user.is_some()) {
         (false, _) => DeviceRoute::ThisNetwork,
         (true, true) => DeviceRoute::Tailscale,
         (true, false) => DeviceRoute::ThisMachine,
     };
 
-    let hello = tokio::time::timeout(HELLO_TIMEOUT, next_body(&mut socket))
-        .await
-        .context("it didn't say who it is")??
-        .context("it closed the connection")?;
-    let hello: NetworkHello = serde_json::from_slice(&hello).context("decoding its hello")?;
-    let (device, token) = match network.admit(hello) {
+    // Asked which server this is first (another server finding the tailnet's servers for a
+    // browser), it says, and waits for the hello.
+    let hello = loop {
+        let hello = tokio::time::timeout(HELLO_TIMEOUT, next_body(&mut socket))
+            .await
+            .context("it didn't say who it is")??
+            .context("it closed the connection")?;
+        let hello: NetworkHello = serde_json::from_slice(&hello).context("decoding its hello")?;
+        if hello != NetworkHello::Identify {
+            break hello;
+        }
+        let answer = match network.server_identity() {
+            Some(identity) => NetworkWelcome::Server(identity),
+            None => NetworkWelcome::Refused("The server is starting.".into()),
+        };
+        send_json(&mut socket, &answer).await?;
+    };
+    let admitted = match (hello, tailscale_user) {
+        (NetworkHello::Tailnet { name, kind }, Some(login)) => {
+            let peer = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+            network.admit_tailnet(peer, Some(login), name, kind).await
+        }
+        (hello, _) => network.admit(hello),
+    };
+    let (device, token) = match admitted {
         Ok(admitted) => admitted,
         Err(reason) => {
             send_json(&mut socket, &NetworkWelcome::Refused(reason.clone())).await?;
@@ -153,7 +178,7 @@ fn check_request(request: &Request, browsers: bool) -> Result<(), ErrorResponse>
 }
 
 /// The next message's bytes, skipping pings and pongs; `None` once it's closed.
-async fn next_body<S>(messages: &mut S) -> Result<Option<Vec<u8>>>
+pub(super) async fn next_body<S>(messages: &mut S) -> Result<Option<Vec<u8>>>
 where
     S: futures::Stream<Item = Result<Message, async_tungstenite::tungstenite::Error>> + Unpin,
 {

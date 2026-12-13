@@ -17,6 +17,7 @@ use crate::app_settings::MachineProfile;
 use crate::command_palette::CommandPalette;
 use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::go_to_picker::{GoToPicker, thread_places};
+#[cfg(not(target_family = "wasm"))]
 use crate::machine_modal::MachineModal;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
@@ -303,24 +304,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Decision 13 B: a browser adds machines by pairing with them.
+        // Decision 13 B: a browser adds machines by pairing with them, and there's nothing to
+        // edit in one it paired with.
         #[cfg(target_family = "wasm")]
         if profile.is_none() {
-            self.open_pair_modal(None, window, cx);
-            return;
+            self.open_browser_pairing(None, window, cx);
         }
-        let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
-        let subscription =
-            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_modal(window, cx);
-            });
-        self.machine_modal = Some((modal.into(), subscription));
-        cx.notify();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
+            let subscription =
+                cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                    this.dismiss_modal(window, cx);
+                });
+            self.machine_modal = Some((modal.into(), subscription));
+            cx.notify();
+        }
     }
 
     /// The web app's Add Machine, filled in from a pairing link when it's given one.
     #[cfg(target_family = "wasm")]
-    pub(crate) fn open_pair_modal(
+    pub(crate) fn open_browser_pairing(
         &mut self,
         pairing: Option<crate::pairing::Pairing>,
         window: &mut Window,
@@ -339,6 +343,39 @@ impl Shell {
             });
         self.machine_modal = Some((modal.into(), subscription));
         cx.notify();
+    }
+
+    /// Found's Add: the machine dialog, asking for the found server's code.
+    pub(super) fn open_pair_modal(
+        &mut self,
+        found: crate::discovery::FoundMachine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A browser pairs at the found server's `tailscale serve` name.
+        #[cfg(target_family = "wasm")]
+        {
+            let address = found
+                .routes
+                .first()
+                .map(|route| route.address.clone())
+                .unwrap_or_default();
+            let pairing = crate::pairing::Pairing {
+                address,
+                code: String::new(),
+            };
+            self.open_browser_pairing(Some(pairing), window, cx);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let modal = cx.new(|cx| MachineModal::for_found(found, window, cx));
+            let subscription =
+                cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                    this.dismiss_modal(window, cx);
+                });
+            self.machine_modal = Some((modal.into(), subscription));
+            cx.notify();
+        }
     }
 
     pub(super) fn open_confirm_dialog(

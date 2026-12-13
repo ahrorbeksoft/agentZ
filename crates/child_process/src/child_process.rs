@@ -157,12 +157,28 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[cfg(windows)]
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-Command", script]);
+        command
+    }
+
     /// A process the command leaves behind with its output open, as a process started at the
-    /// same moment elsewhere can be, doesn't hold its output up.
+    /// same moment elsewhere can be, doesn't hold its output up. Windows marks each inherited
+    /// handle itself, so the pipe-inheritance pitfall this reproduces is Unix's.
+    #[cfg(unix)]
     #[tokio::test]
     async fn output_held_open_past_the_exit_doesnt_hold_it_up() {
         let started = Instant::now();
-        let output = output(Command::new("/bin/sh").args(["-c", "echo held; sleep 5 &"]))
+        let output = output(&mut shell("echo held; sleep 5 &"))
             .await
             .expect("runs");
         assert!(output.status.success());
@@ -174,11 +190,25 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn output_reads_a_windows_command() {
+        let output = output(&mut shell("[Console]::Out.Write('held')"))
+            .await
+            .expect("runs");
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"held");
+    }
+
     /// Output past the limit stops the command, keeping what came before it.
     #[tokio::test]
     async fn stops_a_command_printing_past_its_limit() {
-        let child = Command::new("/bin/sh")
-            .args(["-c", "echo 1234567890; sleep 5"])
+        let script = if cfg!(windows) {
+            "[Console]::Out.Write('1234567890'); Start-Sleep 5"
+        } else {
+            "echo 1234567890; sleep 5"
+        };
+        let child = shell(script)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -194,7 +224,12 @@ mod tests {
     /// Input in a file ends where the file does, so a command reading it all finishes.
     #[tokio::test]
     async fn input_ends_where_its_bytes_do() {
-        let child = Command::new("/bin/cat")
+        let script = if cfg!(windows) {
+            "[Console]::Out.Write([Console]::In.ReadToEnd())"
+        } else {
+            "cat"
+        };
+        let child = shell(script)
             .stdin(input(b"all of it").expect("writes the input"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -205,10 +240,11 @@ mod tests {
     }
 
     /// What's left of a pipe ends with it, or soon after when another process holds it.
+    /// Windows marks each inherited handle itself, so the pipe-inheritance case is Unix's.
+    #[cfg(unix)]
     #[tokio::test]
     async fn reads_the_rest_of_a_pipe_held_open() {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "echo said >&2; sleep 5 &"])
+        let mut child = shell("echo said >&2; sleep 5 &")
             .stderr(Stdio::piped())
             .spawn()
             .expect("runs");

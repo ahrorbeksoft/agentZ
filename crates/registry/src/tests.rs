@@ -1,13 +1,12 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::*;
 use crate::download::AssetKind;
 use crate::index::registry_agents_from_index;
 use crate::install::{
-    RegistryArchiveKind, binary_command_path, bounded_npm_package_spec, install_npm_package,
-    read_package_executable, registry_archive_kind_for_url, runs_with_node,
+    RegistryArchiveKind, binary_command_path, bounded_npm_package_spec, read_package_executable,
+    registry_archive_kind_for_url, runs_with_node,
 };
-use crate::node_runtime::Node;
 use futures::StreamExt as _;
 
 const SAMPLE_INDEX: &str = r#"{
@@ -96,6 +95,10 @@ fn npm_package_spec_is_bounded() {
 #[tokio::test]
 async fn npm_installs_the_registry_version_and_the_range_only_when_refused() {
     use std::os::unix::fs::PermissionsExt as _;
+    use std::path::PathBuf;
+
+    use crate::install::install_npm_package;
+    use crate::node_runtime::Node;
 
     let dir = tempfile::tempdir().expect("temp dir");
     let calls = dir.path().join("calls");

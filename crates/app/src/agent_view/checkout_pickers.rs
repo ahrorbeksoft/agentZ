@@ -461,6 +461,7 @@ impl AgentView {
                 let row = CopyRow {
                     machine_icon: machines.machine_icon(*member_machine, cx),
                     machine: machines.label(*member_machine, cx),
+                    route_mark: machines.route_mark(*member_machine, cx),
                     folder: folder.into(),
                     status,
                     unusable,
@@ -547,6 +548,7 @@ impl AgentView {
                 let row = CopyRow {
                     machine_icon: machines.machine_icon(member_machine, cx),
                     machine: machines.label(member_machine, cx),
+                    route_mark: machines.route_mark(member_machine, cx),
                     folder: SharedString::default(),
                     status: None,
                     unusable,

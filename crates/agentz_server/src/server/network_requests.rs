@@ -29,7 +29,10 @@ impl Server {
                 // Answered once the listener has started or stopped, with how that went.
                 Ok(()) => {
                     self.spawn_then(
-                        async move { network.apply(false).await },
+                        async move {
+                            network.refresh_tailscale().await;
+                            network.apply(false).await
+                        },
                         move |server, ()| {
                             let status = server.network.status();
                             server.respond(
@@ -43,6 +46,19 @@ impl Server {
                 }
                 Err(error) => Err(error),
             },
+            NetworkRequest::BrowserServers => {
+                self.spawn_then(
+                    async move { network.browser_servers().await },
+                    move |server, servers| {
+                        server.respond(
+                            client,
+                            id,
+                            Ok(Response::Network(NetworkResponse::BrowserServers(servers))),
+                        );
+                    },
+                );
+                return;
+            }
             NetworkRequest::CreatePairing => network
                 .create_pairing()
                 .map(|offer| Response::Network(NetworkResponse::Pairing(offer))),

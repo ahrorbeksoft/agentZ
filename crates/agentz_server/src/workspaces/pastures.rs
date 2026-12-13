@@ -7,7 +7,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::workspace::PastureSupport;
-use anyhow::{Context as _, Result, anyhow};
+#[cfg(target_os = "macos")]
+use anyhow::anyhow;
+use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
 use super::remove_folder;
@@ -369,8 +371,14 @@ pub(super) async fn pasture_support(repo: &Path, data_dir: &Path) -> PastureSupp
     }
 }
 
+/// Windows pastures copy in full until Dev Drive copy-on-write cloning is implemented.
+#[cfg(windows)]
+pub(super) async fn pasture_support(_repo: &Path, _data_dir: &Path) -> PastureSupport {
+    PastureSupport::FullCopy
+}
+
 /// Reflinks only work within one file system; elsewhere cow copies in full.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[allow(
     clippy::disallowed_methods,
     reason = "the probe's copy runs on a blocking thread"

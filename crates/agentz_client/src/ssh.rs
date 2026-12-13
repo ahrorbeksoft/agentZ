@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail};
+#[cfg(unix)]
+use anyhow::Context as _;
+use anyhow::{Result, bail};
 use sha2::{Digest as _, Sha256};
 
 mod connect;
@@ -19,7 +21,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub use connect::{Connected, UploadProgress, connect, connect_bare};
+pub use connect::{Connected, UploadProgress, connect, connect_bare, install};
 pub use forwards::{HeldForward, LocalForward};
 
 /// Printed before a remote command's own output, so whatever the user's shell startup files
@@ -323,7 +325,8 @@ fn ssh_program() -> PathBuf {
 }
 
 /// The control socket, `%C` being the hash of the host, port and user ssh ends up with, so
-/// machines behind one gateway each get their own.
+/// machines behind one gateway each get their own. Windows' OpenSSH has no ControlMaster.
+#[cfg(unix)]
 fn shared_control_path() -> Option<PathBuf> {
     match control_directory() {
         Ok(directory) => Some(directory.join("%C")),
@@ -334,6 +337,12 @@ fn shared_control_path() -> Option<PathBuf> {
     }
 }
 
+#[cfg(windows)]
+fn shared_control_path() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(unix)]
 fn control_directory() -> Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 
