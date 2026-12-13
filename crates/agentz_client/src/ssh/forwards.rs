@@ -130,6 +130,7 @@ impl Ssh {
             .as_ref()
             .context("there's no shared SSH connection to forward it through")?;
         let mut command = tokio::process::Command::new(&self.program);
+        child_process::without_window(&mut command);
         command
             .arg("-o")
             .arg(format!("ControlPath={}", control_path.display()))

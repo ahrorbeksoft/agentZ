@@ -8,6 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A server's answer to a bare request: what it did, or why it didn't.
+pub type BareResult = std::result::Result<BareResponse, UpdateFailure>;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BareClientMessage {
     pub id: u64,

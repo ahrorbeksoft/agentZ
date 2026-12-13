@@ -284,9 +284,12 @@ impl AddProjectModal {
     }
 
     fn choose_machine(&mut self, machine: MachineId, cx: &mut Context<Self>) {
+        // A browser's This Mac is the first machine it paired with, so its folders are browsed
+        // as any other machine's are.
+        let picks_local_folder = machine == MachineId::Local && cfg!(not(target_family = "wasm"));
         match machine {
-            MachineId::Local => cx.emit(AddProjectModalEvent::ChooseLocalFolder),
-            MachineId::Remote(_) => {
+            _ if picks_local_folder => cx.emit(AddProjectModalEvent::ChooseLocalFolder),
+            _ => {
                 if self.machines.read(cx).is_online(machine, cx) {
                     self.go_to(Step::Path(machine), cx);
                 }
@@ -356,16 +359,17 @@ impl AddProjectModal {
         };
         let client = client.read(cx);
         let is_offline = !client.is_online();
-        let detail: SharedString = match (machine, is_offline) {
-            (MachineId::Local, _) => "Choose a folder…".into(),
-            (MachineId::Remote(_), true) => "Offline".into(),
-            (MachineId::Remote(_), false) => client
+        let picks_local_folder = machine == MachineId::Local && cfg!(not(target_family = "wasm"));
+        let detail: SharedString = match (picks_local_folder, is_offline) {
+            (true, _) => "Choose a folder…".into(),
+            (false, true) => "Offline".into(),
+            (false, false) => client
                 .connection()
                 .map(|connection| connection.welcome().machine.hostname.clone())
                 .unwrap_or_default()
                 .into(),
         };
-        let is_disabled = is_offline && machine != MachineId::Local;
+        let is_disabled = is_offline && !picks_local_folder;
         ListItem::new(("add-project-machine", index))
             .inset(true)
             .spacing(ListItemSpacing::Sparse)

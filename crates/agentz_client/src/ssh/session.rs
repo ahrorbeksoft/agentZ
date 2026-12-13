@@ -57,6 +57,7 @@ impl Ssh {
     /// strictly, give up on a dead network, and share one connection per machine.
     pub(super) fn command(&self, remote_command: &str) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
+        child_process::without_window(&mut command);
         // Compress the first connection too: multiplexed sessions inherit the master's.
         command.arg("-C");
         if let Some(control_path) = &self.control_path {
@@ -83,6 +84,7 @@ impl Ssh {
     #[cfg(unix)]
     fn control_command(&self, control_path: &Path) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
+        child_process::without_window(&mut command);
         command
             .arg("-C")
             .arg("-o")
@@ -210,6 +212,7 @@ impl Ssh {
     #[cfg(unix)]
     async fn expanded_control_path(&self, control_path: &Path) -> Option<PathBuf> {
         let mut command = tokio::process::Command::new(&self.program);
+        child_process::without_window(&mut command);
         command
             .arg("-o")
             .arg(format!("ControlPath={}", control_path.display()))

@@ -7,8 +7,8 @@
 //! stay on the button's list with Retry, and a failed hand-off asks at once, as today, whether
 //! to restart the old server.
 
-// A browser can't have a server download its release yet (that runs over the bare
-// connection), so that path's helpers go unused there.
+// A browser has no copy of a server to send when a machine can't reach its release, so that
+// path's helpers go unused there.
 #![cfg_attr(
     target_family = "wasm",
     allow(unused_imports, unused_variables, dead_code)
@@ -262,16 +262,19 @@ async fn update_server(
                     Err(error) => Asked::HandOffFailed(format!("{error:#}")),
                 }
             }
-            // The release is read over the server's bare connection, which a browser
-            // doesn't have yet.
-            #[cfg(target_family = "wasm")]
-            How::Download => Asked::Failed(
-                "Update it from the machine's app or `agentz-server update --latest`.".into(),
-            ),
-            #[cfg(not(target_family = "wasm"))]
             How::Download => {
                 let (sender, mut steps) = mpsc::unbounded();
                 let update = client.read_with(cx, |client, cx| {
+                    // A browser has no copy of a server to send when the machine can't reach
+                    // the release.
+                    #[cfg(target_family = "wasm")]
+                    return client.update_server_from_release(
+                        server.to.clone(),
+                        stop_running_turns,
+                        sender,
+                        cx,
+                    );
+                    #[cfg(not(target_family = "wasm"))]
                     client.update_server_from_release(
                         server.to.clone(),
                         stop_running_turns,

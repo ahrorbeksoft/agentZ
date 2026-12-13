@@ -151,7 +151,7 @@ async fn run(host: &ServiceHost, arguments: &str) -> Result<String> {
         ServiceHost::Local => {
             let binary = server_binary()?;
             let output = child_process::output(
-                tokio::process::Command::new(&binary)
+                child_process::without_window(&mut tokio::process::Command::new(&binary))
                     .arg("service")
                     .args(arguments.split(' ')),
             )

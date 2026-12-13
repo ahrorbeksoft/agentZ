@@ -342,7 +342,8 @@ impl SettingsPage {
             section: Section::General,
             project_copies: Vec::new(),
             name_input,
-            agents_machine: MachineId::Local,
+            // A browser has no machine of its own: it opens on the first it paired with.
+            agents_machine: Machines::local(cx).read(cx).machine(),
             titles_scope: sharing::MachineScope::Shared,
             lists_shared: true,
             storage_shared: false,
@@ -709,7 +710,9 @@ impl Render for SettingsPage {
             .rounded(SETTINGS_CORNER_RADIUS)
             .border_1()
             .border_color(colors.border)
-            .bg(colors.editor_background)
+            // Solid while a picture shows: the see-through theme's editor color is clear, and
+            // the page opens over the thread, which would show through it.
+            .bg(crate::window_background::solid_editor_background(cx))
             .child(self.render_nav(window, cx))
             .child(
                 v_flex()

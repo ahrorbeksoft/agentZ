@@ -144,10 +144,12 @@ impl SettingsPage {
         let Some(client) = self.machines.read(cx).client(shared_key.machine, cx) else {
             return;
         };
-        let has_local_copy = self
-            .group_members(key, cx)
-            .iter()
-            .any(|(copy, _)| copy.machine == MachineId::Local);
+        // A browser's files aren't on any machine, so it picks among the project's own files.
+        let has_local_copy = cfg!(not(target_family = "wasm"))
+            && self
+                .group_members(key, cx)
+                .iter()
+                .any(|(copy, _)| copy.machine == MachineId::Local);
         let page = cx.weak_entity();
         let on_pick_external = has_local_copy.then(|| {
             let page = page.clone();

@@ -3,7 +3,7 @@
 use std::io;
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::LocalFree;
@@ -11,15 +11,19 @@ use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// The pipe is machine-wide, so the user's SID hash keeps other users' servers apart without
-/// naming the account in the pipe's path.
-pub fn server_pipe() -> PathBuf {
-    let identity = user_sid().unwrap_or_else(|error| {
+/// The pipe is machine-wide, so a hash of the user's SID keeps other users' servers apart
+/// without naming the account in the pipe's path; and of the data directory, which has a
+/// server of its own as `server.sock` gives it on Unix (a scratch `AGENTZ_DATA_DIR`'s, a
+/// test's), so one never reaches the user's own; lowercased first, as Windows' paths ignore case.
+pub fn server_pipe(data_dir: &Path) -> PathBuf {
+    let user = user_sid().unwrap_or_else(|error| {
         let domain = std::env::var("USERDOMAIN").unwrap_or_default();
         let name = std::env::var("USERNAME").unwrap_or_default();
         log_fallback(&error);
         format!("{domain}\\{name}")
     });
+    let folder = data_dir.to_string_lossy().to_lowercase();
+    let identity = format!("{user}\n{folder}");
     PathBuf::from(format!(r"\\.\pipe\agentz-{:016x}", stable_hash(&identity)))
 }
 
@@ -104,9 +108,17 @@ mod tests {
 
     #[test]
     fn pipe_name_is_local_and_hashed() {
-        let path = server_pipe();
+        let path = server_pipe(Path::new(r"C:\Users\dana\.agentz"));
         let text = path.to_string_lossy();
         assert!(text.starts_with(r"\\.\pipe\agentz-"));
         assert!(!text.contains("S-1-"));
+        assert!(!text.contains("dana"));
+    }
+
+    #[test]
+    fn each_data_directory_has_its_own_pipe() {
+        let home = server_pipe(Path::new(r"C:\Users\dana\.agentz"));
+        assert_eq!(home, server_pipe(Path::new(r"C:\USERS\Dana\.agentz")));
+        assert_ne!(home, server_pipe(Path::new(r"C:\Temp\az\data")));
     }
 }

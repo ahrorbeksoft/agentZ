@@ -554,6 +554,10 @@ fn server_listening(socket: &Path) -> bool {
     reason = "runs before any async runtime, so there's nothing to block"
 )]
 fn start() -> Result<()> {
+    // Started at login from the Run entry, Windows gave `start` a console window of its own:
+    // let go of it at once, so it closes, rather than showing until the server is up.
+    #[cfg(windows)]
+    leave_own_console();
     let socket = paths::server_socket();
     if server_listening(&socket) {
         return Ok(());
@@ -595,17 +599,34 @@ fn spawn_server(executable: &Path) -> Result<std::process::Child> {
         .stdout(log.try_clone().context("opening the log")?)
         .stderr(log);
     // Its own process group, so signals for the app's or the terminal's don't reach it. On
-    // Windows it is detached from the console, so Ctrl+C and console closing don't reach it.
+    // Windows it gets a console of its own with no window, so Ctrl+C and closing the one it
+    // was started from don't reach it, and the programs it runs (git, agents, their shells)
+    // share that hidden console rather than each opening a window, as they would from a
+    // process with none.
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
     command.creation_flags(
         windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
-            | windows_sys::Win32::System::Threading::DETACHED_PROCESS,
+            | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
     );
     command
         .spawn()
         .with_context(|| format!("starting {} run", executable.display()))
+}
+
+/// Frees the console when no other process shares it: one Windows opened for this process
+/// alone (a Run entry, a double-click), not the terminal it was run from.
+#[cfg(windows)]
+fn leave_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut processes = [0u32; 2];
+    // SAFETY: the buffer holds as many ids as the length given.
+    let sharing = unsafe { GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) };
+    if sharing == 1 {
+        // SAFETY: nothing here holds the console's handles past this point.
+        unsafe { FreeConsole() };
+    }
 }
 
 /// Waits for a server to listen on the socket, checking `check` meanwhile.

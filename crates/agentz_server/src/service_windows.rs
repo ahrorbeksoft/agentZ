@@ -249,7 +249,7 @@ pub async fn start(definition: &ServiceDefinition) -> Result<()> {
         .stderr(Stdio::from(log))
         .creation_flags(
             windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
-                | windows_sys::Win32::System::Threading::DETACHED_PROCESS,
+                | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
     if let Some(data_dir) = &definition.data_dir {
         command.env(DATA_DIR_ENV_VAR, data_dir);

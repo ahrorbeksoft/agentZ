@@ -12,7 +12,7 @@ use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, new_text_input};
 use super::{SkillsPage, render_error};
 use crate::controls::{ActionButton, ActionStyle, field_frame, field_label, text_field};
-use crate::shared_settings::{self, SharedSection};
+use crate::shared_settings::{SharedSection, skill_files};
 
 /// The key context of Create a Skill's body, where Enter starts a new line (bound in
 /// [`super::init`]).
@@ -124,7 +124,6 @@ impl SettingsPage {
     fn save_skill_form(&mut self, cx: &mut Context<Self>) {
         let client = self.agents_client(cx);
         let store = self.app_settings.clone();
-        let root = store.read(cx).shared_skills_folder().clone();
         let SkillsPage::Create(form) = &mut self.skills_page else {
             return;
         };
@@ -156,9 +155,7 @@ impl SettingsPage {
                 }
                 MachineScope::Shared => {
                     let created = cx
-                        .background_spawn(async move {
-                            shared_settings::create_skill(&root, &name, &description, &body)
-                        })
+                        .update(|cx| skill_files::create(&name, &description, &body, cx))
                         .await;
                     created.map(|skill| {
                         store.update(cx, |store, cx| {

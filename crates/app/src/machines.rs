@@ -357,6 +357,11 @@ impl Machines {
     }
 
     pub fn client(&self, machine: MachineId, cx: &App) -> Option<Entity<ServerClient>> {
+        // A browser's This Mac is the first machine it paired with, as `local` gives it.
+        #[cfg(target_family = "wasm")]
+        if machine == MachineId::Local {
+            return self.clients.first().cloned();
+        }
         self.clients
             .iter()
             .find(|client| client.read(cx).machine() == machine)

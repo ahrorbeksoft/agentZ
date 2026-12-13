@@ -602,15 +602,25 @@ pub struct Artifacts {
 /// Where a server serves pages: links are `http://<address>/…?t=<token>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactPages {
+    /// `127.0.0.1:<port>`, or an origin with its scheme (`https://devbox1.tail4c2e.ts.net`),
+    /// where a browser reaches the pages through the machine's network listener.
     pub address: String,
     pub token: String,
 }
 
 impl ArtifactPages {
+    fn origin(&self) -> String {
+        if self.address.contains("://") {
+            self.address.clone()
+        } else {
+            format!("http://{}", self.address)
+        }
+    }
+
     /// The page of one of this machine's artifacts, or with `machine`, of the machine of that
     /// name in the app; at a version, or the latest.
     pub fn link(&self, machine: Option<&str>, id: &ArtifactId, version: Option<u32>) -> String {
-        let mut link = format!("http://{}", self.address);
+        let mut link = self.origin();
         if let Some(machine) = machine {
             link.push_str("/m/");
             link.push_str(&encode(machine));
@@ -624,7 +634,7 @@ impl ArtifactPages {
 
     /// The artifacts page, at a place: a project by its name, or `None` for All artifacts.
     pub fn home_link(&self, project: Option<&str>) -> String {
-        let mut link = format!("http://{}/?t={}", self.address, self.token);
+        let mut link = format!("{}/?t={}", self.origin(), self.token);
         if let Some(project) = project {
             link.push_str("&p=");
             link.push_str(&encode(project));

@@ -1,7 +1,7 @@
 //! Settings › Appearance: the theme, the text size, reduced motion, and the window's
 //! background and picture.
 
-use gpui::{AnyElement, Context, FontWeight, PathPromptOptions, Window};
+use gpui::{AnyElement, Context, FontWeight, Window};
 use theme::Appearance;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
@@ -383,10 +383,7 @@ impl SettingsPage {
                     app_settings.update(cx, |store, cx| {
                         // The copy no longer shown would stay in memory.
                         if let Some(name) = &store.settings().background_picture {
-                            window_background::forget_picture(
-                                window_background::picture_path(name, !soften),
-                                cx,
-                            );
+                            window_background::forget_picture(name, !soften, cx);
                         }
                         store.update(|settings| settings.soften_background_picture = soften, cx)
                     })
@@ -452,7 +449,7 @@ impl SettingsPage {
         let border = cx.theme().colors().border;
         // The copy the window shows, so Settings doesn't load the other one too.
         let thumbnail = settings.background_picture.as_deref().map(|name| {
-            gpui::img(window_background::picture_path(
+            gpui::img(window_background::picture_source(
                 name,
                 settings.soften_background_picture,
             ))
@@ -483,12 +480,48 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Picks a picture on this Mac and shows it behind the window.
+    /// Picks a picture on the browser's device, which its first machine copies, and shows it
+    /// behind the window.
+    #[cfg(target_family = "wasm")]
     fn choose_background_picture(&mut self, cx: &mut Context<Self>) {
         if self.choosing_picture.is_some() {
             return;
         }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
+        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
+            accept: Some("image/*"),
+            ..Default::default()
+        });
+        self.picture_error = None;
+        self.choosing_picture = Some(cx.spawn(async move |this, cx| {
+            let chosen = match picked.await {
+                Ok(Some(mut files)) if !files.is_empty() => {
+                    let bytes = files.swap_remove(0).bytes;
+                    cx.update(|cx| window_background::choose_picture(bytes, cx))
+                        .await
+                }
+                Ok(_) => Ok(()),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                this.choosing_picture = None;
+                if let Err(error) = chosen {
+                    this.picture_error =
+                        Some(format!("Couldn't use that picture: {error:#}").into());
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    /// Picks a picture on this Mac and shows it behind the window.
+    #[cfg(not(target_family = "wasm"))]
+    fn choose_background_picture(&mut self, cx: &mut Context<Self>) {
+        if self.choosing_picture.is_some() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,

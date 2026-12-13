@@ -10,6 +10,7 @@ mod agent_upkeep;
 mod artifact_requests;
 mod attachment_requests;
 mod auto_archive;
+mod browser_file_requests;
 mod build_output;
 mod chats;
 mod checkpoint_requests;

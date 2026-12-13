@@ -592,12 +592,12 @@ impl ServerClient {
         cx: &App,
     ) -> Task<Result<ServerUpdate>> {
         if matches!(self.status, MachineStatus::NeedsUpdate { .. }) {
-            // A server too old to connect to is updated over a bare connection, which a
-            // browser doesn't have.
+            // A server too old to connect to is updated over a bare connection.
             #[cfg(target_family = "wasm")]
-            return Task::ready(Err(anyhow!(
-                "update it from the machine's app or `agentz-server update --latest`"
-            )));
+            {
+                let plan = self.connection_plan();
+                return cx.spawn(async move |_| web::hand_off(plan, stop_running_turns).await);
+            }
             #[cfg(not(target_family = "wasm"))]
             {
                 let transport = self.transport.clone();
@@ -629,6 +629,20 @@ impl ServerClient {
                 response => Err(anyhow!("unexpected response: {response:?}")),
             }
         })
+    }
+
+    /// The browser's [`Self::update_server_from_release`]: it has no copy of a server to send
+    /// when the machine can't reach the release.
+    #[cfg(target_family = "wasm")]
+    pub fn update_server_from_release(
+        &self,
+        version: String,
+        stop_running_turns: bool,
+        steps: mpsc::UnboundedSender<agentz_protocol::bare::UpdateStep>,
+        cx: &App,
+    ) -> Task<Result<agentz_protocol::bare::BareResult>> {
+        let plan = self.connection_plan();
+        cx.spawn(async move |_| web::update_to(plan, version, stop_running_turns, steps).await)
     }
 
     #[cfg(not(target_family = "wasm"))]

@@ -361,28 +361,44 @@ impl AgentView {
             })
             .collect();
         let name = format!("{}.{}", name.trim(), kind.extension());
-        let folder = dirs::home_dir().unwrap_or_default();
-        let path = cx.prompt_for_new_path(&folder, Some(&name));
-        cx.spawn(async move |_, cx| {
-            let Some(path) = path.await.ok().and_then(|path| path.log_err()).flatten() else {
-                return;
-            };
-            let source = match response.await {
-                Ok(Response::Artifact(ArtifactReply::Page { source, .. })) => source,
-                Ok(response) => {
-                    log::error!("exporting an artifact got {response:?}");
-                    return;
+        // A browser saves it as a download, where the browser keeps its downloads.
+        #[cfg(target_family = "wasm")]
+        {
+            cx.spawn(async move |_, _| match response.await {
+                Ok(Response::Artifact(ArtifactReply::Page { source, .. })) => {
+                    crate::browser_files::download(&name, source.as_bytes(), "text/plain")
+                        .log_err();
                 }
-                Err(error) => {
-                    log::error!("exporting an artifact: {error:#}");
+                Ok(response) => log::error!("exporting an artifact got {response:?}"),
+                Err(error) => log::error!("exporting an artifact: {error:#}"),
+            })
+            .detach();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let folder = dirs::home_dir().unwrap_or_default();
+            let path = cx.prompt_for_new_path(&folder, Some(&name));
+            cx.spawn(async move |_, cx| {
+                let Some(path) = path.await.ok().and_then(|path| path.log_err()).flatten() else {
                     return;
-                }
-            };
-            cx.background_spawn(async move { std::fs::write(&path, source) })
-                .await
-                .log_err();
-        })
-        .detach();
+                };
+                let source = match response.await {
+                    Ok(Response::Artifact(ArtifactReply::Page { source, .. })) => source,
+                    Ok(response) => {
+                        log::error!("exporting an artifact got {response:?}");
+                        return;
+                    }
+                    Err(error) => {
+                        log::error!("exporting an artifact: {error:#}");
+                        return;
+                    }
+                };
+                cx.background_spawn(async move { std::fs::write(&path, source) })
+                    .await
+                    .log_err();
+            })
+            .detach();
+        }
     }
 
     /// A narrow header's ⋯ with the artifacts pill's artifacts, newest first, each opening.
