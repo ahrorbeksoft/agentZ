@@ -26,7 +26,18 @@ pub fn load(data_dir: &Path) -> Result<Vec<McpServer>> {
 }
 
 fn save(data_dir: &Path, servers: &[McpServer]) -> Result<()> {
-    write_json(&path(data_dir), &servers)
+    // `sign_in` and `missing_environment` are the machine's runtime state, not the
+    // server's config: they never reach the file (or Shared, which pushes it as written).
+    let stripped: Vec<McpServer> = servers
+        .iter()
+        .cloned()
+        .map(|mut server| {
+            server.sign_in = None;
+            server.missing_environment.clear();
+            server
+        })
+        .collect();
+    write_json(&path(data_dir), &stripped)
 }
 
 /// Adds `server`, or puts it in place of the one named `replacing`, and saves them.
@@ -37,6 +48,9 @@ pub fn save_server(
     mut server: McpServer,
 ) -> Result<()> {
     server.name = server.name.trim().to_string();
+    // The machine's runtime state: a client's Save never carries it in.
+    server.sign_in = None;
+    server.missing_environment.clear();
     if replacing == Some(AGENTZ_SERVER_NAME) {
         return Err(anyhow!("agentZ's own server can't be configured."));
     }
@@ -113,7 +127,7 @@ pub fn for_session(servers: &[McpServer], account: &AgentAccount) -> Vec<acp::Mc
                             .collect(),
                     ),
             )),
-            McpTransport::Remote { url, headers } => Some(acp::McpServer::Http(
+            McpTransport::Remote { url, headers, .. } => Some(acp::McpServer::Http(
                 acp::McpServerHttp::new(server.name.clone(), url.clone()).headers(
                     headers
                         .iter()
@@ -156,6 +170,8 @@ mod tests {
             enabled: true,
             transport,
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 
@@ -184,6 +200,7 @@ mod tests {
                 McpTransport::Remote {
                     url: "https://mcp.linear.app/mcp".into(),
                     headers: Vec::new(),
+                    oauth: None,
                 },
             ),
         )?;

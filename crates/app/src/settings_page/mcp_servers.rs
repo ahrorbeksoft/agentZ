@@ -49,6 +49,9 @@ pub(super) struct McpServerForm {
     env: Vec<EnvRow>,
     url: Entity<TextInput>,
     headers: Vec<EnvRow>,
+    /// A configured server's OAuth client (design/mcp-auth): the form has no fields for it
+    /// yet, so an opened server's is kept as it is.
+    oauth: Option<agentz_protocol::mcp_servers::OAuthClient>,
     error: Option<SharedString>,
     saving: Option<Task<()>>,
 }

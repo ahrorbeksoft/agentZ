@@ -63,6 +63,7 @@ impl McpServerForm {
             McpTransport::Remote {
                 url: text(&self.url),
                 headers: pairs(&self.headers),
+                oauth: self.oauth.clone(),
             }
         } else {
             McpTransport::Local {
@@ -82,6 +83,8 @@ impl McpServerForm {
             enabled: self.enabled,
             transport,
             kept_off: self.kept_off.clone(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 }
@@ -94,20 +97,27 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (command, args, env, url, headers) = match server.map(|server| &server.transport) {
+        let (command, args, env, url, headers, oauth) = match server.map(|server| &server.transport)
+        {
             Some(McpTransport::Local { command, args, env }) => (
                 command.clone(),
                 args.join(" "),
                 env.clone(),
                 String::new(),
                 Vec::new(),
+                None,
             ),
-            Some(McpTransport::Remote { url, headers }) => (
+            Some(McpTransport::Remote {
+                url,
+                headers,
+                oauth,
+            }) => (
                 String::new(),
                 String::new(),
                 Vec::new(),
                 url.clone(),
                 headers.clone(),
+                oauth.clone(),
             ),
             Some(McpTransport::Agentz) | None => Default::default(),
         };
@@ -137,6 +147,7 @@ impl SettingsPage {
             env: rows(Pairs::Env, env, cx),
             url: new_text_input("https://example.com/mcp", &url, cx),
             headers: rows(Pairs::Headers, headers, cx),
+            oauth,
             error: None,
             saving: None,
         });

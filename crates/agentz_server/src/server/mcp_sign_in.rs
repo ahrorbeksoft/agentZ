@@ -1,0 +1,606 @@
+//! The `Request::McpSignIn` side of MCP sign-ins (design/mcp-auth):
+//! Start binds the loopback listener *before* discovery and registration so DCR registers
+//! the real redirect URI; the browser's redirect and a pasted address then go through the
+//! same checks and exchange ([`Server::finish_sign_in`]), and only a kept grant shows the
+//! success page. Nothing here runs on the server's actor: the work is `spawn_then`'d, and
+//! the listener's requests arrive on the inbox like everything else's.
+
+use std::time::Instant;
+
+use agentz_protocol::Response;
+use agentz_protocol::mcp_servers::McpServer;
+use agentz_protocol::mcp_sign_in::McpSignInRequest;
+use anyhow::{Result, anyhow};
+use futures::channel::oneshot;
+use url::Url;
+use util::ResultExt as _;
+
+use super::{ClientId, Input, Server};
+use crate::mcp_auth::{self, Grant, Note, Probe};
+
+impl Server {
+    pub(super) fn mcp_sign_in_request(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        request: McpSignInRequest,
+    ) {
+        match request {
+            McpSignInRequest::Start {
+                server,
+                client_secret,
+            } => self.start_sign_in(client, id, &server, client_secret),
+            McpSignInRequest::Complete {
+                server,
+                callback_url,
+            } => self.complete_sign_in(client, id, &server, &callback_url),
+            McpSignInRequest::Cancel { server } => {
+                self.mcp_auth.invalidate_attempt(&server);
+                self.refresh_sign_in_statuses();
+                self.respond(client, id, Ok(Response::Ok));
+            }
+            McpSignInRequest::LogOut { server } => self.log_out_sign_in(client, id, &server),
+        }
+    }
+
+    /// Start: bind the listener, then discover and register off the actor. Answered
+    /// `McpSignInStarted` with the page to open; `ClientNeeded` answers `Ok` and the
+    /// server's status says the rest.
+    fn start_sign_in(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        name: &str,
+        client_secret: Option<String>,
+    ) {
+        if let Err(error) = self.start_sign_in_inner(name, client_secret, client, id) {
+            self.respond(client, id, Err(error));
+        }
+    }
+
+    fn start_sign_in_inner(
+        &mut self,
+        name: &str,
+        client_secret: Option<String>,
+        client: ClientId,
+        id: u64,
+    ) -> Result<()> {
+        let server = self
+            .mcp_servers
+            .iter()
+            .find(|server| server.name == name)
+            .ok_or_else(|| anyhow!("There's no MCP server named \"{name}\"."))?;
+        if !mcp_auth::can_sign_in(server) {
+            return Err(anyhow!(
+                "\"{name}\" doesn't take a sign-in{}.",
+                if server.has_static_authorization() {
+                    " Its Authorization header is used instead"
+                } else {
+                    ""
+                }
+            ));
+        }
+        let url = Url::parse(mcp_auth::sign_in_url(server).unwrap_or_default())
+            .map_err(|_| anyhow!("\"{name}\"'s address isn't a URL."))?;
+        mcp_auth::require_https_or_loopback(&url)?;
+        mcp_auth::may_contact(&url)?;
+        let configured = mcp_auth::configured_client(server).cloned();
+        // A second Start replaces the attempt under way, and invalidating bumps the
+        // generation so an answer still in flight can't land on the newer attempt.
+        let generation = self.mcp_auth.invalidate_attempt(name);
+        let (redirect_uri, inbox, abort) = mcp_auth::start_callback_listener()?;
+        let http_client = self.http_client.clone();
+        let callback_name = name.to_string();
+        self.forward(inbox, move |request| {
+            let name = callback_name.clone();
+            Input::Run(Box::new(move |server| {
+                server.mcp_sign_in_callback(&name, generation, request)
+            }))
+        });
+        let server_name = name.to_string();
+        self.spawn_then(
+            async move {
+                let challenge = match mcp_auth::probe(&http_client, &url).await? {
+                    Probe::NeedsSignIn(challenge) => challenge.unwrap_or_default(),
+                    Probe::NotAsked => return Ok(StartOutcome::NotAsked),
+                };
+                let discovery = mcp_auth::discover(&http_client, &url, &challenge).await?;
+                let registration = match mcp_auth::resolve_client_registration(
+                    &http_client,
+                    &discovery,
+                    &redirect_uri,
+                    configured.as_ref(),
+                    client_secret,
+                )
+                .await?
+                {
+                    mcp_auth::ResolvedClient::Registration(registration) => registration,
+                    mcp_auth::ResolvedClient::Needed => return Ok(StartOutcome::ClientNeeded),
+                };
+                let resource =
+                    mcp_auth::canonical_server_uri(&discovery.resource_metadata.resource);
+                let pkce = mcp_auth::generate_pkce_challenge()?;
+                let state = mcp_auth::oauth_state()?;
+                let authorization_url = mcp_auth::build_authorization_url(
+                    &discovery.auth_server_metadata,
+                    &registration.client_id,
+                    &redirect_uri,
+                    &discovery.scopes,
+                    &resource,
+                    &pkce,
+                    &state,
+                );
+                Ok(StartOutcome::Started {
+                    authorization_url: authorization_url.to_string(),
+                    discovery,
+                    registration,
+                    pkce,
+                    state,
+                    resource,
+                    redirect_uri,
+                })
+            },
+            move |server, outcome| {
+                if server.mcp_auth.generation(&server_name) != generation {
+                    // The server changed under the attempt: no outcome of it holds,
+                    // whether it started, failed or found nothing.
+                    abort.abort();
+                    server.respond(
+                        client,
+                        id,
+                        Err(anyhow!("The server changed while the sign-in started.")),
+                    );
+                    return;
+                }
+                match outcome {
+                    Ok(StartOutcome::Started {
+                        authorization_url,
+                        discovery,
+                        registration,
+                        pkce,
+                        state,
+                        resource,
+                        redirect_uri,
+                    }) => {
+                        let deadline = Instant::now() + mcp_auth::PENDING_TTL;
+                        server.mcp_auth.start_pending(
+                            &server_name,
+                            mcp_auth::Pending {
+                                generation,
+                                redirect_uri,
+                                state,
+                                pkce,
+                                discovery,
+                                registration,
+                                resource,
+                                abort,
+                                deadline,
+                            },
+                        );
+                        server.expire_sign_in_later(&server_name, generation, deadline);
+                        server.refresh_sign_in_statuses();
+                        server.respond(
+                            client,
+                            id,
+                            Ok(Response::McpSignInStarted { authorization_url }),
+                        );
+                    }
+                    Ok(StartOutcome::NotAsked) => {
+                        abort.abort();
+                        server.mcp_auth.probed_fine(&server_name);
+                        server.refresh_sign_in_statuses();
+                        server.respond(
+                            client,
+                            id,
+                            Err(anyhow!("\"{server_name}\" didn't ask for a sign-in.")),
+                        );
+                    }
+                    Ok(StartOutcome::ClientNeeded) => {
+                        abort.abort();
+                        server.mcp_auth.note(&server_name, Note::ClientNeeded);
+                        server.refresh_sign_in_statuses();
+                        server.respond(client, id, Ok(Response::Ok));
+                    }
+                    Err(error) => {
+                        abort.abort();
+                        server
+                            .mcp_auth
+                            .note(&server_name, Note::Error(format!("{error:#}")));
+                        server.refresh_sign_in_statuses();
+                        server.respond(client, id, Err(error));
+                    }
+                }
+            },
+        );
+        Ok(())
+    }
+
+    /// A pasted redirect address: the same checks and exchange the listener's request
+    /// gets, so either way in is the same sign-in.
+    fn complete_sign_in(&mut self, client: ClientId, id: u64, name: &str, callback_url: &str) {
+        let Some(pending) = self.mcp_auth.pending(name) else {
+            self.respond(
+                client,
+                id,
+                Err(anyhow!("There's no sign-in under way for \"{name}\".")),
+            );
+            return;
+        };
+        let generation = pending.generation;
+        let redirect_uri = pending.redirect_uri.clone();
+        match mcp_auth::OAuthCallback::parse_pasted(callback_url, &redirect_uri)
+            .and_then(|callback| self.check_callback(name, callback))
+        {
+            Ok((pending, callback)) => {
+                self.finish_sign_in(
+                    name,
+                    generation,
+                    pending,
+                    callback,
+                    None,
+                    Some((client, id)),
+                );
+            }
+            Err(error) => self.respond(client, id, Err(error)),
+        }
+    }
+
+    /// A request reached the loopback listener: a stray path or a callback that isn't
+    /// this attempt's gets a failure page and the attempt goes on; the right `state`
+    /// consumes the attempt (one exchange per sign-in) and only a kept grant answers
+    /// success.
+    fn mcp_sign_in_callback(
+        &mut self,
+        name: &str,
+        generation: u64,
+        request: mcp_auth::CallbackRequest,
+    ) {
+        let reply = request.reply;
+        let (path, query) = request
+            .target
+            .split_once('?')
+            .map(|(path, query)| (path, Some(query)))
+            .unwrap_or((request.target.as_str(), None));
+        if path != "/callback" {
+            answer_callback(reply, 404);
+            return;
+        }
+        if self.mcp_auth.generation(name) != generation || self.mcp_auth.pending(name).is_none() {
+            answer_callback(reply, 400);
+            return;
+        }
+        let checked = query
+            .ok_or_else(|| anyhow!("the callback has no query"))
+            .and_then(mcp_auth::OAuthCallback::parse_query)
+            .and_then(|callback| self.check_callback(name, callback));
+        match checked {
+            Ok((pending, callback)) => {
+                self.finish_sign_in(name, generation, pending, callback, Some(reply), None);
+            }
+            Err(_) => answer_callback(reply, 400),
+        }
+    }
+
+    /// The checks the listener and the pasted address share: the attempt is still this
+    /// one's, and the `state` it sent out is the one that came back. On success the
+    /// attempt is taken out (a second callback can't exchange again).
+    fn check_callback(
+        &mut self,
+        name: &str,
+        callback: mcp_auth::OAuthCallback,
+    ) -> Result<(mcp_auth::Pending, mcp_auth::OAuthCallback)> {
+        let Some(pending) = self.mcp_auth.pending(name) else {
+            return Err(anyhow!("There's no sign-in under way for \"{name}\"."));
+        };
+        if Instant::now() >= pending.deadline {
+            let generation = pending.generation;
+            self.mcp_auth.take_pending(name, Some(generation));
+            self.mcp_auth.note(name, Note::Needs);
+            return Err(anyhow!("The sign-in expired. Start it again."));
+        }
+        if callback.state != pending.state {
+            return Err(anyhow!("The sign-in's state doesn't match."));
+        }
+        let generation = pending.generation;
+        self.mcp_auth
+            .take_pending(name, Some(generation))
+            .map(|pending| (pending, callback))
+            .ok_or_else(|| anyhow!("There's no sign-in under way for \"{name}\"."))
+    }
+
+    /// The exchange off the actor: `browser_reply` answers the listener's page (success
+    /// only once the grant is kept), `requester` answers a pasted Complete.
+    fn finish_sign_in(
+        &mut self,
+        name: &str,
+        generation: u64,
+        pending: mcp_auth::Pending,
+        callback: mcp_auth::OAuthCallback,
+        browser_reply: Option<oneshot::Sender<mcp_auth::CallbackAnswer>>,
+        requester: Option<(ClientId, u64)>,
+    ) {
+        let http_client = self.http_client.clone();
+        let data_dir = self.data_dir.clone();
+        let name = name.to_string();
+        self.spawn_then(
+            async move {
+                let tokens = mcp_auth::exchange_code(
+                    &http_client,
+                    &pending.discovery.auth_server_metadata,
+                    &callback.code,
+                    &pending.registration.client_id,
+                    &pending.redirect_uri,
+                    &pending.pkce.verifier,
+                    &pending.resource,
+                    pending.registration.client_secret.as_deref(),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>((pending, tokens))
+            },
+            move |server, result| {
+                if server.mcp_auth.generation(&name) != generation {
+                    // The server changed under the exchange: no outcome of it holds,
+                    // tokens or error alike.
+                    if let Some(reply) = browser_reply {
+                        answer_callback(reply, 400);
+                    }
+                    if let Some((client, id)) = requester {
+                        server.respond(
+                            client,
+                            id,
+                            Err(anyhow!("The server changed while signing in.")),
+                        );
+                    }
+                    return;
+                }
+                let outcome = result.and_then(|(pending, tokens)| {
+                    let Some(url) = server
+                        .mcp_servers
+                        .iter()
+                        .find(|server| server.name == name)
+                        .and_then(|server| mcp_auth::sign_in_url(server).map(str::to_string))
+                    else {
+                        return Err(anyhow!("\"{name}\" is gone."));
+                    };
+                    // The granted scopes when the endpoint named them, else what was asked.
+                    let scopes = if tokens.scopes.is_empty() {
+                        pending.discovery.scopes
+                    } else {
+                        tokens.scopes.clone()
+                    };
+                    server
+                        .mcp_auth
+                        .keep_grant(
+                            &data_dir,
+                            Grant {
+                                name: name.clone(),
+                                url,
+                                issuer: pending.discovery.auth_server_metadata.issuer.clone(),
+                                token_endpoint: pending
+                                    .discovery
+                                    .auth_server_metadata
+                                    .token_endpoint
+                                    .clone(),
+                                revocation_endpoint: pending
+                                    .discovery
+                                    .auth_server_metadata
+                                    .revocation_endpoint
+                                    .clone(),
+                                resource: pending.resource,
+                                scopes,
+                                registration: pending.registration,
+                                tokens,
+                                signed_in_at: std::time::SystemTime::now(),
+                                renewed_at: None,
+                            },
+                        )
+                        .map_err(|error| anyhow!("keeping the sign-in: {error:#}"))
+                });
+                match outcome {
+                    Ok(()) => {
+                        if let Some(reply) = browser_reply {
+                            answer_callback(reply, 200);
+                        }
+                        server.refresh_sign_in_statuses();
+                        if let Some((client, id)) = requester {
+                            server.respond(client, id, Ok(Response::Ok));
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(reply) = browser_reply {
+                            answer_callback(reply, 400);
+                        }
+                        server
+                            .mcp_auth
+                            .note(&name, Note::Error(format!("{error:#}")));
+                        server.refresh_sign_in_statuses();
+                        if let Some((client, id)) = requester {
+                            server.respond(client, id, Err(error));
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    /// Log Out: the grant comes off the machine at once; the issuer's RFC 7009 endpoint,
+    /// when it has one, is told off the actor and whatever it answers stands.
+    fn log_out_sign_in(&mut self, client: ClientId, id: u64, name: &str) {
+        let data_dir = self.data_dir.clone();
+        self.mcp_auth.invalidate_attempt(name);
+        match self.mcp_auth.take_grant(&data_dir, name) {
+            Ok(Some(grant)) => {
+                self.mcp_auth.note(name, Note::Needs);
+                self.refresh_sign_in_statuses();
+                if let Some(endpoint) = grant.revocation_endpoint.clone() {
+                    let http_client = self.http_client.clone();
+                    let (token, hint) = match grant.tokens.refresh_token.clone() {
+                        Some(token) => (token, "refresh_token"),
+                        None => (grant.tokens.access_token.clone(), "access_token"),
+                    };
+                    let client_id = grant.registration.client_id.clone();
+                    let client_secret = grant.registration.client_secret.clone();
+                    self.spawn_then(
+                        async move {
+                            mcp_auth::revoke_token(
+                                &http_client,
+                                &endpoint,
+                                &token,
+                                hint,
+                                &client_id,
+                                client_secret.as_deref(),
+                            )
+                            .await
+                        },
+                        |_server, result| {
+                            if let Err(error) = result {
+                                log::info!("revoking an MCP sign-in failed: {error:#}");
+                            }
+                        },
+                    );
+                }
+                self.respond(client, id, Ok(Response::Ok));
+            }
+            Ok(None) => self.respond(
+                client,
+                id,
+                Err(anyhow!("There's no sign-in to \"{name}\" to end.")),
+            ),
+            Err(error) => self.respond(client, id, Err(error)),
+        }
+    }
+
+    /// After `PENDING_TTL` an attempt that never completed is over.
+    fn expire_sign_in_later(&mut self, name: &str, generation: u64, deadline: Instant) {
+        let name = name.to_string();
+        self.spawn_then(
+            async move {
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+            },
+            move |server, ()| {
+                let still_pending = server.mcp_auth.pending(&name).is_some_and(|pending| {
+                    pending.generation == generation && pending.deadline == deadline
+                });
+                if still_pending {
+                    server.mcp_auth.take_pending(&name, Some(generation));
+                    server.mcp_auth.note(&name, Note::Needs);
+                    server.refresh_sign_in_statuses();
+                }
+            },
+        );
+    }
+
+    /// The sign-in statuses on `self.mcp_servers`, republished through `send_changes`.
+    pub(super) fn refresh_sign_in_statuses(&mut self) {
+        for index in 0..self.mcp_servers.len() {
+            let status = self.mcp_auth.status_for(&self.mcp_servers[index]);
+            self.mcp_servers[index].sign_in = status;
+        }
+    }
+
+    /// Probe the servers whose sign-in state the machine doesn't know yet — saved ones
+    /// (`mcp_servers_changed` calls this for the saved server) and, on session start, all
+    /// of them (`agent_threads` calls it once per session). Nothing is probed twice for
+    /// the same configuration, and under cfg(test) [`mcp_auth::may_contact`] keeps every
+    /// probe on loopback.
+    pub(super) fn probe_sign_ins(&mut self) {
+        for server in self.mcp_servers.clone() {
+            self.probe_sign_in_server(&server);
+        }
+    }
+
+    fn probe_sign_in_server(&mut self, server: &McpServer) {
+        let Some(url) = mcp_auth::sign_in_url(server) else {
+            return;
+        };
+        if !mcp_auth::can_sign_in(server) || self.mcp_auth.has_state(&server.name, url) {
+            return;
+        }
+        let Some(url) = Url::parse(url).log_err() else {
+            return;
+        };
+        let generation = self.mcp_auth.generation(&server.name);
+        let name = server.name.clone();
+        let http_client = self.http_client.clone();
+        self.spawn_then(
+            async move { mcp_auth::probe(&http_client, &url).await },
+            move |server, result| {
+                if server.mcp_auth.generation(&name) != generation {
+                    // A config change made the probe's answer mean nothing.
+                    return;
+                }
+                match result {
+                    Ok(Probe::NeedsSignIn(_)) => server.mcp_auth.note(&name, Note::Needs),
+                    Ok(Probe::NotAsked) => server.mcp_auth.probed_fine(&name),
+                    Err(error) => log::debug!("probing \"{name}\" for a sign-in: {error:#}"),
+                }
+                server.refresh_sign_in_statuses();
+            },
+        );
+    }
+
+    /// What `mcp_server_request` calls after a save: the replaced name's sign-in is gone,
+    /// the saved server's stale attempts and grants drop, statuses are republished, and
+    /// it is probed.
+    pub(super) fn mcp_servers_changed(&mut self, replaced: Option<&str>, saved: Option<String>) {
+        let data_dir = self.data_dir.clone();
+        if let Some(replaced) = replaced
+            && Some(replaced) != saved.as_deref()
+        {
+            self.mcp_auth.server_changed(&data_dir, replaced, None);
+        }
+        if let Some(saved) = saved {
+            let server = self
+                .mcp_servers
+                .iter()
+                .find(|server| server.name == saved)
+                .cloned();
+            self.mcp_auth
+                .server_changed(&data_dir, &saved, server.as_ref());
+            self.refresh_sign_in_statuses();
+            if let Some(server) = server {
+                self.probe_sign_in_server(&server);
+            }
+        } else {
+            self.refresh_sign_in_statuses();
+        }
+    }
+
+    /// After a delete: the grant and any attempt under the name are gone.
+    pub(super) fn mcp_server_removed(&mut self, name: &str) {
+        let data_dir = self.data_dir.clone();
+        self.mcp_auth.server_changed(&data_dir, name, None);
+        self.refresh_sign_in_statuses();
+    }
+}
+
+/// What a Start's background work came to.
+enum StartOutcome {
+    Started {
+        authorization_url: String,
+        discovery: mcp_auth::OAuthDiscovery,
+        registration: mcp_auth::OAuthClientRegistration,
+        pkce: mcp_auth::PkceChallenge,
+        state: String,
+        resource: String,
+        redirect_uri: String,
+    },
+    NotAsked,
+    ClientNeeded,
+}
+
+/// Writes the attempt's answer to the browser: `200` for a kept grant, anything else the
+/// failure page (the design's "only show success on success").
+fn answer_callback(reply: oneshot::Sender<mcp_auth::CallbackAnswer>, status: u16) {
+    let page = if status == 200 {
+        mcp_auth::success_page()
+    } else {
+        mcp_auth::failure_page()
+    };
+    if reply
+        .send(mcp_auth::CallbackAnswer { status, page })
+        .is_err()
+    {
+        log::debug!("a sign-in callback's browser went away unanswered");
+    }
+}

@@ -265,6 +265,9 @@ impl Server {
             &self.mcp_servers,
             &session_account,
         ));
+        // A session starting is when the design probes remote servers whose sign-in
+        // state isn't known yet.
+        self.probe_sign_ins();
         agent_thread.set_mcp_servers(mcp_servers);
         if gives_agentz {
             give_instructions(&mut agent_thread, self.native_subagents);

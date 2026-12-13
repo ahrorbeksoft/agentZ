@@ -30,6 +30,7 @@ mod login_checks;
 mod machine_load_requests;
 mod mcp_over_acp;
 mod mcp_server_requests;
+mod mcp_sign_in;
 mod message_edits;
 mod message_searches;
 mod model_preferences;
@@ -336,6 +337,9 @@ pub(crate) struct Server {
     skill_accounts_revision: u64,
     /// agentZ's MCP servers, given to every session opened.
     mcp_servers: Vec<McpServer>,
+    /// The machine's OAuth sign-ins to them (design/mcp-auth); the public half of them is
+    /// `mcp_servers`' `sign_in`.
+    mcp_auth: crate::mcp_auth::SignIns,
     threads: HashMap<ThreadId, AgentThread>,
     login_sessions: HashMap<u64, LoginSession>,
     next_login_session_id: u64,

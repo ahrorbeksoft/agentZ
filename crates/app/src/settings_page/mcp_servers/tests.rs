@@ -38,6 +38,8 @@ fn github() -> McpServer {
             env: vec![("GITHUB_TOKEN".into(), "secret".into())],
         },
         kept_off: Vec::new(),
+        sign_in: None,
+        missing_environment: Vec::new(),
     }
 }
 
@@ -48,8 +50,11 @@ fn linear() -> McpServer {
         transport: McpTransport::Remote {
             url: "https://mcp.linear.app/mcp".into(),
             headers: Vec::new(),
+            oauth: None,
         },
         kept_off: Vec::new(),
+        sign_in: None,
+        missing_environment: Vec::new(),
     }
 }
 
@@ -243,6 +248,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
             transport: McpTransport::Remote {
                 url: "https://mcp.linear.app/mcp".into(),
                 headers: vec![("Authorization".into(), String::new())],
+                oauth: None,
             },
             ..linear()
         },

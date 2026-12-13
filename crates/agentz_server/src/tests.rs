@@ -60,6 +60,7 @@ mod https_exit;
 mod logins;
 mod machine_load;
 mod machines;
+mod mcp_auth;
 mod message_edits;
 mod message_search;
 mod mid_turn;

@@ -41,6 +41,8 @@ fn machines_that_use_shared_settings_are_given_them(cx: &mut gpui::TestAppContex
             env: Vec::new(),
         },
         kept_off: Vec::new(),
+        sign_in: None,
+        missing_environment: Vec::new(),
     };
     let requests: Rc<RefCell<Vec<(MachineId, Request)>>> = Rc::default();
     let devbox_2 = MachineId::Remote(2);

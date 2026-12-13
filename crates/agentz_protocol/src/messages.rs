@@ -200,6 +200,10 @@ pub enum Response {
     AccountSync(crate::account_sync::AccountSyncResponse),
     /// [`Request::BrowserFiles`]'s answer.
     BrowserFiles(crate::browser_files::BrowserFilesResponse),
+    /// [`Request::McpSignIn`]'s answer to `Start`: the page to open in the browser.
+    McpSignInStarted {
+        authorization_url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

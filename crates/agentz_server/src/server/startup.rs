@@ -77,6 +77,9 @@ impl Server {
         );
         let accounts = AccountStore::load(Some(data_dir.join("agents").join("accounts.json")));
         let mcp_servers = mcp_servers::load(&data_dir).log_err().unwrap_or_default();
+        let mcp_auth = crate::mcp_auth::SignIns::load(&data_dir, &mcp_servers)
+            .log_err()
+            .unwrap_or_default();
         let http_client = config.http_client;
         let (mut registry, registry_inbox) = AgentRegistryStore::new(
             runtime.clone(),
@@ -236,6 +239,7 @@ impl Server {
             skill_targets_synced: Vec::new(),
             skill_accounts_revision: 0,
             mcp_servers,
+            mcp_auth,
             threads: HashMap::default(),
             login_sessions: HashMap::default(),
             next_login_session_id: 1,
@@ -450,6 +454,10 @@ impl Server {
         });
         server.refresh_git_heads();
         server.refresh_favicons();
+        // The sign-ins kept on disk go onto the rows, and the servers that need one are
+        // probed as the plan's "when it's saved and when a session starts" says.
+        server.refresh_sign_in_statuses();
+        server.probe_sign_ins();
         server.start_usage_refreshes();
         server.start_account_sync();
         server.resume_limit_waits();

@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::AgentAccount;
+use crate::mcp_sign_in::McpSignInStatus;
 
 /// The name of the server agentZ gives every thread for its own tools.
 pub const AGENTZ_SERVER_NAME: &str = "agentz";
@@ -77,6 +78,15 @@ pub struct McpServer {
     /// The accounts its accounts menu keeps it off, so an account added later gets it.
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
+    /// Where the machine's sign-in to it stands, as the server last published it
+    /// (design/mcp-auth). The server owns it: it's left out of `mcp-servers.json` and
+    /// ignored on [`Request::SaveMcpServer`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<McpSignInStatus>,
+    /// The `${NAME}`s its variables and headers name that aren't set on the machine
+    /// (topic 14). Owned by the server like [`McpServer::sign_in`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_environment: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,11 +103,25 @@ pub enum McpTransport {
     Remote {
         url: String,
         headers: Vec<(String, String)>,
+        /// A client the user registered with the server's issuer themselves, tried once
+        /// agentZ's own client document and dynamic registration both failed for a sign-in
+        /// (design/mcp-auth topic 7). Only its ID is kept here: a secret goes to the server
+        /// on [`McpSignInRequest::Start`](crate::mcp_sign_in::McpSignInRequest::Start) and
+        /// stays privately with the grant it makes. Shared carries the ID, never a secret.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oauth: Option<OAuthClient>,
     },
     /// agentZ's own tools (`agentz-server mcp-bridge`), named [`AGENTZ_SERVER_NAME`]. It's
     /// always listed, first, and can be switched off and kept off accounts, but not configured
     /// or removed.
     Agentz,
+}
+
+/// A client the user registered with a server's issuer themselves (design/mcp-auth topic 7):
+/// only the ID. A secret is submitted on sign-in and kept privately with the grant it makes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthClient {
+    pub client_id: String,
 }
 
 impl McpServer {
@@ -108,6 +132,8 @@ impl McpServer {
             enabled: true,
             transport: McpTransport::Agentz,
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 
@@ -124,6 +150,46 @@ impl McpServer {
 
     pub fn is_remote(&self) -> bool {
         matches!(self.transport, McpTransport::Remote { .. })
+    }
+
+    /// A server with an `Authorization` header is never signed in (topic 13): the header is
+    /// used instead, so it gets no Authenticate and keeps no grant.
+    pub fn has_static_authorization(&self) -> bool {
+        match &self.transport {
+            McpTransport::Remote { headers, .. } => headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("authorization")),
+            _ => false,
+        }
+    }
+
+    /// The `${NAME}`s its variables and headers name, filled on each machine from its
+    /// environment (topic 14). [`McpServer::missing_environment`] lists the unset ones.
+    pub fn environment_references(&self) -> Vec<String> {
+        let values: &[(String, String)] = match &self.transport {
+            McpTransport::Local { env, .. } => env,
+            McpTransport::Remote { headers, .. } => headers,
+            McpTransport::Agentz => &[],
+        };
+        let mut names = Vec::new();
+        for (_, value) in values {
+            let mut rest = value.as_str();
+            while let Some(from) = rest.find("${") {
+                rest = &rest[from + 2..];
+                let Some(to) = rest.find('}') else {
+                    break;
+                };
+                let name = &rest[..to];
+                if !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !names.iter().any(|seen| seen == name)
+                {
+                    names.push(name.to_string());
+                }
+                rest = &rest[to + 1..];
+            }
+        }
+        names
     }
 
     /// The command line or the URL, as its row shows it.
@@ -157,12 +223,22 @@ impl McpServer {
                 }
                 no_duplicates(env, "environment variable")
             }
-            McpTransport::Remote { url, headers } => {
+            McpTransport::Remote {
+                url,
+                headers,
+                oauth,
+            } => {
                 if url.trim().is_empty() {
                     return Err("URL is required.".into());
                 }
                 if let Err(error) = url::Url::parse(url) {
                     return Err(format!("Invalid URL: {error}"));
+                }
+                if oauth
+                    .as_ref()
+                    .is_some_and(|oauth| oauth.client_id.trim().is_empty())
+                {
+                    return Err("OAuth client ID is required.".into());
                 }
                 no_duplicates(headers, "header")
             }
@@ -197,6 +273,8 @@ mod tests {
                     .collect(),
             },
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 
@@ -210,8 +288,11 @@ mod tests {
                     .iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
                     .collect(),
+                oauth: None,
             },
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 

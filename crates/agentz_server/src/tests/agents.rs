@@ -213,6 +213,7 @@ async fn mcp_servers_go_to_every_session() {
                 McpTransport::Remote {
                     url: "https://mcp.linear.app/mcp".into(),
                     headers: vec![("Authorization".into(), "Bearer key".into())],
+                    oauth: None,
                 },
             ),
             ("postgres", local()),
@@ -225,6 +226,8 @@ async fn mcp_servers_go_to_every_session() {
                         enabled: true,
                         transport,
                         kept_off: Vec::new(),
+                        sign_in: None,
+                        missing_environment: Vec::new(),
                     },
                 })
                 .await;
@@ -261,6 +264,8 @@ async fn mcp_servers_go_to_every_session() {
                     enabled: true,
                     transport: local(),
                     kept_off: Vec::new(),
+                    sign_in: None,
+                    missing_environment: Vec::new(),
                 },
             })
             .await

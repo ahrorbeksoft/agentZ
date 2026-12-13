@@ -17,6 +17,7 @@ use crate::artifacts::{ArtifactId, ArtifactReply, ArtifactRequest, DesignSetting
 use crate::attachments::AttachmentId;
 use crate::diff::DiffScope;
 use crate::mcp_servers::McpServer;
+use crate::mcp_sign_in::McpSignInRequest;
 use crate::message_search::MessageSearch;
 use crate::skills::SkillFile;
 use crate::spaces::SpaceRequest;
@@ -670,6 +671,10 @@ pub enum Request {
         name: String,
         kept_off: Vec<AgentAccount>,
     },
+    /// The machine's sign-in to an MCP server (design/mcp-auth): start it (answered
+    /// [`Response::McpSignInStarted`]), finish it from a pasted address, cancel it, or
+    /// log out.
+    McpSignIn(McpSignInRequest),
     /// Its accounts menu: the accounts a skill isn't linked into.
     SetSkillKeptOff {
         name: String,
