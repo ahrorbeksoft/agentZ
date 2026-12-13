@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result};
 pub use projects::AccountId;
 use serde::{Deserialize, Serialize};
 
+use crate::account_sync::{LoginSyncSupport, LongLivedLogin, SyncTarget, SyncedFrom};
 use crate::agents::{AgentId, AgentSettings};
 
 /// An agent's accounts, as `agents/accounts.json` keeps them.
@@ -76,6 +77,22 @@ pub struct Account {
     /// The account "Copy settings from" last copied, which its card shows until it logs in.
     #[serde(default, deserialize_with = "settings_source_or_nothing")]
     pub settings_from: SettingsSource,
+    /// The machines its login syncs to, on the machine it's logged in on
+    /// ([`crate::account_sync`]).
+    #[serde(default)]
+    pub sync_targets: Vec<SyncTarget>,
+    /// Bumped whenever the login its targets are sent changes: made, renewed, logged in again.
+    #[serde(default)]
+    pub credential_revision: u64,
+    /// The SHA-256 of that login when the revision was last bumped, to tell a change.
+    #[serde(default)]
+    pub credential_sha256: Option<String>,
+    /// Where its login comes from, on a machine it's synced to.
+    #[serde(default)]
+    pub synced_from: Option<SyncedFrom>,
+    /// Claude's long-lived login for its targets, while one is made.
+    #[serde(default)]
+    pub long_lived_login: LongLivedLogin,
 }
 
 /// Whose settings a new account copies: its Environment, defaults, and the agent's own settings
@@ -315,6 +332,11 @@ pub struct AccountSupport {
     pub copies_settings_files: bool,
     /// Whether agentZ's skills are linked into its accounts.
     pub loads_skills: bool,
+    /// Which of its accounts can sync to other machines.
+    pub login_sync: LoginSyncSupport,
+    /// Whether its first sync makes a long-lived login on the source (Claude's
+    /// `setup-token`).
+    pub makes_long_lived_login: bool,
 }
 
 /// One account of an agent, as the accounts menu on agentZ's skills and MCP servers keeps it
@@ -561,10 +583,15 @@ impl AgentAccounts {
     /// Rename's name for the account, else the email or name its last read found.
     pub fn name(&self, account: Option<AccountId>) -> Option<String> {
         let label = self.choices(account)?.label.clone();
-        label.or_else(|| {
-            let status = &self.status(account)?.status;
-            status.email.clone().or_else(|| status.name.clone())
-        })
+        label
+            .or_else(|| {
+                let status = &self.status(account)?.status;
+                status.email.clone().or_else(|| status.name.clone())
+            })
+            .or_else(|| {
+                let identity = &self.account(account?)?.synced_from.as_ref()?.identity;
+                identity.email.clone().or_else(|| identity.name.clone())
+            })
     }
 
     /// Use for New Threads' account, else the first one. `None` without any.
@@ -616,6 +643,11 @@ impl AgentAccounts {
             status: None,
             read_error: None,
             settings_from: SettingsSource::Nothing,
+            sync_targets: Vec::new(),
+            credential_revision: 0,
+            credential_sha256: None,
+            synced_from: None,
+            long_lived_login: LongLivedLogin::Idle,
         });
         id
     }

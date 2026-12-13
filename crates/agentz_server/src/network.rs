@@ -24,6 +24,7 @@ mod identity;
 mod listener;
 mod pages_proxy;
 mod pairing;
+mod synced_logins;
 mod tailscale;
 mod websocket;
 
@@ -48,6 +49,7 @@ use crate::server::{ClientId, Input};
 
 use identity::Identity;
 use pairing::{Devices, Offers};
+pub(crate) use pairing::{constant_time_eq, hex, random_text};
 
 /// How long a server taking over from another waits for its port, which the one before
 /// holds until it has handed off.
@@ -590,6 +592,9 @@ impl Network {
                 .map_err(|refusal| refusal.message()),
             NetworkHello::Identify | NetworkHello::Tailnet { .. } => {
                 Err("This server lets that in only over Tailscale.".to_string())
+            }
+            NetworkHello::SyncedLogin { .. } => {
+                Err("A machine's synced login is asked for on its own.".to_string())
             }
             NetworkHello::Pair { code, name, kind } => match state.offers.redeem(&code, now) {
                 Ok(offer) => {

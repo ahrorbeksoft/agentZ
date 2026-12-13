@@ -16,7 +16,8 @@ use util::ResultExt as _;
 use super::login_checks::account_command;
 use super::readers::{Read, account_variable, format_number, json_rpc_answer};
 use super::{
-    AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, Reader, SHARED_SKILLS_FOLDER,
+    AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, LoginSync, Reader,
+    SHARED_SKILLS_FOLDER,
 };
 
 const INITIALIZE_REQUEST: u64 = 1;
@@ -90,6 +91,7 @@ pub(super) fn description() -> AgentDescription {
             folder: "sessions".into(),
             title_runs: false,
         }),
+        login_sync: LoginSync::KeyAccounts,
     }
 }
 

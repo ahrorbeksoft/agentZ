@@ -290,9 +290,17 @@ pub enum NetworkHello {
         name: String,
         kind: DeviceKind,
     },
+    /// Another of the user's machines' servers, which an account is synced to, with the
+    /// token it was given for it ([`crate::account_sync::PullAccess`]): answered with
+    /// [`NetworkWelcome::SyncedLogin`], [`NetworkWelcome::SyncStopped`] or
+    /// [`NetworkWelcome::Refused`], then closed. No protocol follows.
+    SyncedLogin {
+        token: String,
+        pull: crate::account_sync::SyncPull,
+    },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum NetworkWelcome {
     /// Let in: the ordinary handshake follows. `token` is the new device's, after pairing.
     Accepted {
@@ -303,6 +311,11 @@ pub enum NetworkWelcome {
     Refused(String),
     /// The answer to [`NetworkHello::Identify`]; another hello follows.
     Server(ServerIdentity),
+    /// The latest login, for [`NetworkHello::SyncedLogin`].
+    SyncedLogin(Box<crate::account_sync::SyncedLogin>),
+    /// The token no longer syncs anything: the source stopped syncing the account there,
+    /// or was asked to ([`crate::account_sync::SyncPull::Stop`]).
+    SyncStopped,
 }
 
 /// Who a server on the network is, before a device is let in: what Bonjour's record says too.

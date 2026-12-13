@@ -1,6 +1,7 @@
 //! The state the server owns, and how requests and background results change it.
 
 mod account_requests;
+mod account_sync;
 mod acp_v2;
 mod agent_commands;
 mod agent_switches;
@@ -294,6 +295,8 @@ pub(crate) struct Server {
     /// Held by each read of an account and each change to it, so two never run its agent's
     /// reader at once.
     account_locks: HashMap<(AgentId, Option<AccountId>), Arc<tokio::sync::Mutex<()>>>,
+    /// Account sync's renewals, pulls and watched logins.
+    account_sync: account_sync::AccountSyncState,
     /// The attempt each account's limit reset is on until the agent answers it, so a retry
     /// after a timeout (or a second click) is the same attempt and can't spend a second reset.
     limit_reset_attempts: HashMap<(AgentId, Option<AccountId>), String>,

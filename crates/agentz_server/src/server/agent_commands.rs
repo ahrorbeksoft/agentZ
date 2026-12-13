@@ -19,6 +19,10 @@ use crate::browser;
 
 use super::{ClientId, Input, LoginSession, Server, custom_agents};
 
+/// How long an agent waits for its synced account's source to answer before it starts on
+/// the login it has.
+const PULL_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl Server {
     /// The registry's agents, then the custom ones, which count as installed. A custom agent
     /// with a registry agent's id replaces it, as it does when the agent is started
@@ -96,7 +100,13 @@ impl Server {
             agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id);
         let env = self.account_settings(agent_id, account).env;
         let acp_v2 = self.acp_v2;
+        let token_variable = self.synced_token_variable(agent_id, account);
+        let pulled = account.and_then(|account| self.pull_before_start(agent_id, account));
         async move {
+            // A synced account starts on the source's latest login, if it answers in time.
+            if let Some(pulled) = pulled {
+                tokio::time::timeout(PULL_WAIT, pulled).await.ok();
+            }
             let mut command = command.await?;
             let (description, home) = home;
             std::fs::create_dir_all(&home)
@@ -108,6 +118,14 @@ impl Server {
                 .log_err();
             let key = accounts::stored_key(&home)?;
             description.apply(&mut command, env, &home, key, acp_v2);
+            // A synced Claude account runs on its source's long-lived token: the one login
+            // variable not stripped for it.
+            if let Some(variable) = token_variable
+                && let Some(token) = accounts::synced_token(&home)?
+            {
+                command.env_remove.retain(|removed| *removed != variable);
+                command.env.insert(variable, token);
+            }
             if is_antigravity {
                 accounts::prepare_antigravity(&mut command, &home);
             }

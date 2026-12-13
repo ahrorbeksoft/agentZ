@@ -194,6 +194,8 @@ pub enum Response {
     ServerStatus(crate::server_status::ServerStatus),
     /// [`Request::Network`]'s answer.
     Network(crate::network::NetworkResponse),
+    /// [`Request::AccountSync`]'s answer.
+    AccountSync(crate::account_sync::AccountSyncResponse),
     /// [`Request::BrowserFiles`]'s answer.
     BrowserFiles(crate::browser_files::BrowserFilesResponse),
 }

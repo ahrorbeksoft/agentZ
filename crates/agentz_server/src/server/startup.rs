@@ -207,6 +207,7 @@ impl Server {
             accounts,
             reading_accounts: HashSet::default(),
             account_locks: HashMap::default(),
+            account_sync: Default::default(),
             limit_reset_attempts: HashMap::default(),
             reset_reads: HashMap::default(),
             usage_backoffs: HashMap::default(),
@@ -428,6 +429,7 @@ impl Server {
         server.refresh_git_heads();
         server.refresh_favicons();
         server.start_usage_refreshes();
+        server.start_account_sync();
         server.resume_limit_waits();
         Ok(server)
     }

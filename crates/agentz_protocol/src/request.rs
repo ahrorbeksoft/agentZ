@@ -134,6 +134,8 @@ pub enum Request {
     WatchStorage(bool),
     /// Settings › Sharing: the machine's network listener, pairing and devices.
     Network(crate::network::NetworkRequest),
+    /// Syncing an account's login to the user's other machines.
+    AccountSync(crate::account_sync::AccountSyncRequest),
     /// The web app's picture and Shared's skills, which it keeps on its first machine.
     BrowserFiles(crate::browser_files::BrowserFilesRequest),
     TerminalInput {

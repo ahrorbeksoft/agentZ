@@ -28,6 +28,12 @@ pub enum TerminalKey {
     Pane(PaneId),
     /// Where an agent connection's terminal login runs ([`crate::Request::TerminalLogin`]).
     Login(crate::ConnectionId),
+    /// Where an account's long-lived login for its other machines is made (Claude's
+    /// `claude setup-token`, [`crate::account_sync::AccountSyncRequest::AddTarget`]).
+    LongLivedLogin {
+        agent_id: crate::agents::AgentId,
+        account: crate::accounts::AccountId,
+    },
 }
 
 impl TerminalKey {
@@ -47,7 +53,9 @@ impl TerminalKey {
             Self::DrawerTerminal { thread_id, .. } => Some(*thread_id),
             Self::Agent { thread_id, .. } => Some(*thread_id),
             Self::Login(crate::ConnectionId::Thread(thread_id)) => Some(*thread_id),
-            Self::Pane(_) | Self::Login(crate::ConnectionId::LoginSession(_)) => None,
+            Self::Pane(_)
+            | Self::Login(crate::ConnectionId::LoginSession(_))
+            | Self::LongLivedLogin { .. } => None,
         }
     }
 }

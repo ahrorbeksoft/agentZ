@@ -104,6 +104,8 @@ where
     match serde_json::from_slice(&answer).context("decoding its answer")? {
         NetworkWelcome::Server(identity) => Ok(identity),
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
-        NetworkWelcome::Accepted { .. } => bail!("it let a probe in"),
+        NetworkWelcome::Accepted { .. }
+        | NetworkWelcome::SyncedLogin(_)
+        | NetworkWelcome::SyncStopped => bail!("it let a probe in"),
     }
 }

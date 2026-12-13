@@ -8,6 +8,7 @@ mod descriptions;
 mod devin;
 mod grok;
 mod login_checks;
+mod login_sync;
 mod qoder;
 mod readers;
 
@@ -27,15 +28,21 @@ pub use antigravity::{
     GOOGLE_LOGIN as ANTIGRAVITY_GOOGLE_LOGIN, STAND_IN_SSH_CONNECTION,
     TERMINAL_LOGIN as ANTIGRAVITY_TERMINAL_LOGIN, prepare as prepare_antigravity,
 };
+pub use codex::renew_login as renew_codex_login;
 pub use descriptions::{
     AgentDescription, BUILT_IN as BUILT_IN_DESCRIPTIONS, HistoryFiles, HistoryFormat, KeyLogin,
     SHARED_SKILLS_FOLDER, built_in as built_in_description,
 };
 pub use login_checks::{LoggedIn, LoginCheck, StatusCommand};
+pub use login_sync::{
+    CodexLogin, LONG_LIVED_TOKEN_FILE, LoginSync, TokenLogin, find_token, login_sha256,
+    pull_access, set_pull_access, set_target_tokens, store_long_lived_token, synced_token,
+    target_tokens,
+};
 pub use readers::{LimitResetOutcome, LimitResetUse, RateLimited, Read, Reader, ReaderCommand};
 
 /// Where an API-key account keeps its key, in its folder.
-const KEY_FILE: &str = "agentz-api-key";
+pub(crate) const KEY_FILE: &str = "agentz-api-key";
 
 type SavedAccounts = BTreeMap<AgentId, AgentAccounts>;
 

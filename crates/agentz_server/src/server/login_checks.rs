@@ -65,6 +65,9 @@ impl Server {
             self.accounts.update(agent_id, |accounts| {
                 accounts.set_logged_in(account, logged_in)
             });
+            if !logged_in {
+                self.synced_login_refused(agent_id, account);
+            }
         }
     }
 
@@ -96,6 +99,9 @@ impl Server {
             server.accounts.update(&agent_id, |accounts| {
                 accounts.set_logged_in(account, logged_in)
             });
+            if !logged_in {
+                server.synced_login_refused(&agent_id, account);
+            }
             let connections: Vec<agentz_protocol::ConnectionId> = server
                 .login_sessions
                 .iter_mut()
