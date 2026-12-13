@@ -719,3 +719,28 @@ fn devin_tool_calls_keep_input_read_raw_output_and_attach_viewed_images() {
         read_img.text
     );
 }
+
+#[test]
+fn streaming_message_ids_split_thoughts_and_messages() {
+    let mut thread = AgentThread::failed("Devin".into(), "not started");
+    let thought = |text: &str, streaming_id: &str| {
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "cognition.ai/streamingMessageId".into(),
+            streaming_id.into(),
+        );
+        acp::SessionUpdate::AgentThoughtChunk(
+            acp::ContentChunk::new(acp::ContentBlock::Text(acp::TextContent::new(text))).meta(meta),
+        )
+    };
+    thread.apply_update(thought("**First**\n", "msg-1"));
+    thread.apply_update(thought("Checking.", "msg-1"));
+    thread.apply_update(thought("**Second**\nDone.", "msg-2"));
+    assert_eq!(
+        thread.entries(),
+        [
+            Entry::AgentThought("**First**\nChecking.".into()),
+            Entry::AgentThought("**Second**\nDone.".into()),
+        ]
+    );
+}

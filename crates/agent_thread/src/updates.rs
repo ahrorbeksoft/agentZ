@@ -94,11 +94,13 @@ impl AgentThread {
     pub(crate) fn apply_update(&mut self, update: acp::SessionUpdate) {
         match update {
             acp::SessionUpdate::UserMessageChunk(chunk) => {
+                let message_id = chunk_message_id(&chunk);
                 let Some(content) = without_instructions(chunk.content) else {
                     return;
                 };
                 self.append_text(
                     content,
+                    message_id,
                     |text| Entry::UserMessage(text),
                     |entry| match entry {
                         Entry::UserMessage(text) => Some(text),
@@ -106,22 +108,30 @@ impl AgentThread {
                     },
                 )
             }
-            acp::SessionUpdate::AgentMessageChunk(chunk) => self.append_text(
-                chunk.content,
-                |text| Entry::AgentMessage(text),
-                |entry| match entry {
-                    Entry::AgentMessage(text) => Some(text),
-                    _ => None,
-                },
-            ),
-            acp::SessionUpdate::AgentThoughtChunk(chunk) => self.append_text(
-                chunk.content,
-                |text| Entry::AgentThought(text),
-                |entry| match entry {
-                    Entry::AgentThought(text) => Some(text),
-                    _ => None,
-                },
-            ),
+            acp::SessionUpdate::AgentMessageChunk(chunk) => {
+                let message_id = chunk_message_id(&chunk);
+                self.append_text(
+                    chunk.content,
+                    message_id,
+                    |text| Entry::AgentMessage(text),
+                    |entry| match entry {
+                        Entry::AgentMessage(text) => Some(text),
+                        _ => None,
+                    },
+                )
+            }
+            acp::SessionUpdate::AgentThoughtChunk(chunk) => {
+                let message_id = chunk_message_id(&chunk);
+                self.append_text(
+                    chunk.content,
+                    message_id,
+                    |text| Entry::AgentThought(text),
+                    |entry| match entry {
+                        Entry::AgentThought(text) => Some(text),
+                        _ => None,
+                    },
+                )
+            }
             acp::SessionUpdate::ToolCall(tool_call) => self.upsert_tool_call(tool_call),
             acp::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call_update(update),
             acp::SessionUpdate::Plan(plan) => {
@@ -334,13 +344,18 @@ impl AgentThread {
     fn append_text(
         &mut self,
         content: acp::ContentBlock,
+        message_id: Option<String>,
         new_entry: impl FnOnce(String) -> Entry,
         existing_text: impl FnOnce(&mut Entry) -> Option<&mut String>,
     ) {
         let Some(text) = self.content_markdown(content) else {
             return;
         };
-        let continues = !std::mem::take(&mut self.new_message_due);
+        let same_message = match (&self.last_chunk_message_id, &message_id) {
+            (Some(previous), Some(current)) => previous == current,
+            _ => true,
+        };
+        let continues = !std::mem::take(&mut self.new_message_due) && same_message;
         if let Some(existing) = self
             .view
             .entries
@@ -349,13 +364,18 @@ impl AgentThread {
             .and_then(existing_text)
         {
             existing.push_str(&text);
+            if message_id.is_some() {
+                self.last_chunk_message_id = message_id;
+            }
             self.entry_changed(self.view.entries.len() - 1);
         } else {
             self.push_entry(new_entry(text));
+            self.last_chunk_message_id = message_id;
         }
     }
 
     pub(crate) fn push_entry(&mut self, entry: Entry) {
+        self.last_chunk_message_id = None;
         self.entry_changed(self.view.entries.len());
         self.view.entries.push(entry);
     }
@@ -372,6 +392,25 @@ impl AgentThread {
     pub fn take_entries_changed_from(&mut self) -> Option<usize> {
         self.entries_changed_from.take()
     }
+}
+
+/// The streaming message id carried on a chunk: ACP's `messageId` or Devin's
+/// `_meta["cognition.ai/streamingMessageId"]` (t3code's `normalizeDevinSessionUpdate`).
+fn chunk_message_id(chunk: &acp::ContentChunk) -> Option<String> {
+    chunk
+        .message_id
+        .as_ref()
+        .map(|id| id.0.as_ref())
+        .or_else(|| {
+            chunk
+                .meta
+                .as_ref()?
+                .get("cognition.ai/streamingMessageId")?
+                .as_str()
+        })
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
 }
 
 fn plan_items(entries: Vec<acp::PlanEntry>) -> Vec<PlanItem> {

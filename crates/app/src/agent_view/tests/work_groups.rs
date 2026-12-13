@@ -728,3 +728,13 @@ fn two_opened_runs_scroll_independently(cx: &mut TestAppContext) {
     assert!(first_offset < px(-10.), "first run scrolled down");
     assert_eq!(second_offset, px(0.), "second run stayed at its top");
 }
+
+#[test]
+fn live_thought_line_bounds_oversized_traces() {
+    let mut huge = String::from("**Heading**\n\n");
+    huge.push_str(&"word ".repeat(5_000));
+    assert_eq!(live_thought_line(&huge), "Heading");
+
+    let huge_prose = "a".repeat(20_000);
+    assert!(live_thought_line(&huge_prose).len() <= 8_192);
+}

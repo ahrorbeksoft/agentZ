@@ -541,6 +541,9 @@ pub struct AgentThread {
     reopened_turn: Option<TurnTime>,
     /// The agent's next message starts an entry of its own rather than going on with the last.
     new_message_due: bool,
+    /// The streaming message id (ACP `messageId` or Devin's `cognition.ai/streamingMessageId`)
+    /// of the entry currently being streamed, so distinct messages/thoughts don't glue together.
+    last_chunk_message_id: Option<String>,
     /// The sessions of the agent's own subagents ([`Subagent`]), and whether each still runs.
     /// Their updates go to their subthreads rather than into this conversation. Those of one
     /// that's over, or that a loading session replays (its subthread has its conversation
@@ -874,6 +877,7 @@ impl AgentThread {
             quiet_since: None,
             reopened_turn: None,
             new_message_due: false,
+            last_chunk_message_id: None,
             subagent_sessions: HashMap::new(),
             stoppable_subagents: HashSet::new(),
             subagent_messages: HashMap::new(),

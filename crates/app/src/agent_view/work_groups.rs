@@ -422,16 +422,23 @@ impl AgentView {
         let is_open = self.toggled_thoughts.contains(&index);
         let colors = cx.theme().colors();
         let color = work_row_color(cx);
-        let line = match self.thread.read(cx).entries().get(index) {
-            Some(Entry::AgentThought(text)) => live_thought_line(text),
-            _ => String::new(),
-        };
-        let label: SharedString = if !line.is_empty() {
-            line.into()
-        } else if is_thinking {
-            "Thinking".into()
+        // Opened, switch the header to "Thinking" / "Thought" (matching t3code's
+        // `ReasoningTraceEntry`) so a thought's bold heading or first sentence isn't repeated
+        // right above the expanded body.
+        let label: SharedString = if is_open {
+            if is_thinking { "Thinking" } else { "Thought" }.into()
         } else {
-            "Thought".into()
+            let line = match self.thread.read(cx).entries().get(index) {
+                Some(Entry::AgentThought(text)) => live_thought_line(text),
+                _ => String::new(),
+            };
+            if !line.is_empty() {
+                line.into()
+            } else if is_thinking {
+                "Thinking".into()
+            } else {
+                "Thought".into()
+            }
         };
         let row = h_flex()
             .id(("thinking-block", index))
@@ -575,11 +582,24 @@ pub(super) fn thought_patterns() -> anyhow::Result<ThoughtPatterns> {
     })
 }
 
+/// Maximum prefix of a reasoning trace scanned for its one-line preview (t3code's
+/// `THOUGHT_PREVIEW_SOURCE_MAX_LENGTH`).
+const THOUGHT_PREVIEW_SOURCE_MAX_BYTES: usize = 8_192;
+
 /// A thought as one plain line, as t3code's `liveThoughtLine` reads it for the live row: its
 /// bold heading when it opens with one (as Claude and Codex title their thoughts), or else its
 /// first sentence, without markdown's markers. A thought still streaming may have bold that
 /// hasn't closed yet, and that is read as bold too.
 pub(super) fn live_thought_line(markdown: &str) -> String {
+    let markdown = if markdown.len() > THOUGHT_PREVIEW_SOURCE_MAX_BYTES {
+        let mut end = THOUGHT_PREVIEW_SOURCE_MAX_BYTES;
+        while !markdown.is_char_boundary(end) {
+            end -= 1;
+        }
+        &markdown[..end]
+    } else {
+        markdown
+    };
     let Some(patterns) = THOUGHT_PATTERNS.as_ref() else {
         return one_line(markdown);
     };
