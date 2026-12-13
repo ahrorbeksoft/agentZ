@@ -4260,7 +4260,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   again in Windows PowerShell, every command then given as `powershell.exe -EncodedCommand`,
   which cmd, PowerShell and Git Bash all run as it is; which machines are Windows is kept per
   target for the app's run. The server goes to `~\.agentz\server\agentz-server.exe` through
-  ssh's input as elsewhere (`[Console]::OpenStandardInput`, checked with `Get-FileHash`), the
+  ssh's input as elsewhere (a `FileStream` over `GetStdHandle`: `[Console]::OpenStandardInput`
+  stops after about 130 KB under Windows' sshd; checked with `Get-FileHash`), the
   binary there renamed aside to `.agentz-server.exe.previous` first; ConPTY's files come
   inside it. `proxy` runs through `Start-Process -NoNewWindow`, so it has ssh's own pipes
   rather than PowerShell's lines of text, and the service commands through `&`

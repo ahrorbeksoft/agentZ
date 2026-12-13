@@ -111,7 +111,7 @@ impl WindowsWindowInner {
             WM_CLOSE => self.handle_close_msg(),
             WM_DESTROY => self.handle_destroy_msg(),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
-            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(),
+            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle),
             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
             // Treat double click as a second single click, since we track the double clicks ourselves.
             // If you don't interact with any elements, this will fall through to the windows default
@@ -396,7 +396,17 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn handle_mouse_leave_msg(&self) -> Option<isize> {
+    fn handle_mouse_leave_msg(&self, handle: HWND) -> Option<isize> {
+        self.state.mouse_tracking.set(false);
+        // WM_MOUSELEAVE is sent when the mouse moves between the client and non-client area.
+        // GPUI handles input in both, so it shouldn't count as leaving the window.
+        let mut cursor = POINT::default();
+        let cursor = unsafe { GetCursorPos(&mut cursor) }
+            .is_ok()
+            .then_some(cursor);
+        if cursor.is_some_and(|cursor| unsafe { WindowFromPoint(cursor) } == handle) {
+            return Some(0);
+        }
         self.state.hovered.set(false);
         // The next window's `WM_SETCURSOR` picks its own cursor, so we just clear
         // the flag for tight `is_cursor_visible()` semantics.
@@ -407,6 +417,40 @@ impl WindowsWindowInner {
                 .callbacks
                 .hovered_status_change
                 .set(Some(callback));
+        }
+        // Windows sends no more moves once the pointer is out (macOS goes on sending them to
+        // the key window), so the last position inside would stay, and hover styles that
+        // follow it, such as the caption buttons' when the pointer leaves from one: the
+        // pointer moves to where it is now first.
+        let outside = cursor.and_then(|mut point| {
+            unsafe { ScreenToClient(handle, &mut point) }
+                .as_bool()
+                .then(|| {
+                    logical_point(
+                        point.x as f32,
+                        point.y as f32,
+                        self.state.scale_factor.get(),
+                    )
+                })
+        });
+        if let Some(position) = outside
+            && let Some(mut func) = self.state.callbacks.input.take()
+        {
+            self.state.mouse_position.set(position);
+            func(PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: current_modifiers(),
+            }));
+            self.state.callbacks.input.set(Some(func));
+        }
+        if let Some(mut func) = self.state.callbacks.input.take() {
+            func(PlatformInput::MouseExited(MouseExitEvent {
+                position: self.state.mouse_position.get(),
+                pressed_button: None,
+                modifiers: current_modifiers(),
+            }));
+            self.state.callbacks.input.set(Some(func));
         }
 
         Some(0)
@@ -1466,8 +1510,7 @@ impl WindowsWindowInner {
     }
 
     fn start_tracking_mouse(&self, handle: HWND, flags: TRACKMOUSEEVENT_FLAGS) {
-        if !self.state.hovered.get() {
-            self.state.hovered.set(true);
+        if !self.state.mouse_tracking.replace(true) {
             unsafe {
                 TrackMouseEvent(&mut TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1477,6 +1520,8 @@ impl WindowsWindowInner {
                 })
                 .log_err()
             };
+        }
+        if !self.state.hovered.replace(true) {
             if let Some(mut callback) = self.state.callbacks.hovered_status_change.take() {
                 callback(true);
                 self.state

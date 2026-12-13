@@ -136,8 +136,8 @@ Done:
   `node.exe` rather than npm's `.cmd`/`.ps1` shims; npm itself is invoked through the Node
   runtime's `npm-cli.js`.
 
-- Built on branch `agentz/7bcb5d89` (`w-app`), compiled, clippy-clean and tested on macOS
-  only so far (see Left):
+- Built on branch `agentz/7bcb5d89` (`w-app`) on macOS; built and run on the box since
+  (below):
   - Settings › General › Terminals › Shell (decision 10 A): the server lists the shells it
     finds (`Request::TerminalShells`: PowerShell 7, Windows PowerShell, Command Prompt, Git
     Bash with `-i -l`, and WSL once a distribution is installed) and keeps the pick
@@ -170,22 +170,61 @@ Verified:
 - The bundled-ConPTY terminal and mock agent verification above were done through the running
   server's public request/agent-thread path.
 
-Left:
+Built and run on the box (branch `agentz/bbbbe06f`, `w-app2`, December 13, 2026, on main
+with `check/w-server2` merged; the app's checks ran in a scratch `AGENTZ_DATA_DIR` in the
+interactive session, driven through a scheduled task, so no window took focus on the Mac):
 
-- Windows snap layouts were not explicitly exercised, although the caption buttons use the
-  native hit-test areas. Upstream GPUI has since stopped treating a move between the client
-  area and the caption buttons as leaving the window (`handle_mouse_leave_msg`), not ported:
-  check the buttons' hover and the Snap layouts flyout first.
+- Windows clippy (every crate AGENTS.md lists, `--all-targets`) is clean; `updates/install.rs`
+  and its tests had the app's two warnings and didn't compile on Windows (an `anyhow!` without
+  its import), fixed. Tests: `app` 743 passed/1 ignored, `agentz_client` 26, `agentz_server`
+  library 434, `binary.rs` 3, `restart_update.rs` 3, `restarts.rs` 1.
+- The Shell row: Settings › General › Terminals lists Default, Windows PowerShell, Command
+  Prompt, Git Bash and WSL (the box has Ubuntu and Docker Desktop's `docker-desktop`
+  distribution, which counts as one); the pick is kept in `terminal-shell.json`. A Git Bash
+  terminal opened at the MINGW64 prompt in the project and took input; after switching to
+  Windows PowerShell a new drawer terminal ran PowerShell while the first stayed Git Bash.
+- Open In with no editor shows "No editor found", Show in File Explorer and Copy Path; Show
+  in File Explorer opened the project's parent with it selected. With a stand-in
+  `Microsoft VS Code\bin\code.cmd` the menu showed Open in VS Code, which ran it with the
+  project's path (removed afterwards).
+- A toast: a mock turn finished with the window unfocused showed "think — proj · Finished"
+  from agentZ in the Action Center (the AppUserModelID registered). A sound: `PlaySound` was
+  called and failed, as the box's audio services are disabled and it has no sound device, so
+  no sound was heard.
+- Caption buttons: their hover stuck after the pointer left the window from Close or
+  Maximize. Upstream's `handle_mouse_leave_msg` (b63557cb) was ported and wasn't enough:
+  Windows sends no move outside the window, so GPUI's hit test kept the last position.
+  Leaving now also sends a move to where the pointer is (`gpui_windows/src/events.rs`).
+  Hovering Maximize highlights it and shows Windows' Maximize tooltip (the `HTMAXBUTTON` hit
+  test works). The Snap layouts flyout wasn't seen: the box is Windows Server 2022, which
+  has none (Windows 11 only).
+- SSH to a Windows machine (decision 15 A): uploads stopped at about 130 KB and never ended,
+  from any client: under Windows' sshd, Windows PowerShell's `[Console]::OpenStandardInput()`
+  stops handing over ssh's input. The upload now reads a `FileStream` over
+  `GetStdHandle(STD_INPUT_HANDLE)`. Then:
+  - The Mac reached the box (`agentz_client::connect` with the Mac's OpenSSH, through a
+    forward to the box's sshd): the probe found Windows x86_64, the 75 MB debug server
+    uploaded in about 90 seconds, started outside sshd's job and answered through `proxy`
+    (so `Start-Process -NoNewWindow` passes ssh's pipes as they are); it listed the box's
+    shells, ran a mock thread (`Echo: hello`) and a PowerShell terminal (`AZT_42`). The
+    box's account shell is Git Bash (set for the box's own SSH access, shared, so it wasn't
+    switched); PowerShell and cmd account shells were run by having that shell run each
+    command as sshd runs it for them (`powershell.exe -c …`, `cmd.exe /c …`), each with the
+    upload, thread and terminal passing, and again with Git off `PATH`, so `uname` is
+    missing and Windows is found through PowerShell (connecting then takes about 22 s, not
+    11). PowerShell as the account shell doesn't turn `proxy`'s output into text.
+  - The box's app reached the box (Windows to Windows, `Administrator@localhost` through
+    Windows' `ssh.exe`): it installed the server in 27 seconds and connected; a new mock
+    thread there answered `Echo: hello`, and its drawer terminal ran PowerShell.
+  - Not run: a forwarded port from the Windows app; the server outliving a dropped SSH
+    session was seen only by the server staying up between the test's connections.
+  - Seen on the way, not a problem for the app: Windows' `ssh.exe` fed from an MSYS pipe
+    (Git Bash's `cat |` or `<`) never sends the end of its input, and native programs on the
+    other side read nothing; the app's own pipes work.
 - No real npm coding agent was installed or prompted; npm/`node.exe` behavior is unit-tested
   and the mock agent was verified. Per the rule, no real coding agent was prompted.
-- Everything in w-app's list above is unbuilt and unrun on Windows: the box's SSH login
-  wasn't up during that work. To run there: Windows clippy and tests; the Shell row's
-  shells and a Git Bash terminal; a toast and a sound; Reveal in File Explorer and Open In;
-  the box reaching itself over SSH with Windows' `ssh.exe` (probe, upload, proxy, the server
-  outliving the session through WMI, a forwarded port), and the Mac reaching the box. Not
-  known until then: whether `Start-Process -NoNewWindow` passes ssh's pipes to `proxy` as
-  they are, and whether a PowerShell account shell (not cmd or Git Bash) turns `proxy`'s
-  output into text.
+- A sound heard and the Snap layouts flyout need a Windows 11 machine with audio; the box has
+  neither.
 - The Windows app reaching a Mac or Linux machine can't be run from the box (it reaches no
   Unix machine); only the client side (`ssh.exe`, forwards) is exercised against the box.
 
@@ -328,14 +367,16 @@ Left:
 
 - `tests/restart_update.rs` passed on the box on December 13 (w-server; all three cases, the
   turn in progress included, twice in a row). Otherwise nothing of this section was built or
-  run on Windows: the box's SSH connection was down for the whole round. Its `cfg(windows)` code (`updates/install.rs`'s `run_setup`, the test's
-  Windows helpers) is not yet compiled. To check there: Windows clippy and tests,
+  run on Windows: the box's SSH connection was down for the whole round. Its `cfg(windows)`
+  code (`updates/install.rs`'s `run_setup`, the test's Windows helpers) compiles, is
+  clippy-clean and its tests pass there since w-app2's round (section 3), but wasn't run
+  against a real setup. To check there: Windows clippy and tests,
   `bundle-windows.ps1`, `install.ps1`
   and `--server` against a fake release in a scratch profile, `update --latest`, and the
   app's update and restart.
 - The `windows` release job hasn't run on GitHub; Inno Setup comes from Chocolatey there.
 - No arm64 build, and neither the setup nor the binaries are signed (SmartScreen warns).
-- SSH install to a Windows machine isn't built (`uname` gives no `Windows`).
+- SSH install to a Windows machine is built and verified (section 3).
 
 ## Checks run on this machine
 
