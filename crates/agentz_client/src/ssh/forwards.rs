@@ -8,6 +8,9 @@ use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::{BATCH_OPTIONS, COMMAND_TIMEOUT, Ssh, failure_message};
 
+#[cfg(windows)]
+mod listeners;
+
 /// A port on this machine forwarded to the same port on the machine, as `ssh -L` does. A login
 /// page on the machine sends the browser back to `localhost` there, where the agent waits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -176,11 +179,7 @@ impl Ssh {
             .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("running {}", self.program.display()))?;
-        let address = if forward.host.contains(':') {
-            format!("[{}]:{}", forward.host, forward.port)
-        } else {
-            format!("{}:{}", forward.host, forward.port)
-        };
+        let pid = child.id();
         let listening = async {
             loop {
                 if let Some(status) = child.try_wait()? {
@@ -197,7 +196,7 @@ impl Ssh {
                     }
                     bail!("{message}");
                 }
-                if tokio::net::TcpStream::connect(&address).await.is_ok() {
+                if listens(pid, forward).await? {
                     return anyhow::Ok(());
                 }
                 tokio::time::sleep(LISTEN_POLL).await;
@@ -248,4 +247,27 @@ impl Ssh {
         }
         Ok(())
     }
+}
+
+/// Whether the `ssh -N -L` with this pid listens on the forward's port here yet. On Windows,
+/// from the table of listening sockets, so nothing connects through to the machine
+/// (`listeners`).
+#[cfg(windows)]
+async fn listens(pid: Option<u32>, forward: &LocalForward) -> Result<bool> {
+    let Some(pid) = pid else {
+        return Ok(false);
+    };
+    listeners::listens(pid, forward.port).context("reading the listening ports")
+}
+
+/// Elsewhere this runs only when there's no shared master to forward through, and connecting
+/// is how it's told: the connection reaches the machine's port too.
+#[cfg(not(windows))]
+async fn listens(_pid: Option<u32>, forward: &LocalForward) -> Result<bool> {
+    let address = if forward.host.contains(':') {
+        format!("[{}]:{}", forward.host, forward.port)
+    } else {
+        format!("{}:{}", forward.host, forward.port)
+    };
+    Ok(tokio::net::TcpStream::connect(&address).await.is_ok())
 }
