@@ -311,6 +311,10 @@ impl AgentThread {
             },
             MessageKind::PromptFinished(result) => {
                 self.turn_cancelled = None;
+                let result = match self.failing_turn.take() {
+                    Some(reason) => Err(agent_client_protocol::Error::new(-32603, reason)),
+                    None => result,
+                };
                 match result {
                     Ok(response) => {
                         self.note_stop_reason(response.stop_reason);

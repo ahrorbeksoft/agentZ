@@ -51,12 +51,14 @@ const THIS_NETWORK: NetworkSettings = NetworkSettings {
     tailscale: false,
     browsers: false,
     trust_tailscale: true,
+    https_exit: false,
 };
 const BROWSERS: NetworkSettings = NetworkSettings {
     this_network: false,
     tailscale: false,
     browsers: true,
     trust_tailscale: true,
+    https_exit: false,
 };
 
 async fn connect_app(

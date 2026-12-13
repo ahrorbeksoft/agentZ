@@ -95,6 +95,11 @@ impl Server {
         let is_claude_agent =
             agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id);
         let env = self.account_settings(agent_id, account).env;
+        // Its Network exit's route, which its logins and usage reads run with too.
+        let proxy = match self.account_proxy_url(agent_id, account) {
+            Ok(proxy) => proxy,
+            Err(error) => return futures::future::ready(Err(error)).boxed(),
+        };
         let acp_v2 = self.acp_v2;
         async move {
             let mut command = command.await?;
@@ -108,6 +113,11 @@ impl Server {
                 .log_err();
             let key = accounts::stored_key(&home)?;
             description.apply(&mut command, env, &home, key, acp_v2);
+            if let Some(proxy) = &proxy {
+                command
+                    .env
+                    .extend(crate::exit_route::proxy_variables(proxy));
+            }
             if is_antigravity {
                 accounts::prepare_antigravity(&mut command, &home);
             }

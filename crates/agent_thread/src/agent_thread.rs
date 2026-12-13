@@ -423,6 +423,8 @@ pub struct AgentThread {
     turn_hook: Option<TurnHook>,
     /// Set by [`Self::cancel`] for the turn in flight, in case its prompt hasn't gone out yet.
     turn_cancelled: Option<Arc<AtomicBool>>,
+    /// Why the turn being stopped fails, once its prompt is answered ([`Self::fail_turn`]).
+    failing_turn: Option<String>,
     stderr_lines: VecDeque<String>,
     /// False for a connection made only to log in or out (from settings), which never opens a
     /// session.
@@ -799,6 +801,7 @@ impl AgentThread {
             mcp_host: None,
             turn_hook: None,
             turn_cancelled: None,
+            failing_turn: None,
             stderr_lines: VecDeque::new(),
             opens_session: true,
             session_proves_login: true,

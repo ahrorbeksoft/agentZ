@@ -33,6 +33,7 @@ mod message_edits;
 mod message_searches;
 mod model_preferences;
 mod native_subagents;
+mod network_exits;
 mod network_requests;
 mod prompt_requests;
 mod prompt_suggestions;
@@ -374,10 +375,14 @@ pub(crate) struct Server {
     skills_sent: Vec<Skill>,
     mcp_servers_sent: Vec<McpServer>,
     machine_icon_sent: MachineIcon,
+    /// Whether clients were last told the Agent HTTPS exit listens.
+    https_exit_sent: bool,
     title_generation_sent: TitleGenerationState,
     storage_sent: Storage,
     /// The network listener, pairing and devices (Settings › Sharing).
     network: crate::network::Network,
+    /// The route to other machines' Agent HTTPS exits, for accounts with a Network exit.
+    exit_routes: crate::exit_route::ExitRoutes,
     registry_changed: bool,
     changed_connections: HashSet<ConnectionId>,
     /// What each thread's session last taught its account it offers

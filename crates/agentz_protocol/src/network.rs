@@ -42,6 +42,11 @@ pub struct NetworkSettings {
     /// code (round topic 3 C). On by default.
     #[serde(default = "default_true")]
     pub trust_tailscale: bool,
+    /// Agent HTTPS exit: your other machines' agents may reach their vendors through this
+    /// one, on the addresses This network and Tailscale listen on
+    /// ([`crate::https_exit`]). Off by default.
+    #[serde(default)]
+    pub https_exit: bool,
 }
 
 impl Default for NetworkSettings {
@@ -51,6 +56,7 @@ impl Default for NetworkSettings {
             tailscale: false,
             browsers: false,
             trust_tailscale: true,
+            https_exit: false,
         }
     }
 }
@@ -133,6 +139,9 @@ pub struct NetworkStatus {
     /// Tailscale on this machine, as `tailscale status` last said.
     #[serde(default)]
     pub tailscale: TailscaleStatus,
+    /// The Agent HTTPS exit: where it listens and the machines that may use it.
+    #[serde(default)]
+    pub exit: crate::https_exit::ExitStatus,
 }
 
 /// Where Sharing sends someone without Tailscale (in the app and the web app alike).
@@ -252,6 +261,12 @@ pub enum NetworkRequest {
     /// which can't ask Tailscale itself (decision 13 B):
     /// [`NetworkResponse::BrowserServers`].
     BrowserServers,
+    /// A credential for the machine `machine_id` (named `name`) to use the Agent HTTPS exit,
+    /// replacing the one it had: [`NetworkResponse::ExitGrant`]. Refused while the exit
+    /// doesn't listen.
+    GrantExit { machine_id: String, name: String },
+    /// Withdraws the machine's credential for the exit and closes its tunnels.
+    RevokeExit(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,6 +276,7 @@ pub enum NetworkResponse {
     Paired(Device),
     Granted(DeviceGrant),
     BrowserServers(Vec<BrowserServer>),
+    ExitGrant(crate::https_exit::ExitGrant),
 }
 
 /// An agentZ server on the tailnet that a browser can pair with: one that answers at its

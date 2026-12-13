@@ -12,6 +12,9 @@
 //!
 //! While This network is on, the server announces itself over Bonjour ([`announce`]).
 //!
+//! The Agent HTTPS exit ([`exit`]) listens on the same addresses, on a port of its own, for
+//! the machines given a credential for it ([`exit_machines`]).
+//!
 //! Each connection is told apart by its first bytes ([`listener`]): TLS, then HTTP or the
 //! framed protocol. Either way it first proves it's a device let in, by token or by pairing
 //! ([`pairing`]), and then runs the same protocol as the socket. Revoking a device closes its
@@ -20,6 +23,8 @@
 mod addresses;
 mod announce;
 mod browser_servers;
+mod exit;
+mod exit_machines;
 mod identity;
 mod listener;
 mod pages_proxy;
@@ -47,6 +52,7 @@ use crate::ServerHandle;
 use crate::server::{ClientId, Input};
 
 use identity::Identity;
+pub(crate) use pairing::constant_time_eq;
 use pairing::{Devices, Offers};
 
 /// How long a server taking over from another waits for its port, which the one before
@@ -67,6 +73,9 @@ struct StoredSettings {
     /// The port `tailscale serve` hands browsers to, while this server turned it on.
     #[serde(default)]
     served: Option<u16>,
+    /// The Agent HTTPS exit's port, once it has listened.
+    #[serde(default)]
+    exit_port: Option<u16>,
 }
 
 impl StoredSettings {
@@ -118,6 +127,7 @@ struct Inner {
     /// Starting and stopping the listener, one at a time.
     applying: tokio::sync::Mutex<()>,
     state: Mutex<State>,
+    exit: Mutex<exit::ExitState>,
 }
 
 struct State {
@@ -178,6 +188,7 @@ impl Network {
         } else {
             agentz_client::tailscale::Tailscale::find()
         };
+        let exit_folder = folder.clone();
         Self {
             inner: Arc::new(Inner {
                 folder,
@@ -207,6 +218,7 @@ impl Network {
                     changed: false,
                     status_sent: None,
                 }),
+                exit: Mutex::new(exit::ExitState::new(&exit_folder)),
             }),
         }
     }
@@ -247,6 +259,8 @@ impl Network {
         }
         state.announcement = None;
         state.connections.clear();
+        drop(state);
+        self.stop_exit();
         self.inner.server.lock().take();
     }
 
@@ -280,6 +294,7 @@ impl Network {
         if wanted != current {
             self.listen_on(&wanted, saved_port, wait_for_port).await;
         }
+        self.apply_exit(wait_for_port).await;
         self.sync_announcement();
         self.sync_serve().await;
         self.poke();
@@ -299,7 +314,7 @@ impl Network {
             let mut port = saved_port;
             for host in hosts {
                 let listener = match listeners.is_empty() {
-                    true => bind(*host, port, wait_for_port).await?,
+                    true => bind(*host, port, wait_for_port, DEFAULT_PORT).await?,
                     false => bind_exactly(*host, port.unwrap_or_default()).await?,
                 };
                 let address = listener
@@ -429,6 +444,7 @@ impl Network {
                 .devices
                 .list(|device| connections.contains_key(device)),
             tailscale: state.tailscale.status(state.settings.served),
+            exit: self.exit_status(),
         }
     }
 
@@ -748,11 +764,12 @@ async fn bind_exactly(host: IpAddr, port: u16) -> Result<tokio::net::TcpListener
         .with_context(|| format!("listening on {host}:{port}"))
 }
 
-/// Binds the port taken before, or the first free one from 7400.
+/// Binds the port taken before, or the first free one from `default_port`.
 async fn bind(
     host: IpAddr,
     saved: Option<u16>,
     wait_for_port: bool,
+    default_port: u16,
 ) -> Result<tokio::net::TcpListener> {
     let first = match saved {
         Some(0) => {
@@ -779,7 +796,7 @@ async fn bind(
             }
             port.saturating_add(1)
         }
-        None => DEFAULT_PORT,
+        None => default_port,
     };
     for port in first..first.saturating_add(PORT_RANGE) {
         match tokio::net::TcpListener::bind((host, port)).await {
