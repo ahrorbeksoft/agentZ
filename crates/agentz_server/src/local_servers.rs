@@ -335,7 +335,7 @@ fn windows_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>
         if not_ours.contains(&pid) {
             continue;
         }
-        if !owners.contains_key(&pid) {
+        if let std::collections::hash_map::Entry::Vacant(owner) = owners.entry(pid) {
             // Another user's processes, and the system's, can't be read, and aren't ours.
             let thread = windows_processes::details(pid, true).and_then(|details| {
                 let mut environment = Vec::new();
@@ -350,13 +350,10 @@ fn windows_listeners(socket: &str) -> Result<(Vec<Listener>, HashMap<u32, Owner>
                 continue;
             };
             let parent = tree.get(&pid).and_then(|entry| entry.parent).unwrap_or(0);
-            owners.insert(
-                pid,
-                Owner {
-                    parent,
-                    thread: Some(thread),
-                },
-            );
+            owner.insert(Owner {
+                parent,
+                thread: Some(thread),
+            });
         }
         listeners.push(Listener { pid, port });
     }

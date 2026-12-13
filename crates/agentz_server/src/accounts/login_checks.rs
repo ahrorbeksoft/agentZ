@@ -126,6 +126,7 @@ pub(super) fn account_command(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn shell(script: &str) -> StatusCommand {
         StatusCommand {
             program: Some("/bin/sh".into()),

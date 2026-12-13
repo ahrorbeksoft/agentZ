@@ -113,6 +113,7 @@ impl AgentSessions {
     }
 
     /// Writes the sessions now, and returns once they're written.
+    #[cfg(unix)]
     pub(crate) fn flush_saves(&self) {
         if let Some(saver) = &self.saver {
             saver.flush();
@@ -120,6 +121,7 @@ impl AgentSessions {
     }
 
     /// Stops writing the sessions: another process owns them now.
+    #[cfg(unix)]
     pub(crate) fn stop_saving(&mut self) {
         if let Some(saver) = self.saver.take() {
             saver.discard();

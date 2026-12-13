@@ -82,6 +82,7 @@ enum TranscriptMessage {
         done: mpsc::Sender<()>,
     },
     Flush(mpsc::Sender<()>),
+    #[cfg(unix)]
     Discard,
 }
 
@@ -180,6 +181,7 @@ impl TranscriptSaver {
     }
 
     /// Stops writing, dropping what's pending: a newer server owns the files now.
+    #[cfg(unix)]
     pub(crate) fn stop_saving(&mut self) {
         if let Some(sender) = self.sender.take() {
             sender.send(TranscriptMessage::Discard).log_err();
@@ -276,6 +278,7 @@ fn run_saver(
                     }
                     done.send(()).ok();
                 }
+                #[cfg(unix)]
                 TranscriptMessage::Discard => return false,
             }
             true

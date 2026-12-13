@@ -178,6 +178,7 @@ impl Restarts {
     }
 
     /// The server took over now owns the file.
+    #[cfg(unix)]
     pub(super) fn stop_saving(&mut self) {
         if let Some(saver) = self.saver.take() {
             saver.discard();

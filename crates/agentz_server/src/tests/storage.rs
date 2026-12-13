@@ -125,6 +125,8 @@ async fn storage_is_measured_and_freed() {
     }));
 }
 
+// For the cleanup test below, which runs on Unix only.
+#[cfg(unix)]
 impl TestClient {
     /// A thread whose first message made it a worktree from origin/main, and the worktree.
     async fn thread_in_new_worktree(&mut self, project_id: ProjectId) -> (ThreadId, PathBuf) {

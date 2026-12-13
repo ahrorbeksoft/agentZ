@@ -463,6 +463,7 @@ impl Server {
     }
 
     /// The handoff failed: the terminals go on here.
+    #[cfg(unix)]
     pub(super) fn resume_terminals(&mut self, keys: &[TerminalKey]) {
         for key in keys {
             if let Some(running) = self.terminals.running.get_mut(key) {
@@ -472,6 +473,7 @@ impl Server {
     }
 
     /// The newer server runs the terminals now; their processes are left running.
+    #[cfg(unix)]
     pub(super) fn detach_terminals(&mut self, keys: &[TerminalKey]) {
         for key in keys {
             if let Some(running) = self.terminals.running.remove(key) {

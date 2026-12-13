@@ -97,6 +97,7 @@ impl Queues {
     }
 
     /// Stops writing, dropping what's pending: another server owns the file now.
+    #[cfg(unix)]
     pub(super) fn stop_saving(&mut self) {
         if let Some(saver) = self.saver.take() {
             saver.discard();

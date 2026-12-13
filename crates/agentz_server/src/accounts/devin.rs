@@ -438,6 +438,7 @@ mod tests {
     }
 
     /// Devin's `auth status`, as the reader runs it, printing a captured output.
+    #[cfg(unix)]
     const FAKE_DEVIN: &str = r#"
 if [ "$1 $2" != "auth status" ]; then exit 2; fi
 if [ -n "$DEVIN_LOGGED_OUT" ]; then

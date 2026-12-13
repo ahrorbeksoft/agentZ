@@ -31,6 +31,8 @@ mod input;
 mod links;
 #[cfg(unix)]
 mod pty;
+// A handed-off terminal's screen, drawn again by the server taking over.
+#[cfg(unix)]
 mod replay;
 mod screen;
 // The process tests use Unix shells, PTY inheritance and signal exit statuses. Windows'
@@ -42,6 +44,7 @@ mod tests;
 use pty::{AdoptedPty, PtyFile, PtyKind, TerminalPty, set_nonblocking};
 #[cfg(windows)]
 type TerminalPty = tty::Pty;
+#[cfg(unix)]
 use replay::screen_replay;
 pub(crate) use screen::frame_changes;
 use screen::modes_from_alacritty;
@@ -65,6 +68,7 @@ pub(crate) struct TerminalSpawn {
 
 /// `program` with `args`, run without the variables `removed`: a terminal only adds to the
 /// server's environment, so `env` leaves these out.
+#[cfg(unix)]
 pub(crate) fn without_variables(
     program: String,
     args: Vec<String>,
@@ -148,6 +152,7 @@ impl EventListener for Listener {
 /// A terminal as it's handed to the server taking over: enough to show the same screen and
 /// keep using the same process, whose PTY goes alongside.
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg(unix)]
 pub(crate) struct TerminalHandoff {
     pub spawn: TerminalSpawn,
     pub size: TerminalSize,
@@ -371,6 +376,7 @@ impl Terminal {
     /// Stops reading the PTY, so the process's output waits for the server taking over, and
     /// describes the terminal for it. [`Self::resume`] undoes it, and [`Self::detach`] lets the
     /// terminal go.
+    #[cfg(unix)]
     pub(crate) fn pause(&mut self) -> Result<TerminalHandoff> {
         if self.exit.is_some() {
             return Err(anyhow!("the terminal's process has ended"));
@@ -394,6 +400,7 @@ impl Terminal {
         })
     }
 
+    #[cfg(unix)]
     pub(crate) fn resume(&mut self) {
         if let Some(event_loop) = self.paused.take() {
             self.event_loop = Some(event_loop.spawn());
@@ -401,6 +408,7 @@ impl Terminal {
     }
 
     /// Lets a paused terminal go without ending its process, which another server runs now.
+    #[cfg(unix)]
     pub(crate) fn detach(mut self) {
         // Dropping the PTY would hang up on the process.
         if let Some(event_loop) = self.paused.take() {

@@ -102,6 +102,7 @@ fn pid(data_dir: &Path) -> String {
 
 /// The pages server's port and token, from `artifacts/server.json`, once the server has
 /// written them: it accepts connections a moment before its pages server starts.
+#[cfg(unix)]
 fn pages(data_dir: &Path) -> (u16, String) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -120,6 +121,7 @@ fn pages(data_dir: &Path) -> (u16, String) {
 }
 
 /// The status line the pages server answers its home page with.
+#[cfg(unix)]
 fn pages_status(port: u16, token: &str) -> String {
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connects");
     stream
@@ -139,6 +141,7 @@ fn pages_status(port: u16, token: &str) -> String {
         .to_string()
 }
 
+#[cfg(unix)]
 fn wait_for_exit(pid: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while is_running(pid) {

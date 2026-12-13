@@ -138,6 +138,7 @@ impl ArtifactStore {
     }
 
     /// Stops writing, dropping what's pending: another server owns the files now.
+    #[cfg(unix)]
     pub fn stop_writing(&mut self) {
         self.writes.stop_writing();
     }

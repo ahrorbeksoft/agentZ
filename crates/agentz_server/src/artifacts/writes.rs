@@ -17,6 +17,7 @@ enum WriteMessage {
     },
     RemoveDir(PathBuf),
     Flush(mpsc::Sender<()>),
+    #[cfg(unix)]
     Discard,
 }
 
@@ -95,6 +96,7 @@ impl ArtifactWrites {
     }
 
     /// Stops writing, dropping what's pending: another server owns the files now.
+    #[cfg(unix)]
     pub(crate) fn stop_writing(&mut self) {
         if let Some(sender) = self.sender.take() {
             sender.send(WriteMessage::Discard).log_err();
@@ -138,6 +140,7 @@ fn run(receiver: mpsc::Receiver<WriteMessage>) {
             WriteMessage::Flush(done) => {
                 done.send(()).ok();
             }
+            #[cfg(unix)]
             WriteMessage::Discard => return,
         }
     }

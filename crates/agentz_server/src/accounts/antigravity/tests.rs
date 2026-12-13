@@ -222,6 +222,7 @@ fn unknown_and_disabled_quotas_are_left_out_and_known_ones_checked() {
 /// `agy`, as the reader runs it: what it was run with, and the login it found, are noted,
 /// and it answers as the real one does, from the files `FAKE_ANSWER` and `FAKE_ERRORS`
 /// name, exiting with `FAKE_STATUS`.
+#[cfg(unix)]
 const FAKE_CLI: &str = r#"#!/bin/sh
 {
     echo "$*"
@@ -241,11 +242,13 @@ const FAKE_CLI: &str = r#"#!/bin/sh
 exit "${FAKE_STATUS:-0}"
 "#;
 
+#[cfg(unix)]
 struct FakeCli {
     dir: tempfile::TempDir,
     cli: Cli,
 }
 
+#[cfg(unix)]
 impl FakeCli {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");

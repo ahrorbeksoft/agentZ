@@ -158,6 +158,7 @@ pub struct ServerHandle {
     restart: restart_update::RestartSlot,
     update: Arc<self_update::UpdateContext>,
     /// Where a launcher running the server notes itself ([`service::running_launcher`]).
+    #[cfg(unix)]
     data_dir: PathBuf,
 }
 
@@ -299,6 +300,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         handed_off,
         restart,
         update,
+        #[cfg(unix)]
         data_dir,
     };
     network.start(handle.clone());

@@ -512,6 +512,7 @@ pub struct AgentThread {
     /// A pause in progress (see [`Self::pause`]).
     pausing: Option<Arc<Mutex<PauseSlot>>>,
     /// An adopted agent's session, open once its new connection is.
+    #[cfg(unix)]
     pending_session: Option<acp::SessionId>,
     /// The thread has its whole conversation: from its [`Transcript`], or since a session
     /// opened. What the agent replays as the session loads again is dropped then, as t3code
@@ -861,6 +862,7 @@ impl AgentThread {
             process: None,
             adopted_process: None,
             pausing: None,
+            #[cfg(unix)]
             pending_session: None,
             has_conversation: false,
             transcript_pending: false,
