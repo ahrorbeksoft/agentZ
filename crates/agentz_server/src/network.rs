@@ -31,6 +31,8 @@ mod pages_proxy;
 mod pairing;
 mod synced_logins;
 mod tailscale;
+#[cfg(test)]
+mod tests;
 mod websocket;
 
 use std::collections::{HashMap, HashSet};
@@ -163,7 +165,8 @@ struct State {
 
 struct Listening {
     address: SocketAddr,
-    accept: tokio::task::AbortHandle,
+    /// Owns the listener: it closes once the task has ended.
+    accept: tokio::task::JoinHandle<()>,
 }
 
 impl Network {
@@ -304,7 +307,12 @@ impl Network {
     /// Replaces the listeners with one on each host, on one port: the one taken before, or
     /// the first free one from 7400 for the first host, the same for the rest.
     async fn listen_on(&self, hosts: &[IpAddr], saved_port: Option<u16>, wait_for_port: bool) {
-        self.stop_listening();
+        let stopped = self.stop_listening();
+        // The port these held is waited for, as the one the server before holds at a
+        // handoff: a process started meanwhile holds a copy of the listener until it has
+        // exec'd.
+        let wait_for_port = wait_for_port || !stopped.is_empty();
+        closed(stopped).await;
         if hosts.is_empty() {
             self.inner.state.lock().offers.clear();
             return;
@@ -340,11 +348,11 @@ impl Network {
                             log::error!("{error:#}");
                         }
                     }
-                    let accept = self
-                        .inner
-                        .runtime
-                        .spawn(listener::accept(self.clone(), listener, tls.clone()))
-                        .abort_handle();
+                    let accept = self.inner.runtime.spawn(listener::accept(
+                        self.clone(),
+                        listener,
+                        tls.clone(),
+                    ));
                     state.listening.push(Listening { address, accept });
                 }
                 state.error = None;
@@ -356,18 +364,23 @@ impl Network {
         }
     }
 
-    fn stop_listening(&self) {
+    /// Stops accepting, and returns the accepting tasks, whose listeners close once they've
+    /// ended.
+    fn stop_listening(&self) -> Vec<tokio::task::JoinHandle<()>> {
         let mut state = self.inner.state.lock();
+        let mut stopped = Vec::new();
         if !state.listening.is_empty() {
             for listening in state.listening.drain(..) {
                 log::info!("stopped listening for devices on {}", listening.address);
                 listening.accept.abort();
+                stopped.push(listening.accept);
             }
             // What came in over them goes with them.
             state.connections.clear();
             state.changed = true;
         }
         state.error = None;
+        stopped
     }
 
     /// The port the listeners take, while they do.
@@ -758,6 +771,19 @@ impl Network {
             .list(|device| connections.contains_key(device))
             .into_iter()
             .find(|device| device.id == *id)
+    }
+}
+
+/// Waits for stopped accepting tasks to end, which closes their listeners. Aborting only asks
+/// a task to stop; until the runtime has dropped it, its listener holds the port, and binding
+/// that port again would find it taken and move to another.
+async fn closed(tasks: Vec<tokio::task::JoinHandle<()>>) {
+    for task in tasks {
+        if let Err(error) = task.await
+            && !error.is_cancelled()
+        {
+            log::error!("a listener's task failed: {error}");
+        }
     }
 }
 
