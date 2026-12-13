@@ -87,9 +87,7 @@ impl AgentView {
         let line = BackgroundWorkLine::new(&tasks)?;
         let colors = cx.theme().colors();
         let elapsed = match tasks.as_slice() {
-            [only] => Some(format_work_duration(
-                only.started_at.elapsed().unwrap_or_default(),
-            )),
+            [only] => Some(format_work_duration(crate::clock::elapsed(only.started_at))),
             _ => None,
         };
         let stoppable: Vec<_> = tasks

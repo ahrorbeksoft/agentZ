@@ -42,11 +42,15 @@ impl Machines {
 
     /// The sidebar's order, kept by this Mac's server.
     pub fn thread_order(&self, cx: &App) -> ThreadOrder {
-        self.clients[0].read(cx).projects().read(cx).thread_order()
+        self.local_client()
+            .read(cx)
+            .projects()
+            .read(cx)
+            .thread_order()
     }
 
     pub fn archived_expanded(&self, cx: &App) -> bool {
-        self.clients[0]
+        self.local_client()
             .read(cx)
             .projects()
             .read(cx)
@@ -54,7 +58,7 @@ impl Machines {
     }
 
     pub fn workspaces_expanded(&self, cx: &App) -> bool {
-        self.clients[0]
+        self.local_client()
             .read(cx)
             .projects()
             .read(cx)

@@ -64,7 +64,7 @@ impl ProjectStore {
 
     fn update_busy_since(&mut self, id: ThreadId) {
         if self.working_threads.contains(&id) || self.waiting_threads.contains(&id) {
-            self.busy_since.entry(id).or_insert_with(SystemTime::now);
+            self.busy_since.entry(id).or_insert_with(crate::clock::now);
         } else {
             self.busy_since.remove(&id);
         }
@@ -72,7 +72,7 @@ impl ProjectStore {
 
     fn complete_thread(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
-            thread.completed_at = Some(SystemTime::now());
+            thread.completed_at = Some(crate::clock::now());
         }
     }
 
@@ -118,7 +118,7 @@ impl ProjectStore {
 
     pub fn record_thread_activity(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
-            thread.last_activity_at = Some(SystemTime::now());
+            thread.last_activity_at = Some(crate::clock::now());
             self.changed();
         }
     }

@@ -4,6 +4,7 @@
 //! Plain Rust with no UI framework, so the server can own it. Whoever owns the store learns of
 //! changes through [`ProjectStore::revision`].
 
+pub mod clock;
 mod monogram;
 pub mod order_key;
 mod saving;

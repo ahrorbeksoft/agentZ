@@ -21,5 +21,8 @@ serde.workspace = true
 serde_json.workspace = true
 util.workspace = true
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

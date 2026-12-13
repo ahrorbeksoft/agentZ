@@ -45,7 +45,7 @@ pub(crate) fn render_background_task_rows(
             let state = if task.stopping {
                 "Stopping…".to_string()
             } else {
-                format_elapsed(task.started_at.elapsed().unwrap_or_default())
+                format_elapsed(crate::clock::elapsed(task.started_at))
             };
             let details = if task.holds_turn() && !task.stopping {
                 format!("{} · Waiting · {state}", background_task_kind(task.kind))

@@ -56,6 +56,15 @@ impl PairModal {
         }
     }
 
+    /// The dialog with a pairing link's address and secret filled in.
+    pub fn with_pairing(self, found: pairing::Pairing, cx: &mut Context<Self>) -> Self {
+        self.address_input
+            .update(cx, |input, cx| input.set_text(found.address, cx));
+        self.code_input
+            .update(cx, |input, cx| input.set_text(found.code, cx));
+        self
+    }
+
     /// A pasted link or `agentz-server pair` line goes into both fields.
     fn fill_from_paste(&mut self, input: &Entity<TextInput>, cx: &mut Context<Self>) {
         self.error = None;
@@ -153,6 +162,29 @@ impl PairModal {
     }
 }
 
+/// The pairing link this page was opened from (`/pair#<address>/<secret>`), taken out of the
+/// address bar so the secret isn't left in it, nor reused by a reload.
+#[cfg(target_family = "wasm")]
+pub fn take_pairing_link() -> Option<pairing::Pairing> {
+    let window = web_sys::window()?;
+    let location = window.location();
+    if location.pathname().ok()? != "/pair" {
+        return None;
+    }
+    let found = pairing::parse(&location.href().ok()?);
+    match window.history() {
+        Ok(history) => {
+            if let Err(error) =
+                history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/"))
+            {
+                log::error!("leaving the pairing link: {error:?}");
+            }
+        }
+        Err(error) => log::error!("leaving the pairing link: {error:?}"),
+    }
+    found
+}
+
 /// Saves the machine just paired with, by its address, or connects to it again when it's
 /// saved already (paired anew after its token was revoked).
 #[cfg(target_family = "wasm")]
@@ -198,7 +230,7 @@ impl Render for PairModal {
             Some(error) => (error.clone(), Color::Error),
             None if is_pairing => (format!("Pairing with {address}…").into(), Color::Muted),
             None => (
-                "Run `agentz-server pair` there, or open its Settings › Sharing.".into(),
+                "Run agentz-server pair there, or open its Settings › Sharing.".into(),
                 Color::Muted,
             ),
         };

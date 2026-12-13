@@ -325,15 +325,15 @@ impl Machines {
     /// This Mac's server. In a browser, which runs none, the first machine it's paired with,
     /// or with none yet, a client that never connects.
     pub fn local(cx: &App) -> Entity<ServerClient> {
-        let this = Self::global(cx).read(cx);
+        Self::global(cx).read(cx).local_client().clone()
+    }
+
+    /// `local`'s client, for what this Mac's server keeps for the app (the sidebar's order).
+    pub(crate) fn local_client(&self) -> &Entity<ServerClient> {
         #[cfg(target_family = "wasm")]
-        return this
-            .clients
-            .first()
-            .cloned()
-            .unwrap_or_else(|| this.no_machine.clone());
+        return self.clients.first().unwrap_or(&self.no_machine);
         #[cfg(not(target_family = "wasm"))]
-        this.clients[0].clone()
+        &self.clients[0]
     }
 
     pub fn clients(&self) -> &[Entity<ServerClient>] {
@@ -363,7 +363,9 @@ impl Machines {
     }
 
     pub fn has_remotes(&self) -> bool {
-        self.clients.len() > 1
+        // A browser runs no machine of its own: every one it has is elsewhere.
+        let own = if cfg!(target_family = "wasm") { 0 } else { 1 };
+        self.clients.len() > own
     }
 
     pub fn label(&self, machine: MachineId, cx: &App) -> SharedString {

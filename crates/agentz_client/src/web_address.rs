@@ -8,13 +8,17 @@ const CONNECT_PATH: &str = "/connect";
 
 /// The WebSocket URL for an address as `agentz-server pair` prints it (`host` or
 /// `host:port`), or as typed with its scheme. Only `wss://` reaches a machine from an https
-/// page; `ws://` is kept when typed, for a page served over plain HTTP.
+/// page, except on this machine: the server takes plain WebSockets only from `127.0.0.1`
+/// (where `tailscale serve` hands them over), which is also what `agentz-server pair` prints
+/// with Browsers alone, and browsers trust loopback as they trust https. `ws://` is kept when
+/// typed, for a page served over plain HTTP.
 pub fn connect_url(address: &str) -> Result<String> {
     let address = address.trim().trim_end_matches('/');
     let (scheme, rest) = match address.split_once("://") {
         Some(("wss" | "https", rest)) => ("wss", rest),
         Some(("ws" | "http", rest)) => ("ws", rest),
         Some((scheme, _)) => bail!("{scheme}:// addresses can't be reached from a browser"),
+        None if is_loopback(address) => ("ws", address),
         None => ("wss", address),
     };
     let host = rest.strip_suffix(CONNECT_PATH).unwrap_or(rest);
@@ -22,6 +26,14 @@ pub fn connect_url(address: &str) -> Result<String> {
         bail!("{address:?} isn't a machine's address");
     }
     Ok(format!("{scheme}://{host}{CONNECT_PATH}"))
+}
+
+fn is_loopback(address: &str) -> bool {
+    let host = match address.rsplit_once(':') {
+        Some((host, port)) if port.chars().all(|character| character.is_ascii_digit()) => host,
+        _ => address,
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
 }
 
 #[cfg(test)]
@@ -42,6 +54,10 @@ mod tests {
         );
         assert_eq!(
             connect_url("ws://127.0.0.1:7400/connect").ok().as_deref(),
+            Some("ws://127.0.0.1:7400/connect")
+        );
+        assert_eq!(
+            connect_url("127.0.0.1:7400").ok().as_deref(),
             Some("ws://127.0.0.1:7400/connect")
         );
         assert!(connect_url("ssh://devbox1").is_err());

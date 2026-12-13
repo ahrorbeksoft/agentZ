@@ -387,6 +387,14 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                 |window, cx| {
                     let shell = cx.new(|cx| Shell::new(window, cx));
                     window.focus(&shell.focus_handle(cx), cx);
+                    // A pairing link opens Add Machine with its address and secret filled in
+                    // (decision 9 A).
+                    #[cfg(target_family = "wasm")]
+                    if let Some(found) = pair_modal::take_pairing_link() {
+                        shell.update(cx, |shell, cx| {
+                            shell.open_pair_modal(Some(found), window, cx)
+                        });
+                    }
                     shell
                 },
             );

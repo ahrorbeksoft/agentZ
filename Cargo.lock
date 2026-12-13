@@ -6369,6 +6369,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "util",
+ "web-time",
 ]
 
 [[package]]
@@ -8283,6 +8284,7 @@ dependencies = [
  "syntax_theme",
  "thiserror 2.0.21",
  "uuid",
+ "web-time",
 ]
 
 [[package]]

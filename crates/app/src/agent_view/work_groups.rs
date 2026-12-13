@@ -95,10 +95,10 @@ impl AgentView {
             let started_at = thread
                 .turn_started_at()
                 .or(sent_at)
-                .unwrap_or_else(SystemTime::now);
+                .unwrap_or_else(crate::clock::now);
             format!(
                 "Working for {}",
-                format_work_duration(started_at.elapsed().unwrap_or_default())
+                format_work_duration(crate::clock::elapsed(started_at))
             )
             .into()
         } else {

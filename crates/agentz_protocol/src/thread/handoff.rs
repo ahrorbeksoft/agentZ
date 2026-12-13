@@ -185,7 +185,7 @@ pub fn switch_handoff(
         messages: conversation_count(&items),
         source: HandoffSource::Agent { from, to, since },
         text,
-        made_at: SystemTime::now(),
+        made_at: projects::clock::now(),
     })
 }
 
@@ -219,7 +219,7 @@ pub fn session_handoff(
         source: HandoffSource::NewSession,
         text,
         messages: conversation_count(&items),
-        made_at: SystemTime::now(),
+        made_at: projects::clock::now(),
     })
 }
 
@@ -254,7 +254,7 @@ pub fn fork_handoff(
         source: HandoffSource::Fork { source },
         text,
         messages: conversation_count(&items),
-        made_at: SystemTime::now(),
+        made_at: projects::clock::now(),
     })
 }
 
@@ -289,7 +289,7 @@ pub fn edit_handoff(
         source: HandoffSource::Edit,
         text,
         messages: conversation_count(&items),
-        made_at: SystemTime::now(),
+        made_at: projects::clock::now(),
     })
 }
 
@@ -328,7 +328,7 @@ pub fn merge_handoff(
         },
         text,
         messages: conversation_count(&items),
-        made_at: SystemTime::now(),
+        made_at: projects::clock::now(),
     })
 }
 
@@ -346,7 +346,7 @@ pub fn subchat_handoff(
     end: usize,
     budget: usize,
 ) -> Vec<PendingHandoff> {
-    let made_at = SystemTime::now();
+    let made_at = projects::clock::now();
     let mut handoffs = Vec::new();
     let end = end.min(parent_view.entries.len());
     let before = ThreadView {

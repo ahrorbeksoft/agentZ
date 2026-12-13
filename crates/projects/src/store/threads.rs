@@ -21,7 +21,7 @@ impl ProjectStore {
             self.project(project_id)?;
         }
         let id = ThreadId(self.allocate_id());
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let title = title.into();
         self.threads.push(Thread {
             id,
@@ -113,7 +113,7 @@ impl ProjectStore {
     /// The agent loads it when the thread opens.
     pub fn add_imported_thread(&mut self, session: ImportedSession) -> Option<ThreadId> {
         let id = self.add_thread(session.project_id, session.title, Some(session.agent_id))?;
-        let archived_at = session.archived.then(SystemTime::now);
+        let archived_at = session.archived.then(crate::clock::now);
         let thread = self.threads.iter_mut().find(|thread| thread.id == id)?;
         thread.account = session.account;
         thread.session_id = Some(session.session_id);
@@ -239,7 +239,7 @@ impl ProjectStore {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
             && thread.archived_at.is_none()
         {
-            thread.archived_at = Some(SystemTime::now());
+            thread.archived_at = Some(crate::clock::now());
             // As t3code's settling does, so a thread brought back starts over among the rest,
             // neither pinned nor snoozed.
             thread.pinned_at = None;
@@ -314,7 +314,7 @@ impl ProjectStore {
         if !thread.can_pin() {
             anyhow::bail!("only an agent thread in the thread list can be pinned");
         }
-        let pinned_at = thread.pinned_at.or_else(|| Some(SystemTime::now()));
+        let pinned_at = thread.pinned_at.or_else(|| Some(crate::clock::now()));
         let pin_order_key = order_key.or_else(|| thread.pin_order_key.clone());
         if thread.pinned_at == pinned_at
             && thread.pin_order_key == pin_order_key
@@ -335,7 +335,7 @@ impl ProjectStore {
     /// user can't be: that would hide what it asks. Snoozing again until the same time keeps
     /// when it was snoozed, so a turn it finished since still wakes it.
     pub fn snooze_thread(&mut self, id: ThreadId, until: SystemTime) -> Result<()> {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         if until <= now {
             anyhow::bail!("the wake time has passed");
         }
@@ -367,7 +367,7 @@ impl ProjectStore {
         {
             thread.snoozed_until = None;
             thread.snoozed_at = None;
-            thread.woke_at = Some(SystemTime::now());
+            thread.woke_at = Some(crate::clock::now());
             self.changed();
         }
     }

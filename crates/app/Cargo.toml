@@ -84,7 +84,13 @@ jiff = { workspace = true, features = ["js"] }
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Location", "Navigator", "Storage", "Window"] }
+web-sys = { workspace = true, features = [
+    "History",
+    "Location",
+    "Navigator",
+    "Storage",
+    "Window",
+] }
 
 # As Zed's: without them GPUI takes Linux for headless and opens no window.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

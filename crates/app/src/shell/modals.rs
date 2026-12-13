@@ -303,26 +303,40 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        fn dismiss<Modal>(
-            this: &mut Shell,
-            _: &Entity<Modal>,
-            _: &DismissEvent,
-            window: &mut Window,
-            cx: &mut Context<Shell>,
-        ) {
-            this.dismiss_modal(window, cx);
-        }
         // Decision 13 B: a browser adds machines by pairing with them.
         #[cfg(target_family = "wasm")]
         if profile.is_none() {
-            let modal = cx.new(|cx| crate::pair_modal::PairModal::new(window, cx));
-            let subscription = cx.subscribe_in(&modal, window, dismiss);
-            self.machine_modal = Some((modal.into(), subscription));
-            cx.notify();
+            self.open_pair_modal(None, window, cx);
             return;
         }
         let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
-        let subscription = cx.subscribe_in(&modal, window, dismiss);
+        let subscription =
+            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.machine_modal = Some((modal.into(), subscription));
+        cx.notify();
+    }
+
+    /// The web app's Add Machine, filled in from a pairing link when it's given one.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn open_pair_modal(
+        &mut self,
+        pairing: Option<crate::pairing::Pairing>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modal = cx.new(|cx| {
+            let modal = crate::pair_modal::PairModal::new(window, cx);
+            match pairing {
+                Some(found) => modal.with_pairing(found, cx),
+                None => modal,
+            }
+        });
+        let subscription =
+            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
         self.machine_modal = Some((modal.into(), subscription));
         cx.notify();
     }

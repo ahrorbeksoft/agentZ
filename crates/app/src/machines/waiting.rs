@@ -66,7 +66,7 @@ impl Machines {
                 }
                 .or(thread.last_activity_at)
                 .or(thread.created_at)
-                .unwrap_or_else(SystemTime::now);
+                .unwrap_or_else(crate::clock::now);
                 waiting.push(WaitingThread {
                     key: ThreadKey {
                         machine,
