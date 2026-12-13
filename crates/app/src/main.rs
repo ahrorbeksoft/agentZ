@@ -81,6 +81,8 @@ mod usage_timeline;
 mod usage_view;
 mod waiting_list;
 #[cfg(target_family = "wasm")]
+mod web_media;
+#[cfg(target_family = "wasm")]
 mod web_storage;
 mod welcome;
 mod window_background;

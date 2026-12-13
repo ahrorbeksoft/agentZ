@@ -3,8 +3,8 @@
 //! −8 dB), and t3code's `notification-input.mp3` for input. A turn that ends with the agent
 //! still waiting on its background work gets a soft wooden tap (`agent_waiting.wav`, made by
 //! `design/sounds-2/synth.py`), so the finish sound means it's done. Played with AppKit's
-//! `NSSound` on macOS and the desktop's own player on Linux, where Zed brings in rodio, at the
-//! settings' volume.
+//! `NSSound` on macOS, the desktop's own player on Linux, where Zed brings in rodio, and the
+//! page's audio in the web app (`web_media.rs`), at the settings' volume.
 
 use gpui::App;
 
@@ -28,10 +28,7 @@ impl Sound {
         }
     }
 
-    #[cfg_attr(
-        any(all(test, not(target_os = "macos")), target_family = "wasm"),
-        allow(dead_code)
-    )]
+    #[cfg_attr(all(test, not(target_os = "macos")), allow(dead_code))]
     fn asset_path(self) -> &'static str {
         match self {
             Self::Finished => "sounds/agent_finished.wav",
@@ -79,9 +76,21 @@ pub fn play(sound: Sound, cx: &mut App) {
     macos::play(sound, volume, cx);
     #[cfg(all(not(target_os = "macos"), not(target_family = "wasm"), not(test)))]
     linux::play(sound, volume, cx);
-    // The web app has no player yet: a later step plays them with the page's audio.
     #[cfg(all(target_family = "wasm", not(test)))]
-    log::debug!("not playing {sound:?} at {volume} in the browser");
+    {
+        let path = sound.asset_path();
+        let assets = cx.asset_source().clone();
+        let bytes = move || -> anyhow::Result<Vec<u8>> {
+            use anyhow::Context as _;
+            Ok(assets
+                .load(path)?
+                .with_context(|| format!("no asset at {path}"))?
+                .into_owned())
+        };
+        if let Err(error) = crate::web_media::play_sound(path, bytes, volume) {
+            log::error!("couldn't play {path}: {error:#}");
+        }
+    }
 }
 
 /// What tests played, in place of the speakers.
