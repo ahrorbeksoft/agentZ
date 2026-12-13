@@ -334,11 +334,14 @@ async fn serve(
             )
         }
         None => {
+            // Before the socket: `start` returns once it accepts a connection, and whoever
+            // started it reads the pid file then.
+            write_pid_file()?;
             let listener = UnixListener::bind(socket)
-                .with_context(|| format!("listening on {}", socket.display()))?;
+                .with_context(|| format!("listening on {}", socket.display()))
+                .inspect_err(|_| remove_own_pid_file())?;
             std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
                 .with_context(|| format!("restricting {}", socket.display()))?;
-            write_pid_file()?;
             (LocalListener::Unix(listener), None, None)
         }
     };
@@ -348,9 +351,10 @@ async fn serve(
     }
     #[cfg(windows)]
     let (listener, _takeover) = {
-        let listener = local_ipc::LocalListener::bind(socket)
-            .with_context(|| format!("listening on {}", socket.display()))?;
         write_pid_file()?;
+        let listener = local_ipc::LocalListener::bind(socket)
+            .with_context(|| format!("listening on {}", socket.display()))
+            .inspect_err(|_| remove_own_pid_file())?;
         (LocalListener::Windows(listener), None::<()>)
     };
 
@@ -414,7 +418,6 @@ async fn serve(
         server.taken_over();
         write_pid_file()?;
     }
-    let pid_file = paths::server_pid_file();
     log::info!(
         "agentz-server {VERSION} listening on {} (pid {})",
         socket.display(),
@@ -454,7 +457,7 @@ async fn serve(
         drop(listener);
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
-        remove_own_pid_file(&pid_file);
+        remove_own_pid_file();
         restart_command::carry_out(restart, socket).await;
         log::info!("stopped");
         return Ok(());
@@ -464,24 +467,29 @@ async fn serve(
     if !server.handed_off() {
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
-        remove_own_pid_file(&pid_file);
+        remove_own_pid_file();
     }
     log::info!("stopped");
     Ok(())
 }
 
-/// Removes the pid file when it names this server, not one that started since.
-fn remove_own_pid_file(pid_file: &Path) {
-    if std::fs::read_to_string(pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
-        std::fs::remove_file(pid_file).log_err();
-    }
-}
-
-/// Written as soon as clients can connect, which `start` waits for.
+/// Written before clients can connect, which `start` waits for, aside and renamed into place,
+/// so a reader never finds it missing, empty or half-written.
 fn write_pid_file() -> Result<()> {
     let pid_file = paths::server_pid_file();
-    std::fs::write(&pid_file, std::process::id().to_string())
+    let written = pid_file.with_extension(format!("pid.{}", std::process::id()));
+    std::fs::write(&written, std::process::id().to_string())
+        .and_then(|()| std::fs::rename(&written, &pid_file))
         .with_context(|| format!("writing {}", pid_file.display()))
+}
+
+/// Removes the pid file this server wrote, when it couldn't listen after all or as it stops,
+/// unless it names a server that started since.
+fn remove_own_pid_file() {
+    let pid_file = paths::server_pid_file();
+    if std::fs::read_to_string(&pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
+        std::fs::remove_file(&pid_file).log_err();
+    }
 }
 
 /// Removes a socket left behind by a server that died, and refuses to start next to a live one
