@@ -1,0 +1,149 @@
+# Windows port progress
+
+Branch `windows/port`, rebased on `main` at `2c0eb8a4`. Verified on this machine: Windows
+Server 2022 x64, MSVC 2022, Rust 1.100.0, Python 3.13, Node 24.22.2. "Verified" below means
+run on this machine, not only compiled.
+
+## 1. CI on Windows
+
+Done:
+
+- `.github/workflows/windows.yml` runs on Windows for pushes and pull requests.
+- It tests `agentz_protocol`, `projects`, `registry`, `child_process`, `paths` and
+  `releases`, then checks both `agentz-server` and `agentz`.
+
+Left:
+
+- The workflow has been added and the same commands pass locally; no release installer job
+  exists yet.
+
+## 2. The server on Windows
+
+Done:
+
+- Local IPC is a per-user named pipe, `\\.\pipe\agentz-<user-SID-hash>`, created through
+  `interprocess` with an owner-only security descriptor. The app, `agentz-server call`,
+  `proxy` and `mcp-bridge` use it.
+- `agentz-server start` detaches the server with `CREATE_NEW_PROCESS_GROUP |
+  DETACHED_PROCESS`; `status`, `call` and `stop` work. A server that refuses this protocol
+  is stopped with `TerminateProcess`.
+- Agents and terminals are put in job objects using `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`;
+  stopping a tree falls back to `taskkill /T` where needed.
+- Microsoft ConPTY 1.24 (`conpty.dll` and `OpenConsole.exe`, x64) is embedded in
+  `agentz-server.exe` with its license, written beside the executable for alacritty's ConPTY
+  loader, and restored after a run with `AGENTZ_WINDOWS_CONPTY=system`.
+- Terminals use the Windows shell lookup already in the copied GPUI utilities: PowerShell 7
+  where installed, then Windows PowerShell, then `%ComSpec%`. Terminal command invocation uses
+  the shell kind's PowerShell/cmd arguments rather than Unix `-c` or `/usr/bin/env`.
+- Environment variables removed for a terminal are removed case-insensitively from the
+  Windows environment block.
+- Unix-only handoff tests and integration harnesses are behind `cfg(unix)`; a Windows server
+  does not advertise `CAPABILITY_HAND_OFF`.
+- Path and filesystem fixes made the server library tests pass on Windows: `dunce` path
+  canonicalization, file/directory symlinks, git test-config isolation, native path fixtures
+  and POSIX file-link parsing.
+- Tailscale looks for `tailscale.exe`, including `C:\Program Files\Tailscale\tailscale.exe`.
+
+Verified:
+
+- `agentz-server start`, `status`, `call` and `stop` against the named pipe.
+- A bundled-ConPTY PowerShell terminal accepted input and printed `BUNDLED_INPUT_OK`; its
+  thread exited 0. Bundled mode logged `Using conpty.dll for pseudoconsole`, and system mode
+  logged `Using Windows API for pseudoconsole` with the bundled files disabled.
+- Job-object unit tests passed. A terminal without a command opened Windows PowerShell,
+  spawned a child PowerShell, and stopping the server ended both the shell and its descendant
+  through the terminal's job object (no fallback error in the server log).
+- The mock Python agent completed a prompt end to end (`Echo: hello`).
+
+Left:
+
+- The six Unix-oriented server integration-test binaries are entirely `cfg(unix)` for now,
+  so Windows lacks their end-to-end update/restart/SSH/browser coverage even though the
+  library tests pass.
+- Restart-based update (decision 8 A) is not implemented. `RemotePlatform` has no Windows
+  variant, release assets are still gzip Unix server binaries, and a running `.exe` is not yet
+  renamed aside before installation.
+- Local-server discovery, Windows process-environment reading, foreground-process detection,
+  usage-history file identity/deduplication, full pastures copy semantics, browser shim
+  completeness, firewall prompting and network listening behavior are unfinished or only
+  compiled.
+- Tailscale is compile-checked only; no Tailscale installation was on this machine to verify
+  `whois` or `serve`.
+- mDNS/Bonjour is cfg'd out on Windows: `announce` and `browse` report that Bonjour is not
+  available here. This is intentional for now.
+
+## 3. The app on Windows
+
+Done:
+
+- `agentz.exe` compiles and runs natively against the Windows server.
+- agentZ keeps its own title bar and draws Windows caption buttons with
+  `WindowControlArea::{Min,Max,Close}` for native hit-testing. There is no menu bar.
+- Linux-style keys are kept, with Alt-F4 bound to Quit.
+- Data uses `~\.agentz` unless `AGENTZ_DATA_DIR` overrides it.
+- POSIX file links and `file://` links made on Linux/macOS machines are parsed on Windows
+  with Unix path semantics, including links in remote SSH threads.
+- npm package agents resolve their `package.json` `bin` JavaScript and run it through
+  `node.exe` rather than npm's `.cmd`/`.ps1` shims; npm itself is invoked through the Node
+  runtime's `npm-cli.js`.
+
+Verified:
+
+- The app launched, connected to the server and rendered the welcome UI.
+- Caption minimize, maximize and close were exercised visually and by process state.
+- Alt-F4 closed the app.
+- The bundled-ConPTY terminal and mock agent verification above were done through the running
+  server's public request/agent-thread path.
+
+Left:
+
+- Windows snap layouts were not explicitly exercised, although the caption buttons use the
+  native hit-test areas.
+- No real npm coding agent was installed or prompted; npm/`node.exe` behavior is unit-tested
+  and the mock agent was verified. Per the rule, no real coding agent was prompted.
+- Sounds, toast notifications, Explorer integration polish, shell selection in Settings,
+  Windows SSH both ways and remote Windows machines are not done.
+
+## 4. Optional login startup and updates
+
+Done:
+
+- Decision 7 B is implemented: `agentz-server service install` writes an `agentZ Server`
+  value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` running
+  `agentz-server start` once at login, starts the server now, and reports it in `service
+  status`. A custom `AGENTZ_DATA_DIR` gets a distinctly named entry and a small batch file
+  that sets the variable.
+- `service uninstall` removes the entry and stops the server. `service restart` leaves one
+  new server running. Keep running in Settings says it starts at login, not that Windows
+  supervises it afterwards.
+- Verified with a scratch data directory: install wrote the registry entry and started a new
+  server; status showed installed/active; stop left the entry installed but inactive; start
+  brought the server back without recursion; restart replaced the pid; uninstall removed the
+  entry and stopped the server. No default login entry was installed.
+
+Left:
+
+- The Run entry starts the server once at login; unlike systemd/launchd it does not restart
+  it if it exits, as decision 7 B specifies.
+- A custom data directory's Run command depends on the generated batch-file association. The
+  default entry is the direct executable command and was not installed on the real profile.
+- Decision 8 A (restart-based updates continuing turns) is not implemented. The update CLI
+  and app therefore still bail on Windows because the server cannot hand off. The required
+  Windows tests (one server on the new binary, a turn continues, failed start keeps the old
+  binary) remain to be written.
+
+## Checks run on this machine
+
+- `cargo fmt --all`
+- `cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input
+  -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets`
+  (passes; Windows builds still emit dead-code/unused warnings from Unix-only handoff and
+  service code)
+- `cargo test -p app -p agent_thread -p projects -p registry -p releases -p agentz_protocol
+  -p agentz_server -p agentz_client -p child_process` passed after the final rebase: app 710
+  passed/1 ignored, server library 390, `agent_thread` 99, `agentz_protocol` 95,
+  `agentz_client` 22, `projects` 32, `registry` 15/1 ignored, `releases` 5, `child_process`
+  3. The six Unix-only integration-test binaries compile but intentionally run 0 tests on
+  Windows.
+- `cargo check -p agentz_server --bin agentz-server` and `cargo check -p app --bin agentz`
+  after the final rebase
