@@ -7,6 +7,11 @@ use std::{
 
 use crate::{OperatingSystem, PlatformKeyboardMapper};
 
+/// The host OS that [`Keystroke::parse`] resolves `secondary-` with, for a backend that only
+/// learns it at run time: a browser's, where the same build serves Macs and PCs, so static
+/// bindings can't name Cmd or Ctrl when they're built. Unset, `secondary-` is refused there.
+static STATIC_BINDINGS_HOST_OS: std::sync::OnceLock<OperatingSystem> = std::sync::OnceLock::new();
+
 /// This is a helper trait so that we can simplify the implementation of some functions
 pub trait AsKeystroke {
     /// Returns the GPUI representation of the keystroke.
@@ -116,9 +121,16 @@ impl Keystroke {
     ///
     /// Syntax: `[ctrl-][alt-][shift-][cmd-][fn-]key[->key_char]`.
     /// The `key_char` suffix is used for generating test events.
-    /// Use [`Self::parse_with_os`] for dynamic input or the `secondary-` alias.
+    /// Use [`Self::parse_with_os`] for dynamic input or the `secondary-` alias, which this
+    /// resolves only once a backend has named the host ([`Self::set_static_bindings_host_os`]).
     pub fn parse(source: &'static str) -> std::result::Result<Self, InvalidKeystrokeError> {
-        Self::parse_internal(source, None)
+        Self::parse_internal(source, STATIC_BINDINGS_HOST_OS.get().copied())
+    }
+
+    /// Has [`Self::parse`], and so [`crate::KeyBinding::new`], resolve `secondary-` for `os`:
+    /// called by a backend that learns the host at run time, before any binding is made.
+    pub fn set_static_bindings_host_os(os: OperatingSystem) {
+        STATIC_BINDINGS_HOST_OS.set(os).ok();
     }
 
     /// Parses a keystroke, resolving `secondary-` using the supplied host OS.

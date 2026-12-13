@@ -11,14 +11,16 @@ use super::rows::render_row_with_reset;
 use crate::app_settings::SubthreadOpenTarget;
 use crate::settings_page::rows::SettingsSelect as _;
 
-/// The row's description, naming the platform's modifier.
-const DESCRIPTION: &str = if cfg!(target_os = "macos") {
-    "Where a click opens a subthread or a subchat. ⌘-click or middle-click opens it in the main \
-     view instead."
-} else {
-    "Where a click opens a subthread or a subchat. Ctrl-click or middle-click opens it in the \
-     main view instead."
-};
+/// The row's description, naming the host's modifier (a Mac's browser's too).
+fn description(is_mac: bool) -> &'static str {
+    if is_mac {
+        "Where a click opens a subthread or a subchat. ⌘-click or middle-click opens it in the \
+         main view instead."
+    } else {
+        "Where a click opens a subthread or a subchat. Ctrl-click or middle-click opens it in \
+         the main view instead."
+    }
+}
 
 impl SettingsPage {
     pub(super) fn render_subthread_open_row(
@@ -47,7 +49,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Where they open",
-            DESCRIPTION,
+            description(cx.platform_info().is_mac()),
             div()
                 .debug_selector(|| "subthread-open-target".to_string())
                 .child(

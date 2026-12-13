@@ -98,7 +98,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-enter", SelectPreviousMatch, Some(FIND_KEY_CONTEXT)),
         KeyBinding::new("escape", DismissFind, Some(FIND_KEY_CONTEXT)),
     ]);
-    if cfg!(target_os = "macos") {
+    if cx.platform_info().is_mac() {
         cx.bind_keys([
             KeyBinding::new("cmd-c", Copy, context),
             KeyBinding::new("cmd-v", Paste, context),

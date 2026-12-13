@@ -23,11 +23,22 @@ macro_rules! secondary {
 /// [`gpui::KeyBinding::new`]: `secondary!("shift-z")` is `"ctrl-shift-z"` on Linux. GPUI resolves
 /// a `secondary-` keystroke only in [`gpui::KeyBinding::load`], at run time (for the web, where
 /// the host is only known then); agentZ runs on macOS and Linux, known when it's built.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_family = "wasm")))]
 #[macro_export]
 macro_rules! secondary {
     ($keystroke:literal) => {
         concat!("ctrl-", $keystroke)
+    };
+}
+
+/// A keystroke held with the platform's main modifier, for [`gpui::KeyBinding::new`]: in a
+/// browser, where one build serves Macs and PCs, GPUI's `secondary-`, which the web platform
+/// resolves to Cmd in a Mac's browser and Ctrl elsewhere, as t3code's `mod` keys are.
+#[cfg(target_family = "wasm")]
+#[macro_export]
+macro_rules! secondary {
+    ($keystroke:literal) => {
+        concat!("secondary-", $keystroke)
     };
 }
 

@@ -223,7 +223,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(secondary!("shift-v"), PasteRaw, Some(KEY_CONTEXT)),
     ]);
     // Zed's keys for its message queue.
-    if cfg!(target_os = "macos") {
+    if cx.platform_info().is_mac() {
         cx.bind_keys([
             KeyBinding::new(
                 "cmd-shift-alt-enter",
@@ -291,7 +291,7 @@ pub fn init(cx: &mut App) {
     ]);
     // Zed's keys for its thread search, from anywhere in the thread. A terminal keeps its own
     // Find; on Linux the shell keeps these keys too, as Zed's terminal does.
-    if cfg!(target_os = "macos") {
+    if cx.platform_info().is_mac() {
         cx.bind_keys([
             KeyBinding::new("cmd-f", FindInThread, Some(THREAD_KEY_CONTEXT)),
             KeyBinding::new("cmd-g", SelectNextThreadMatch, Some(THREAD_KEY_CONTEXT)),
@@ -316,7 +316,7 @@ pub fn init(cx: &mut App) {
         ]);
     }
     // Zed's keys for answering a permission request.
-    if cfg!(target_os = "macos") {
+    if cx.platform_info().is_mac() {
         cx.bind_keys([
             KeyBinding::new("cmd-y", AllowOnce, Some(THREAD_KEY_CONTEXT)),
             KeyBinding::new("cmd-alt-y", AllowAlways, Some(THREAD_KEY_CONTEXT)),

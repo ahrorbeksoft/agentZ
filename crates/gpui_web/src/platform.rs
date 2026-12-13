@@ -175,6 +175,8 @@ impl WebPlatform {
         let browser_window =
             web_sys::window().expect("must be running in a browser window context");
         let platform_info = crate::events::platform_info(&browser_window);
+        // A Mac's browser binds Cmd where a PC's binds Ctrl, from the same build.
+        gpui::Keystroke::set_static_bindings_host_os(platform_info.os);
         let dispatcher = Arc::new(WebDispatcher::new(
             browser_window.clone(),
             allow_multi_threading,

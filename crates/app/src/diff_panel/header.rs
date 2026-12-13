@@ -123,7 +123,7 @@ impl DiffPanel {
                 let left = files.len() - viewed;
                 this.when(left > 0, |this| {
                     this.child(
-                        Label::new(review_next_hint())
+                        Label::new(review_next_hint(cx.platform_info().is_mac()))
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder),
                     )
@@ -162,7 +162,7 @@ impl DiffPanel {
                             .child(
                                 Button::new(
                                     "diff-header-undo-revert-button",
-                                    undo_revert_button_label(),
+                                    undo_revert_button_label(cx.platform_info().is_mac()),
                                 )
                                 .label_size(LabelSize::XSmall)
                                 .size(ButtonSize::Compact)
@@ -310,22 +310,19 @@ impl DiffPanel {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn review_next_hint() -> &'static str {
-    "⌥↓ next"
+/// The hints name the host's keys: a Mac's browser's are ⌥ and ⌘ too.
+fn review_next_hint(is_mac: bool) -> &'static str {
+    if is_mac {
+        "⌥↓ next"
+    } else {
+        "Alt-↓ next"
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn review_next_hint() -> &'static str {
-    "Alt-↓ next"
-}
-
-#[cfg(target_os = "macos")]
-fn undo_revert_button_label() -> &'static str {
-    "Undo Revert ⌘Z"
-}
-
-#[cfg(not(target_os = "macos"))]
-fn undo_revert_button_label() -> &'static str {
-    "Undo Revert Ctrl-Z"
+fn undo_revert_button_label(is_mac: bool) -> &'static str {
+    if is_mac {
+        "Undo Revert ⌘Z"
+    } else {
+        "Undo Revert Ctrl-Z"
+    }
 }

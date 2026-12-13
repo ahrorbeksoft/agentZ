@@ -30,7 +30,7 @@ actions!(
 /// Cmd-W (Ctrl-Shift-W on Linux) closes a terminal thread, as it closes a Workspaces pane. A
 /// thread's drawer terminals aren't in this context, so it leaves them alone.
 pub fn init(cx: &mut App) {
-    let keystroke = if cfg!(target_os = "macos") {
+    let keystroke = if cx.platform_info().is_mac() {
         "cmd-w"
     } else {
         "ctrl-shift-w"
