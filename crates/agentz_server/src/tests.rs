@@ -176,7 +176,9 @@ impl TestServer {
             agent_cli_home: Some(data_dir.path().to_path_buf()),
             title_generation_path: None,
             keep_awake: Vec::new(),
+            #[cfg(unix)]
             listener: None,
+            #[cfg(unix)]
             handed_over: None,
         };
         configure(&mut config);
@@ -827,7 +829,6 @@ else:
     (folder, search_path)
 }
 
-#[cfg(unix)]
 async fn prompt_and_wait(client: &mut TestClient, thread_id: ThreadId, prompt: &str) {
     let connection = ConnectionId::Thread(thread_id);
     if !client.threads.contains_key(&connection) {

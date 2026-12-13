@@ -1,4 +1,3 @@
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -62,6 +61,14 @@ impl Output {
     }
 }
 
+fn python() -> OsString {
+    if cfg!(windows) {
+        OsString::from("python")
+    } else {
+        OsString::from("python3")
+    }
+}
+
 fn got(messages: &[Value]) -> Vec<Value> {
     messages
         .iter()
@@ -75,10 +82,10 @@ fn got(messages: &[Value]) -> Vec<Value> {
 /// what it sent.
 #[test]
 fn backgrounds_foreground_work_when_a_message_arrives() {
-    let python = OsString::from("python3");
+    let python = python();
     let script = tempfile::NamedTempFile::new().expect("script");
     std::fs::write(script.path(), FAKE_CLI).expect("writing the script");
-    let (mut adapter, input) = UnixStream::pair().expect("pipe");
+    let (input, mut adapter) = std::io::pipe().expect("pipe");
     let output = Output::default();
     let proxied = std::thread::spawn({
         let output = output.clone();
@@ -141,10 +148,10 @@ for line in sys.stdin:
 /// the command is moved to the background once it's reported.
 #[test]
 fn backgrounds_work_reported_after_a_message_came() {
-    let python = OsString::from("python3");
+    let python = python();
     let script = tempfile::NamedTempFile::new().expect("script");
     std::fs::write(script.path(), LATE_REPORTING_CLI).expect("writing the script");
-    let (mut adapter, input) = UnixStream::pair().expect("pipe");
+    let (input, mut adapter) = std::io::pipe().expect("pipe");
     let output = Output::default();
     let proxied = std::thread::spawn({
         let output = output.clone();

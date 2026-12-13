@@ -74,7 +74,9 @@ async fn an_unreadable_state_stops_the_server_and_keeps_the_threads_files() {
         agent_cli_home: None,
         title_generation_path: None,
         keep_awake: Vec::new(),
+        #[cfg(unix)]
         listener: None,
+        #[cfg(unix)]
         handed_over: None,
     };
     let Err(error) = crate::start(tokio::runtime::Handle::current(), config) else {
