@@ -88,7 +88,7 @@ impl ServerClient {
     /// Over SSH, asks for a device token for this Mac, or has the one kept confirmed, so the
     /// machine's other routes can let it in without pairing.
     pub(super) fn ask_for_device_token(&self, cx: &mut Context<Self>) {
-        if self.transport == Transport::Local {
+        if !matches!(self.transport, Transport::Ssh(_)) {
             return;
         }
         let Some(machine_id) = self
@@ -179,6 +179,9 @@ fn keep_token(machine_id: &str, grant: DeviceGrant, current: Option<String>) -> 
 
 /// What this Mac is called in a machine's devices: its host name, without `.local`.
 fn this_mac_name() -> String {
+    #[cfg(target_family = "wasm")]
+    return crate::web_storage::browser_name();
+    #[cfg(not(target_family = "wasm"))]
     agentz_client::hostname()
         .map(|name| name.trim_end_matches(".local").to_string())
         .unwrap_or_else(|| "agentZ".to_string())

@@ -3,26 +3,38 @@
 //! delivers the answers, so keep polling it: an answer comes only after the events the server
 //! sent before it were taken, which means a client that applies events as it takes them is up
 //! to date when it hears back.
+//!
+//! Natively a connection runs over a byte stream (the socket, or SSH) on a tokio runtime; in a
+//! browser, over a WebSocket ([`web`]).
 
+#[cfg(not(target_family = "wasm"))]
 pub mod bare;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(not(target_family = "wasm"))]
 pub mod network;
+#[cfg(not(target_family = "wasm"))]
 pub mod ssh;
+#[cfg(target_family = "wasm")]
+pub mod web;
+pub mod web_address;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use agentz_protocol::{
-    ClientHello, ClientKind, ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request,
-    Response, ServerMessage, ServerWelcome, ThreadId, read_message, write_message,
+    ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request, Response, ServerMessage,
+    ServerWelcome, ThreadId,
 };
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use collections::HashMap;
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use parking_lot::Mutex;
-use tokio::io::{AsyncRead, AsyncWrite};
+
+#[cfg(not(target_family = "wasm"))]
+pub use native::{connect_local, hostname, start_local_server};
 
 /// How long a server has to answer hello, as herdr bounds its handshakes. One on this machine
 /// is already listening; one over SSH may first be started, which loads the login shell's
@@ -36,6 +48,15 @@ enum Incoming {
         id: u64,
         result: Result<Response, ErrorResponse>,
     },
+}
+
+impl From<ServerMessage> for Incoming {
+    fn from(message: ServerMessage) -> Self {
+        match message {
+            ServerMessage::Response { id, result } => Incoming::Response { id, result },
+            ServerMessage::Event(event) => Incoming::Event(event),
+        }
+    }
 }
 
 /// The server speaks another protocol version, so the only thing a client can do there is
@@ -109,104 +130,37 @@ pub struct Connection {
     pending: PendingResponses,
     next_id: Arc<AtomicU64>,
     /// The reading and writing tasks, which hold the stream.
+    #[cfg(not(target_family = "wasm"))]
     tasks: Arc<[tokio::task::AbortHandle]>,
 }
 
+/// A connection whose handshake is done: the transport sends what goes out and delivers what
+/// comes in, and the events end when `incoming`'s sender is dropped.
+struct Parts {
+    welcome: ServerWelcome,
+    outgoing: mpsc::UnboundedSender<ClientMessage>,
+    incoming: mpsc::UnboundedReceiver<Incoming>,
+}
+
 impl Connection {
-    /// Says hello over the stream and, if the server accepts within `welcome_timeout`, starts
-    /// reading and writing on the runtime.
-    pub async fn new(
-        runtime: &tokio::runtime::Handle,
-        stream: impl AsyncRead + AsyncWrite + Send + 'static,
-        client_kind: ClientKind,
-        client_version: String,
-        welcome_timeout: Duration,
-    ) -> Result<(Self, Events)> {
-        let (mut reader, mut writer) = tokio::io::split(stream);
-        let hello = ClientHello {
-            protocol_version: PROTOCOL_VERSION,
-            client_version,
-            client_kind,
-            bare: false,
-            machine: hostname(),
-        };
-        let welcome = runtime
-            .spawn(async move {
-                let handshake = async {
-                    write_message(&mut writer, &hello).await?;
-                    let welcome: ServerWelcome = read_message(&mut reader)
-                        .await?
-                        .context("the server closed the connection")?;
-                    anyhow::Ok(welcome)
-                };
-                // The whole answer, not each read: a server that sends part of it and stalls
-                // would otherwise hold the connection forever.
-                let welcome = tokio::time::timeout(welcome_timeout, handshake)
-                    .await
-                    .map_err(|_| {
-                        anyhow!(
-                            "agentz-server didn't answer within {} seconds",
-                            welcome_timeout.as_secs()
-                        )
-                    })??;
-                anyhow::Ok((welcome, reader, writer))
-            })
-            .await
-            .context("the connection task ended")?;
-        let (welcome, mut reader, mut writer) = welcome?;
-        if welcome.protocol_version != PROTOCOL_VERSION {
-            return Err(ProtocolMismatch {
-                server_protocol: welcome.protocol_version,
-                server_version: welcome.server_version,
-            }
-            .into());
-        }
-        if let Some(error) = &welcome.error {
-            bail!("the server refused the connection: {error}");
-        }
-
-        let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ClientMessage>();
-        let (incoming, incoming_receiver) = mpsc::unbounded();
+    fn from_parts(
+        parts: Parts,
+        #[cfg(not(target_family = "wasm"))] tasks: Arc<[tokio::task::AbortHandle]>,
+    ) -> (Self, Events) {
         let pending: PendingResponses = Arc::new(Mutex::new(Some(HashMap::default())));
-        let writing = runtime.spawn(async move {
-            while let Some(message) = outgoing_messages.next().await {
-                if let Err(error) = write_message(&mut writer, &message).await {
-                    log::warn!("failed to write to the server: {error:#}");
-                    break;
-                }
-            }
-        });
-        let reading = runtime.spawn(async move {
-            loop {
-                let message = match read_message::<ServerMessage>(&mut reader).await {
-                    Ok(Some(ServerMessage::Response { id, result })) => {
-                        Incoming::Response { id, result }
-                    }
-                    Ok(Some(ServerMessage::Event(event))) => Incoming::Event(event),
-                    Ok(None) => break,
-                    Err(error) => {
-                        log::warn!("failed to read from the server: {error:#}");
-                        break;
-                    }
-                };
-                if incoming.unbounded_send(message).is_err() {
-                    break;
-                }
-            }
-        });
-
         let events = Events {
-            incoming: incoming_receiver,
+            incoming: parts.incoming,
             pending: pending.clone(),
         };
         let connection = Self {
-            welcome: Arc::new(welcome),
-            outgoing,
+            welcome: Arc::new(parts.welcome),
+            outgoing: parts.outgoing,
             pending,
             next_id: Arc::new(AtomicU64::new(1)),
-            tasks: Arc::new([writing.abort_handle(), reading.abort_handle()]),
+            #[cfg(not(target_family = "wasm"))]
+            tasks,
         };
-        Ok((connection, events))
+        (connection, events)
     }
 
     pub fn welcome(&self) -> &ServerWelcome {
@@ -217,9 +171,12 @@ impl Connection {
     /// and the stream closes (over SSH, ssh is stopped). The server and its agents keep
     /// running.
     pub fn close(&self) {
+        #[cfg(not(target_family = "wasm"))]
         for task in self.tasks.iter() {
             task.abort();
         }
+        // In a browser the WebSocket's task ends with the messages to send, closing it.
+        self.outgoing.close_channel();
     }
 
     pub fn is_closed(&self) -> bool {
@@ -368,57 +325,18 @@ pub struct GitCommitted {
     pub pushed: bool,
 }
 
-/// This machine's name, which the client gives the server in its hello.
-pub fn hostname() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer is as long as the length given.
-    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
-        return None;
+/// Refuses a server the client can't talk to: another protocol version, or one that turned
+/// the connection away in its welcome.
+fn check_welcome(welcome: &ServerWelcome) -> Result<()> {
+    if welcome.protocol_version != PROTOCOL_VERSION {
+        return Err(ProtocolMismatch {
+            server_protocol: welcome.protocol_version,
+            server_version: welcome.server_version.clone(),
+        }
+        .into());
     }
-    let length = buffer.iter().position(|byte| *byte == 0)?;
-    let name = String::from_utf8_lossy(&buffer[..length]).into_owned();
-    Some(name).filter(|name| !name.is_empty())
-}
-
-/// Connects to the server listening on `socket`.
-pub async fn connect_local(
-    runtime: &tokio::runtime::Handle,
-    socket: &Path,
-    client_kind: ClientKind,
-    client_version: String,
-) -> Result<(Connection, Events)> {
-    let path = socket.to_path_buf();
-    let stream = runtime
-        .spawn(async move { tokio::net::UnixStream::connect(&path).await })
-        .await
-        .context("the connection task ended")?
-        .with_context(|| format!("connecting to {}", socket.display()))?;
-    Connection::new(
-        runtime,
-        stream,
-        client_kind,
-        client_version,
-        LOCAL_WELCOME_TIMEOUT,
-    )
-    .await
-}
-
-/// Runs `agentz-server start`, which returns once a server is listening.
-pub async fn start_local_server(runtime: &tokio::runtime::Handle, binary: &Path) -> Result<()> {
-    let mut command = tokio::process::Command::new(binary);
-    command.arg("start").stdin(std::process::Stdio::null());
-    let output = runtime
-        .spawn(async move { child_process::output(&mut command).await })
-        .await
-        .context("the start task ended")?
-        .with_context(|| format!("running {} start", binary.display()))?;
-    if !output.status.success() {
-        bail!(
-            "{} start failed ({}): {}",
-            binary.display(),
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+    if let Some(error) = &welcome.error {
+        bail!("the server refused the connection: {error}");
     }
     Ok(())
 }
@@ -426,12 +344,12 @@ pub async fn start_local_server(runtime: &tokio::runtime::Handle, binary: &Path)
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use agentz_protocol::ConnectionId;
     use agentz_protocol::agents::AgentId;
     use agentz_protocol::thread::{Entry, ThreadView};
+    use agentz_protocol::{ClientKind, ConnectionId};
 
     use super::*;
 

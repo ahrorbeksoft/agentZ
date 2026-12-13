@@ -3,7 +3,6 @@
 //! Now, and what the last cleanup removed.
 
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use agentz_protocol::storage::{
     ArchivedCleanup, CleanupEntry, CleanupOutcome, CleanupRules, IdleCleanup, WorkspaceCleanup,
@@ -149,7 +148,7 @@ impl SettingsPage {
             };
             format!(
                 "Last run {}. {} recovered.{failed}",
-                long_ago(report.finished_at, SystemTime::now()),
+                long_ago(report.finished_at, crate::clock::now()),
                 format_size(report.bytes_freed())
             )
         } else {

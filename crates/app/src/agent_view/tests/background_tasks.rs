@@ -1,7 +1,7 @@
 //! Tests of what the agent left running: t3code's line at the end of the conversation, with
 //! Details once there's more than one task, and Stop once the turn is over.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind};
 
@@ -16,7 +16,7 @@ fn shell(id: &str, awaited: bool) -> BackgroundTask {
         awaited,
         can_stop: true,
         stopping: false,
-        started_at: SystemTime::now() - Duration::from_secs(125),
+        started_at: crate::clock::now() - Duration::from_secs(125),
     }
 }
 

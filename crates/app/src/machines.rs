@@ -214,6 +214,9 @@ pub struct Machines {
     /// Cached project groups and O(1) lookups, invalidated when store revisions or grouping
     /// settings change.
     project_groups_cache: RefCell<Option<Rc<project_groups::CachedProjectGroups>>>,
+    /// In a browser, what [`Machines::local`] gives before any machine is paired.
+    #[cfg(target_family = "wasm")]
+    no_machine: Entity<ServerClient>,
     _settings_subscription: Subscription,
     _wake_subscription: Subscription,
 }
@@ -224,13 +227,19 @@ struct GlobalMachines(Entity<Machines>);
 
 impl Global for GlobalMachines {}
 
-/// How the app reaches a saved machine.
+/// How the app reaches a saved machine: over SSH, or from a browser, at the address it
+/// paired with.
 pub fn transport_of(profile: &MachineProfile) -> Transport {
+    #[cfg(target_family = "wasm")]
+    return Transport::Web(profile.target.clone());
+    #[cfg(not(target_family = "wasm"))]
     Transport::Ssh(profile.target.clone())
 }
 
 /// What the machine the app runs on is called.
-pub const LOCAL_MACHINE_NAME: &str = if cfg!(target_os = "macos") {
+pub const LOCAL_MACHINE_NAME: &str = if cfg!(target_family = "wasm") {
+    "This Browser"
+} else if cfg!(target_os = "macos") {
     "This Mac"
 } else {
     "This Computer"
@@ -246,17 +255,23 @@ pub fn init(cx: &mut App) {
             shared_list_attempts: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
+            #[cfg(target_family = "wasm")]
+            no_machine: ServerClient::new_unconnected(LOCAL_MACHINE_NAME.into(), cx),
             _settings_subscription: cx
                 .observe(&settings, |this: &mut Machines, _, cx| this.sync(cx)),
             _wake_subscription: Machines::observe_wake(cx),
         };
-        let local = ServerClient::new(
-            MachineId::Local,
-            LOCAL_MACHINE_NAME.into(),
-            Transport::Local,
-            cx,
-        );
-        this.add(local, cx);
+        // A browser runs no server: it has only the machines it paired with.
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let local = ServerClient::new(
+                MachineId::Local,
+                LOCAL_MACHINE_NAME.into(),
+                Transport::Local,
+                cx,
+            );
+            this.add(local, cx);
+        }
         this.sync(cx);
         this
     });
@@ -307,9 +322,18 @@ impl Machines {
         })
     }
 
-    /// This Mac's server.
+    /// This Mac's server. In a browser, which runs none, the first machine it's paired with,
+    /// or with none yet, a client that never connects.
     pub fn local(cx: &App) -> Entity<ServerClient> {
-        Self::global(cx).read(cx).clients[0].clone()
+        let this = Self::global(cx).read(cx);
+        #[cfg(target_family = "wasm")]
+        return this
+            .clients
+            .first()
+            .cloned()
+            .unwrap_or_else(|| this.no_machine.clone());
+        #[cfg(not(target_family = "wasm"))]
+        this.clients[0].clone()
     }
 
     pub fn clients(&self) -> &[Entity<ServerClient>] {

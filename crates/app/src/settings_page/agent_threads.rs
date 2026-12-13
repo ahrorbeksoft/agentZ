@@ -236,7 +236,7 @@ impl SettingsPage {
                                 project.name()
                             )));
                         }
-                        let now = SystemTime::now();
+                        let now = crate::clock::now();
                         for session in in_project.iter().take(panel.sessions_shown) {
                             rows.push(self.render_session_row(
                                 session,

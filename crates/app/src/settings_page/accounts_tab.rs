@@ -1,8 +1,6 @@
 //! An agent's Account tab: its accounts' lines (or the one account's card), how each is logged
 //! in, and the requests that change, refresh, rename and remove them.
 
-use std::time::SystemTime;
-
 use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountChange, AccountId, AccountSupport, AgentAccounts};
 use agentz_protocol::thread::{AuthStatus, ConnectionStatus};
@@ -417,7 +415,7 @@ impl SettingsPage {
                 ))
             }))
             .child(div().w(px(16.)).flex_none());
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let default = accounts.new_thread_account();
         let count = entries.len();
         let lines = entries.into_iter().enumerate().map(|(index, entry)| {

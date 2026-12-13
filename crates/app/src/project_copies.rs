@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn the_aside_reads_as_the_workspaces_popover_writes_it() {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let mut agents = copy("main", Some("origin/main"), 0, 2);
         agents.changed_files = 1;
         agents.added_lines = 8;

@@ -1,0 +1,49 @@
+//! What the app keeps for itself (its settings, which threads were seen): files in the data
+//! directory, or in a browser, the page's `localStorage`, by the same paths.
+
+#[cfg(not(target_family = "wasm"))]
+use std::io::Write as _;
+use std::path::Path;
+
+use anyhow::{Context as _, Result};
+
+/// The file's bytes, `None` when there's none yet.
+pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+    #[cfg(not(target_family = "wasm"))]
+    return match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    #[cfg(target_family = "wasm")]
+    crate::web_storage::get(&key(path))
+        .map(|text| text.map(String::into_bytes))
+        .with_context(|| format!("reading {}", path.display()))
+}
+
+/// Replaces the file, whole or not at all.
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        let temporary = path.with_extension(match path.extension() {
+            Some(extension) => format!("{}.tmp", extension.to_string_lossy()),
+            None => "tmp".to_string(),
+        });
+        projects::write_durably(path, &temporary, |file| file.write_all(bytes))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let text = std::str::from_utf8(bytes).context("storing text")?;
+        crate::web_storage::set(&key(path), text)
+            .with_context(|| format!("writing {}", path.display()))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn key(path: &Path) -> String {
+    format!("agentZ:{}", path.display())
+}

@@ -509,9 +509,11 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
     let mut line = ConnectionLine::default();
     match client.status() {
         MachineStatus::Connecting => {
-            line.status = match client.upload_progress() {
-                Some(progress) => format!("Uploading agentz-server · {}%", progress.percent()),
-                None => "Connecting".into(),
+            line.status = "Connecting".into();
+            // A browser installs nothing on the machine.
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(progress) = client.upload_progress() {
+                line.status = format!("Uploading agentz-server · {}%", progress.percent());
             }
         }
         MachineStatus::Online => {
@@ -519,13 +521,16 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
             // Update Server takes it.
             if let Some((executable, version)) = client.runs_elsewhere() {
                 line.warning = Some(format!("Runs {} {version}", home_relative(&executable)));
-                line.hint = crate::server_client::server_binary().ok().map(|own| {
-                    format!(
-                        "Update Server hands it over to {} {VERSION}.",
-                        home_relative(&own)
-                    )
-                    .into()
-                });
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    line.hint = crate::server_client::server_binary().ok().map(|own| {
+                        format!(
+                            "Update Server hands it over to {} {VERSION}.",
+                            home_relative(&own)
+                        )
+                        .into()
+                    });
+                }
             } else if client.is_outdated() {
                 line.server_version = client
                     .connection()
@@ -552,6 +557,10 @@ pub(super) fn connection_line(client: &Entity<ServerClient>, cx: &App) -> Connec
 
 /// A path with the home folder as `~`.
 fn home_relative(path: &std::path::Path) -> String {
+    // A browser has no home folder of its own.
+    #[cfg(target_family = "wasm")]
+    return path.display().to_string();
+    #[cfg(not(target_family = "wasm"))]
     match path.strip_prefix(util::paths::home_dir()) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),

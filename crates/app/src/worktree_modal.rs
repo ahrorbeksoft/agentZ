@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use agentz_protocol::workspace::{Checkout, PastureSupport, RepositoryCheckouts};
 use gpui::{
@@ -620,7 +620,7 @@ fn checkout_kind_label(kind: Option<WorkspaceKind>) -> &'static str {
 }
 
 fn seed() -> u64 {
-    SystemTime::now()
+    crate::clock::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos() as u64)
         .unwrap_or_default()

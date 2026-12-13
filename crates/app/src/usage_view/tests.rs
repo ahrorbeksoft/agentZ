@@ -3,7 +3,7 @@
 //! the machine filter the app's settings keep.
 
 use std::cell::RefCell;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use agentz_protocol::accounts::{
     Account, AccountChoices, AccountStatus, AccountSupport, AgentAccounts, LimitPool, LimitWindow,
@@ -71,12 +71,12 @@ pub(super) fn account(
                 windows: vec![LimitWindow {
                     label: "5-hour".into(),
                     used_percent: used,
-                    resets_at: Some(SystemTime::now() + Duration::from_secs(7200)),
+                    resets_at: Some(crate::clock::now() + Duration::from_secs(7200)),
                     length: Some(Duration::from_secs(5 * 3600)),
                 }],
                 ..AccountStatus::default()
             },
-            read_at: SystemTime::now() - age,
+            read_at: crate::clock::now() - age,
         }),
         read_error: None,
     }
@@ -90,7 +90,7 @@ fn with_third_party_pool(mut account: Account) -> Account {
         windows: vec![LimitWindow {
             label: "5-hour".into(),
             used_percent: 80.,
-            resets_at: Some(SystemTime::now() + Duration::from_secs(3600)),
+            resets_at: Some(crate::clock::now() + Duration::from_secs(3600)),
             length: Some(Duration::from_secs(5 * 3600)),
         }],
     }];
@@ -105,7 +105,7 @@ fn with_four_windows(mut account: Account) -> Account {
         |label: &str, used_percent: f64, resets_in: Duration, length: Duration| LimitWindow {
             label: label.into(),
             used_percent,
-            resets_at: Some(SystemTime::now() + resets_in),
+            resets_at: Some(crate::clock::now() + resets_in),
             length: Some(length),
         };
     let status = &mut account.status.as_mut().expect("a read").status;
@@ -340,7 +340,7 @@ fn the_agent_card_pools_an_agents_accounts(cx: &mut TestAppContext) {
     assert!(card.contains(&bounds(cx, "usage-tile-mock-0").center()));
     view.read_with(cx, |view, cx| {
         let agents = view.usage_agents(cx);
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let pools = pool::pooled_windows(&agents[0], now);
         assert_eq!(
             pools
@@ -374,7 +374,7 @@ fn a_rows_hover_card_says_when_it_was_read(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("usage-mock-local-1-card").is_some());
     assert!(cx.debug_bounds("usage-mock-local-1-read").is_some());
-    assert!(read_tooltip("devbox1", SystemTime::now()).starts_with("on devbox1 at "));
+    assert!(read_tooltip("devbox1", crate::clock::now()).starts_with("on devbox1 at "));
 }
 
 /// A line under the header says what's partial while a machine connects, and none shows once
@@ -536,7 +536,7 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
         |label: &str, used_percent: f64, resets_in: Duration, length: Duration| LimitWindow {
             label: label.into(),
             used_percent,
-            resets_at: Some(SystemTime::now() + resets_in),
+            resets_at: Some(crate::clock::now() + resets_in),
             length: Some(length),
         };
     sam.status.as_mut().expect("a read").status.windows = vec![
@@ -559,10 +559,10 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
                 &LimitWindow {
                     label: "Session".into(),
                     used_percent: 70.,
-                    resets_at: Some(SystemTime::now() + 2 * hour),
+                    resets_at: Some(crate::clock::now() + 2 * hour),
                     length: Some(5 * hour),
                 },
-                SystemTime::now(),
+                crate::clock::now(),
             );
             let Some(crate::usage_limits::Pace::RunsOut {
                 runs_out_in: Some(runs_out_in),

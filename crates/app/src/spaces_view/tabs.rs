@@ -1,7 +1,7 @@
 //! The main area: the shown workspace's tab bar with its tabs and + menu, the tab below it,
 //! or, with no workspace, the keys to get going.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use agentz_protocol::layout::TileLayout;
 use agentz_protocol::spaces::{Space, Tab, TabId};

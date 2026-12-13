@@ -514,7 +514,7 @@ impl AgentView {
     ) -> AnyElement {
         let colors = cx.theme().colors();
         let status = cx.theme().status();
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let span = |span: tool_calls::Span| {
             // Short words never shrink, so a line truncates in its names and paths.
             let is_short = span.text.chars().count() <= 16;

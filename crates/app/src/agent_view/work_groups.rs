@@ -145,7 +145,7 @@ impl AgentView {
                         .flex_none()
                         .visible_on_hover(row_group)
                         .child(
-                            Label::new(day_aware_time(time, SystemTime::now()))
+                            Label::new(day_aware_time(time, crate::clock::now()))
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         )
@@ -665,7 +665,7 @@ pub(super) fn row_time(time: SystemTime, row_group: SharedString) -> impl IntoEl
         .flex_none()
         .visible_on_hover(row_group)
         .child(
-            Label::new(day_aware_time(time, SystemTime::now()))
+            Label::new(day_aware_time(time, crate::clock::now()))
                 .size(LabelSize::Small)
                 .color(Color::Muted),
         )

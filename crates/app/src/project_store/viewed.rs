@@ -2,7 +2,6 @@
 //! a finished thread read, and Mark Unread, which puts one back (t3code's `markThreadUnread`).
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -18,7 +17,7 @@ impl ProjectStore {
     /// Records that this client displayed the thread's latest completion. A thread that woke
     /// from a snooze is no longer marked once it's seen, as t3code's visit clears it.
     pub fn mark_viewed(&mut self, id: ThreadId, cx: &mut Context<Self>) {
-        if self.store.has_thread_woken(id, SystemTime::now()) {
+        if self.store.has_thread_woken(id, crate::clock::now()) {
             self.wake_thread(id, cx);
         }
         let Some(completed_at) = self.store.thread(id).and_then(|thread| thread.completed_at)
@@ -87,22 +86,15 @@ pub(super) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
 }
 
 pub(super) fn read_viewed(path: &std::path::Path) -> Result<BTreeMap<u64, SystemTime>> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
+    match crate::storage::read(path)? {
+        Some(bytes) => {
             serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+        None => Ok(BTreeMap::new()),
     }
 }
 
 fn write_viewed(path: &std::path::Path, viewed: &BTreeMap<u64, SystemTime>) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
     let json = serde_json::to_vec(viewed)?;
-    projects::write_durably(path, &path.with_extension("json.tmp"), |file| {
-        file.write_all(&json)
-    })
+    crate::storage::write(path, &json)
 }

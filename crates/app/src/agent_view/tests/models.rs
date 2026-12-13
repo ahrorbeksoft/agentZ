@@ -1097,7 +1097,7 @@ fn model_picker_shows_no_usage_anywhere(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
     cx.update(|_, cx| install_agents(&client, &[("mock", "Mock"), ("codex", "Codex")], cx));
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let read = |used_percent| StatusRead {
         status: AccountStatus {
             windows: vec![LimitWindow {

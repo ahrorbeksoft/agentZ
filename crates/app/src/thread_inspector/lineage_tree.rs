@@ -138,7 +138,7 @@ impl ThreadInspector {
     /// The rows, before they are grouped and ordered.
     fn tree_rows(&self, cx: &mut Context<Self>) -> Vec<TreeRow> {
         let project_store = self.store.read(cx);
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         self.tree_threads(project_store)
             .into_iter()
             .filter_map(|(id, depth)| {

@@ -2,7 +2,6 @@
 //! and what it says once the account is at its limit.
 
 use std::collections::HashSet;
-use std::time::SystemTime;
 
 use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountChange, AccountId, AccountStatus, AtLimit, LimitWindow};
@@ -33,7 +32,7 @@ impl SettingsPage {
         tab: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let Some(pool) = &status.pool else {
             return render_limit_windows(selector, &status.windows, now, cx);
         };

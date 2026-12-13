@@ -141,7 +141,7 @@ impl ProjectStore {
     /// A snoozed thread's state is worked out from the time (t3code's `effectiveSnoozed`), and
     /// nothing else changes as its snooze ends, so this notifies then.
     pub(super) fn schedule_wake(&mut self, cx: &mut Context<Self>) {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let soonest = self
             .store
             .threads()
@@ -751,7 +751,7 @@ impl ProjectStore {
             active_order_key: thread.active_order_key.clone(),
             snoozed_until: thread
                 .snoozed_until
-                .filter(|_| self.store.is_thread_snoozed(id, SystemTime::now())),
+                .filter(|_| self.store.is_thread_snoozed(id, crate::clock::now())),
         }
     }
 
@@ -779,7 +779,7 @@ impl ProjectStore {
         }
         if let Some(until) = placement
             .snoozed_until
-            .filter(|until| *until > SystemTime::now())
+            .filter(|until| *until > crate::clock::now())
         {
             self.snooze_without_undo(id, until, cx).log_err();
         }
@@ -794,7 +794,7 @@ impl ProjectStore {
     /// [`Self::can_snooze_thread`] when the caller already computed the thread's status.
     pub fn can_snooze_with_status(&self, id: ThreadId, status: Option<ThreadStatus>) -> bool {
         self.store.thread(id).is_some_and(Thread::can_snooze)
-            && !self.store.is_thread_snoozed(id, SystemTime::now())
+            && !self.store.is_thread_snoozed(id, crate::clock::now())
             && !matches!(
                 status,
                 Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)

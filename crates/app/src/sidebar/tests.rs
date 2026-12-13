@@ -82,7 +82,7 @@ fn a_folder_belongs_to_the_deepest_project_holding_it() {
 
 #[test]
 fn relative_times() {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let ago = |seconds| now - Duration::from_secs(seconds);
     assert_eq!(format_relative_time(ago(5), now), "now");
     assert_eq!(format_relative_time(ago(5 * 60), now), "5m");

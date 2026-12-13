@@ -329,7 +329,7 @@ fn agent_session(id: &str, project_id: Option<ProjectId>, hours_ago: u64) -> Age
         session_id: id.to_string(),
         cwd: "/tmp/somewhere".into(),
         title: Some(format!("Session {id}")),
-        updated_at: Some(SystemTime::now() - Duration::from_secs(hours_ago * 3600)),
+        updated_at: Some(crate::clock::now() - Duration::from_secs(hours_ago * 3600)),
         project_id,
         workspace: None,
         thread_id: None,

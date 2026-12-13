@@ -1,3 +1,6 @@
+// In a browser the page starts the app (`start`), not a `main`.
+#![cfg_attr(target_family = "wasm", no_main)]
+
 mod add_project_modal;
 mod agent_icons;
 mod agent_login;
@@ -9,12 +12,14 @@ mod attachment_image;
 mod background_tasks;
 mod boot_service;
 mod branch_picker;
+mod clock;
 mod command_palette;
 mod confirm_dialog;
 mod controls;
 mod diagnostics;
 mod diff_panel;
 mod elicitation_card;
+mod file_urls;
 mod form_fields;
 mod go_to_picker;
 mod image_assets;
@@ -28,6 +33,7 @@ mod model_picker;
 mod new_space_picker;
 mod new_thread_modal;
 mod open_in_editor;
+mod pairing;
 mod project_copies;
 mod project_icon_picker;
 mod project_info;
@@ -48,6 +54,7 @@ mod snooze;
 mod sound;
 mod spaces_view;
 mod stats_view;
+mod storage;
 mod subthread_rows;
 mod terminal_drawer;
 mod terminal_element;
@@ -68,6 +75,8 @@ mod usage_stats;
 mod usage_timeline;
 mod usage_view;
 mod waiting_list;
+#[cfg(target_family = "wasm")]
+mod web_storage;
 mod welcome;
 mod window_background;
 mod window_decorations;
@@ -80,7 +89,6 @@ use gpui::{
     App, Bounds, Focusable as _, Font, KeyBinding, Menu, MenuItem, Pixels, TitlebarOptions,
     WindowBounds, WindowDecorations, WindowOptions, actions, point, px, size,
 };
-use reqwest_client::ReqwestClient;
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
@@ -283,7 +291,10 @@ fn init_actions(cx: &mut App) {
     .detach();
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn main() {
+    use reqwest_client::ReqwestClient;
+
     env_logger::init();
 
     let http_client = match ReqwestClient::user_agent(concat!("agentZ/", env!("CARGO_PKG_VERSION")))
@@ -294,8 +305,22 @@ fn main() {
             Arc::new(ReqwestClient::new())
         }
     };
+    run(gpui_platform::application(), http_client);
+}
 
-    gpui_platform::application()
+/// The web app (design/network-access, "The browser"): GPUI's web platform, single-threaded,
+/// drawing into the page, with the browser's `fetch` for HTTP.
+#[cfg(target_family = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    gpui_platform::web_init();
+    let platform = std::rc::Rc::new(gpui_web::WebPlatform::new(false));
+    let http_client = Arc::new(platform.fetch_http_client());
+    run(gpui::Application::with_platform(platform), http_client);
+}
+
+fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpClient>) {
+    application
         .with_assets(Assets)
         .with_http_client(http_client.clone())
         .run(move |cx: &mut App| {

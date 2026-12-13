@@ -164,7 +164,7 @@ impl AgentView {
         let accounts = self.client.read(cx).accounts(&agent_id);
         let entry = account_entry(&accounts, account);
         let read = accounts.status(account).cloned();
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let model = self.panel_model(&agent_id, account, cx);
         let model = model.as_ref().map(|(id, name)| ModelRef { id, name });
         let reading = self

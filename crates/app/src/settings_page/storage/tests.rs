@@ -301,7 +301,7 @@ fn cleanup_rules_change_at_once_and_run_when_asked(cx: &mut TestAppContext) {
     };
     let mut storage = storage();
     storage.cleanup.last_run = Some(CleanupReport {
-        finished_at: SystemTime::now(),
+        finished_at: crate::clock::now(),
         entries: vec![
             entry("done", CleanupOutcome::Removed, "Archived for 9 days"),
             entry(

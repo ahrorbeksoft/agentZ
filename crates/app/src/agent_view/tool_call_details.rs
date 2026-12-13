@@ -2,7 +2,6 @@
 //! and a plan's card.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use agentz_protocol::thread::{DiffLineKind, FileDiff, ToolCall};
 use gpui::{AnyElement, Context, Entity, Pixels, Window};
@@ -198,7 +197,7 @@ impl AgentView {
         let time = if is_running {
             tool_call
                 .started_at
-                .and_then(|started_at| SystemTime::now().duration_since(started_at).ok())
+                .and_then(|started_at| crate::clock::now().duration_since(started_at).ok())
                 .map(format_elapsed)
         } else {
             tool_call.duration.map(format_duration)

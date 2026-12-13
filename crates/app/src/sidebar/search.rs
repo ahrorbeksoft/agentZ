@@ -3,7 +3,6 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
 use projects::Thread;
@@ -194,7 +193,7 @@ impl Sidebar {
         let is_active = self.active_thread == Some(thread_id);
         let time = thread
             .last_activity_at
-            .map(|time| format_relative_time(time, SystemTime::now()));
+            .map(|time| format_relative_time(time, crate::clock::now()));
         let list = if thread.archived_at.is_some() {
             Some("Archived")
         } else if thread.in_workspaces() {

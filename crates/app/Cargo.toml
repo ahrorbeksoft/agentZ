@@ -26,11 +26,9 @@ agentz_client.workspace = true
 agentz_protocol.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
-child_process.workspace = true
 collections.workspace = true
 assets.workspace = true
 dirs.workspace = true
-env_logger.workspace = true
 futures.workspace = true
 # Zed's: the frame-time overlay, input-latency histograms and the hang monitor.
 gpui = { workspace = true, features = ["profiler"] }
@@ -48,26 +46,45 @@ paths.workspace = true
 qrcodegen.workspace = true
 percent-encoding.workspace = true
 projects.workspace = true
-# The servers a published app downloads for other machines.
+# The servers a published app downloads for other machines, and its own updates.
 releases.workspace = true
 regex.workspace = true
-reqwest_client.workspace = true
 search_folding.workspace = true
 scheduler.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
-smol.workspace = true
 strum.workspace = true
 text_input.workspace = true
 theme.workspace = true
 theme_json.workspace = true
-tokio = { workspace = true, features = ["fs", "process"] }
 ui.workspace = true
 unicode-properties.workspace = true
 unicode-segmentation.workspace = true
 url.workspace = true
 util.workspace = true
+# GPUI's clock: std's natively, the browser's on the web, where std's panics.
+web-time.workspace = true
+
+# What a browser lacks: processes, sockets and the native HTTP client.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+child_process.workspace = true
+env_logger.workspace = true
+reqwest_client.workspace = true
+smol.workspace = true
+tokio = { workspace = true, features = ["fs", "process"] }
+
+# The web app (design/network-access, "The browser"): GPUI's web platform, single-threaded so
+# the page needs no cross-origin isolation, and the browser's storage.
+[target.'cfg(target_family = "wasm")'.dependencies]
+# The browser's clock and time zone.
+chrono = { workspace = true, features = ["wasmbind"] }
+gpui_web.workspace = true
+jiff = { workspace = true, features = ["js"] }
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Location", "Navigator", "Storage", "Window"] }
 
 # As Zed's: without them GPUI takes Linux for headless and opens no window.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

@@ -360,5 +360,14 @@ pub(crate) async fn relaunch(app: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Runs `work` on the Tokio runtime the installer's commands need; `Err` when it stopped
+/// before finishing. It starts now, whether or not the answer is awaited.
+pub(crate) fn on_runtime<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> impl Future<Output = Result<T, String>> {
+    let task = reqwest_client::runtime().spawn(work);
+    async move { task.await.map_err(|error| error.to_string()) }
+}
+
 #[cfg(test)]
 mod tests;

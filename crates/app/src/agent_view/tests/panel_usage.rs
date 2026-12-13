@@ -117,7 +117,7 @@ fn assert_left(row: usize, left: f32, cx: &mut VisualTestContext) {
 /// shows zero usage pool headings (`design/model-picker-5`).
 #[gpui::test]
 fn the_panel_shows_the_selected_models_pool(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let accounts = first_account(Some(read(antigravity_status(now), now)));
     let (view, cx) = open_with_usage(accounts, ANTIGRAVITY_MODELS, "claude-opus-4-6", cx);
 
@@ -152,7 +152,7 @@ fn the_panel_shows_the_selected_models_pool(cx: &mut TestAppContext) {
 /// shows zero per-model usage badges (`design/model-picker-5`).
 #[gpui::test]
 fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let status = AccountStatus {
         windows: vec![
             window("Session", 37., now),
@@ -184,7 +184,7 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
 /// topic 3 A with the user's comment). Logged out, the section says so, with no Log In.
 #[gpui::test]
 fn a_used_up_window_fades_with_its_reset(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let status = AccountStatus {
         windows: vec![window("5-hour", 30., now), window("Weekly", 100., now)],
         limit_resets: Some(LimitResets {
@@ -233,7 +233,7 @@ fn a_used_up_window_fades_with_its_reset(cx: &mut TestAppContext) {
 /// spinner turning till it fails or lands; an API key's login is quiet text.
 #[gpui::test]
 fn each_state_without_windows_says_what_it_is(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let mut accounts = first_account(None);
     let (view, cx) = open_with_usage(accounts.clone(), CLAUDE_MODELS, "opus", cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -310,7 +310,7 @@ fn each_state_without_windows_says_what_it_is(cx: &mut TestAppContext) {
 /// (`design/usage-panel-2`, topic 7 A).
 #[gpui::test]
 fn past_its_reset_a_row_says_resetting_and_refresh_keeps_it(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let mut past = window("Weekly", 96., now);
     past.resets_at = Some(now - Duration::from_secs(60));
     let mut accounts = first_account(Some(read(
@@ -364,7 +364,7 @@ fn past_its_reset_a_row_says_resetting_and_refresh_keeps_it(cx: &mut TestAppCont
 /// where the rows' labels do (topic 1 A).
 #[gpui::test]
 fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     // Two hours into a 5-hour window, 72% used: it runs out before its reset.
     let accounts = first_account(Some(read(
         AccountStatus {
@@ -432,7 +432,7 @@ fn hovering_a_row_projects_its_pace_beside_the_panel(cx: &mut TestAppContext) {
 /// switch pools without closing, and single-pool accounts omit the tabs.
 #[gpui::test]
 fn usage_popover_uses_pool_tabs(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let mut status = antigravity_status(now);
     status.plan = Some("AI Pro".into());
     // Mark the second pool (Claude & GPT) used up so its tab carries the red dot.

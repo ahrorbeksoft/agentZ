@@ -297,7 +297,7 @@ impl Machines {
     /// The active threads that are snoozed, the soonest to wake first, for the sidebar's
     /// Snoozed shelf (t3code's).
     pub fn snoozed_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let mut threads: Vec<(MachineId, Thread)> = self
             .active_threads(cx)
             .into_iter()

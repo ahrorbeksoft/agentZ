@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{App, ClipboardItem, Context, SharedString, Window, px};
 

@@ -198,7 +198,7 @@ impl AgentView {
             .copied()
             .or_else(|| task.changes.map(ChangeStat::of_task))
             .filter(|changes| changes.files > 0);
-        let ran = subthread_ran(thread, SystemTime::now());
+        let ran = subthread_ran(thread, crate::clock::now());
         let id = thread_id.0 as usize;
         let colors = cx.theme().colors();
         let (element_hover, icon_disabled, text_placeholder) = (

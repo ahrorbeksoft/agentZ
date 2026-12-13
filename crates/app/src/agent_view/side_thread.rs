@@ -4,8 +4,6 @@
 //! panel it takes the thread panel's place: its agent's logo, title and time, Open Full Screen
 //! and ×, then its conversation and its own composer, while the parent goes on beside it.
 
-use std::time::SystemTime;
-
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, Context, Entity, Focusable as _, Pixels, Subscription, Window};
 use projects::ThreadId;
@@ -234,7 +232,7 @@ impl AgentView {
             if task.is_queued() {
                 return Some(("Queued".to_string(), Color::Muted));
             }
-            let ran = compact_elapsed(subthread_ran(thread, SystemTime::now())?.as_secs());
+            let ran = compact_elapsed(subthread_ran(thread, crate::clock::now())?.as_secs());
             Some(match task.outcome.as_ref() {
                 None => (ran, Color::Muted),
                 Some(_) if has_failed(task) => (format!("Failed · {ran}"), Color::Error),

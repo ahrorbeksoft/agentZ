@@ -66,7 +66,7 @@ impl Render for AccountHoverCard {
         else {
             return div().into_any_element();
         };
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let key = format!("usage-{}", account.key);
         let entry = &account.entry;
         let newest = account.newest_copy();

@@ -337,7 +337,7 @@ impl SettingsPage {
                     .debug_selector(move || read_selector)
                     .flex_none()
                     .child(
-                        Label::new(read_ago(read.read_at, SystemTime::now()))
+                        Label::new(read_ago(read.read_at, crate::clock::now()))
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder),
                     )
@@ -379,7 +379,7 @@ impl SettingsPage {
                 IconName::RotateCcw,
                 resets,
                 panel.using_limit_reset.contains(&account),
-                SystemTime::now(),
+                crate::clock::now(),
                 cx.listener(move |this, _, _, cx| {
                     this.confirm_limit_reset(account, &name, &agent_name, &status, cx)
                 }),
@@ -766,7 +766,7 @@ fn build_account_menu(
     if menu.can_refresh {
         let read = menu
             .read_at
-            .map(|read_at| read_ago(read_at, SystemTime::now()));
+            .map(|read_at| read_ago(read_at, crate::clock::now()));
         context_menu =
             context_menu.custom_entry(
                 move |_, _| {

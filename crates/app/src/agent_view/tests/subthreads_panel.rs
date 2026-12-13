@@ -124,7 +124,7 @@ fn the_lineage_groups_running_and_finished_subthreads(cx: &mut TestAppContext) {
 /// agents (`design/planned-ui/decisions.md`, topic 3 A, without its Queued group).
 #[gpui::test]
 fn running_is_in_start_order_with_the_queued_after_it(cx: &mut TestAppContext) {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let minutes_ago = |minutes: u64| now - Duration::from_secs(minutes * 60);
     let mut snapshot = subthreads_snapshot(&[10]);
     let running = snapshot

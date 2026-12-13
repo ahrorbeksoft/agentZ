@@ -88,7 +88,7 @@ impl Choices {
                         target: target.clone(),
                         label: client.label().clone(),
                     }),
-                    Transport::Local => None,
+                    _ => None,
                 }
             });
         let editors = order(
@@ -408,7 +408,9 @@ impl FileLink {
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
         {
             let url = url::Url::parse(url).ok()?;
-            let path = url.to_file_path().ok()?.to_string_lossy().into_owned();
+            let path = crate::file_urls::to_path(&url)?
+                .to_string_lossy()
+                .into_owned();
             (path, url.fragment().map(str::to_string))
         } else {
             let (path, fragment) = match url.split_once('#') {

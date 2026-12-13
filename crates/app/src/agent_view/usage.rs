@@ -2,7 +2,6 @@
 //! the limit reset it offers.
 
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountId, LimitWindow};
 use agentz_protocol::agents::AgentId;
@@ -150,7 +149,7 @@ impl AgentView {
         shown_window(
             &accounts.status(account)?.status.windows,
             which,
-            SystemTime::now(),
+            crate::clock::now(),
         )
         .cloned()
     }

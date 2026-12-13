@@ -4,9 +4,11 @@
 //! reconnects when the connection drops. While it's down, the copies stay as they were.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use agentz_client::Connection;
+#[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccounts;
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
@@ -38,16 +40,22 @@ use crate::registry_store::AgentRegistryStore;
 use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
+#[cfg(not(target_family = "wasm"))]
 mod bare_update;
 mod connection;
 mod machine_load;
 mod network;
+#[cfg(not(target_family = "wasm"))]
 mod server_binary;
 mod session_state;
+#[cfg(target_family = "wasm")]
+pub(crate) mod web;
 
+#[cfg(not(target_family = "wasm"))]
 pub use bare_update::ServerFallback;
 use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
+#[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
 use session_state::panes;
 
@@ -66,10 +74,13 @@ const WAKE_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long a connection has to answer a ping after the Mac wakes (herdr's
 /// `HEARTBEAT_TIMEOUT`).
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_family = "wasm"))]
 const SERVER_BINARY_ENV_VAR: &str = "AGENTZ_SERVER_BIN";
+#[cfg(not(target_family = "wasm"))]
 /// A directory of `agentz-server-<rust target>` binaries for other machines.
 const REMOTE_SERVERS_ENV_VAR: &str = "AGENTZ_REMOTE_SERVERS";
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(not(target_family = "wasm"))]
 /// The release this app was published as (`v0.4.0`), set by `.github/workflows/release.yml`.
 /// Other machines' servers are downloaded from it. A development build has none, and carries
 /// the servers it was built with instead.
@@ -79,8 +90,13 @@ pub(crate) const RELEASE_TAG: Option<&str> = option_env!("AGENTZ_RELEASE_TAG");
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Transport {
     Local,
-    /// An SSH target.
+    /// An SSH target, which a browser can't reach.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     Ssh(String),
+    /// A machine paired with this browser, at its address (`devbox1.tail4c2e.ts.net`),
+    /// reached over a WebSocket (design/network-access, "The browser").
+    #[cfg(target_family = "wasm")]
+    Web(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -191,6 +207,7 @@ pub struct ServerClient {
     /// The session snapshot arrived this connection, so what's kept reads as the server has it.
     session_loaded: bool,
     /// How far installing the server on the machine is, while connecting.
+    #[cfg(not(target_family = "wasm"))]
     upload_progress: Option<UploadProgress>,
     /// Cuts the wait before the next attempt short.
     retry_now: Option<oneshot::Sender<Retry>>,
@@ -285,6 +302,7 @@ impl ServerClient {
                 machine_load: None,
                 queued_session_events: None,
                 session_loaded: false,
+                #[cfg(not(target_family = "wasm"))]
                 upload_progress: None,
                 retry_now: None,
                 check_connection: None,
@@ -336,6 +354,7 @@ impl ServerClient {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     /// `ssh` to the machine, for forwarding its ports.
     pub fn ssh(&self) -> Option<Ssh> {
         match &self.transport {
@@ -443,6 +462,7 @@ impl ServerClient {
         self.connection.as_ref()
     }
 
+    #[cfg(not(target_family = "wasm"))]
     /// How far installing the server on the machine is, while connecting to it.
     pub fn upload_progress(&self) -> Option<UploadProgress> {
         self.upload_progress
@@ -472,7 +492,11 @@ impl ServerClient {
         if self.transport != Transport::Local {
             return None;
         }
+        #[cfg(target_family = "wasm")]
+        return None;
+        #[cfg(not(target_family = "wasm"))]
         let welcome = self.connection.as_ref()?.welcome();
+        #[cfg(not(target_family = "wasm"))]
         connection::runs_elsewhere(welcome)
             .map(|executable| (executable, welcome.server_version.clone()))
     }
@@ -553,6 +577,7 @@ impl ServerClient {
 
     /// [`Self::update_server`], this Mac's server handing off to `executable` in place of the
     /// app's own: the server of an update installed in the app's place.
+    #[cfg_attr(target_family = "wasm", allow(unused_variables))]
     pub fn update_server_to(
         &self,
         executable: Option<std::path::PathBuf>,
@@ -560,13 +585,23 @@ impl ServerClient {
         cx: &App,
     ) -> Task<Result<ServerUpdate>> {
         if matches!(self.status, MachineStatus::NeedsUpdate { .. }) {
-            let transport = self.transport.clone();
-            return cx.background_spawn(bare_update::hand_off(transport, stop_running_turns));
+            // A server too old to connect to is updated over a bare connection, which a
+            // browser doesn't have.
+            #[cfg(target_family = "wasm")]
+            return Task::ready(Err(anyhow!(
+                "update it from the machine's app or `agentz-server update --latest`"
+            )));
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let transport = self.transport.clone();
+                return cx.background_spawn(bare_update::hand_off(transport, stop_running_turns));
+            }
         }
         // This Mac's server goes over to the app's binary, wherever it runs from now.
         let executable = match self.transport {
+            #[cfg(not(target_family = "wasm"))]
             Transport::Local => executable.or_else(|| server_binary().log_err()),
-            Transport::Ssh(_) => None,
+            _ => None,
         };
         let response = self.request(Request::HandOff {
             stop_running_turns,
@@ -581,6 +616,7 @@ impl ServerClient {
         })
     }
 
+    #[cfg(not(target_family = "wasm"))]
     /// Has the server download `version` itself and hand off to it, over a bare connection
     /// of its own, so a server too old to connect to takes it too (`design/updates/` topic 7
     /// A); `fallback` gives the app's copy when it can't reach the release. Steps go to
@@ -806,6 +842,17 @@ impl ServerClient {
                 .any(|checkout| checkout.machine == machine && checkout.path == path),
             None => peers.machines.iter().any(|known| known.name == machine),
         })
+    }
+
+    /// A browser's stand-in for this Mac while it's paired with no machine: it never
+    /// connects, so what defaults to this Mac finds nothing there.
+    #[cfg(target_family = "wasm")]
+    pub fn new_unconnected(label: SharedString, cx: &mut App) -> Entity<Self> {
+        let client = Self::new(MachineId::Local, label, Transport::Local, cx);
+        client.update(cx, |client, _| {
+            client._maintain_connection = Task::ready(())
+        });
+        client
     }
 
     /// A client that never connects, holding the given spaces, for the views' tests.

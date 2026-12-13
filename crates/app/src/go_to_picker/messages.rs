@@ -220,7 +220,7 @@ impl GoToPicker {
             .with_highlights(row.matches.iter().map(|range| (range.clone(), bold)));
         let written = row
             .written_at
-            .map(|time| written_label(time, SystemTime::now()))
+            .map(|time| written_label(time, crate::clock::now()))
             .unwrap_or_default();
         Some(
             ListItem::new(("go-to-message", index))

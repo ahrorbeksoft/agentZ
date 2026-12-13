@@ -3,7 +3,7 @@
 //! without closing so the user can go down the queue.
 
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use gpui::{
     AnyView, App, ClickEvent, Context, CursorStyle, DismissEvent, ElementId, Entity, EventEmitter,
@@ -323,7 +323,7 @@ impl WaitingList {
             row.key.thread.0
         );
         let status = Self::status_label(row.status);
-        let waited = format_relative_time(row.since, SystemTime::now());
+        let waited = format_relative_time(row.since, crate::clock::now());
         let title = row.thread.title.clone();
         let accessible_label =
             format!("{status}, waited {waited}, {title}, {project_name}, {machine}");

@@ -33,7 +33,10 @@ macro_rules! secondary {
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// GPUI's clock: std's natively, the browser's on the web.
+use web_time::Instant;
 
 use serde::{Deserialize, Serialize};
 

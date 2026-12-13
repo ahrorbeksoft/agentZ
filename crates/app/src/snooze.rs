@@ -205,7 +205,7 @@ pub fn snooze_menu(
     on_custom: impl Fn(&mut Window, &mut App) + 'static,
 ) -> ContextMenu {
     // At the time the menu opens, so "In 1 hour" is from then.
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     if let Some(resets_at) = limit_reset {
         menu = add_preset(
             menu,
@@ -353,7 +353,7 @@ impl CustomSnoozeModal {
             cx.notify();
             return;
         };
-        let until = SystemTime::now() + duration;
+        let until = crate::clock::now() + duration;
         let snoozed = self
             .threads
             .iter()
@@ -378,7 +378,7 @@ impl Render for CustomSnoozeModal {
         let border = colors.border;
         let divider = colors.border;
         let editor_background = colors.editor_background;
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let hint = match (&self.error, self.duration(cx)) {
             (Some(error), _) => Some(
                 Label::new(error.clone())
@@ -660,7 +660,7 @@ mod tests {
         modal.update(cx, |modal, cx| modal.set_unit(SnoozeUnit::Days, cx));
         cx.simulate_keystrokes("backspace");
         cx.simulate_input("3");
-        let before = SystemTime::now();
+        let before = crate::clock::now();
         cx.simulate_keystrokes("enter");
         assert_eq!(dismissed.get(), 1);
         let until = cx.update(|_, cx| {

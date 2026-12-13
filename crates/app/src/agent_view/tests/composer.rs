@@ -225,7 +225,7 @@ fn at_mentions_files_and_threads(cx: &mut TestAppContext) {
 fn at_mentions_artifacts_this_threads_first(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
-    let now = SystemTime::now()
+    let now = crate::clock::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64);
     let artifact = |id: &str, title: &str, thread: u64, project: u64, minutes_ago: u64| Artifact {

@@ -294,7 +294,7 @@ mod tests {
             Some("Gemini Models")
         );
         assert_eq!(
-            tightest(&opus.windows, SystemTime::now()).map(|window| window.left_percent()),
+            tightest(&opus.windows, crate::clock::now()).map(|window| window.left_percent()),
             Some(50)
         );
     }
@@ -315,7 +315,7 @@ mod tests {
         let fable = model_limits(&status, model("fable", "Fable 5.2"));
         assert_eq!(fable.windows.len(), 3);
         assert_eq!(
-            tightest(&opus.windows, SystemTime::now()).map(|window| window.left_percent()),
+            tightest(&opus.windows, crate::clock::now()).map(|window| window.left_percent()),
             Some(28)
         );
         assert_eq!(window_model(&status.windows[2]), Some("Fable"));

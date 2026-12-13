@@ -3,7 +3,8 @@
 //! they move by themselves (`sidebar/card_motion.rs`).
 
 use std::hash::Hash;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use collections::HashMap;
 use gpui::{AnyElement, App, BoxShadow, Context, Task};
@@ -243,7 +244,7 @@ pub(crate) fn render_raised_rows(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use web_time::Instant;
 
     use collections::HashMap;
     use gpui::{Pixels, TestAppContext, px};

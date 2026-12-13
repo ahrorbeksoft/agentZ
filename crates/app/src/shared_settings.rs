@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::{
@@ -353,7 +353,7 @@ fn decode(data: &str) -> Result<Vec<u8>> {
 }
 
 fn now_millis() -> u64 {
-    SystemTime::now()
+    crate::clock::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }

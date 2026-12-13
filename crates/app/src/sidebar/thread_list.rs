@@ -1,8 +1,6 @@
 //! Which drafts and cards the sidebar's list shows. The flat rows and their virtualized
 //! rendering are in `thread_list_rows.rs`.
 
-use std::time::SystemTime;
-
 use gpui::{App, Entity};
 use projects::Thread;
 use ui::prelude::*;
@@ -42,7 +40,7 @@ impl Sidebar {
 
     /// The thread cards, the pinned ones first. Snoozed threads wait on their shelf.
     pub(super) fn shown_cards(&self, cx: &App) -> Vec<(Entity<ProjectStore>, Thread)> {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         self.machines
             .read(cx)
             .active_threads(cx)

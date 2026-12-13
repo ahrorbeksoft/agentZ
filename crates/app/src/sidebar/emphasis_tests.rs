@@ -1,7 +1,7 @@
 //! t3code's sidebar emphasis (pingdotgg/t3code#25251): which rows recede, the shelves'
 //! headers, snoozed wake times and the search field's focus ring, driven headlessly.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext};
 use projects::{ProjectsSnapshot, ThreadId};
@@ -51,7 +51,7 @@ fn rows_recede_when_nothing_needs_the_user() {
 fn cards_recede_until_they_need_the_user(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
     let mut unread = thread(3, false, None);
-    unread.completed_at = Some(SystemTime::now());
+    unread.completed_at = Some(crate::clock::now());
     show_snapshot(
         &store,
         ProjectsSnapshot {
@@ -105,8 +105,8 @@ fn cards_recede_until_they_need_the_user(cx: &mut TestAppContext) {
 fn shelf_headers_count_open_or_closed(cx: &mut TestAppContext) {
     let (_, store, cx) = new_sidebar(cx);
     let mut snoozed = thread(1, false, None);
-    snoozed.snoozed_until = Some(SystemTime::now() + Duration::from_secs(60 * 60));
-    snoozed.snoozed_at = Some(SystemTime::now());
+    snoozed.snoozed_until = Some(crate::clock::now() + Duration::from_secs(60 * 60));
+    snoozed.snoozed_at = Some(crate::clock::now());
     show(&store, vec![snoozed, thread(2, false, None)], cx);
     assert!(cx.debug_bounds("snoozed-shelf-toggle-count-1").is_some());
     assert!(cx.debug_bounds("wake-time-1").is_none());

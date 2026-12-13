@@ -5,7 +5,6 @@
 //!
 //! Agent settings belong to each machine's server; its client keeps the app's copy.
 
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -667,10 +666,8 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
 }
 
 fn read_settings(path: &std::path::Path) -> Result<Option<AppSettings>> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    let Some(bytes) = crate::storage::read(path)? else {
+        return Ok(None);
     };
     let mut settings: AppSettings =
         serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
@@ -693,14 +690,8 @@ fn carry_per_agent_favorites(settings: &mut AppSettings) {
 }
 
 fn write_settings(path: &std::path::Path, settings: &AppSettings) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
     let json = serde_json::to_vec_pretty(settings)?;
-    projects::write_durably(path, &path.with_extension("json.tmp"), |file| {
-        file.write_all(&json)
-    })
+    crate::storage::write(path, &json)
 }
 
 /// Whether Cmd-B hid the sidebar.

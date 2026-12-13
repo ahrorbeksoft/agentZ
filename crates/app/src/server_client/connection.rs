@@ -1,30 +1,42 @@
 //! Keeping the connection up: connecting to this Mac's server or over SSH, taking in the
 //! session and the server's events, and reconnecting with herdr's backoff when it drops.
 
+#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use agentz_client::Connection;
+#[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, SshError, UploadProgress};
+#[cfg(not(target_family = "wasm"))]
+use agentz_protocol::ClientKind;
 use agentz_protocol::agents::RegistrySnapshot;
 use agentz_protocol::artifacts::Artifact;
-use agentz_protocol::{ClientKind, Event, Request, Response};
+use agentz_protocol::{Event, Request, Response};
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Fuse, LocalBoxFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{AsyncApp, Context, WeakEntity};
+#[cfg(not(target_family = "wasm"))]
 use http_client::HttpClient;
+#[cfg(not(target_family = "wasm"))]
 use ui::SharedString;
 
 use crate::agent_icons::AgentIconStore;
 
+#[cfg(not(target_family = "wasm"))]
+use super::VERSION;
+#[cfg(not(target_family = "wasm"))]
 use super::server_binary::{remote_server_binary, server_binary};
+#[cfg(target_family = "wasm")]
+use super::web::{connect_prepared, prepare_connection};
 use super::{
     ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, PING_TIMEOUT,
     REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
-    ServerClientEvent, Transport, VERSION, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
+    ServerClientEvent, Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
 };
 
 impl ServerClient {
@@ -52,7 +64,10 @@ impl ServerClient {
         self.session_loaded = false;
         self.is_outdated = is_outdated;
         self.status = MachineStatus::Online;
-        self.upload_progress = None;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.upload_progress = None;
+        }
         self.queued_session_events = Some(Vec::new());
         self.send_storage_watch(cx);
         self.network.reconnected();
@@ -86,12 +101,14 @@ impl ServerClient {
     }
 
     fn disconnected(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
-        let changed =
-            self.connection.is_some() || self.status != status || self.upload_progress.is_some();
+        #[cfg(not(target_family = "wasm"))]
+        let uploading = self.upload_progress.take().is_some();
+        #[cfg(target_family = "wasm")]
+        let uploading = false;
+        let changed = self.connection.is_some() || self.status != status || uploading;
         self.connection = None;
         self.check_connection = None;
         self.status = status;
-        self.upload_progress = None;
         self.queued_session_events = None;
         self.session_loaded = false;
         if let Some(feed) = self.machine_load.as_ref().and_then(|feed| feed.upgrade()) {
@@ -243,31 +260,37 @@ pub(super) async fn maintain_connection(
     transport: Transport,
     cx: &mut AsyncApp,
 ) {
+    #[cfg(not(target_family = "wasm"))]
     let runtime = reqwest_client::runtime().handle().clone();
+    #[cfg(not(target_family = "wasm"))]
     let http_client = cx.update(|cx| cx.http_client());
     let (min_delay, max_delay) = match transport {
         Transport::Local => (MIN_RETRY_DELAY, MAX_RETRY_DELAY),
-        Transport::Ssh(_) => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
+        _ => (REMOTE_MIN_RETRY_DELAY, REMOTE_MAX_RETRY_DELAY),
     };
     let mut delay = min_delay;
     loop {
         // Shown while installing the server on the machine takes a while.
+        #[cfg(not(target_family = "wasm"))]
         let (upload_progress, mut upload_updates) = mpsc::unbounded();
-        let shows_progress = this.clone();
-        cx.spawn(async move |cx| {
-            while let Some(update) = upload_updates.next().await {
-                let shown = shows_progress.update(cx, |this, cx| {
-                    this.upload_progress = Some(update);
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    break;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let shows_progress = this.clone();
+            cx.spawn(async move |cx| {
+                while let Some(update) = upload_updates.next().await {
+                    let shown = shows_progress.update(cx, |this, cx| {
+                        this.upload_progress = Some(update);
+                        cx.notify();
+                    });
+                    if shown.is_err() {
+                        break;
+                    }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
         let connected = match prepare_connection(&transport) {
-            Ok(ssh) => {
+            Ok(prepared) => {
                 let shown = this.update(cx, |this, cx| {
                     if this.status != MachineStatus::Connecting {
                         this.status = MachineStatus::Connecting;
@@ -277,26 +300,14 @@ pub(super) async fn maintain_connection(
                 if shown.is_err() {
                     return;
                 }
-                connect(&runtime, ssh, http_client.clone(), upload_progress)
-                    .await
-                    .map_err(|error| {
-                        if let Some(mismatch) = error
-                            .protocol_mismatch
-                            .as_ref()
-                            .filter(|mismatch| mismatch.server_is_older())
-                        {
-                            MachineStatus::NeedsUpdate {
-                                server_version: mismatch.server_version.clone().into(),
-                            }
-                        } else if error.needs_attention {
-                            MachineStatus::Attention {
-                                error: error.message.into(),
-                                hint: error.hint.map(SharedString::from),
-                            }
-                        } else {
-                            MachineStatus::Reconnecting(error.message.into())
-                        }
-                    })
+                #[cfg(not(target_family = "wasm"))]
+                let prepared = Prepared {
+                    ssh: prepared,
+                    runtime: runtime.clone(),
+                    http_client: http_client.clone(),
+                    upload_progress,
+                };
+                connect_prepared(prepared).await
             }
             Err(status) => Err(status),
         };
@@ -407,6 +418,52 @@ pub(super) async fn maintain_connection(
     }
 }
 
+/// What connecting needs, besides `ssh` for another machine.
+#[cfg(not(target_family = "wasm"))]
+struct Prepared {
+    ssh: Option<Ssh>,
+    runtime: tokio::runtime::Handle,
+    http_client: Arc<dyn HttpClient>,
+    upload_progress: mpsc::UnboundedSender<UploadProgress>,
+}
+
+/// The session, and whether the server is older than the one installed.
+#[cfg(not(target_family = "wasm"))]
+async fn connect_prepared(
+    prepared: Prepared,
+) -> Result<(Connection, agentz_client::Events, bool), MachineStatus> {
+    connect(
+        &prepared.runtime,
+        prepared.ssh,
+        prepared.http_client,
+        prepared.upload_progress,
+    )
+    .await
+    .map_err(status_after)
+}
+
+/// What a failed connection leaves the machine as.
+#[cfg(not(target_family = "wasm"))]
+fn status_after(error: SshError) -> MachineStatus {
+    if let Some(mismatch) = error
+        .protocol_mismatch
+        .as_ref()
+        .filter(|mismatch| mismatch.server_is_older())
+    {
+        MachineStatus::NeedsUpdate {
+            server_version: mismatch.server_version.clone().into(),
+        }
+    } else if error.needs_attention {
+        MachineStatus::Attention {
+            error: error.message.into(),
+            hint: error.hint.map(SharedString::from),
+        }
+    } else {
+        MachineStatus::Reconnecting(error.message.into())
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
 /// What reaches the machine: nothing for this Mac, `ssh` for another.
 fn prepare_connection(transport: &Transport) -> Result<Option<Ssh>, MachineStatus> {
     match transport {
@@ -422,6 +479,7 @@ fn prepare_connection(transport: &Transport) -> Result<Option<Ssh>, MachineStatu
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The session, and whether the server is older than the one installed.
 async fn connect(
     runtime: &tokio::runtime::Handle,
@@ -474,6 +532,7 @@ async fn connect(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Whether the binary next to the app changed since the server started from it, as after
 /// `cargo build` or installing a new version, or the server runs another binary.
 fn local_server_is_outdated(connection: &Connection) -> bool {
@@ -492,6 +551,7 @@ fn local_server_is_outdated(connection: &Connection) -> bool {
     installed.is_some_and(|installed| installed != started_from)
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The binary this Mac's server runs, when it isn't the app's own.
 pub(super) fn runs_elsewhere(welcome: &agentz_protocol::ServerWelcome) -> Option<PathBuf> {
     let executable = welcome.executable.clone()?;
@@ -500,6 +560,7 @@ pub(super) fn runs_elsewhere(welcome: &agentz_protocol::ServerWelcome) -> Option
     (executable != own).then_some(executable)
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Connects to this Mac's server, starting it first if nothing is listening.
 async fn connect_local(
     runtime: &tokio::runtime::Handle,

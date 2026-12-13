@@ -450,7 +450,7 @@ fn threads_started_in_panes_list_in_the_workspaces_shelf(cx: &mut TestAppContext
 fn chat(id: u64, minutes_ago: u64) -> Thread {
     let mut thread = thread(id, false, None);
     thread.project_id = ProjectId::CHATS;
-    thread.last_activity_at = Some(SystemTime::now() - Duration::from_secs(minutes_ago * 60));
+    thread.last_activity_at = Some(crate::clock::now() - Duration::from_secs(minutes_ago * 60));
     thread
 }
 
@@ -470,7 +470,7 @@ fn working_threads_group_under_working_when_asked(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let mut archived = thread(5, false, None);
-    archived.archived_at = Some(SystemTime::now());
+    archived.archived_at = Some(crate::clock::now());
     show_snapshot(
         &store,
         ProjectsSnapshot {
@@ -540,9 +540,9 @@ fn chats_are_cards_among_the_threads(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
     let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
     let mut project_thread = thread(1, false, None);
-    project_thread.last_activity_at = Some(SystemTime::now() - Duration::from_secs(150));
+    project_thread.last_activity_at = Some(crate::clock::now() - Duration::from_secs(150));
     let mut archived = chat(4, 10);
-    archived.archived_at = Some(SystemTime::now());
+    archived.archived_at = Some(crate::clock::now());
     show(
         &store,
         vec![project_thread, chat(2, 1), chat(3, 5), archived],
@@ -768,7 +768,7 @@ fn hover_on(name: &'static str, cx: &mut VisualTestContext) {
 
 fn snoozed(mut thread: Thread, until: SystemTime) -> Thread {
     thread.snoozed_until = Some(until);
-    thread.snoozed_at = Some(SystemTime::now());
+    thread.snoozed_at = Some(crate::clock::now());
     thread
 }
 
@@ -785,10 +785,10 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("snoozed-shelf-toggle").is_none());
 
-    let before = SystemTime::now();
+    let before = crate::clock::now();
     hover_on("thread-card-1", cx);
     click_on("snooze-thread-1", cx);
-    let after = SystemTime::now();
+    let after = crate::clock::now();
     click_on("snooze-hour", cx);
     let requests = organizing_requests(cx);
     let [Request::SnoozeThread { thread_id, until }] = requests.as_slice() else {
@@ -832,7 +832,7 @@ fn a_cards_clock_snoozes_it_and_undo_brings_it_back(cx: &mut TestAppContext) {
 #[gpui::test]
 fn undo_puts_archived_and_unpinned_threads_back(cx: &mut TestAppContext) {
     let (_, store, cx) = new_sidebar(cx);
-    let hour_from_now = SystemTime::now() + Duration::from_secs(60 * 60);
+    let hour_from_now = crate::clock::now() + Duration::from_secs(60 * 60);
     let mut arranged = thread(2, false, None);
     arranged.active_order_key = Some("m".into());
     show(
@@ -904,7 +904,7 @@ fn undo_puts_archived_and_unpinned_threads_back(cx: &mut TestAppContext) {
 #[gpui::test]
 fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let hour = Duration::from_secs(60 * 60);
     show(
         &store,
@@ -945,7 +945,7 @@ fn snoozed_threads_wait_on_their_shelf_until_woken(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_woken_thread_is_marked_until_its_mark_is_clicked(cx: &mut TestAppContext) {
     let (_, store, cx) = new_sidebar(cx);
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let hour = Duration::from_secs(60 * 60);
     let mut on_time = snoozed(thread(1, false, None), now - Duration::from_secs(60));
     on_time.snoozed_at = Some(now - hour);
@@ -973,7 +973,7 @@ fn subthread(id: u64, end: Option<projects::TaskEnd>) -> Thread {
     task.outcome = end.map(|end| projects::TaskOutcome {
         end,
         summary: None,
-        ended_at: SystemTime::now(),
+        ended_at: crate::clock::now(),
     });
     thread.task = Some(task);
     thread

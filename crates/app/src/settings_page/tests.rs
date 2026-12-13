@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{
@@ -126,7 +126,7 @@ fn limit(label: &str, used_percent: f64, resets_in: Duration, length: Duration) 
     LimitWindow {
         label: label.into(),
         used_percent,
-        resets_at: Some(SystemTime::now() + resets_in),
+        resets_at: Some(crate::clock::now() + resets_in),
         length: Some(length),
     }
 }
@@ -144,7 +144,7 @@ pub(super) fn account(id: u64, label: Option<&str>, status: Option<AccountStatus
         logs_in_with_key: false,
         status: status.map(|status| StatusRead {
             status,
-            read_at: SystemTime::now() - Duration::from_secs(180),
+            read_at: crate::clock::now() - Duration::from_secs(180),
         }),
         read_error: None,
     }

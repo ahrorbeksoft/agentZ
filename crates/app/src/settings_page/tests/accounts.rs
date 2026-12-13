@@ -286,7 +286,7 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
         // Codex-like: a reset it was granted.
         limit_resets: Some(LimitResets {
             available: 1,
-            next_expires_at: Some(SystemTime::now() + 27 * 24 * hour),
+            next_expires_at: Some(crate::clock::now() + 27 * 24 * hour),
         }),
         extra_usage: Some(ExtraUsage {
             label: "Credits".into(),

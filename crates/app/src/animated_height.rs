@@ -9,7 +9,8 @@
 //! that leaves the view mid-motion is to be measured again once it's done
 //! (`ListState::remeasure_items`).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,

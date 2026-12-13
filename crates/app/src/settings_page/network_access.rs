@@ -406,7 +406,7 @@ impl SettingsPage {
                             .child(Label::new(device.name.clone())),
                     )
                     .child(
-                        Label::new(device_line(device, SystemTime::now()))
+                        Label::new(device_line(device, crate::clock::now()))
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     ),

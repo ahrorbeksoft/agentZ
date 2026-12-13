@@ -61,7 +61,7 @@ impl AgentView {
             return;
         };
         let entry = account_entry(&accounts, account);
-        let sends_again = self.limit_reached(SystemTime::now(), cx).is_some();
+        let sends_again = self.limit_reached(crate::clock::now(), cx).is_some();
         let view = cx.weak_entity();
         let request = ConfirmRequest::use_limit_reset(
             &entry.name,
@@ -181,7 +181,7 @@ impl AgentView {
         if self.limit_notice_dismissed {
             return None;
         }
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let reached = self.limit_reached(now, cx)?;
         let has_accounts = reached.accounts.listed().len() > 1;
         let own = account_entry(&reached.accounts, reached.account);

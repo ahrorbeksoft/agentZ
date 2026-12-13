@@ -47,6 +47,15 @@ pub(crate) struct LanguageInner {
     syntax_theme_version: AtomicUsize,
 }
 
+// tree-sitter's parsers and languages aren't `Send` on wasm, where its allocator isn't
+// thread-safe. A build without atomics has a single thread, so nothing is ever sent.
+#[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+// SAFETY: there are no other threads to send it to.
+unsafe impl Send for LanguageInner {}
+#[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+// SAFETY: there are no other threads to share it with.
+unsafe impl Sync for LanguageInner {}
+
 impl LanguageInner {
     fn highlight_map(&self) -> highlighting::HighlightMap {
         self.highlight_map.read().clone()

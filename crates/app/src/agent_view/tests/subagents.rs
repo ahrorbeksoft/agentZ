@@ -14,7 +14,7 @@ fn subagent_snapshot(running: bool) -> ProjectsSnapshot {
         outcome: (!running).then(|| projects::TaskOutcome {
             end: TaskEnd::Completed,
             summary: None,
-            ended_at: SystemTime::now(),
+            ended_at: crate::clock::now(),
         }),
         delivered: true,
         agent_session: Some("subagent-session".into()),

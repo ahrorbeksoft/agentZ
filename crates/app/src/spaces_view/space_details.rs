@@ -1,7 +1,7 @@
 //! What a workspace's row tells beyond its name: its checkout at a glance in the details
 //! popover shown on hover, and its terminals and agents, counted and by icon.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use agentz_protocol::spaces::{PaneContent, Space, SpaceGit};
 use collections::HashSet;
@@ -98,7 +98,7 @@ impl SpacesView {
                 Label::new(format!(
                     "“{}” · {}",
                     commit.subject,
-                    format_relative_time(time, SystemTime::now())
+                    format_relative_time(time, crate::clock::now())
                 ))
                 .truncate(),
                 cx,

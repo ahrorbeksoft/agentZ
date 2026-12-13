@@ -2,7 +2,7 @@
 //! with worktrees grouped under their main checkout as herdr groups them.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use web_time::Instant;
 
 use agentz_protocol::spaces::{Space, SpaceId};
 use collections::{HashMap, HashSet};

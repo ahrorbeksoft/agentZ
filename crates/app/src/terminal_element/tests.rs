@@ -359,7 +359,7 @@ fn layout_benchmark(cx: &mut gpui::TestAppContext) {
             std::fs::write(path, format!("{layout:#?}")).expect("dump");
         }
         let iterations = 50;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         for _ in 0..iterations {
             std::hint::black_box(layout_grid(
                 &frame,
@@ -370,7 +370,7 @@ fn layout_benchmark(cx: &mut gpui::TestAppContext) {
             ));
         }
         let per_layout = started.elapsed() / iterations;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         for _ in 0..iterations {
             std::hint::black_box(frame.clone());
         }
@@ -381,7 +381,7 @@ fn layout_benchmark(cx: &mut gpui::TestAppContext) {
             lines: vec![(5, frame.lines[6].1.clone())],
             ..frame.clone()
         };
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         for _ in 0..iterations {
             copy.apply(change.clone());
         }

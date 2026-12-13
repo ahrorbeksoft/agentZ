@@ -115,7 +115,7 @@ fn a_reply_forks_into_a_thread_that_merges_back(cx: &mut TestAppContext) {
             }
         });
     });
-    let made_at = SystemTime::now();
+    let made_at = crate::clock::now();
     let merge = HandoffSource::Merge {
         fork: ThreadId(6),
         title: "Fix the login redirect loop fork".into(),
@@ -247,7 +247,7 @@ fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut Te
             matches!(request, Request::DropHandoff { .. }).then_some(Response::Ok)
         });
     });
-    let made_at = SystemTime::now();
+    let made_at = crate::clock::now();
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let (mut entries, turns) = two_turns();
     entries.truncate(2);

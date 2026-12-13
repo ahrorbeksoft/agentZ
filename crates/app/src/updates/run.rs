@@ -7,10 +7,18 @@
 //! stay on the button's list with Retry, and a failed hand-off asks at once, as today, whether
 //! to restart the old server.
 
+// A browser can't have a server download its release yet (that runs over the bare
+// connection), so that path's helpers go unused there.
+#![cfg_attr(
+    target_family = "wasm",
+    allow(unused_imports, unused_variables, dead_code)
+)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::RemotePlatform;
 use agentz_protocol::bare::{BareResponse, UpdateStage, UpdateStep};
 use futures::FutureExt as _;
@@ -26,9 +34,9 @@ use super::plan::{How, ServerRow, UpdatePlan};
 use super::{AppUpdate, Updates, UpdatesEvent, install};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::MachineId;
-use crate::server_client::{
-    MachineStatus, ServerClient, ServerFallback, ServerUpdate, release_server_binary,
-};
+use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
+#[cfg(not(target_family = "wasm"))]
+use crate::server_client::{ServerFallback, release_server_binary};
 use crate::settings_page::handoff_failed_message;
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back after handing off.
@@ -200,6 +208,7 @@ struct Fallback {
     own_server: Option<PathBuf>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Fallback {
     fn for_version(&self, version: String) -> ServerFallback {
         let this = self.clone();
@@ -242,6 +251,13 @@ async fn update_server(
                     Err(error) => Asked::HandOffFailed(format!("{error:#}")),
                 }
             }
+            // The release is read over the server's bare connection, which a browser
+            // doesn't have yet.
+            #[cfg(target_family = "wasm")]
+            How::Download => Asked::Failed(
+                "Update it from the machine's app or `agentz-server update --latest`.".into(),
+            ),
+            #[cfg(not(target_family = "wasm"))]
             How::Download => {
                 let (sender, mut steps) = mpsc::unbounded();
                 let update = client.read_with(cx, |client, cx| {

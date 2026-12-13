@@ -517,7 +517,7 @@ impl UsageView {
                     .into_any_element(),
             ];
         }
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let mut sections: Vec<AnyElement> = agents
             .iter()
             .map(|agent| self.render_agent(agent, now, cx))

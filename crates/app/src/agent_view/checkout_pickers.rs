@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use agentz_protocol::workspace::{PastureSupport, WorkspaceChoice};
 use gpui::{AnyElement, App, Context, Window};
@@ -489,7 +488,7 @@ impl AgentView {
                                 DocumentationAside::new(
                                     DocumentationSide::Right,
                                     Rc::new(move |_| {
-                                        render_copy_aside(&row, &status, SystemTime::now())
+                                        render_copy_aside(&row, &status, crate::clock::now())
                                     }),
                                 )
                             });

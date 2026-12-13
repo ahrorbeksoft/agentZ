@@ -4,7 +4,7 @@
 //! The list keeps a row's height while it's out of view, so the rows that moved are measured
 //! again once they're still (the pitfall in AGENTS.md).
 
-use std::time::Instant;
+use web_time::Instant;
 
 use collections::HashSet;
 use gpui::{AnyElement, Context, IntoElement, SharedString};

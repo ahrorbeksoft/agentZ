@@ -198,7 +198,7 @@ pub(crate) fn classify_markdown_image(source: &str) -> Option<MarkdownImageSourc
         return Some(MarkdownImageSource::Attachment(id));
     }
     if lowercase.starts_with("file:") {
-        let path = url::Url::parse(source).ok()?.to_file_path().ok()?;
+        let path = crate::file_urls::to_path(&url::Url::parse(source).ok()?)?;
         return Some(MarkdownImageSource::File(
             path.to_string_lossy().into_owned(),
         ));

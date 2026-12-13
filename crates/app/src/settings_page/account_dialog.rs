@@ -1,8 +1,6 @@
 //! An agent's account dialog, in the shell's modal layer: an account's whole card, or Add
 //! Account from the login to its result. The settings page keeps what it shows.
 
-use std::time::SystemTime;
-
 use agentz_protocol::accounts::{AccountId, AccountSupport, AgentAccounts, SettingsSource};
 use agentz_protocol::thread::ConnectionStatus;
 use agentz_protocol::{Request, Response};
@@ -567,7 +565,7 @@ impl SettingsPage {
             .join(" · ");
         let key = format!("added-{id}");
         let windows = (!entry.windows.is_empty())
-            .then(|| render_limit_windows(&key, &entry.windows, SystemTime::now(), cx));
+            .then(|| render_limit_windows(&key, &entry.windows, crate::clock::now(), cx));
         let copied_from = accounts
             .account(id)
             .and_then(|account| match account.settings_from {

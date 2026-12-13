@@ -171,7 +171,15 @@ impl MachineModal {
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
         let target = self.target_input.read(cx).text().trim().to_string();
         let label = self.label_input.read(cx).text().trim().to_string();
-        if let Err(error) = agentz_client::ssh::validate_target(&target) {
+        #[cfg(not(target_family = "wasm"))]
+        let valid = agentz_client::ssh::validate_target(&target);
+        // Decision 13 B: a browser pairs with machines; one reached only over SSH can't be
+        // added from it.
+        #[cfg(target_family = "wasm")]
+        let valid: anyhow::Result<()> = Err(anyhow::anyhow!(
+            "A browser can't reach machines over SSH: pair it instead."
+        ));
+        if let Err(error) = valid {
             self.error = Some(format!("{error:#}").into());
             cx.notify();
             return;

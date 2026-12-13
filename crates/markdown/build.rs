@@ -1,4 +1,8 @@
 fn main() {
+    // wasm32-unknown-unknown has no libc for the grammar, and the web app goes without it.
+    if std::env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|family| family == "wasm") {
+        return;
+    }
     let source_dir = std::path::Path::new("grammars/toml/src");
     let parser_path = source_dir.join("parser.c");
     let scanner_path = source_dir.join("scanner.c");

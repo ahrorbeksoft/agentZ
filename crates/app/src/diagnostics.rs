@@ -3,12 +3,17 @@
 //! (zed-industries/zed#64944). Each one is off until asked for, and what they record stays
 //! on this machine.
 
+// The hang monitor writes files, which a browser has none of.
+#![cfg_attr(target_family = "wasm", allow(unused_imports))]
+
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use anyhow::Result;
+#[cfg(not(target_family = "wasm"))]
 use gpui::profiler::hang::{HangMonitorConfig, SerializedHangIncident};
 use gpui::{App, AppContext as _, Global, InputLatencySnapshot, TaskExt as _, Window, actions};
 use hdrhistogram::Histogram;
@@ -28,17 +33,23 @@ actions!(
     ]
 );
 
+#[cfg(not(target_family = "wasm"))]
 /// Set, it starts GPUI's hang monitor, which appends each hang to `paths::hang_log_file`.
 const HANG_MONITOR_ENV_VAR: &str = "AGENTZ_HANG_MONITOR";
 
+#[cfg(not(target_family = "wasm"))]
 const MAX_SERIALIZED_CONTRIBUTORS: usize = 8;
 
+#[cfg_attr(target_family = "wasm", allow(unused_variables))]
 pub fn init(cx: &mut App) {
+    // GPUI's hang monitor watches from a thread of its own, which a browser doesn't give.
+    #[cfg(not(target_family = "wasm"))]
     if std::env::var_os(HANG_MONITOR_ENV_VAR).is_some() {
         start_hang_monitor(paths::hang_log_file(), cx);
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Zed's thresholds (`hang_telemetry`).
 fn hang_monitor_config() -> HangMonitorConfig {
     let (threshold, frame_budget) = if cfg!(debug_assertions) {
@@ -55,6 +66,7 @@ fn hang_monitor_config() -> HangMonitorConfig {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn start_hang_monitor(log_file: PathBuf, cx: &mut App) {
     let startup = Instant::now();
     let started = cx.start_hang_monitor(hang_monitor_config(), {
@@ -81,6 +93,7 @@ fn start_hang_monitor(log_file: PathBuf, cx: &mut App) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// One JSON line each: when it was logged, and the incident as Zed's telemetry sends it.
 fn append_hang_incidents(
     path: &Path,

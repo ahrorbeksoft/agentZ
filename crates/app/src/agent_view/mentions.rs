@@ -225,7 +225,7 @@ impl AgentView {
             })
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.last_activity_at));
-        let now = std::time::SystemTime::now();
+        let now = crate::clock::now();
         threads
             .into_iter()
             .map(|thread| MentionableThread {

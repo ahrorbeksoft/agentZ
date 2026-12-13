@@ -4,7 +4,7 @@
 //! while the cards under it close the gap. All in 150 ms, easing out, the dragged cards'
 //! slide (`slide_drag.rs`); with Reduce Motion nothing moves.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use collections::{HashMap, HashSet};
 use gpui::{AnyElement, App, Bounds, Context, Window, px};
@@ -300,7 +300,8 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     use gpui::{Pixels, px};
     use projects::ThreadId;

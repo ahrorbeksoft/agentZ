@@ -28,7 +28,10 @@ impl Sound {
         }
     }
 
-    #[cfg_attr(all(test, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        any(all(test, not(target_os = "macos")), target_family = "wasm"),
+        allow(dead_code)
+    )]
     fn asset_path(self) -> &'static str {
         match self {
             Self::Finished => "sounds/agent_finished.wav",
@@ -74,8 +77,11 @@ pub fn play(sound: Sound, cx: &mut App) {
     cx.default_global::<PlayedForTest>().0.push(sound);
     #[cfg(all(target_os = "macos", not(test)))]
     macos::play(sound, volume, cx);
-    #[cfg(all(not(target_os = "macos"), not(test)))]
+    #[cfg(all(not(target_os = "macos"), not(target_family = "wasm"), not(test)))]
     linux::play(sound, volume, cx);
+    // The web app has no player yet: a later step plays them with the page's audio.
+    #[cfg(all(target_family = "wasm", not(test)))]
+    log::debug!("not playing {sound:?} at {volume} in the browser");
 }
 
 /// What tests played, in place of the speakers.
@@ -154,7 +160,7 @@ mod macos {
 
 /// The desktop's own player, as no audio library is linked: PipeWire's `pw-play`, which takes
 /// the MP3 too, else PulseAudio's `paplay`. It plays a copy of the sound in the cache folder.
-#[cfg(all(not(target_os = "macos"), not(test)))]
+#[cfg(all(not(target_os = "macos"), not(target_family = "wasm"), not(test)))]
 mod linux {
     use std::path::PathBuf;
 

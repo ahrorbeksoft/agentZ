@@ -3,13 +3,18 @@
 //! It's read, installed and removed through the server binary itself, this Mac's beside the
 //! app, an SSH machine's where the app uploads it, so one set up from a shell shows too.
 
+#[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::Ssh;
 use agentz_protocol::server_status::{ServiceManager, ServiceStatus};
 use anyhow::{Context as _, Result, bail};
-use gpui::{App, AppContext as _, SharedString, Task};
+#[cfg(not(target_family = "wasm"))]
+use gpui::AppContext as _;
+use gpui::{App, SharedString, Task};
 
+#[cfg(not(target_family = "wasm"))]
 use crate::server_client::server_binary;
 
+#[cfg(not(target_family = "wasm"))]
 /// Where the server binary is on a machine reached over SSH.
 const REMOTE_SERVER: &str = "\"$HOME\"/.agentz/server/agentz-server";
 
@@ -112,6 +117,7 @@ pub fn set(host: ServiceHost, enabled: bool, cx: &App) -> Task<Result<ServiceSta
     })
 }
 
+#[cfg_attr(target_family = "wasm", allow(unused_variables))]
 fn spawn<T: Send + 'static>(
     cx: &App,
     work: impl Future<Output = Result<T>> + Send + 'static,
@@ -122,10 +128,22 @@ fn spawn<T: Send + 'static>(
         drop(work);
         return Task::ready(Err(anyhow::anyhow!("there's no boot service in tests")));
     }
+    // A browser runs no commands on the machine; its server's own app or
+    // `agentz-server service` sets it.
+    #[cfg(target_family = "wasm")]
+    {
+        drop(work);
+        Task::ready(Err(anyhow::anyhow!(
+            "Keep running is set from the machine itself (`agentz-server service install`)"
+        )))
+    }
+    #[cfg(not(target_family = "wasm"))]
     let runtime = reqwest_client::runtime().handle().clone();
+    #[cfg(not(target_family = "wasm"))]
     cx.background_spawn(async move { runtime.spawn(work).await.context("the task ended")? })
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Runs `agentz-server service <arguments>` on the machine and returns what it printed.
 async fn run(host: &ServiceHost, arguments: &str) -> Result<String> {
     match host {
@@ -152,6 +170,11 @@ async fn run(host: &ServiceHost, arguments: &str) -> Result<String> {
                 .await
         }
     }
+}
+
+#[cfg(target_family = "wasm")]
+async fn run(_host: &ServiceHost, _arguments: &str) -> Result<String> {
+    bail!("a browser runs no commands on the machine")
 }
 
 #[cfg(test)]

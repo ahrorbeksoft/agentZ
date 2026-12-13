@@ -508,7 +508,7 @@ fn open_with_meters(cx: &mut TestAppContext) -> (Entity<AgentView>, &mut VisualT
 
     let (view, cx) = open(2, false, cx);
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let hour = Duration::from_secs(60 * 60);
     let accounts = first_account(Some(StatusRead {
         status: AccountStatus {

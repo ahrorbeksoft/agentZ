@@ -1,7 +1,5 @@
 //! A finished reply's footer, as t3code has it: its time, copy, reply and read aloud.
 
-use std::time::SystemTime;
-
 use agentz_protocol::thread::Entry;
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use text_input::ChipPreview;
@@ -174,7 +172,7 @@ impl AgentView {
                     .debug_selector(move || format!("reply-footer-time-{index}"))
                     .ml_1()
                     .child(
-                        Label::new(day_aware_time(time, SystemTime::now()))
+                        Label::new(day_aware_time(time, crate::clock::now()))
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     )
@@ -233,29 +231,10 @@ impl AgentView {
         let Some(Entry::AgentMessage(text)) = self.thread.read(cx).entries().get(index) else {
             return;
         };
-        let words = spoken_text(text);
-        let mut command = if cfg!(target_os = "macos") {
-            smol::process::Command::new("/usr/bin/say")
-        } else {
-            let mut command = smol::process::Command::new("spd-say");
-            // Waits while it speaks, so stopping it ends the speech.
-            command.arg("--wait");
-            command
-        };
-        command
-            .arg("--")
-            .arg(words)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        let speech = command.spawn();
+        let speech = speak(spoken_text(text));
         let task = cx.spawn(async move |this, cx| {
-            match speech {
-                Ok(mut speech) => {
-                    speech.status().await.log_err();
-                }
-                Err(error) => log::error!("couldn't read the reply aloud: {error}"),
+            if let Err(error) = speech.await {
+                log::error!("couldn't read the reply aloud: {error:#}");
             }
             this.update(cx, |this, cx| {
                 if this
@@ -272,6 +251,37 @@ impl AgentView {
         self.reading_aloud = Some((index, task));
         cx.notify();
     }
+}
+
+/// Reads `words` aloud with the system's voice; dropping the future stops it.
+#[cfg(not(target_family = "wasm"))]
+fn speak(words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
+    let mut command = if cfg!(target_os = "macos") {
+        smol::process::Command::new("/usr/bin/say")
+    } else {
+        let mut command = smol::process::Command::new("spd-say");
+        // Waits while it speaks, so stopping it ends the speech.
+        command.arg("--wait");
+        command
+    };
+    command
+        .arg("--")
+        .arg(words)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let speech = command.spawn();
+    async move {
+        speech?.status().await?;
+        Ok(())
+    }
+}
+
+/// The web app has no voice yet: a later step reads with the page's speech synthesis.
+#[cfg(target_family = "wasm")]
+fn speak(_words: String) -> impl Future<Output = anyhow::Result<()>> + 'static {
+    async move { anyhow::bail!("reading aloud isn't in the web app yet") }
 }
 
 /// A reply as a voice reads it: its words, without markdown's markers, code fences or

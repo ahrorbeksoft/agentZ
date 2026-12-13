@@ -1,8 +1,6 @@
 //! The rows of messages: the user's and the agent's, folded task messages, compactions and
 //! mode switches, and copying a message or restoring it into the composer.
 
-use std::time::SystemTime;
-
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::PromptPart;
 use agentz_protocol::artifacts::ArtifactKind;
@@ -190,7 +188,7 @@ impl AgentView {
                     .thread
                     .read(cx)
                     .sent_time(index)
-                    .map(|time| day_aware_time(time, SystemTime::now()));
+                    .map(|time| day_aware_time(time, crate::clock::now()));
                 let group = SharedString::from(format!("user-message-{index}"));
                 let text = div().children(self.markdown((index, 0), style, cx));
                 let bubble = match sender {

@@ -371,7 +371,7 @@ impl ArtifactsList {
             Some(design) => render_design_state(design, cx),
             None => Label::new(format_relative_time(
                 SystemTime::UNIX_EPOCH + Duration::from_millis(row.artifact.published_at()),
-                SystemTime::now(),
+                crate::clock::now(),
             ))
             .size(LabelSize::Small)
             .color(Color::Muted)
@@ -739,7 +739,7 @@ mod tests {
             title: format!("Artifact {id}"),
             kind: ArtifactKind::Document,
             versions: vec![ArtifactVersion {
-                published_at: (SystemTime::now() - Duration::from_secs(minutes_ago * 60))
+                published_at: (crate::clock::now() - Duration::from_secs(minutes_ago * 60))
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_millis() as u64,
@@ -776,7 +776,7 @@ mod tests {
                 repository: None,
             };
             let mut archived = thread(2, ProjectId(1));
-            archived.archived_at = Some(SystemTime::now());
+            archived.archived_at = Some(crate::clock::now());
             client.read(cx).projects().clone().update(cx, |store, cx| {
                 store.set_snapshot(
                     ProjectsSnapshot {

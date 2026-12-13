@@ -252,7 +252,7 @@ impl UsagePopover {
 
 impl Render for UsagePopover {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let accounts = self.client.read(cx).accounts(&self.agent_id);
         let entry = account_entry(&accounts, self.account);
         let read = accounts.status(self.account);

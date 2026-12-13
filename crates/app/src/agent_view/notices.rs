@@ -1,8 +1,6 @@
 //! The notices in the conversation's tail: archived, snoozed, offline, restoring, not sent,
 //! logins and lost history, and the thread's errors.
 
-use std::time::SystemTime;
-
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, FailedMessage, LostHistory, SessionRestore,
@@ -50,7 +48,7 @@ impl AgentView {
         if self.is_archived {
             return None;
         }
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let store = self.store.read(cx);
         if !store.is_thread_snoozed(self.thread_id, now) {
             return None;
@@ -425,7 +423,7 @@ impl AgentView {
 
     pub(super) fn render_errors(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The limit notice says it instead, even once closed.
-        let at_limit = self.limit_reached(SystemTime::now(), cx).is_some();
+        let at_limit = self.limit_reached(crate::clock::now(), cx).is_some();
         let thread = self.thread.read(cx);
         // A message that didn't get through has its Retry under it.
         let (title, description): (SharedString, Option<SharedString>) =

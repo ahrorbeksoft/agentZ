@@ -43,14 +43,14 @@ impl Sidebar {
         let store = self.store(key.machine, cx)?;
         let store = store.read(cx);
         let thread = store.thread(key.thread)?;
-        snooze::limit_reset(thread, client.read(cx), SystemTime::now())
+        snooze::limit_reset(thread, client.read(cx), crate::clock::now())
     }
 
     /// The thread menu's snooze item, when the thread has one.
     pub(super) fn snooze_item(&self, key: ThreadKey, cx: &App) -> Option<SnoozeItem> {
         let store = self.store(key.machine, cx)?;
         let store = store.read(cx);
-        if store.is_thread_snoozed(key.thread, SystemTime::now()) {
+        if store.is_thread_snoozed(key.thread, crate::clock::now()) {
             Some(SnoozeItem::WakeNow)
         } else if store.can_snooze_thread(key.thread) {
             Some(SnoozeItem::Snooze(self.limit_reset(key, cx)))

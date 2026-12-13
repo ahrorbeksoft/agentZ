@@ -215,6 +215,8 @@ pub async fn download_server(
         let digest = copy_hashing(&mut decoder, &mut file, |_| {}, None)
             .await
             .with_context(|| format!("unpacking {name}"))?;
+        // A browser (the web app, which shares the release reading) has no files to run.
+        #[cfg(not(target_family = "wasm"))]
         util::fs::make_file_executable(unpacked.path())
             .await
             .context("making it executable")?;

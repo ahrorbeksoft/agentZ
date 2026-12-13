@@ -79,7 +79,7 @@ impl SettingsPage {
                 when: Some(
                     thread
                         .last_used
-                        .map(|time| format_relative_time(time, SystemTime::now()))
+                        .map(|time| format_relative_time(time, crate::clock::now()))
                         .unwrap_or_default(),
                 ),
                 end,
@@ -246,7 +246,7 @@ impl SettingsPage {
         } else if checkout.has_own_commits {
             "Commits the project doesn't have".to_string()
         } else {
-            thread_state(&threads, checkout, SystemTime::now())
+            thread_state(&threads, checkout, crate::clock::now())
         };
         let tag = if is_working {
             Some(("Working", Color::Warning))

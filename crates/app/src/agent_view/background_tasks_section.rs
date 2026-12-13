@@ -199,7 +199,6 @@ impl AgentView {
 
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
 
     use super::*;
 
@@ -212,7 +211,7 @@ mod tests {
             awaited,
             can_stop: true,
             stopping: false,
-            started_at: SystemTime::now(),
+            started_at: crate::clock::now(),
         }
     }
 

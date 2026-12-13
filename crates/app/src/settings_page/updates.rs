@@ -26,7 +26,7 @@ impl SettingsPage {
 
     fn render_app_version_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let updates = Updates::global(cx);
-        let status = update_status(updates.read(cx), SystemTime::now());
+        let status = update_status(updates.read(cx), crate::clock::now());
         render_row_with_status(
             format!("agentZ {VERSION}"),
             "",

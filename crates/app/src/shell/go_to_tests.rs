@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use agentz_protocol::message_search::{MessageMatch, MessageSearch};
 use agentz_protocol::{Request, Response};
@@ -33,7 +32,7 @@ fn answer_searches(cx: &mut TestAppContext) -> Rc<RefCell<Vec<MessageSearch>>> {
                         entry: 3,
                         from_user: true,
                         snippet: "Rotate the **session token** daily".into(),
-                        written_at: Some(SystemTime::now()),
+                        written_at: Some(crate::clock::now()),
                     });
                 Some(Response::MessageMatches(found.into_iter().collect()))
             });

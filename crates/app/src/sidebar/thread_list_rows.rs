@@ -2,7 +2,7 @@
 //! GPUI's list make elements only for the rows in view, including the shelves at the bottom.
 
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use collections::HashMap;
 use gpui::{AnyElement, App, Context, Entity, ListState, Window, canvas, list};

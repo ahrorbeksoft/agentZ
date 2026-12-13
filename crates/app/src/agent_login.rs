@@ -13,6 +13,7 @@ mod steps;
 pub(crate) use layouts::{method_button_label, method_description};
 pub use login_dialog::LoginDialog;
 
+#[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{HeldForward, LocalForward};
 
 use agent_client_protocol::v1::schema as acp;
@@ -103,6 +104,7 @@ pub struct AgentLogin {
     /// step stops asking to open it.
     opened_page: Option<SharedString>,
     /// Ports forwarded from the agent's machine for the login's page, until it's over.
+    #[cfg(not(target_family = "wasm"))]
     forwards: Vec<HeldForward>,
     forward_error: Option<SharedString>,
     _forwarding: Task<()>,
@@ -169,6 +171,7 @@ impl AgentLogin {
                     && thread.login_page().is_none()
                     && this.running_terminal_login(cx).is_none()
                 {
+                    #[cfg(not(target_family = "wasm"))]
                     this.forwards.clear();
                     this.forward_error = None;
                 }
@@ -198,6 +201,7 @@ impl AgentLogin {
             input_error: None,
             description: None,
             opened_page: None,
+            #[cfg(not(target_family = "wasm"))]
             forwards: Vec::new(),
             forward_error: None,
             _forwarding: Task::ready(()),
@@ -419,12 +423,18 @@ impl AgentLogin {
         if thread.login_page() == Some(&url) {
             self.opened_page = Some(url.clone());
         }
+        // A browser can't forward the machine's ports: a page that comes back to `localhost`
+        // there needs the machine's own browser for now.
+        #[cfg(target_family = "wasm")]
+        cx.open_url(&url);
+        #[cfg(not(target_family = "wasm"))]
         let forwards = thread
             .client()
             .read(cx)
             .ssh()
             .map(|ssh| (ssh, loopback_forwards(&url)))
             .filter(|(_, forwards)| !forwards.is_empty());
+        #[cfg(not(target_family = "wasm"))]
         match forwards {
             None => cx.open_url(&url),
             Some((ssh, forwards)) => {
@@ -535,6 +545,7 @@ impl AgentLogin {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The ports to forward from the agent's machine for a login page: the page's own, when it's on
 /// `localhost`, and those of the `localhost` addresses it sends the browser back to (OAuth's
 /// `redirect_uri`, and whatever else it names in its query).

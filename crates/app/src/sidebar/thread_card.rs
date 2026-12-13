@@ -2,8 +2,6 @@
 //! status, title, machine, agent, checkout, lineage) and how clicking, hovering and its buttons
 //! act on it.
 
-use std::time::SystemTime;
-
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Stateful, Window, svg};
 use projects::{GitHead, Project, Thread, WorkspaceKind};
 use ui::{CommonAnimationExt as _, Tooltip, prelude::*, right_click_menu};
@@ -130,7 +128,7 @@ impl Sidebar {
             precomputed_status.unwrap_or_else(|| store.read(cx).thread_status(thread.id));
         let has_woken = store
             .read(cx)
-            .has_thread_woken(thread.id, SystemTime::now());
+            .has_thread_woken(thread.id, crate::clock::now());
         let can_snooze = store
             .read(cx)
             .can_snooze_with_status(thread.id, thread_status);
@@ -169,7 +167,7 @@ impl Sidebar {
         let faint_text = cx.theme().colors().text_muted.opacity(0.4);
         let time = thread
             .last_activity_at
-            .map(|time| format_relative_time(time, SystemTime::now()));
+            .map(|time| format_relative_time(time, crate::clock::now()));
         let group_name =
             SharedString::from(format!("thread-card-{}-{}", machine.slug(), thread.id.0));
         let title = SharedString::from(thread.title.clone());

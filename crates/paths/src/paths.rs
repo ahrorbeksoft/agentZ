@@ -17,6 +17,11 @@ pub fn data_dir() -> &'static PathBuf {
         if let Some(dir) = std::env::var_os(DATA_DIR_ENV_VAR) {
             return PathBuf::from(dir);
         }
+        // A browser has no folders: the web app keeps what it would write here in its storage,
+        // by these paths.
+        if cfg!(target_family = "wasm") {
+            return PathBuf::from("/agentZ");
+        }
         if cfg!(target_os = "macos") {
             dirs::data_dir()
                 .or_else(dirs::home_dir)

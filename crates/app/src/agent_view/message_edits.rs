@@ -3,8 +3,6 @@
 //! replaces dimmed, and a box to put back the files changed since. Once sent, a divider marks
 //! where the replaced part was, and opens to it, dimmed and read-only.
 
-use std::time::SystemTime;
-
 use agentz_protocol::PromptPart;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{EditMark, Entry, replaced_message_count, without_handoff};
@@ -252,7 +250,7 @@ impl AgentView {
         let label = match thread.sent_time(editing.entry) {
             Some(time) => format!(
                 "Editing your message from {}",
-                day_aware_time(time, SystemTime::now())
+                day_aware_time(time, crate::clock::now())
             ),
             None => "Editing your message".to_string(),
         };
@@ -586,7 +584,7 @@ pub(super) fn message_prompt(markdown: &str) -> Vec<PromptPart> {
         } else if uri.starts_with("file://") {
             url::Url::parse(uri)
                 .ok()
-                .and_then(|url| url.to_file_path().ok())
+                .and_then(|url| crate::file_urls::to_path(&url))
                 .map(PromptPart::Path)
         } else {
             uri.strip_prefix("agentz://thread/")

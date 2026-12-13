@@ -1,8 +1,6 @@
 //! The shelves of one-line rows under the cards (Snoozed, Shells, Workspaces and Archived):
 //! their headers, t3code's slim row, and the pages of Show more.
 
-use std::time::SystemTime;
-
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla};
 use projects::Thread;
 use ui::{Tooltip, prelude::*, right_click_menu};
@@ -121,7 +119,7 @@ impl Sidebar {
             },
             None => self.render_row_icon(machine, &thread, project.as_ref(), cx),
         };
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         // A snoozed row says when it comes back rather than when it was last active.
         let time = if is_snoozed {
             thread

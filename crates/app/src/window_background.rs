@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -86,7 +86,7 @@ async fn import_picture_into(source: &Path, directory: &Path) -> Result<String> 
     let soft = scaled_down(sharp.clone(), SOFT_PICTURE_SIZE, FilterType::Triangle)
         .fast_blur(SOFT_PICTURE_BLUR);
 
-    let name = SystemTime::now()
+    let name = crate::clock::now()
         .duration_since(UNIX_EPOCH)?
         .as_millis()
         .to_string();
@@ -118,7 +118,7 @@ async fn read_with_sips(source: &Path) -> Result<DynamicImage> {
     let converted = std::env::temp_dir().join(format!(
         "agentz-picture-{}-{}.jpg",
         std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        crate::clock::now().duration_since(UNIX_EPOCH)?.as_nanos()
     ));
     // Its errors go in a file: a pipe's end, inherited by a process started meanwhile (an
     // `ssh`), can keep the output open long after sips exits (see `child_process`).

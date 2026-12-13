@@ -9,7 +9,7 @@ use super::*;
 fn an_artifact_cards_menu_has_a_tooltip(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
-    let now = SystemTime::now()
+    let now = crate::clock::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64);
     client.update(cx, |client, cx| {

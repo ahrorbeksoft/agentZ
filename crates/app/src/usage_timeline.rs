@@ -950,7 +950,7 @@ mod tests {
         LimitWindow {
             label: label.into(),
             used_percent,
-            resets_at: resets_in.map(|hours| SystemTime::now() + HOUR * hours),
+            resets_at: resets_in.map(|hours| crate::clock::now() + HOUR * hours),
             length: Some(HOUR * length),
         }
     }
@@ -996,7 +996,7 @@ mod tests {
     /// length apart, to the end of the view.
     #[test]
     fn the_windows_to_come_follow_the_current_one() {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let span = Span::new(TimelineZoom::Weekly, now);
         let weekly = window("Weekly", 87., Some(66), 168);
         let drawn = bars(&weekly, &span);
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[test]
     fn the_current_window_counts_down() {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let window = LimitWindow {
             resets_at: Some(now + HOUR * 66 + Duration::from_secs(30)),
             ..window("Weekly", 87., None, 168)

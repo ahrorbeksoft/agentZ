@@ -1,7 +1,7 @@
 //! The Waiting button's headless tests: its count and hiding, the list's oldest-first order
 //! across machines, and opening rows by keyboard without the list closing.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -82,7 +82,7 @@ fn empty_snapshot() -> ProjectsSnapshot {
 }
 
 fn waiting_snapshot() -> ProjectsSnapshot {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     ProjectsSnapshot {
         projects: vec![project(1, "/tmp/demo")],
         threads: vec![
@@ -151,7 +151,7 @@ fn the_waiting_button_counts_what_waits_and_hides_when_empty(cx: &mut TestAppCon
 #[gpui::test]
 fn the_waiting_list_is_oldest_first_across_machines(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let mut finished = thread(LOCAL_FINISHED, "Finish the migration");
         finished.completed_at = Some(now - Duration::from_secs(4 * 60));
         let local = ProjectsSnapshot {

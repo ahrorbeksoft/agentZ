@@ -32,6 +32,10 @@ use crate::server_client::VERSION;
 
 mod button;
 mod dialog;
+#[cfg(not(target_family = "wasm"))]
+mod install;
+#[cfg(target_family = "wasm")]
+#[path = "updates/install_web.rs"]
 mod install;
 mod notice;
 mod plan;
@@ -154,9 +158,10 @@ pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
             this.notice_timer = Some(this.dismiss_notice_after(NOTICE_DURATION, cx));
         }
         if let Ok(app) = installed_app {
-            reqwest_client::runtime().spawn(async move {
+            // Started now; nothing waits for it.
+            drop(install::on_runtime(async move {
                 install::remove_previous(&app).await.log_err();
-            });
+            }));
         }
         this
     });
@@ -356,7 +361,7 @@ impl Updates {
                 return None;
             }
         };
-        self.checked_at = Some(SystemTime::now());
+        self.checked_at = Some(crate::clock::now());
         if !releases::is_newer(release.version(), current) {
             if manual && self.ready_version().is_none() {
                 self.show_up_to_date(cx);
@@ -405,7 +410,7 @@ impl Updates {
             return;
         };
         let (sender, mut steps) = mpsc::unbounded();
-        let install = reqwest_client::runtime().spawn(async move {
+        let install = install::on_runtime(async move {
             let asset = install::asset_name()
                 .await
                 .ok_or_else(|| anyhow::anyhow!("agentZ isn't released for this computer"))?;
@@ -474,9 +479,7 @@ impl Updates {
         }
         #[cfg(not(test))]
         cx.spawn(async move |this, cx| {
-            let relaunch = reqwest_client::runtime()
-                .spawn(async move { install::relaunch(&app).await })
-                .await;
+            let relaunch = install::on_runtime(async move { install::relaunch(&app).await }).await;
             let relaunch = match relaunch {
                 Ok(result) => result,
                 Err(error) => Err(anyhow::anyhow!("the restart stopped: {error}")),

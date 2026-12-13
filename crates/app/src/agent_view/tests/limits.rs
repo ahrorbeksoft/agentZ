@@ -12,7 +12,7 @@ fn a_thread_stopped_at_its_accounts_limit_shows_the_limit_notice(cx: &mut TestAp
 
     let (view, cx) = open(2, false, cx);
     let mock = AgentId::new("mock");
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let read = |used_percent: f64| StatusRead {
         status: AccountStatus {
             windows: vec![LimitWindow {
@@ -47,7 +47,7 @@ fn a_thread_stopped_at_its_accounts_limit_shows_the_limit_notice(cx: &mut TestAp
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let at_limit = |view: &Entity<AgentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {
-            view.limit_reached(SystemTime::now(), cx).is_some()
+            view.limit_reached(crate::clock::now(), cx).is_some()
         })
     };
 
@@ -100,7 +100,7 @@ fn the_limit_notice_continues_at_the_reset(cx: &mut TestAppContext) {
 
     let (view, cx) = open(2, false, cx);
     let mock = AgentId::new("mock");
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let resets_at = now + Duration::from_secs(2 * 60 * 60);
     let accounts = first_account(Some(StatusRead {
         status: AccountStatus {
@@ -155,7 +155,7 @@ fn the_limit_notice_continues_at_the_reset(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let body = view.read_with(cx, |view, cx| {
         let reached = view
-            .limit_reached(SystemTime::now(), cx)
+            .limit_reached(crate::clock::now(), cx)
             .expect("at the limit");
         limit_notice_text(
             None,
@@ -186,7 +186,7 @@ fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
     let (view, cx) = open(2, false, cx);
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let resets_at = now + Duration::from_secs(2 * 60 * 60);
     let accounts = first_account(Some(StatusRead {
         status: AccountStatus {
@@ -236,7 +236,7 @@ fn limit_resets_are_used_from_the_notice_and_the_gauge(cx: &mut TestAppContext) 
 
     let (view, cx) = open(2, false, cx);
     let mock = AgentId::new("mock");
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let hour = Duration::from_secs(60 * 60);
     let accounts = |used_percent| {
         first_account(Some(StatusRead {
@@ -384,7 +384,7 @@ fn the_panel_gauges_the_threads_account(cx: &mut TestAppContext) {
 
     let (view, cx) = open(2, false, cx);
     let mock = AgentId::new("mock");
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let hour = Duration::from_secs(60 * 60);
     let window = |label: &str, used_percent: f64, length: Duration| LimitWindow {
         label: label.into(),
@@ -590,7 +590,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
                         to: agent(Some(AccountId(1))),
                         since: 0,
                     },
-                    made_at: SystemTime::now(),
+                    made_at: crate::clock::now(),
                 })
             },
             cx,
@@ -696,7 +696,7 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
 
 #[test]
 fn the_limit_notice_names_the_window_and_its_reset() {
-    let now = SystemTime::now();
+    let now = crate::clock::now();
     let window = LimitWindow {
         label: "Weekly".into(),
         used_percent: 100.,

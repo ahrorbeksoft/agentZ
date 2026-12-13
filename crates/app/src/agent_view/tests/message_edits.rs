@@ -68,7 +68,7 @@ fn open_conversation<'a>(
         thread.update_state_for_test(
             |state| {
                 state.finished_turns = turns;
-                state.sent_times = vec![(0, SystemTime::now()), (2, SystemTime::now())];
+                state.sent_times = vec![(0, crate::clock::now()), (2, crate::clock::now())];
             },
             cx,
         );
@@ -98,7 +98,10 @@ fn sent_messages_offer_edit_from_here_between_turns(cx: &mut TestAppContext) {
 
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
-        thread.update_state_for_test(|state| state.turn_started_at = Some(SystemTime::now()), cx)
+        thread.update_state_for_test(
+            |state| state.turn_started_at = Some(crate::clock::now()),
+            cx,
+        )
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("edit-message-2").is_none());
@@ -195,7 +198,7 @@ fn an_edit_can_put_back_the_files_changed_since(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_edit_leaves_a_divider_that_opens_to_what_it_replaced(cx: &mut TestAppContext) {
     let (view, requests, cx) = open_conversation(&[], cx);
-    let made_at = SystemTime::now();
+    let made_at = crate::clock::now();
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(

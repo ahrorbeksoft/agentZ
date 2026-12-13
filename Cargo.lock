@@ -194,16 +194,23 @@ dependencies = [
  "collections",
  "futures",
  "http_client",
+ "js-sys",
  "libc",
  "log",
  "parking_lot",
  "projects",
  "registry",
  "rustls",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -452,11 +459,13 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "gpui_web",
  "hdrhistogram",
  "http_client",
  "idna",
  "image",
  "jiff",
+ "js-sys",
  "log",
  "lru",
  "markdown",
@@ -488,6 +497,10 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "util",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -8249,6 +8262,7 @@ dependencies = [
  "serde_json",
  "theme",
  "unicode-segmentation",
+ "web-time",
 ]
 
 [[package]]

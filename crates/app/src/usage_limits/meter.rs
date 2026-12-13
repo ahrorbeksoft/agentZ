@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_used_up_window_fades_and_one_past_its_reset_resets() {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let hour = Duration::from_secs(3600);
         let mut window = LimitWindow {
             label: "Weekly".into(),

@@ -448,7 +448,7 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
                 }],
                 ..AccountStatus::default()
             },
-            read_at: SystemTime::now(),
+            read_at: crate::clock::now(),
         });
     }
     let work = accounts.add();
