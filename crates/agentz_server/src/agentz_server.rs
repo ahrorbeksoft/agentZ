@@ -316,7 +316,7 @@ impl ServerHandle {
     }
 
     /// Serves one client on the stream until either side closes it or `until` resolves.
-    pub(crate) fn serve_until(
+    pub fn serve_until(
         &self,
         stream: impl AsyncRead + AsyncWrite + Send + 'static,
         until: impl Future<Output = ()> + Send + 'static,

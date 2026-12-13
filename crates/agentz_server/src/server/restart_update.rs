@@ -60,8 +60,7 @@ impl Server {
         else {
             return;
         };
-        // The answer may come once this server has stopped, so it goes on the connection
-        // itself.
+        // The answer comes once this server has stopped, so it goes on the connection itself.
         self.send_changes();
         self.restart_to_update(
             stop_running_turns,
@@ -71,7 +70,8 @@ impl Server {
                     RestartAnswer::WouldRestart { turns, terminals } => {
                         Ok(Response::WouldRestart { turns, terminals })
                     }
-                    RestartAnswer::Restarted => Ok(Response::Ok),
+                    // The client sees the new server once it's back.
+                    RestartAnswer::Restarting => Ok(Response::Ok),
                     RestartAnswer::Failed(message) => Err(ErrorResponse { message }),
                 };
                 send_to(&outgoing, ServerMessage::Response { id, result });
@@ -103,7 +103,7 @@ impl Server {
 
     /// Stops the server to restart it into `executable` (else the binary at its own path),
     /// unless that would stop turns or terminals and `stop_running_turns` isn't set. `reply`
-    /// hears once the new server listens, or why it didn't start.
+    /// hears once the server has stopped and starts the new one, or why it won't.
     pub(crate) fn restart_to_update(
         &mut self,
         stop_running_turns: bool,

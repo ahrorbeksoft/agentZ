@@ -8,9 +8,9 @@
 use std::time::{Duration, Instant};
 
 use agentz_client::bare::{BareConnection, BareResult};
-use agentz_protocol::CAPABILITY_HAND_OFF;
 use agentz_protocol::ClientKind;
 use agentz_protocol::bare::{BareResponse, UpdateFailure, UpdateStage, UpdateStep};
+use agentz_server::restart_update::{self, RestartOutcome};
 use anyhow::{Context as _, Result, bail};
 use reqwest_client::ReqwestClient;
 
@@ -18,6 +18,9 @@ use crate::VERSION;
 
 /// How long the new server has to answer once the old one handed off.
 const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a restart may take to say how it went: the server stopping, the new one starting
+/// (30 seconds at most), and when that fails, the one before put back (20) and started (30).
+const RESTART_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// `latest` is `Some` with `--latest`, holding the version asked for, if any.
 pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<String>>) -> Result<()> {
@@ -32,13 +35,6 @@ pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<Strin
         };
     };
     let old_pid = connection.welcome().pid;
-    // One that can't hand off restarts into the new binary, continuing its turns (round
-    // topic 8 A in `design/windows/`).
-    let restarts = !connection
-        .welcome()
-        .capabilities
-        .iter()
-        .any(|capability| capability == CAPABILITY_HAND_OFF);
     let result = match latest {
         Some(version) => {
             let mut printer = StepPrinter::default();
@@ -54,23 +50,37 @@ pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<Strin
             paths::server_log_file().display()
         )
     })?;
+    // Hung up at once: a restarting server can't make its pipe again while a client holds
+    // it.
     drop(connection);
     match outcome(result, old_pid)? {
-        Some(message) => println!("{message}"),
-        None => wait_for_new_server(&socket, old_pid, restarts).await?,
+        Outcome::Done(message) => println!("{message}"),
+        Outcome::HandedOff => wait_for_new_server(&socket, old_pid).await?,
+        Outcome::Restarting => wait_for_restart(&socket, old_pid).await?,
     }
     Ok(())
+}
+
+/// What became of the update the server answered.
+enum Outcome {
+    /// Nothing to wait for: what to print.
+    Done(String),
+    /// The new server took over.
+    HandedOff,
+    /// The server stopped and starts the new binary (round topic 8 A in `design/windows/`).
+    Restarting,
 }
 
 async fn connect(socket: &std::path::Path) -> Result<Option<BareConnection>> {
     agentz_client::bare::connect_local(socket, ClientKind::Cli, VERSION.to_string()).await
 }
 
-/// What to print when the server didn't hand off, `None` when it did, or why it failed.
-fn outcome(result: BareResult, old_pid: u32) -> Result<Option<String>> {
+/// What became of the update, or why it failed.
+fn outcome(result: BareResult, old_pid: u32) -> Result<Outcome> {
     match result {
-        Ok(BareResponse::HandedOff | BareResponse::Restarted) => Ok(None),
-        Ok(BareResponse::AlreadyCurrent(version)) => Ok(Some(format!(
+        Ok(BareResponse::HandedOff) => Ok(Outcome::HandedOff),
+        Ok(BareResponse::Restarting) => Ok(Outcome::Restarting),
+        Ok(BareResponse::AlreadyCurrent(version)) => Ok(Outcome::Done(format!(
             "The server (pid {old_pid}) already runs agentZ {version}."
         ))),
         Ok(BareResponse::TurnsRunning(threads)) => bail!(
@@ -133,11 +143,7 @@ fn failure_message(failure: &UpdateFailure, old_pid: Option<u32>) -> anyhow::Err
 
 /// The new server listens on the same socket; the old one may still accept a connection as it
 /// exits.
-async fn wait_for_new_server(
-    socket: &std::path::Path,
-    old_pid: u32,
-    restarted: bool,
-) -> Result<()> {
+async fn wait_for_new_server(socket: &std::path::Path, old_pid: u32) -> Result<()> {
     let deadline = Instant::now() + TAKEOVER_TIMEOUT;
     loop {
         if let Some(connection) = connect(socket).await.ok().flatten()
@@ -145,17 +151,10 @@ async fn wait_for_new_server(
         {
             let new_pid = connection.welcome().pid;
             let version = &connection.welcome().server_version;
-            if restarted {
-                println!(
-                    "Updated the server: pid {old_pid} restarted as pid {new_pid} ({version}), \
-                     which continues its turns."
-                );
-            } else {
-                println!(
-                    "Updated the server: pid {old_pid} handed its terminals and agents to pid \
-                     {new_pid} ({version})."
-                );
-            }
+            println!(
+                "Updated the server: pid {old_pid} handed its terminals and agents to pid \
+                 {new_pid} ({version})."
+            );
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -165,6 +164,54 @@ async fn wait_for_new_server(
             );
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A restarting server closed the connection before the new one started, so how it went is
+/// what it recorded ([`restart_update::read_outcome`]); the new server is then asked who it
+/// is.
+async fn wait_for_restart(socket: &std::path::Path, old_pid: u32) -> Result<()> {
+    let data_dir = paths::data_dir();
+    let deadline = Instant::now() + RESTART_TIMEOUT;
+    let outcome = loop {
+        if let Some(outcome) = restart_update::read_outcome(data_dir, old_pid) {
+            break outcome;
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "the server (pid {old_pid}) stopped to update, but hasn't said how restarting \
+                 went after {} seconds; see {}",
+                RESTART_TIMEOUT.as_secs(),
+                paths::server_log_file().display()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    match outcome {
+        RestartOutcome {
+            failure: Some(failure),
+            ..
+        } => bail!("the server (pid {old_pid}) stopped to update, but {failure}"),
+        RestartOutcome { pid, .. } => {
+            let welcome = connect(socket)
+                .await
+                .ok()
+                .flatten()
+                .map(|connection| connection.welcome().clone());
+            match welcome {
+                Some(welcome) => println!(
+                    "Updated the server: pid {old_pid} restarted as pid {} ({}), which \
+                     continues its turns.",
+                    welcome.pid, welcome.server_version
+                ),
+                // Stopped since by someone else.
+                None => println!(
+                    "Updated the server: pid {old_pid} restarted{}, which continues its turns.",
+                    pid.map(|pid| format!(" as pid {pid}")).unwrap_or_default()
+                ),
+            }
+            Ok(())
+        }
     }
 }
 

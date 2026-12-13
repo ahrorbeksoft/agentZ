@@ -287,7 +287,7 @@ async fn update_server(
                     set_state(this, index, RowState::Working(step_text(step).into()), cx);
                 }
                 match update.await {
-                    Ok(Ok(BareResponse::HandedOff | BareResponse::Restarted)) => Asked::Started,
+                    Ok(Ok(BareResponse::HandedOff | BareResponse::Restarting)) => Asked::Started,
                     Ok(Ok(BareResponse::WouldRestart { turns, terminals })) => {
                         Asked::WouldRestart { turns, terminals }
                     }

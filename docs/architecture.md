@@ -4172,16 +4172,28 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   (`Response::WouldRestart`, `BareResponse::WouldRestart`: the threads whose turns run and how
   many terminals run). With it, the server notes the restart (`ServerHandle::take_restart`)
   and stops as a restart does, noting the turns it cuts short; its binary's `run` then lets go
-  of the socket (and its pid file), starts the new binary at the same path (or the one the
-  client named, the app's for This Mac) as `start` does, waits up to 30 seconds for it to
-  listen, and only then answers the clients that asked (`Response::Ok`,
-  `BareResponse::Restarted`). The new server continues the cut-short turns (Continuing after
-  restarts, below), brings agent CLIs in terminals back with their sessions and starts plain
-  shells fresh in their folders (Resuming agents after a restart, under Terminals). A new
-  server that exits or doesn't listen is stopped, the binary before is put back and started,
-  and the clients hear why (`UpdateStage::Restart`: "the new server didn't start: … The
-  binary before is back at … and runs as pid 5530, continuing the turns"); with no binary
-  before to put back (one replaced by other means), it says no server runs. A running `.exe`
+  of the socket (and its pid file), answers the clients that asked that it restarts
+  (`Response::Ok`, `BareResponse::Restarting`), and closes every local connection
+  (`local_connections.rs`: a second for those clients to hang up, then the rest, a client that
+  never said hello included). Windows refuses to make a named pipe again ("Access is denied")
+  while any instance of it is open, a connection the old server holds included, so no client
+  can stay to hear how it went. Then it starts the new binary at the same path (or the one the
+  client named, the app's for This Mac) as `start` does, with `run --restarted`, which retries
+  binding the pipe for 15 seconds (`LocalListener::bind_after_restart`), waits up to 30
+  seconds for it to listen, and records how it went in `server/restart.json`
+  (`restart_update::{write_outcome, read_outcome}`: the old pid, the pid that runs now, and
+  the failure). `agentz-server update` hangs up at once and waits for that record (two
+  minutes at most); the app waits until the server is back. The new server continues the
+  cut-short turns (Continuing after restarts, below), brings agent CLIs in terminals back with
+  their sessions and starts plain shells fresh in their folders (Resuming agents after a
+  restart, under Terminals). A new server that exits or doesn't listen is stopped, the binary
+  before is put back and started, and the record says why (`UpdateStage::Restart` in the CLI:
+  "the new server didn't start: … The binary before is back at … and runs as pid 5530,
+  continuing the turns"); with no binary before to put back (one replaced by other means), it
+  says no server runs. Putting back never overwrites the binary that failed, which Windows
+  may still hold for a moment after it exits: it renames that aside
+  (`.agentz-server[.exe].failed`, deleted as the copy aside is) and the one before into
+  place, each rename tried again for 20 seconds (`previous_binary::put_back`). A running `.exe`
   can't be overwritten on Windows, only renamed, so every install of a server over a running
   one (a release's download, an upload, `update --latest` with no server) renames the binary
   there aside first (`previous_binary::install`: `.agentz-server[.exe].previous` beside it,
@@ -4190,7 +4202,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   from it (`remove_when_unused`). The boot service's launcher follows the restarted server as
   it follows a handoff. `agentz-server update` names what a restart stops and goes ahead with
   `--stop-running-turns`, printing "pid 4121 restarted as pid 5530 (0.5.1), which continues
-  its turns". In the app, Update Server on such a server asks first in the confirm dialog
+  its turns" and exiting 0 (1 when the new server didn't start). In the app, Update Server on such a server asks first in the confirm dialog
   (`ConfirmRequest::restart_to_update`): "Restart the server on win to update?", "It can't
   hand over live, so updating restarts it, which stops 2 running turns and 5 terminals. Turns
   continue where they left off, agent CLIs in terminals come back with their sessions, and

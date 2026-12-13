@@ -33,6 +33,7 @@ use reqwest_client::ReqwestClient;
 use tokio::net::UnixListener;
 use util::ResultExt as _;
 
+mod local_connections;
 #[cfg(windows)]
 mod local_ipc;
 mod mcp_bridge;
@@ -47,6 +48,10 @@ mod windows_conpty;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a server started by a restart keeps trying to bind the pipe while the server
+/// before lets go of it ([`restart_command`]).
+#[cfg(windows)]
+const BIND_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Parser)]
 #[command(
@@ -67,6 +72,10 @@ enum Command {
         /// terminals on stdin.
         #[arg(long, hide = true)]
         handoff: bool,
+        /// Started by a server that stopped to restart into this binary, whose clients may
+        /// take a moment to let go of the socket (round topic 8 A in `design/windows/`).
+        #[arg(long, hide = true)]
+        restarted: bool,
     },
     /// Starts the server in the background unless it's running, through the boot service when
     /// it's installed, and returns once it accepts connections.
@@ -175,8 +184,11 @@ fn main() {
         return;
     }
     let arguments = Arguments::parse();
-    let result = match arguments.command.unwrap_or(Command::Run { handoff: false }) {
-        Command::Run { handoff } => run(handoff),
+    let result = match arguments.command.unwrap_or(Command::Run {
+        handoff: false,
+        restarted: false,
+    }) {
+        Command::Run { handoff, restarted } => run(handoff, restarted),
         Command::Start => start(),
         Command::Proxy => start().and_then(|()| run_proxy()),
         Command::Status { json } => block_on(status::run(json)),
@@ -266,7 +278,7 @@ impl LocalListener {
     }
 }
 
-fn run(handoff: bool) -> Result<()> {
+fn run(handoff: bool, restarted: bool) -> Result<()> {
     #[cfg(windows)]
     windows_conpty::install();
     let data_dir = paths::data_dir();
@@ -303,20 +315,25 @@ fn run(handoff: bool) -> Result<()> {
     };
     #[cfg(windows)]
     let handoff = {
-        prepare_socket_path(&socket)?;
+        // The server before closes its pipe as it restarts into this one, so it may still
+        // answer for a moment.
+        if !restarted {
+            prepare_socket_path(&socket)?;
+        }
         None
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    runtime.block_on(serve(&socket, handoff, custom_agents))
+    runtime.block_on(serve(&socket, handoff, custom_agents, restarted))
 }
 
 async fn serve(
     socket: &Path,
     handoff: Option<Handoff>,
     custom_agents: BTreeMap<AgentId, CustomAgent>,
+    restarted: bool,
 ) -> Result<()> {
     #[cfg(unix)]
     let (listener, handed_over, takeover) = match handoff {
@@ -352,9 +369,13 @@ async fn serve(
     #[cfg(windows)]
     let (listener, _takeover) = {
         write_pid_file()?;
-        let listener = local_ipc::LocalListener::bind(socket)
-            .with_context(|| format!("listening on {}", socket.display()))
-            .inspect_err(|_| remove_own_pid_file())?;
+        let listener = if restarted {
+            local_ipc::LocalListener::bind_after_restart(socket).await
+        } else {
+            local_ipc::LocalListener::bind(socket)
+        }
+        .with_context(|| format!("listening on {}", socket.display()))
+        .inspect_err(|_| remove_own_pid_file())?;
         (LocalListener::Windows(listener), None::<()>)
     };
 
@@ -441,10 +462,14 @@ async fn serve(
     };
     #[cfg(windows)]
     let mut terminate = futures::future::pending::<()>().boxed();
+    if restarted {
+        log::info!("started in place of the server before, to update it");
+    }
+    let mut connections = local_connections::LocalConnections::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok(stream) => server.serve(stream),
+                Ok(stream) => connections.serve(&server, stream),
                 Err(error) => log::error!("failed to accept a connection: {error}"),
             },
             _ = server.stopped() => break,
@@ -455,11 +480,15 @@ async fn serve(
 
     // A server that can't hand off restarts to update: with its socket let go of, its
     // binary starts the new one (round topic 8 A in `design/windows/`).
-    if let Some(restart) = server.take_restart() {
+    if let Some(mut restart) = server.take_restart() {
+        // Every instance of the pipe closed, those waiting for a client and those connected,
+        // or Windows refuses to make it again for the new server.
         drop(listener);
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
         remove_own_pid_file();
+        restart.answer_restarting();
+        connections.close_all().await;
         restart_command::carry_out(restart, socket).await;
         log::info!("stopped");
         return Ok(());
@@ -576,7 +605,7 @@ fn start() -> Result<()> {
         log::warn!("starting the server by itself");
     }
     let executable = std::env::current_exe().context("finding this executable")?;
-    let mut child = spawn_server(&executable)?;
+    let mut child = spawn_server(&executable, false)?;
     wait_for_socket(&socket, START_TIMEOUT, || {
         match child.try_wait().context("waiting for the server")? {
             Some(status) => bail!("the server exited ({status}); see {}", log_path.display()),
@@ -590,11 +619,14 @@ fn start() -> Result<()> {
     clippy::disallowed_methods,
     reason = "runs before any async runtime (`start`) or on a blocking thread (a restart)"
 )]
-fn spawn_server(executable: &Path) -> Result<std::process::Child> {
+fn spawn_server(executable: &Path, restarted: bool) -> Result<std::process::Child> {
     let log = service::open_log(&paths::server_log_file())?;
     let mut command = std::process::Command::new(executable);
+    command.arg("run");
+    if restarted {
+        command.arg("--restarted");
+    }
     command
-        .arg("run")
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone().context("opening the log")?)
         .stderr(log);

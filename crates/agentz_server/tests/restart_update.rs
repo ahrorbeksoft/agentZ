@@ -131,7 +131,10 @@ fn servers_running_from(bin_dir: &Path) -> Vec<String> {
         .into_owned();
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .filter(|line| line.contains(&folder) && line.trim_end().ends_with(" run"))
+        .filter(|line| {
+            let line = line.trim_end();
+            line.contains(&folder) && (line.ends_with(" run") || line.ends_with(" run --restarted"))
+        })
         .map(|line| line.trim().to_string())
         .collect()
 }
@@ -498,18 +501,35 @@ async fn a_turn_the_restart_cut_short_continues() {
     assert_eq!(turns, vec!["running".to_string()]);
     assert!(view.is_working(), "nothing stopped");
 
+    // A client that doesn't hang up: the server closes its connection before it starts the
+    // new one, since a Windows pipe can't be made again while one is open.
+    let (bystander, mut bystander_events) = connect_app(&socket).await.expect("connects");
     let restarted = connection
         .request(Request::HandOff {
             stop_running_turns: true,
             executable: None,
         })
         .await
-        .expect("answers once the new server listens");
+        .expect("answers as it stops");
     assert!(matches!(restarted, Response::Ok), "{restarted:?}");
     drop(connection);
+    tokio::time::timeout(TIMEOUT, async {
+        while bystander_events.next().await.is_some() {}
+    })
+    .await
+    .expect("the server closed the other connection");
+    drop(bystander);
 
-    let (connection, mut events) = connect_app(&socket).await.expect("connects again");
-    assert_ne!(connection.welcome().pid, old_pid);
+    let deadline = Instant::now() + TIMEOUT;
+    let (connection, mut events) = loop {
+        if let Ok((connection, events)) = connect_app(&socket).await
+            && connection.welcome().pid != old_pid
+        {
+            break (connection, events);
+        }
+        assert!(Instant::now() < deadline, "the new server doesn't answer");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     let Response::Thread(mut view) = connection
         .request(Request::SubscribeThread(thread))
         .await

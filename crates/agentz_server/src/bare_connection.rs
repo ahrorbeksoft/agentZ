@@ -190,7 +190,7 @@ fn restart_response(answer: RestartAnswer) -> Result<BareResponse, UpdateFailure
         RestartAnswer::WouldRestart { turns, terminals } => {
             Ok(BareResponse::WouldRestart { turns, terminals })
         }
-        RestartAnswer::Restarted => Ok(BareResponse::Restarted),
+        RestartAnswer::Restarting => Ok(BareResponse::Restarting),
         RestartAnswer::Failed(message) => Err(UpdateFailure {
             stage: UpdateStage::Restart,
             message,

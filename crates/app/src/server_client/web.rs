@@ -140,7 +140,7 @@ pub(super) async fn hand_off(
 ) -> Result<ServerUpdate> {
     let mut connection = connect_bare(plan).await?;
     match connection.hand_off(stop_running_turns).await? {
-        Ok(BareResponse::HandedOff | BareResponse::Restarted) => Ok(ServerUpdate::Started),
+        Ok(BareResponse::HandedOff | BareResponse::Restarting) => Ok(ServerUpdate::Started),
         Ok(BareResponse::TurnsRunning(threads)) => Ok(ServerUpdate::TurnsRunning(threads)),
         Ok(BareResponse::WouldRestart { turns, terminals }) => {
             Ok(ServerUpdate::WouldRestart { turns, terminals })
