@@ -57,6 +57,8 @@ mod transcripts;
 mod usage_history;
 #[cfg(windows)]
 mod windows_processes;
+#[cfg(windows)]
+pub mod windows_spawn;
 mod workspaces;
 
 use std::collections::{BTreeMap, BTreeSet};
