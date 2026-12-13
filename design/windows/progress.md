@@ -116,10 +116,12 @@ Left:
 
 - Restart-based update (decision 8 A) is built and run on Windows (section 5). Release
   assets, `RemotePlatform`'s Windows variant and the installer are section 6.
-- The firewall prompt and Tailscale access weren't seen: the box's firewall is off and it
-  has no Tailscale (the server's Tailscale code ran only against the fake CLI).
+- The firewall prompt wasn't seen: the box's firewall is off on every profile, and it was
+  left so. Tailscale access was run with real Tailscale in w-net's round (section 7).
 - Not built on Linux this round (`devbox1` didn't resolve from the Mac, `devbox` timed out).
   The Linux-only code wasn't changed, only `cfg`s that covered Windows too were narrowed.
+  w-net's round built the server and ran `agentz_server`'s and `agentz_client`'s tests on
+  `devin-linux` (section 7).
 
 ## 3. The app on Windows
 
@@ -216,8 +218,8 @@ interactive session, driven through a scheduled task, so no window took focus on
   - The box's app reached the box (Windows to Windows, `Administrator@localhost` through
     Windows' `ssh.exe`): it installed the server in 27 seconds and connected; a new mock
     thread there answered `Echo: hello`, and its drawer terminal ran PowerShell.
-  - Not run: a forwarded port from the Windows app; the server outliving a dropped SSH
-    session was seen only by the server staying up between the test's connections.
+  - A forwarded port from the Windows app and the server outliving a dropped SSH session
+    were run against a Linux machine in w-net's round (section 7).
   - Seen on the way, not a problem for the app: Windows' `ssh.exe` fed from an MSYS pipe
     (Git Bash's `cat |` or `<`) never sends the end of its input, and native programs on the
     other side read nothing; the app's own pipes work.
@@ -225,8 +227,8 @@ interactive session, driven through a scheduled task, so no window took focus on
   and the mock agent was verified. Per the rule, no real coding agent was prompted.
 - A sound heard and the Snap layouts flyout need a Windows 11 machine with audio; the box has
   neither.
-- The Windows app reaching a Mac or Linux machine can't be run from the box (it reaches no
-  Unix machine); only the client side (`ssh.exe`, forwards) is exercised against the box.
+- The Windows app reaching a Linux machine was run once the box joined the tailnet (section
+  7). A Mac wasn't tried: the user's Mac isn't to be changed for it.
 
 ## 4. Optional login startup and updates
 
@@ -423,6 +425,84 @@ Left:
 - No arm64 build, and neither the setup nor the binaries are signed (SmartScreen warns).
 - SSH install to a Windows machine is built and verified (section 3).
 
+## 7. With another machine (w-net, December 13, 2026)
+
+Run from a clone of main at `2561fffb` (`C:\azt\w-net`, scratch `AGENTZ_DATA_DIR`s) with the
+box on the user's tailnet as `devin-windows`: Tailscale 1.106.5 from its MSI (Chocolatey's
+download; the MSI refuses while the IP Helper service is disabled, as it was on the box, so
+`iphlpsvc` was set to Manual and started), joined with fleet's OAuth step (ephemeral,
+`tag:fleet`, the secret over ssh's input). Not with `--ssh`: Tailscale's SSH server doesn't
+run on Windows ("not supported on windows"), and the box needed none. The app ran in the
+box's desktop session, driven by scheduled tasks, so nothing took focus on the Mac.
+
+- **The Windows app over SSH to a Linux machine** (`devin-linux`, Ubuntu 22.04): the
+  tailnet's policy lets no tagged device in through Tailscale SSH ("tailnet policy does not
+  permit you to SSH to this node"), and that needs an ACL change, which wasn't made. The
+  tailnet does carry the connection, so a scratch OpenSSH `sshd` ran there for the test (its
+  own config, port 2222 on the tailnet address only, key login only) for a scratch user,
+  `aztwin`, whose `~/.agentz` was a fresh data directory: the app can't be told another data
+  directory on a machine, and `~/.agentz` of the box's own user is in use. The target was
+  `ssh://aztwin@devin-linux.tail7f203f.ts.net:2222`; the box's Administrator got a key and
+  the host key in `known_hosts`, as a user accepting it in a terminal would. A debug app
+  takes its Linux server from `AGENTZ_REMOTE_SERVERS`, named for musl
+  (`agentz-server-x86_64-unknown-linux-musl`); a stripped glibc debug build of the same
+  commit stood in for it. Then:
+  - Add Machine installed the server (86 MB in 41 seconds) and connected; Open Folder
+    listed the machine's folders with their Linux paths and added `~/proj`.
+  - A mock thread there answered `Echo: hello`, and its drawer terminal ran bash there
+    (`AZT_42`, `Linux x86_64`, `/home/aztwin/proj`).
+  - Killing the app's `ssh.exe`: the machine's server kept running (same pid), the app was
+    back in 8 seconds, and the terminal kept its output and took input.
+  - A forwarded port, through the mock's browser login (`MOCK_BROWSER_OPEN`): the app made
+    an `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<port>` and opened the page in Edge with its
+    URL intact, but the login failed with "The login didn't finish". **Fixed**: the
+    Windows app waited for its forward by connecting to it, ssh carried that connection to
+    the machine, and the agent's callback, which takes one request (as many CLIs' do), took
+    it for the browser. The forward is now ready once ssh's own process is in Windows'
+    table of listening sockets (`agentz_client/src/ssh/forwards/listeners.rs`). After it,
+    the redirect (sent with `curl` on the box, standing in for the browser) reached the
+    agent through the forward ("Logged in to the mock agent."), and MockB showed Logged in.
+    Unix's own `ssh -N -L` (only when the shared master can't be made) still connects.
+  - With Tailscale on in that machine's Sharing (from the Windows app), the app moved to
+    the Tailscale route by itself with the token it got over SSH ("Tailscale
+    devin-linux.tail7f203f.ts.net · 60 ms · Connected"), the route mark followed, and a
+    turn ran over it (`Echo: over tailscale`).
+- **Network access with real Tailscale** (the app's own server on the box): Sharing named
+  the machine from `tailscale status` and its listen address; Tailscale on listened on
+  100.111.23.4; Browsers on turned on `tailscale serve` (`https://devin-windows.tail7f203f.ts.net`
+  → `127.0.0.1:<port>`), shown in Sharing, and off again with Browsers.
+  - **Fixed**: turning Browsers on beside Tailscale moved the port from 7400 to 7401 ("port
+    7400 is taken"), though nothing else held it: moving the listeners aborted their tasks
+    and bound the same address at once, before the runtime had dropped the old listener.
+    A moved port strands devices paired at the old address and hides the server from
+    Found, which asks tailnet peers on 7400. Moving the listeners (and the exit's) now waits
+    for the old ones to close, and for a port this server held a moment ago as at a handoff.
+    After it, Browsers off and on kept 7401 and turned `tailscale serve` off and on.
+  - From the Mac (the client's own `network::connect`, an uncommitted test): paired over
+    the tailnet with a code from Pair a Device, and connected again with the token over
+    the Tailscale route; the device showed as "App · Tailscale". Without a code, as the
+    Mac's Tailscale user, it was refused ("isn't this machine's Tailscale account"): a
+    tagged box has no Tailscale user. Sharing still words Trust my Tailscale account with
+    the machine's name for one ("Devices signed in to Tailscale as
+    devin-windows.tail7f203f.ts.net"), on Linux too; not changed (a UI change).
+  - From `devin-linux` as a browser does, through `tailscale serve`: a WebSocket to
+    `wss://devin-windows.tail7f203f.ts.net/connect` from `https://example.com` got 403, and
+    from `https://agent.1lc.uz` paired with a code and got a token. It's listed with the
+    route This machine: `tailscale serve` sends no `Tailscale-User-Login` for a tagged
+    device. The web app itself wasn't loaded (agent.1lc.uz's build may not match this
+    commit).
+  - Not seen: the firewall prompt (the box's firewall is off, left so); `tailscale serve`
+    was undone by the server (Browsers off) at the end.
+- Linux: the server of this commit built on `devin-linux`, and with both fixes its
+  `agentz_client` (30) and `agentz_server` library (480) tests passed there, five full runs
+  in a row. `projects_show_their_favicon` failed once there and once on the Mac in a full
+  run and passed alone, with and without the fixes: an existing flaky test.
+- Not run: Bonjour between machines (the boxes share no network), the Agent HTTPS exit
+  between machines, and a Mac as the Windows app's machine.
+- Afterwards: the box left the tailnet (`tailscale logout`; Tailscale stays installed and
+  `iphlpsvc` stays Manual), and `devin-linux` lost the scratch user, its `sshd` and the
+  clone.
+
 ## Checks run on this machine
 
 - `cargo fmt --all`
@@ -446,3 +526,8 @@ Left:
   `agentz_server` library 434 (with `AGENTZ_TEST_REFS` on the scratch ReFS volume), its
   binary 3, `binary.rs` 3, `restart_update.rs` 3, `restarts.rs` 1, `paths` 3; the other
   four integration binaries run 0 on Windows (section 2).
+- w-net's round (December 13, on main at `2561fffb` with its two fixes): `cargo clippy -p
+  agentz_server -p agentz_client --all-targets` clean on the box, the Mac and `devin-linux`;
+  `cargo test -p agentz_server -p agentz_client` passed on the box (server library 435,
+  `binary.rs` 3, `restart_update.rs` 3, `restarts.rs` 1, the rest 0 on Windows; client 28 + 1
+  ignored, with the two new tests of the listening-socket table).
