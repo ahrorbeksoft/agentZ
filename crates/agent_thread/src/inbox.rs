@@ -144,6 +144,7 @@ impl AgentThread {
                     MessageKind::PromptFinished {
                         prompt: ADOPTED_PROMPT,
                         result: response,
+                        antigravity_failure: None,
                     }
                 });
             }
@@ -316,7 +317,11 @@ impl AgentThread {
                     );
                 }
             },
-            MessageKind::PromptFinished { prompt, result } => self.prompt_finished(prompt, result),
+            MessageKind::PromptFinished {
+                prompt,
+                result,
+                antigravity_failure,
+            } => self.prompt_finished(prompt, result, antigravity_failure),
             MessageKind::StopOverdue { prompt } => self.stop_overdue(prompt),
             MessageKind::PromptAbandoned { prompt } => self.prompt_abandoned(prompt),
             MessageKind::ReplayComplete { session } => {

@@ -28,7 +28,7 @@ impl AgentView {
         }
         let agent_id = self.agent_id.clone()?;
         let thread = self.thread.read(cx);
-        if thread.is_working() {
+        if thread.is_working() || thread.verification_url().is_some() {
             return None;
         }
         let error = thread.turn_error()?.clone();

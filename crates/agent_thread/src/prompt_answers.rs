@@ -6,8 +6,9 @@
 use std::sync::atomic::Ordering;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, FailedMessage, TurnOutcome};
+use agentz_protocol::thread::{ConnectionStatus, Entry, FailedMessage, TurnOutcome};
 
+use crate::antigravity_outcome::{AntigravityTurnFailure, is_antigravity_verification_stub};
 use crate::logins::{auth_description, is_auth_required};
 use crate::{AgentThread, AgentThreadEvent, MessageKind, TurnPoint, error_message};
 
@@ -21,6 +22,7 @@ impl AgentThread {
         &mut self,
         prompt: u64,
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
+        antigravity_failure: Option<AntigravityTurnFailure>,
     ) {
         if self.prompt_in_flight != Some(prompt) {
             log::info!(
@@ -32,7 +34,7 @@ impl AgentThread {
         }
         self.prompt_in_flight = None;
         self.prompt_abandoned = None;
-        self.end_prompt_turn(result, false);
+        self.end_prompt_turn(result, antigravity_failure, false);
     }
 
     /// The agent hasn't answered the prompt it was asked to stop: its turn ends without the
@@ -72,6 +74,7 @@ impl AgentThread {
         self.prompt_abandoned = None;
         self.end_prompt_turn(
             Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)),
+            None,
             true,
         );
     }
@@ -81,6 +84,7 @@ impl AgentThread {
     fn end_prompt_turn(
         &mut self,
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
+        antigravity_failure: Option<AntigravityTurnFailure>,
         abandoned: bool,
     ) {
         self.turn_cancelled = None;
@@ -90,8 +94,25 @@ impl AgentThread {
             Some(reason) => Err(agent_client_protocol::Error::new(-32603, reason)),
             None => result,
         };
-        match result {
-            Ok(response) => {
+        match (result, antigravity_failure) {
+            (Ok(_), Some(failure)) => {
+                if self.view.entries.len() > self.view.state.turn_started_entries
+                    && matches!(
+                        self.view.entries.last(),
+                        Some(Entry::AgentMessage(text)) if is_antigravity_verification_stub(text)
+                    )
+                {
+                    self.view.entries.pop();
+                    self.entry_changed(self.view.entries.len());
+                }
+                self.view.state.turn_error = Some(failure.message.into());
+                self.view.state.verification_url = failure.verification_url.map(Into::into);
+                self.message_failed(FailedMessage::TurnFailed);
+                self.return_handoff();
+                self.forget_instructions();
+                self.turn_outcome = TurnOutcome::Failed;
+            }
+            (Ok(response), None) => {
                 self.note_stop_reason(response.stop_reason);
                 self.last_message = None;
                 // A stopped turn took the message too.
@@ -101,7 +122,7 @@ impl AgentThread {
             }
             // Some agents (Claude Agent, OpenCode) open sessions logged out and ask at the
             // first prompt.
-            Err(error) if is_auth_required(&error) => {
+            (Err(error), _) if is_auth_required(&error) => {
                 self.view.state.status = ConnectionStatus::AuthRequired;
                 self.found_logged_out();
                 self.view.state.auth_description = auth_description(&error);
@@ -110,9 +131,10 @@ impl AgentThread {
                 self.forget_instructions();
                 self.turn_outcome = TurnOutcome::Failed;
             }
-            Err(error) => {
+            (Err(error), _) => {
                 log::error!("agent prompt failed: {error:?}");
                 self.view.state.turn_error = Some(error_message(&error).into());
+                self.view.state.verification_url = None;
                 self.message_failed(FailedMessage::TurnFailed);
                 self.return_handoff();
                 self.forget_instructions();

@@ -8,6 +8,7 @@
 //! owner should hear about queues up as [`AgentThreadEvent`]s.
 
 mod acp_v2;
+mod antigravity_outcome;
 mod attachments;
 mod background_work;
 mod choices;
@@ -239,6 +240,7 @@ enum MessageKind {
     PromptFinished {
         prompt: u64,
         result: std::result::Result<acp::PromptResponse, agent_client_protocol::Error>,
+        antigravity_failure: Option<antigravity_outcome::AntigravityTurnFailure>,
     },
     /// The agent hasn't answered the prompt `prompt` [`STOP_TIMEOUT`] after it was asked to
     /// stop its turn.

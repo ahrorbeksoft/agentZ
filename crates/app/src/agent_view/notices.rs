@@ -425,30 +425,41 @@ impl AgentView {
         // The limit notice says it instead, even once closed.
         let at_limit = self.limit_reached(crate::clock::now(), cx).is_some();
         let thread = self.thread.read(cx);
+        let verification_url = thread.verification_url().cloned();
+        let can_retry = thread.failed_message().is_some()
+            && thread.status() == &ConnectionStatus::Ready
+            && !thread.is_working();
         // A message that didn't get through has its Retry under it.
-        let (title, description): (SharedString, Option<SharedString>) =
-            if let ConnectionStatus::Failed(error) = thread.status() {
-                (
-                    format!("{} couldn't start", self.agent_name(cx)).into(),
-                    Some(error.clone()),
-                )
-            } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
-                (
-                    "The agent stopped with an error".into(),
-                    Some(error.clone()),
-                )
-            } else if let Some(error) = &self.continue_error {
-                (error.clone(), None)
-            } else if let Some(error) = &self.replace_error {
-                (
-                    "Couldn't start the thread that way".into(),
-                    Some(error.clone()),
-                )
-            } else if let Some(error) = &self.attachment_error {
-                (error.clone(), None)
+        let (title, description, verification_link): (
+            SharedString,
+            Option<SharedString>,
+            Option<SharedString>,
+        ) = if let ConnectionStatus::Failed(error) = thread.status() {
+            (
+                format!("{} couldn't start", self.agent_name(cx)).into(),
+                Some(error.clone()),
+                None,
+            )
+        } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
+            let title = if verification_url.is_some() {
+                "Google account verification required".into()
             } else {
-                return None;
+                "The agent stopped with an error".into()
             };
+            (title, Some(error.clone()), verification_url)
+        } else if let Some(error) = &self.continue_error {
+            (error.clone(), None, None)
+        } else if let Some(error) = &self.replace_error {
+            (
+                "Couldn't start the thread that way".into(),
+                Some(error.clone()),
+                None,
+            )
+        } else if let Some(error) = &self.attachment_error {
+            (error.clone(), None, None)
+        } else {
+            return None;
+        };
         let error_text = description.clone().unwrap_or_else(|| title.clone());
         let key = description.as_ref().map_or_else(
             || title.clone(),
@@ -486,9 +497,51 @@ impl AgentView {
         let callout = match description {
             Some(description) => {
                 let expanded = self.expanded_error.as_ref() == Some(&key);
+                let text = self.render_error_text(description, key, expanded, cx);
+                let content = if let Some(url) = verification_link {
+                    v_flex()
+                        .gap_1p5()
+                        .child(text)
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "verify-google-account".into())
+                                        .child(
+                                            Button::new(
+                                                "verify-google-account",
+                                                "Verify Google account",
+                                            )
+                                            .style(ButtonStyle::Outlined)
+                                            .size(ButtonSize::Compact)
+                                            .end_icon(
+                                                Icon::new(IconName::ArrowUpRight)
+                                                    .size(IconSize::XSmall),
+                                            )
+                                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                                        ),
+                                )
+                                .when(can_retry, |row| {
+                                    row.child(
+                                        Button::new("verify-retry-message", "Retry")
+                                            .style(ButtonStyle::Subtle)
+                                            .size(ButtonSize::Compact)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.thread.update(cx, |thread, cx| {
+                                                    thread.retry_message(cx)
+                                                });
+                                            })),
+                                    )
+                                }),
+                        )
+                        .into_any_element()
+                } else {
+                    text
+                };
                 callout
                     .scrollable_description(false)
-                    .description_slot(self.render_error_text(description, key, expanded, cx))
+                    .description_slot(content)
             }
             None => callout,
         };

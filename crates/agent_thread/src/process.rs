@@ -185,6 +185,7 @@ impl AgentThread {
         // error was the old one's, and may not hold any more (a limit that has reset). A message
         // that failed keeps its Retry.
         self.view.state.turn_error = None;
+        self.view.state.verification_url = None;
         self.view.state.status = ConnectionStatus::Connecting;
         self.authenticate_once_connected = log_in_with;
         self.waits_for_login = false;

@@ -192,6 +192,10 @@ pub struct ThreadState {
     pub finished_turns: Vec<TurnTime>,
     pub last_stop_reason: Option<acp::StopReason>,
     pub turn_error: Option<SharedString>,
+    /// A validated Google account verification link when Antigravity stopped a turn asking for
+    /// one (`VALIDATION_REQUIRED`), so the app can offer a "Verify Google account" button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_url: Option<SharedString>,
     /// The user's last message didn't get through, and Retry sends it again
     /// ([`crate::Request::RetryMessage`]).
     pub failed_message: Option<FailedMessage>,
@@ -659,6 +663,10 @@ impl ThreadView {
 
     pub fn turn_error(&self) -> Option<&SharedString> {
         self.state.turn_error.as_ref()
+    }
+
+    pub fn verification_url(&self) -> Option<&SharedString> {
+        self.state.verification_url.as_ref()
     }
 
     pub fn failed_message(&self) -> Option<FailedMessage> {

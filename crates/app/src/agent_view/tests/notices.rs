@@ -298,6 +298,38 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("retry-message").is_none());
 }
 
+/// An Antigravity `VALIDATION_REQUIRED` turn failure shows a "Verify Google account" button
+/// alongside Retry in the error banner.
+#[gpui::test]
+fn verification_error_shows_verify_google_account_action(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Continue".into())], cx);
+        thread.update_state_for_test(
+            |state| {
+                state.status = ConnectionStatus::Ready;
+                state.failed_message = Some(FailedMessage::TurnFailed);
+                state.turn_error = Some("Verify your Google account, then retry this turn.".into());
+                state.verification_url = Some(
+                    "https://accounts.google.com/v3/signin/continue?dsh=S123&flowName=GlifWebSignIn"
+                        .into(),
+                );
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("verify-google-account").is_some(),
+        "Verify Google account button should render when verification_url is set"
+    );
+    assert!(
+        cx.debug_bounds("retry-message").is_some(),
+        "Retry should stay available under the unsent message"
+    );
+}
+
 /// A thread whose conversation didn't load says why over the composer, and its message waits
 /// for Resend with Context.
 #[gpui::test]

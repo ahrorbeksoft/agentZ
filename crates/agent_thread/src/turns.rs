@@ -11,7 +11,9 @@ use agentz_protocol::thread::{
     note_model_change,
 };
 
+use crate::antigravity_outcome::AntigravityOutcomeWatcher;
 use crate::message_parts::{MessagePart, message_markdown, message_title, trim_message};
+use crate::modes::is_antigravity;
 use crate::{
     AfterTurn, AgentThread, AgentThreadEvent, MessageKind, SentMessage, TaskNotice, TurnPoint,
 };
@@ -62,6 +64,7 @@ impl AgentThread {
         }
         self.view.state.failed_message = None;
         self.view.state.turn_error = None;
+        self.view.state.verification_url = None;
         // The new reply isn't more of what the failed turn said.
         self.new_message_due = true;
         self.send_to_agent(message.parts);
@@ -131,6 +134,7 @@ impl AgentThread {
     /// Sends a message the conversation shows.
     fn send_shown_message(&mut self, parts: Vec<MessagePart>) {
         self.view.state.turn_error = None;
+        self.view.state.verification_url = None;
         // A new message takes the place of one that didn't get through.
         self.view.state.failed_message = None;
         self.last_message = None;
@@ -325,6 +329,12 @@ impl AgentThread {
         };
         let request = acp::PromptRequest::new(session.session_id.clone(), prompt);
         let connection = session.connection.clone();
+        let antigravity_watcher = is_antigravity(self.view.state.agent_info.as_ref()).then(|| {
+            AntigravityOutcomeWatcher::from_command(
+                self.view.state.command.as_ref(),
+                session.session_id.0.as_ref(),
+            )
+        });
         // The prompt's turn ends the work, if the agent was working on its own.
         self.working_on_its_own = false;
         self.own_work_ending = false;
@@ -336,11 +346,14 @@ impl AgentThread {
         let abandoned = Arc::new(AtomicBool::new(false));
         self.prompt_abandoned = Some(abandoned.clone());
         let Some(hook) = self.turn_hook.clone() else {
-            let response = connection.send_request(request).block_task();
             self.spawn(async move {
+                let watcher = capture_antigravity_baseline(antigravity_watcher).await;
+                let result = connection.send_request(request).block_task().await;
+                let antigravity_failure = check_antigravity_outcome(watcher, &result).await;
                 MessageKind::PromptFinished {
                     prompt: prompt_number,
-                    result: response.await,
+                    result,
+                    antigravity_failure,
                 }
             });
             return;
@@ -354,11 +367,13 @@ impl AgentThread {
             .rposition(|entry| matches!(entry, Entry::UserMessage(_)));
         self.spawn(async move {
             hook(TurnPoint::Starting { message }).await;
+            let watcher = capture_antigravity_baseline(antigravity_watcher).await;
             let response = if cancelled.load(Ordering::SeqCst) {
                 Ok(acp::PromptResponse::new(acp::StopReason::Cancelled))
             } else {
                 connection.send_request(request).block_task().await
             };
+            let antigravity_failure = check_antigravity_outcome(watcher, &response).await;
             // A turn ended without this answer took its checkpoint as it ended.
             if !abandoned.load(Ordering::SeqCst) {
                 hook(TurnPoint::Ended).await;
@@ -366,6 +381,7 @@ impl AgentThread {
             MessageKind::PromptFinished {
                 prompt: prompt_number,
                 result: response,
+                antigravity_failure,
             }
         });
     }
@@ -563,4 +579,31 @@ impl AgentThread {
             after,
         );
     }
+}
+
+async fn capture_antigravity_baseline(
+    watcher: Option<AntigravityOutcomeWatcher>,
+) -> Option<AntigravityOutcomeWatcher> {
+    let mut watcher = watcher?;
+    tokio::task::spawn_blocking(move || {
+        watcher.capture_baseline();
+        watcher
+    })
+    .await
+    .ok()
+}
+
+async fn check_antigravity_outcome(
+    watcher: Option<AntigravityOutcomeWatcher>,
+    result: &Result<acp::PromptResponse, agent_client_protocol::Error>,
+) -> Option<crate::antigravity_outcome::AntigravityTurnFailure> {
+    let watcher = watcher?;
+    let Ok(response) = result else {
+        return None;
+    };
+    let stop_reason = response.stop_reason;
+    tokio::task::spawn_blocking(move || watcher.check(stop_reason))
+        .await
+        .ok()
+        .flatten()
 }
