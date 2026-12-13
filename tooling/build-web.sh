@@ -53,7 +53,32 @@ if [ -z "${AR_wasm32_unknown_unknown:-}" ]; then
     export AR_wasm32_unknown_unknown
 fi
 
-cargo build --target wasm32-unknown-unknown -p app --bin agentz --profile "$profile"
+# The grammars for code blocks are C too, compiled against the headers tree-sitter gives for
+# wasm32-unknown-unknown, which has no libc; its core supplies the functions they call, and
+# tooling/web/wasm-libc.h the one some scanners call that the headers leave out. Grammar
+# crates built by older tree-sitter CLIs also compile a libc of their own from
+# tree-sitter-language's `wasm-src`, which now stops the build with an error, so its metadata is
+# given here with empty files in its place (Cargo's override of a `links` build script).
+headers=$(cargo metadata --format-version 1 --locked | python3 -I -c '
+import json, os, sys
+for package in json.load(sys.stdin)["packages"]:
+    if package["name"] == "tree-sitter-language":
+        print(os.path.join(os.path.dirname(package["manifest_path"]), "wasm", "include"))
+        break
+')
+[ -d "$headers" ] || {
+    echo "tree-sitter's wasm headers weren't found (tree-sitter-language/wasm/include)" >&2
+    exit 1
+}
+# The checkout's path may have spaces, so the flags are quoted as a shell would.
+export CC_SHELL_ESCAPED_FLAGS=1
+export CFLAGS_wasm32_unknown_unknown="${CFLAGS_wasm32_unknown_unknown:-} -isystem '$headers' \
+    -include '$PWD/tooling/web/wasm-libc.h'"
+language=target.wasm32-unknown-unknown.tree-sitter-language
+
+cargo build --target wasm32-unknown-unknown -p app --bin agentz --profile "$profile" \
+    --config "$language.wasm-headers='$headers'" \
+    --config "$language.wasm-src='$PWD/tooling/web/tree-sitter-wasm-src'"
 
 out=target/web
 rm -rf "$out"
