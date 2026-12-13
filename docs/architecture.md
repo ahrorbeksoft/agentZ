@@ -4872,9 +4872,10 @@ leaves out): what works, how each was tried, and what's left out and why.
   (`rustup component add llvm-tools`): Apple's `ar` writes no symbol index for wasm objects,
   and the link then finds none of its functions.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app. The release
-  workflow's `web` job publishes it after each GitHub release (with the
-  `CLOUDFLARE_API_TOKEN` secret), so the page changes along with the servers it talks to.
+  agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app. `.github/workflows/web.yml`
+  publishes it after each GitHub release (the release workflow calls it) or when run by hand,
+  with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, so the page changes
+  along with the servers it talks to.
 
 ### Workspaces view
 

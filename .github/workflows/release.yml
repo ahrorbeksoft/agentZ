@@ -188,27 +188,5 @@ jobs:
     # After the release, so agent.1lc.uz changes along with the servers it talks to: they share
     # one protocol, with nothing kept for older versions.
     needs: [release]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        run: |
-          rustup toolchain install
-          rustup component add llvm-tools
-          version=$(awk '/^name = "wasm-bindgen"$/ { getline; sub(/^version = "/, ""); sub(/"$/, ""); print; exit }' Cargo.lock)
-          echo "WASM_BINDGEN_VERSION=$version" >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
-      - name: Install binaryen
-        run: |
-          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz | tar xz
-          echo "$PWD/binaryen-version_123/bin" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@v2
-      - run: tooling/build-web.sh
-      - name: Publish to agent.1lc.uz
-        working-directory: site/web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.173.1 deploy
+    uses: ./.github/workflows/web.yml
+    secrets: inherit
