@@ -37,6 +37,7 @@ mod prompt_requests;
 mod prompt_suggestions;
 mod queue_requests;
 mod repository_reads;
+mod restart_update;
 pub(crate) mod restarts;
 mod server_status;
 mod session_requests;
@@ -220,6 +221,9 @@ pub(crate) struct Server {
     pausing_threads: HashSet<ThreadId>,
     /// Set once it's done, as the server stops.
     handed_off: Arc<AtomicBool>,
+    /// A restart to update, for a server that can't hand off: set as the server stops, and
+    /// carried out by its binary ([`crate::restart_update`]).
+    restart: crate::restart_update::RestartSlot,
     /// When this process started, in milliseconds since the Unix epoch, for
     /// [`agentz_protocol::Request::ServerStatus`].
     started_at: u64,

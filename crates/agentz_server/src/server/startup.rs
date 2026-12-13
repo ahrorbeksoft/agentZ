@@ -154,6 +154,7 @@ impl Server {
             pending_hand_off: None,
             pausing_threads: HashSet::default(),
             handed_off,
+            restart: Default::default(),
             started_at: super::server_status::now_millis(),
             tool_sessions: HashMap::default(),
             follow_ups: HashMap::default(),

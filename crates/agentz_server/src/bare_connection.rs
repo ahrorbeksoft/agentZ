@@ -1,20 +1,24 @@
 //! A connection that speaks only the bare protocol ([`agentz_protocol::bare`]): one whose
 //! client asked for it, or whose protocol version differs from the server's, which can then
 //! only update the server (round topic 9 A in `design/updates/`). Requests are taken one at a
-//! time; the hand-off runs on the server's task as `Request::HandOff` does.
+//! time; the hand-off (or the restart, for a server that can't hand off) runs on the server's
+//! task as `Request::HandOff` does.
 
 use std::sync::Arc;
 
+#[cfg(unix)]
+use agentz_protocol::Response;
 use agentz_protocol::bare::{
     BareClientMessage, BareRequest, BareResponse, BareServerMessage, UpdateFailure, UpdateStage,
     UpdateStep,
 };
-use agentz_protocol::{Response, read_message, write_message};
+use agentz_protocol::{read_message, write_message};
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::restart_update::RestartAnswer;
 use crate::self_update::{self, Installed, UpdateContext, failure};
 use crate::server::{Input, Server};
 
@@ -85,8 +89,9 @@ pub(crate) async fn serve(
     }
 }
 
-/// Downloads the release's server over this one's binary and hands off to it. Turns that
-/// can't be handed over are asked about before anything is downloaded.
+/// Downloads the release's server over this one's binary and hands off to it (or restarts
+/// into it). Turns that can't be handed over, or what a restart would stop, are asked about
+/// before anything is downloaded.
 async fn update_to(
     inputs: &mpsc::UnboundedSender<Input>,
     context: &UpdateContext,
@@ -94,52 +99,69 @@ async fn update_to(
     stop_running_turns: bool,
     on_step: &(dyn Fn(UpdateStep) + Send + Sync),
 ) -> Result<BareResponse, UpdateFailure> {
-    #[cfg(unix)]
-    if !stop_running_turns {
-        let running = on_server(inputs, |server| server.turns_blocking_hand_off()).await?;
-        if !running.is_empty() {
-            return Ok(BareResponse::TurnsRunning(running));
-        }
+    if !stop_running_turns && let Some(blocked) = on_server(inputs, update_blocked).await? {
+        return Ok(blocked);
     }
     match self_update::install_release_for(context, version, on_step).await? {
         Installed::AlreadyCurrent(version) => Ok(BareResponse::AlreadyCurrent(version)),
         Installed::Version(_) => {
-            on_step(UpdateStep::HandingOff);
+            let restarts = !on_server(inputs, |server| server.can_hand_off()).await?;
+            on_step(if restarts {
+                UpdateStep::Restarting
+            } else {
+                UpdateStep::HandingOff
+            });
             hand_off(inputs, stop_running_turns).await
         }
     }
 }
 
-#[cfg(not(unix))]
-async fn hand_off(
-    _inputs: &mpsc::UnboundedSender<Input>,
-    _stop_running_turns: bool,
-) -> Result<BareResponse, UpdateFailure> {
-    Err(failure(
-        UpdateStage::HandOff,
-        anyhow!("this server can't hand off"),
-    ))
+/// What the update would stop that the client hasn't said to: turns that can't be handed
+/// over, or for a server that restarts, its turns and terminals.
+fn update_blocked(server: &mut Server) -> Option<BareResponse> {
+    #[cfg(unix)]
+    if server.can_hand_off() {
+        let running = server.turns_blocking_hand_off();
+        return (!running.is_empty()).then_some(BareResponse::TurnsRunning(running));
+    }
+    let (turns, terminals) = server.restart_stops();
+    (!turns.is_empty() || terminals > 0).then_some(BareResponse::WouldRestart { turns, terminals })
 }
 
-#[cfg(unix)]
+/// Hands off to the binary at the server's path, or restarts into it where it can't.
 async fn hand_off(
     inputs: &mpsc::UnboundedSender<Input>,
     stop_running_turns: bool,
 ) -> Result<BareResponse, UpdateFailure> {
     let (sender, receiver) = oneshot::channel();
     on_server(inputs, move |server| {
-        server.hand_off_then(
+        #[cfg(unix)]
+        if server.can_hand_off() {
+            server.hand_off_then(
+                stop_running_turns,
+                None,
+                Box::new(move |_, result| {
+                    sender.send(hand_off_response(result)).ok();
+                }),
+            );
+            return;
+        }
+        server.restart_to_update(
             stop_running_turns,
             None,
-            Box::new(move |_, result| {
-                sender.send(result).ok();
+            Box::new(move |answer| {
+                sender.send(restart_response(answer)).ok();
             }),
-        )
+        );
     })
     .await?;
-    let result = receiver
+    receiver
         .await
-        .map_err(|_| failure(UpdateStage::HandOff, anyhow!("the server stopped")))?;
+        .map_err(|_| failure(UpdateStage::HandOff, anyhow!("the server stopped")))?
+}
+
+#[cfg(unix)]
+fn hand_off_response(result: Result<Response>) -> Result<BareResponse, UpdateFailure> {
     match result {
         Ok(Response::Ok) => Ok(BareResponse::HandedOff),
         Ok(Response::TurnsRunning(threads)) => Ok(BareResponse::TurnsRunning(threads)),
@@ -148,6 +170,19 @@ async fn hand_off(
             anyhow!("unexpected response: {response:?}"),
         )),
         Err(error) => Err(failure(UpdateStage::HandOff, error)),
+    }
+}
+
+fn restart_response(answer: RestartAnswer) -> Result<BareResponse, UpdateFailure> {
+    match answer {
+        RestartAnswer::WouldRestart { turns, terminals } => {
+            Ok(BareResponse::WouldRestart { turns, terminals })
+        }
+        RestartAnswer::Restarted => Ok(BareResponse::Restarted),
+        RestartAnswer::Failed(message) => Err(UpdateFailure {
+            stage: UpdateStage::Restart,
+            message,
+        }),
     }
 }
 

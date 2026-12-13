@@ -716,7 +716,10 @@ pub enum Request {
     /// Starts the server binary installed now and hands it the terminals, which keep running
     /// with their screens, then ends this server and its agents. Agents start again in the new
     /// server and load their sessions. While turns run it answers
-    /// [`Response::TurnsRunning`] instead, unless `stop_running_turns`.
+    /// [`Response::TurnsRunning`] instead, unless `stop_running_turns`. A server that can't
+    /// hand off (without [`crate::CAPABILITY_HAND_OFF`]) restarts into the binary instead,
+    /// answering [`Response::WouldRestart`] unless `stop_running_turns`, and [`Response::Ok`]
+    /// once the new one listens.
     HandOff {
         #[serde(default)]
         stop_running_turns: bool,

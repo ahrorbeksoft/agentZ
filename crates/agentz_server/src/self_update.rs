@@ -1,8 +1,9 @@
 //! Putting a new server binary at the running server's path, ready for it to hand off to:
 //! downloaded from a release (round topic 7 A in `design/updates/`, herdr's
 //! `install_downloaded_update`), or sent by the client in parts when the server can't reach
-//! the release. Either is checked before it's renamed into place, and the old binary stays
-//! when anything fails. [`crate::bare_connection`] serves the requests.
+//! the release. Either is checked before it's renamed into place, with the old binary set
+//! aside ([`previous_binary`], as Windows needs), and the old binary stays when anything
+//! fails. [`crate::bare_connection`] serves the requests.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,6 +16,8 @@ use http_client::HttpClient;
 use releases::{DownloadStep, FailedStep};
 use sha2::{Digest as _, Sha256};
 use tokio::io::AsyncWriteExt as _;
+
+use crate::previous_binary;
 
 /// The file beside the binary holding its SHA-256, which the SSH installer writes too: the
 /// server reports it as its build, and an app that would upload the same binary sees it's
@@ -117,11 +120,14 @@ pub async fn install_release(
             DownloadStep::Installing => UpdateStep::Installing,
         })
     };
+    // Unpacked beside the binary first: it's renamed in with the running one set aside, as
+    // Windows needs.
+    let staged = staged_path(executable);
     let digest = releases::download_server(
         http_client,
         &release,
         platform.rust_target(),
-        executable,
+        &staged,
         &report,
     )
     .await
@@ -133,10 +139,26 @@ pub async fn install_release(
         };
         failure(stage, error.error)
     })?;
+    install_staged(&staged, executable).map_err(|error| failure(UpdateStage::Install, error))?;
     record_build(executable, &digest)
         .await
         .map_err(|error| failure(UpdateStage::Install, error))?;
     Ok(Installed::Version(release.version().to_string()))
+}
+
+/// Where a new binary waits beside `executable` until it's renamed in.
+fn staged_path(executable: &Path) -> PathBuf {
+    executable.with_file_name(".agentz-server.new")
+}
+
+/// Renames the staged binary over `executable`, the one there set aside
+/// ([`previous_binary::install`]); a staged one that can't go in is deleted.
+fn install_staged(staged: &Path, executable: &Path) -> anyhow::Result<()> {
+    let installed = previous_binary::install(staged, executable);
+    if installed.is_err() {
+        std::fs::remove_file(staged).ok();
+    }
+    installed
 }
 
 /// Writes the binary's SHA-256 beside it, as the SSH installer does. Not inside an app
@@ -264,11 +286,13 @@ async fn finish_upload(mut upload: Upload, executable: &Path) -> Result<(), Upda
         util::fs::make_file_executable(upload.file.path())
             .await
             .context("making it executable")?;
+        let staged = staged_path(executable);
         upload
             .file
-            .persist(executable)
+            .persist(&staged)
             .map_err(|error| anyhow::Error::from(error.error))
             .with_context(|| format!("installing {}", executable.display()))?;
+        install_staged(&staged, executable)?;
         record_build(executable, &digest).await
     };
     install
