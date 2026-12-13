@@ -169,6 +169,14 @@ the turn runs on. With MOCK_SLOW_MODEL set, it answers a change of model a momen
 it answers other changes at once with the model as it was, as Claude Agent does. Changes of
 model go in the order they came, each once the one before is answered.
 
+With MOCK_MODELS_FILE set to a JSON file of a `model` select's options — the array itself,
+{"options", "efforts", "speeds"} (the last two maps from value prefix to the model's
+Thinking and Speed choices), or a whole recorded session/new — it offers those models in
+place of opus/sonnet/haiku, with Thinking and Speed rows as the file says, as Devin's
+`model` option works (`mock_models.py`; `test_support/devin_models.json` is Devin's list,
+trimmed). A model switch resets Thinking to the effort the value (or a fusion value's
+lead) ends in, and Speed to what the model offers, as Devin's do.
+
 With MOCK_RESUME set, it resumes sessions (`session/resume`) without replaying them, as agents
 that can't load sessions do. With MOCK_RESUME=fail, resuming fails.
 
@@ -559,6 +567,16 @@ ANTIGRAVITY = os.environ.get("MOCK_ANTIGRAVITY")
 ANTIGRAVITY_MODES = [("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"),
                      ("plan", "Plan")]
 
+# MOCK_MODELS_FILE's catalog, which replaces the three fixed models, as Devin's `model`
+# option does: the sibling module is imported only then, since some tests copy just this
+# file.
+if os.environ.get("MOCK_MODELS_FILE"):
+    from mock_models import ModelCatalog
+    catalog = ModelCatalog(os.environ["MOCK_MODELS_FILE"])
+    catalog.seed(settings)
+else:
+    catalog = None
+
 
 def antigravity_steers():
     version = (ANTIGRAVITY or "").removeprefix("agy_acp_server_").removeprefix("v")
@@ -581,6 +599,29 @@ def session_modes():
 
 
 def config_options():
+    if catalog:
+        models = catalog.options()
+        if models and settings["model"] not in [model["value"] for model in models]:
+            settings["model"] = models[0]["value"]
+        options = [
+            {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+             "currentValue": settings["mode"],
+             "options": mode_options()},
+            {"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": settings["model"],
+             "options": models},
+            {"id": "thought_level", "name": "Thinking", "category": "thought_level",
+             "type": "select", "currentValue": settings.get("thought_level"),
+             "options": catalog.effort_options(settings["model"])},
+        ]
+        speeds = catalog.speed_options(settings["model"])
+        if speeds:
+            options.append({"id": "speed", "name": "Speed", "category": "model_config",
+                            "type": "select", "currentValue": settings.get("speed"),
+                            "options": speeds})
+        options.append({"id": "fast", "name": "Fast", "type": "boolean",
+                        "currentValue": settings["fast"]})
+        return options
     models = offered_models()
     if settings["model"] not in [model["value"] for model in models]:
         settings["model"] = models[0]["value"]
@@ -597,6 +638,15 @@ def config_options():
                      {"value": "high", "name": "High"}]},
         {"id": "fast", "name": "Fast", "type": "boolean", "currentValue": settings["fast"]},
     ]
+
+
+def apply_config_value(config_id, value):
+    """A session/set_config_option. A model switch also resets Thinking and Speed, as
+    Devin's does."""
+    if catalog and config_id == "model":
+        catalog.apply_model(settings, value)
+    else:
+        settings[config_id] = value
 
 
 # Background work writes too.
@@ -1581,7 +1631,7 @@ for message in incoming():
             if previous is not None:
                 previous.join()
             time.sleep(0.3)
-            settings["model"] = value
+            apply_config_value("model", value)
             send({"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": config_options()}})
         late_model_change = threading.Thread(
             target=set_model_late,
@@ -1589,7 +1639,7 @@ for message in incoming():
         late_model_change.start()
     elif method == "session/set_config_option":
         params = message["params"]
-        settings[params["configId"]] = params["value"]
+        apply_config_value(params["configId"], params["value"])
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": config_options()}})
     elif (method == "session/prompt" and not logged_in()
           and os.environ.get("MOCK_OPENS_LOGGED_OUT")):
@@ -1673,8 +1723,9 @@ for message in incoming():
                                  {"optionId": "sqlite", "name": "SQLite",
                                   "kind": "allow_once"}]}})
         elif prompt_text == "settings":
+            effort = settings["thought_level"] if catalog else settings["effort"]
             update(params["sessionId"], text_chunk(
-                "agent_message_chunk", f"Settings: {settings['model']} {settings['effort']}"))
+                "agent_message_chunk", f"Settings: {settings['model']} {effort}"))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "mode":
             update(params["sessionId"], text_chunk("agent_message_chunk",

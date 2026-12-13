@@ -1,0 +1,42 @@
+[
+ {
+  "file": "fusion-C",
+  "w": 768,
+  "h": 596
+ },
+ {
+  "file": "families-C",
+  "w": 1068,
+  "h": 396
+ },
+ {
+  "file": "defaults-C",
+  "w": 640,
+  "h": 340
+ },
+ {
+  "file": "orchestrators-B",
+  "w": 1056,
+  "h": 500
+ },
+ {
+  "file": "guidance-B",
+  "w": 608,
+  "h": 310
+ },
+ {
+  "file": "chip-B",
+  "w": 1056,
+  "h": 160
+ },
+ {
+  "file": "also-B",
+  "w": 544,
+  "h": 396
+ },
+ {
+  "file": "also-A",
+  "w": 544,
+  "h": 396
+ }
+]

@@ -1,0 +1,114 @@
+{
+  "options": [
+    {
+      "value": "swe-2-high",
+      "name": "SWE-2 High",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "swe-2-flash-medium",
+      "name": "SWE-2 Flash Medium",
+      "_meta": {
+        "cognition.ai/supportsImages": false
+      }
+    },
+    {
+      "value": "claude-opus-5-5-medium",
+      "name": "Claude Opus 5.5",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "claude-sonnet-5-5-medium",
+      "name": "Claude Sonnet 5.5",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "gemini-4-neon-high",
+      "name": "Gemini 4 Neon",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+      "name": "Fusion (Claude Opus 5.5 Medium + SWE-2 Medium)",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "fusion-claude-sonnet-5-5-high-sidekick-swe-2-medium",
+      "name": "Fusion (Claude Sonnet 5.5 High + SWE-2 Medium)",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "fusion-claude-opus-5-5-medium-sidekick-swe-2-high",
+      "name": "Fusion (Claude Opus 5.5 Medium + SWE-2 High)",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "fusion-claude-sonnet-5-5-high-sidekick-swe-2-high",
+      "name": "Fusion (Claude Sonnet 5.5 High + SWE-2 High)",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "fusion-claude-opus-5-5-medium-sidekick-claude-sonnet-5-5-medium",
+      "name": "Fusion (Claude Opus 5.5 Medium + Claude Sonnet 5.5 Medium)",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "claude-opus-4-6",
+      "name": "Claude Opus 4.6",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    },
+    {
+      "value": "claude-opus-4-6-thinking",
+      "name": "Claude Opus 4.6 Thinking",
+      "_meta": {
+        "cognition.ai/supportsImages": true
+      }
+    }
+  ],
+  "efforts": {
+    "swe-2": [
+      "medium",
+      "high",
+      "max"
+    ],
+    "gemini-4-neon": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "claude-opus-4-6": [
+      "none"
+    ]
+  },
+  "speeds": {
+    "swe-2": [
+      "standard",
+      "ultrafast"
+    ],
+    "claude-opus-5-5": [
+      "standard",
+      "fast"
+    ]
+  }
+}

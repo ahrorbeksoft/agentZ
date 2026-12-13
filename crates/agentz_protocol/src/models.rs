@@ -5,12 +5,25 @@
 //! sets its own keeps them in its settings ([`crate::agents::AgentSettings::models`]), on its
 //! machine. Favorites are global now (`design/model-picker`, topic 6 A), not part of these.
 
+pub mod devin;
+
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{AccountId, AgentAccounts};
 use crate::agents::AgentId;
+
+/// How an agent's model values read, from its description (`design/devin-fusion`, plan §3).
+/// `Devin` folds the `fusion-<lead>-sidekick-<sidekick>` pairings into leads and sidekicks
+/// ([`devin::parse`]); every other agent's values are plain rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelGrammar {
+    #[default]
+    Plain,
+    Devin,
+}
 
 /// A favorite model anywhere agentZ can answer (`design/model-picker`, topic 6 A): its agent,
 /// the account for an agent with several, and the model setting's value id. `None` for the
