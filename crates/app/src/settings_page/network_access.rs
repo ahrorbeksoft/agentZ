@@ -116,6 +116,9 @@ impl SettingsPage {
             self.render_who_can_connect(&client, &status, cx),
             self.render_devices(&client, &status, cx),
         ]
+        .into_iter()
+        .chain(self.render_synced_machines(&client, cx))
+        .collect()
     }
 
     fn render_network_access(

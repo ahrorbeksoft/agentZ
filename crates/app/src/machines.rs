@@ -24,6 +24,7 @@ use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::{Artifact, PageTheme};
 
 mod found;
+mod login_pushes;
 mod project_groups;
 mod relay;
 mod sync;
@@ -210,6 +211,8 @@ pub struct Machines {
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
     shared_list_attempts: HashMap<MachineId, Vec<ListStep>>,
+    /// Account sync's pushes of logins between machines, while they're sent.
+    login_pushes: HashMap<login_pushes::LoginPushKey, login_pushes::LoginPush>,
     /// The app's theme for every machine's pages, given to each as it connects.
     page_theme: Option<PageTheme>,
     /// Cached project groups and O(1) lookups, invalidated when store revisions or grouping
@@ -258,6 +261,7 @@ pub fn init(cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            login_pushes: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
             #[cfg(target_family = "wasm")]
@@ -295,6 +299,7 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            login_pushes: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
             found: Vec::new(),

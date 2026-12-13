@@ -275,6 +275,7 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
         usage_page: Some("https://example.com/usage".into()),
         copies_settings_files: true,
         loads_skills: false,
+        ..AccountSupport::default()
     });
     let work = AccountStatus {
         email: Some("alex@acme.co".into()),
@@ -676,6 +677,7 @@ fn an_agents_page_lays_out_only_the_account_lines_in_view(cx: &mut TestAppContex
         usage_page: None,
         copies_settings_files: false,
         loads_skills: false,
+        ..AccountSupport::default()
     });
     let accounts = AgentAccounts {
         accounts: (1..=100).map(|id| account(id, None, None)).collect(),

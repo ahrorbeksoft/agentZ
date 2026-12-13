@@ -206,6 +206,30 @@ impl ConfirmRequest {
         }
     }
 
+    /// Remove from <machine>… on a synced account: its login there goes, and its source keeps
+    /// the account.
+    pub fn remove_synced_account(
+        account_name: &str,
+        machine: &str,
+        source: &str,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: IconName::Trash,
+            title: format!("Remove {account_name} from {machine}?").into(),
+            message: format!(
+                "This deletes its synced login on {machine}, with its sessions and history \
+                 there. {source} keeps the account, and stops syncing it to {machine}."
+            )
+            .into(),
+            confirm_label: "Remove".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
+            on_confirm: Rc::new(on_confirm),
+            check: None,
+        }
+    }
+
     /// Deleting one of agentZ's skills, in Zed's words. There's no trash to move it to on the
     /// server's machine, so it's deleted for good.
     pub fn delete_skill(
