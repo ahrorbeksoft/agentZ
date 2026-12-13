@@ -28,6 +28,8 @@ impl Server {
         self.finish_tasks();
         self.start_queued_tasks();
         let answers = self.answer_waiting_tool_calls();
+        // The setup cards' waits and expiries, before what's changed is sent.
+        self.check_setup_cards();
         self.send_waiting_prompts();
         self.announce_finished_tasks();
         self.tell_parents_of_questions();

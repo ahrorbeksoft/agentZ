@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{
     MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_PATCH_CHARS, MAX_PROMPT_CHARS,
-    MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, commands,
+    MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, catalog, commands,
     project_tools, relay, terminals, usage,
 };
 
@@ -411,6 +411,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         tools.extend(project_tools::definitions());
         tools.extend(artifact_tools::definitions(design_defaults));
         tools.extend(usage::definitions());
+        tools.extend(catalog::wrapper_definitions());
         let machine = json!({
             "type": "string",
             "maxLength": 256,

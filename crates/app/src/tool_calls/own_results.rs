@@ -181,6 +181,7 @@ impl OwnTool {
                     .sum();
                 words(counted(accounts, "account", "accounts"))
             }
+            Self::ToolSearch => words(counted(count("tools")?, "tool", "tools")),
             Self::ThreadLaunch
             | Self::ThreadSend
             | Self::ThreadInterrupt
@@ -194,7 +195,8 @@ impl OwnTool {
             | Self::TaskSend
             | Self::PendingRequest
             | Self::TerminalStart
-            | Self::TerminalSend => None,
+            | Self::TerminalSend
+            | Self::ToolCall => None,
         }
     }
 
@@ -437,6 +439,21 @@ impl OwnTool {
             Self::TerminalRead | Self::TerminalWait => printed("text").into_iter().collect(),
             Self::CommandRun => printed("output").into_iter().collect(),
             Self::BackgroundWait | Self::Usage => Vec::new(),
+            Self::ToolSearch => output
+                .get("tools")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|tool| {
+                    let mut spans = vec![Span::bright(text_in(tool.get("name"))?)];
+                    if let Some(description) = text_in(tool.get("description")) {
+                        spans.push(Span::dim(description));
+                    }
+                    Some(OwnPart::Line(spans))
+                })
+                .collect(),
+            // The wrapped tool's answer is its own shape; the raw output stays.
+            Self::ToolCall => Vec::new(),
             // The card carries everything a publish has to show.
             Self::DocumentPublish | Self::DesignPublish => Vec::new(),
             Self::ArtifactList => output

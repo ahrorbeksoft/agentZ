@@ -3,7 +3,8 @@
 It answers initialize and session/new, and replies to every prompt by streaming
 "Echo: <prompt>" and a completed tool call, then ending the turn. A prompt of
 "permission" first asks the client for permission and reports the chosen option.
-A prompt of "mcp" starts the first stdio MCP server given in session/new (or
+A prompt of "cli <tool> <json arguments>" runs the agentZ CLI its environment names
+(AGENTZ_BIN_PATH) and replies "CLI: <output>". A prompt of "mcp" starts the first stdio MCP server given in session/new (or
 session/load), calls its first tool, and replies "MCP: <tool result>"; "mcp <tool>
 <json arguments>" calls that tool instead. With MOCK_MCP_ACP set, it announces that it takes
 MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those it's given with
@@ -1710,6 +1711,17 @@ for message in incoming():
             update(params["sessionId"], text_chunk(
                 "agent_message_chunk",
                 "MCP: " + call_mcp_tool(name, arguments, cancel=parts[0] == "mcp-cancel")))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("cli "):
+            # Runs the agentZ CLI the session's environment names (AGENTZ_BIN_PATH), with the
+            # credential it was given; the credential is never printed.
+            parts = prompt_text.split(" ", 2)
+            output = subprocess.run([os.environ["AGENTZ_BIN_PATH"], "call", parts[1],
+                                     parts[2] if len(parts) > 2 else "{}"],
+                                    capture_output=True, text=True)
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk",
+                "CLI: " + (output.stdout.strip() or f"exit {output.returncode}")))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "late-shell":
             update(params["sessionId"], text_chunk("agent_message_chunk", "Started the sets."))

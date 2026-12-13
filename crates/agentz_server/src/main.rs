@@ -146,11 +146,12 @@ enum Command {
     /// Prints the agent-control tools, as MCP tool definitions in JSON.
     Tools,
     /// Calls an agent-control tool and prints its JSON result, for agents without MCP and for
-    /// scripts. The tools manage the threads of the caller's project: the thread in
-    /// `AGENTZ_THREAD_ID` (set for agentZ's agents), or else the project containing the current
-    /// directory. A thread id reaches its thread in any project, and the thread tools take
-    /// `project` (an id, name or path from `agentz_project_list`) to list or start threads in
-    /// another.
+    /// scripts. Calls run as the session `AGENTZ_TOOL_TOKEN` names (set for agentZ's agents,
+    /// which the setup catalog takes for changes); else the tools manage the threads of the
+    /// caller's project: the thread in `AGENTZ_THREAD_ID` (set for agentZ's agents), or else
+    /// the project containing the current directory. A thread id reaches its thread in any
+    /// project, and the thread tools take `project` (an id, name or path from
+    /// `agentz_project_list`) to list or start threads in another.
     Call {
         /// A tool name from `tools`, such as `agentz_thread_list`.
         tool: String,
@@ -836,21 +837,28 @@ async fn call(tool: String, arguments: Option<String>, thread: Option<u64>) -> R
         }
         None => serde_json::Value::Object(Default::default()),
     };
-    let thread = match thread {
-        Some(thread) => Some(thread),
-        None => match std::env::var("AGENTZ_THREAD_ID") {
-            Ok(thread) => Some(
-                thread
-                    .parse()
-                    .context("AGENTZ_THREAD_ID isn't a thread id")?,
-            ),
-            Err(_) => None,
-        },
-    };
-    let caller = match thread {
-        Some(thread) => ToolCaller::Thread(ThreadId(thread)),
-        None => {
-            ToolCaller::Directory(std::env::current_dir().context("finding the current directory")?)
+    // The session's credential wins: a caller with it is that thread, and `--thread` or
+    // `AGENTZ_THREAD_ID` can't make it another's.
+    let caller = match std::env::var(agentz_protocol::TOOL_TOKEN_VARIABLE) {
+        Ok(token) if !token.is_empty() => ToolCaller::Session(token),
+        _ => {
+            let thread = match thread {
+                Some(thread) => Some(thread),
+                None => match std::env::var("AGENTZ_THREAD_ID") {
+                    Ok(thread) => Some(
+                        thread
+                            .parse()
+                            .context("AGENTZ_THREAD_ID isn't a thread id")?,
+                    ),
+                    Err(_) => None,
+                },
+            };
+            match thread {
+                Some(thread) => ToolCaller::Thread(ThreadId(thread)),
+                None => ToolCaller::Directory(
+                    std::env::current_dir().context("finding the current directory")?,
+                ),
+            }
         }
     };
     let connection = connect_for_tools(ClientKind::Cli).await?;

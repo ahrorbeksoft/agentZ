@@ -413,6 +413,13 @@ pub enum Request {
         connection: ConnectionId,
         elicitation: u64,
     },
+    /// The user's answer to a card the server raised on the thread
+    /// ([`thread::SetupCard`]). The first answer wins.
+    AnswerSetupCard {
+        thread_id: ThreadId,
+        id: u64,
+        answer: crate::thread::SetupAnswer,
+    },
     /// Stops a local server a thread started ([`projects::LocalServer`]): its job, and its
     /// process if it doesn't end in a few seconds.
     StopLocalServer {

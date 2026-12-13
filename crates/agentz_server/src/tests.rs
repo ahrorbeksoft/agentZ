@@ -55,6 +55,7 @@ mod agent_updates;
 mod agents;
 mod artifacts;
 mod browser_files;
+mod catalog;
 mod diffs;
 mod https_exit;
 mod logins;

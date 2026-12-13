@@ -9,6 +9,7 @@ mod login;
 mod markdown;
 mod message_text;
 mod model_switch;
+mod setup_card;
 
 pub use edits::{EditMark, ReplacedPart, replaced_message_count};
 pub use elicitation::{
@@ -32,6 +33,7 @@ pub use login::{
 pub use markdown::thread_markdown;
 pub use message_text::{trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
+pub use setup_card::{SetupAnswer, SetupCard, SetupKind};
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -161,6 +163,10 @@ pub struct ThreadState {
     /// The agent's notices that haven't been dismissed, oldest first.
     #[serde(default)]
     pub notices: Vec<SessionNotice>,
+    /// Cards the server raised for the user to answer, open until `outcome` folds them
+    /// ([`SetupCard`], answered by [`crate::Request::AnswerSetupCard`]).
+    #[serde(default)]
+    pub setup_cards: Vec<SetupCard>,
     /// The message the agent predicts the user sends next, offered in the empty composer
     /// (ACP's `prompt_suggestions_update`, t3code's prompt suggestion). Not saved, as an
     /// agent doesn't replay it: the next turn withdraws it.
@@ -593,6 +599,11 @@ impl ThreadView {
             .elicitations
             .iter()
             .any(|elicitation| !elicitation.opened)
+            || self
+                .state
+                .setup_cards
+                .iter()
+                .any(|card| card.outcome.is_none())
     }
 
     pub fn auth_status(&self) -> Option<&AuthStatus> {

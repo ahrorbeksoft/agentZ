@@ -191,6 +191,8 @@ impl Server {
         };
         let mut mcp_servers = Vec::new();
         let mut gives_agentz = false;
+        // The session's tool credential, which only an agent given agentZ's tools may hold.
+        let mut tool_token = None;
         if let Some(control) = self.agent_control.clone() {
             if mcp_servers::gives_agentz(&self.mcp_servers, &session_account) {
                 gives_agentz = true;
@@ -210,13 +212,14 @@ impl Server {
                                 "AGENTZ_SOCKET",
                                 control.socket.to_string_lossy().into_owned(),
                             ),
-                            acp::EnvVariable::new("AGENTZ_MCP_TOKEN", token),
+                            acp::EnvVariable::new("AGENTZ_MCP_TOKEN", token.clone()),
                             acp::EnvVariable::new(
                                 NATIVE_SUBAGENTS_VARIABLE,
                                 if self.native_subagents { "1" } else { "0" },
                             ),
                         ]),
                 ));
+                tool_token = Some(token);
             }
             // For agents without MCP, which can still run the CLI from their shell tool, as
             // herdr's `HERDR_*` variables allow.
@@ -233,6 +236,12 @@ impl Server {
                     ),
                     ("AGENTZ_THREAD_ID".to_string(), thread_id.0.to_string()),
                 ]);
+                // The same credential for `agentz-server call` from the agent's shell.
+                if let Some(token) = tool_token {
+                    command
+                        .env
+                        .insert(agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(), token);
+                }
                 Ok(command)
             }
             .boxed();

@@ -434,6 +434,24 @@ impl OwnTool {
                 None,
                 None,
             ),
+            Self::ToolSearch => (
+                verbs(
+                    "Search agentZ's tools:",
+                    "Searching agentZ's tools:",
+                    "Searched agentZ's tools:",
+                ),
+                argument("query").map(Subject::title),
+                None,
+            ),
+            Self::ToolCall => (
+                verbs(
+                    "Call an agentZ tool:",
+                    "Calling an agentZ tool:",
+                    "Called an agentZ tool:",
+                ),
+                argument("name").map(Subject::code),
+                None,
+            ),
         };
         let mut verb = match state {
             CallState::Running => verbs.present,

@@ -299,7 +299,9 @@ From Zed's guidelines, which this code follows:
 - **Agent control:** `agentz_server` tests call the tools as a thread (`Request::CallTool`) for
   their behavior and policy; `tests/agent_control.rs` has the mock agent call them through the
   real `mcp-bridge`, and runs `call` as a thread's shell would, and
-  `agents_call_tools_on_their_acp_connection` has it call them on its ACP connection.
+  `agents_call_tools_on_their_acp_connection` has it call them on its ACP connection. The
+  mock's `cli` prompt runs `agentz-server call` with the credential its session's environment
+  holds (`AGENTZ_TOOL_TOKEN`, which is never printed).
   Delegated tasks run the mock agent too, so a task's prompt is a mock script (`hello`,
   `slow`, `permission`).
 - **The app against a scratch server:** set `AGENTZ_DATA_DIR` to a short temporary directory

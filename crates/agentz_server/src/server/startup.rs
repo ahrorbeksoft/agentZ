@@ -185,6 +185,7 @@ impl Server {
             reading_prompts: Vec::new(),
             queues,
             tool_results: ToolResults::default(),
+            setup: tools::SetupState::default(),
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
             projects_sent: projects.snapshot(),

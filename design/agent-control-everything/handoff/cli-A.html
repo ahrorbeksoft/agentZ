@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="../">
+<title>The CLI’s thread id: A. A per-session token for the CLI too</title>
+<style>*,*::before,*::after{box-sizing:border-box}</style>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../agent-input/mock-agent-input.css">
+<style>html,body{margin:0;background:transparent}body{display:flex;align-items:flex-start;width:max-content}body>*{flex:none}</style>
+</head><body>
+<div class="m" style="width:760px;height:90px;--ed:#1e1f22;--panel:#26282b;--title:#26282b;--t:#dfe1e5;--mu:#b0b1b3;--ph:#6f737a;--b:#393b41;--bv:#393b41;--bf:#3574f0;--hov:#3c3e41;--sel:#43454a;--ac:#548af7;--ok:#57965d;--del:#fa6675;--warn:#e0b45c;--pur:#b189f5;;background:var(--ed);padding:14px 16px;box-sizing:border-box;font:12px/18px 'IBM Plex Mono','SF Mono',Menlo,monospace;color:#c9ccd1;white-space:pre-wrap">$ agentz-server call agentz_tool_call '{"name":"agentz_network_set","arguments":{"httpsExit":true}}'
+{"error":"capability_denied","message":"Changing agentZ needs a thread's own token; run this from the thread's agent."}</div>
+</body></html>

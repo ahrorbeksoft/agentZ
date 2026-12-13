@@ -984,6 +984,11 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Ok)
             }
+            Request::AnswerSetupCard {
+                thread_id,
+                id,
+                answer,
+            } => self.answer_setup_card(thread_id, id, answer),
             Request::ReplacedEntries { .. }
             | Request::Network(_)
             | Request::BrowserFiles(_)
