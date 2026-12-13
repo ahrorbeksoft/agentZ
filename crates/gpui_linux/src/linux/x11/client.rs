@@ -418,7 +418,7 @@ impl X11Connection {
             .context("Failed to get XCB atoms")?;
 
         let root = xcb_connection.setup().roots[0].root;
-        let compositor_present = check_compositor_present(&xcb_connection, root);
+        let compositor_present = check_compositor_present(&xcb_connection, 0);
         let gtk_frame_extents_supported =
             check_gtk_frame_extents_supported(&xcb_connection, &atoms, root);
         let client_side_decorations_supported = compositor_present && gtk_frame_extents_supported;
@@ -2281,73 +2281,29 @@ fn detect_compositor_gpu(
     crate::linux::compositor_gpu_hint_from_dev_t(metadata.rdev())
 }
 
-fn check_compositor_present(xcb_connection: &XCBConnection, root: xproto::Window) -> bool {
-    // Method 1: Check for _NET_WM_CM_S{root}
-    let atom_name = format!("_NET_WM_CM_S{}", root);
-    let atom1 = get_reply(
+/// Whether a compositing manager runs on the screen, so what a window leaves transparent shows
+/// what's behind it: it owns the `_NET_WM_CM_S<screen>` selection, as EWMH asks. Any window
+/// manager sets `_NET_SUPPORTING_WM_CHECK`, KWin with compositing off too, so that one doesn't
+/// tell, and the selection is named for the screen's number, not its root window.
+fn check_compositor_present(xcb_connection: &XCBConnection, screen: usize) -> bool {
+    let atom_name = format!("_NET_WM_CM_S{screen}");
+    let Some(atom) = get_reply(
         || format!("Failed to intern {atom_name}"),
         xcb_connection.intern_atom(false, atom_name.as_bytes()),
-    );
-    let method1 = match atom1.log_with_level(Level::Debug) {
-        Some(reply) if reply.atom != x11rb::NONE => {
-            let atom = reply.atom;
-            get_reply(
-                || format!("Failed to get {atom_name} owner"),
-                xcb_connection.get_selection_owner(atom),
-            )
-            .map(|reply| reply.owner != 0)
-            .log_with_level(Level::Debug)
-            .unwrap_or(false)
-        }
-        _ => false,
+    )
+    .log_with_level(Level::Debug) else {
+        return false;
     };
-
-    // Method 2: Check for _NET_WM_CM_OWNER
-    let atom_name = "_NET_WM_CM_OWNER";
-    let atom2 = get_reply(
-        || format!("Failed to intern {atom_name}"),
-        xcb_connection.intern_atom(false, atom_name.as_bytes()),
-    );
-    let method2 = match atom2.log_with_level(Level::Debug) {
-        Some(reply) if reply.atom != x11rb::NONE => {
-            let atom = reply.atom;
-            get_reply(
-                || format!("Failed to get {atom_name}"),
-                xcb_connection.get_property(false, root, atom, xproto::AtomEnum::WINDOW, 0, 1),
-            )
-            .map(|reply| reply.value_len > 0)
-            .unwrap_or(false)
-        }
-        _ => return false,
-    };
-
-    // Method 3: Check for _NET_SUPPORTING_WM_CHECK
-    let atom_name = "_NET_SUPPORTING_WM_CHECK";
-    let atom3 = get_reply(
-        || format!("Failed to intern {atom_name}"),
-        xcb_connection.intern_atom(false, atom_name.as_bytes()),
-    );
-    let method3 = match atom3.log_with_level(Level::Debug) {
-        Some(reply) if reply.atom != x11rb::NONE => {
-            let atom = reply.atom;
-            get_reply(
-                || format!("Failed to get {atom_name}"),
-                xcb_connection.get_property(false, root, atom, xproto::AtomEnum::WINDOW, 0, 1),
-            )
-            .map(|reply| reply.value_len > 0)
-            .unwrap_or(false)
-        }
-        _ => return false,
-    };
-
-    log::debug!(
-        "Compositor detection: _NET_WM_CM_S?={}, _NET_WM_CM_OWNER={}, _NET_SUPPORTING_WM_CHECK={}",
-        method1,
-        method2,
-        method3
-    );
-
-    method1 || method2 || method3
+    if atom.atom == x11rb::NONE {
+        return false;
+    }
+    get_reply(
+        || format!("Failed to get {atom_name} owner"),
+        xcb_connection.get_selection_owner(atom.atom),
+    )
+    .map(|reply| reply.owner != x11rb::NONE)
+    .log_with_level(Level::Debug)
+    .unwrap_or(false)
 }
 
 fn check_gtk_frame_extents_supported(
@@ -2687,6 +2643,17 @@ fn get_scale_factor(
         let scale = dpi / 96.0; // base dpi
         log::info!("Using scale factor from Xft.dpi: {}", scale);
         return scale;
+    }
+
+    // A desktop that scales without writing `Xft.dpi` (Plasma set up by hand, as on cloud
+    // desktops over VNC) still tells GTK apps, and GTK's whole-number scale is the user's.
+    if let Some(scale) = std::env::var("GDK_SCALE")
+        .ok()
+        .and_then(|scale| scale.trim().parse::<u32>().ok())
+        .filter(|scale| *scale > 0)
+    {
+        log::info!("Using scale factor from GDK_SCALE: {}", scale);
+        return scale as f32;
     }
 
     if let Some(scale) = get_randr_scale_factor(connection, screen_index) {

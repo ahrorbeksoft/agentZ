@@ -1487,6 +1487,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn window_decorations(&self) -> Decorations {
         Decorations::Server
     }
+    /// Whether what the window leaves transparent shows what's behind it, as client-side
+    /// decorations' shadow and rounded corners need: not on X11 without a compositor.
+    fn shows_transparency(&self) -> bool {
+        true
+    }
     fn set_app_id(&mut self, _app_id: &str) {}
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
@@ -2980,6 +2985,10 @@ pub struct WindowParams {
     /// The initial appearance of the window background. X11 needs it when the
     /// window is created, because its visual can't change afterward.
     pub window_background: WindowBackgroundAppearance,
+
+    /// The decorations asked for, for the same reason: a client-side frame's shadow needs a
+    /// transparent visual on X11 even when the background is opaque.
+    pub window_decorations: WindowDecorations,
 
     #[cfg(target_os = "macos")]
     pub tabbing_identifier: Option<String>,
