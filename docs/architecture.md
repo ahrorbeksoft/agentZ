@@ -4276,7 +4276,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 - **From the Windows app** (decision 16 A): `%SystemRoot%\System32\OpenSSH\ssh.exe`, which
   reads `~\.ssh\config` and uses Windows' ssh-agent. It has no ControlMaster, so each command,
   upload and the proxy is a connection of its own, and a forwarded port is an
-  `ssh -N -L` of its own (`ExitOnForwardFailure`), held as the master's would be.
+  `ssh -N -L` of its own (`ExitOnForwardFailure`), held as the master's would be. It's
+  ready once ssh's own process is in Windows' table of listening sockets
+  (`ssh/forwards/listeners.rs`), not by connecting to it: ssh would carry that connection to
+  the agent's login callback, which may take only one request.
 - **Linux servers**: static musl from `cargo zigbuild`, stripped (about 7 MB; 48 MB unstripped).
 - **Other machines' servers** (`server_client::server_binary::remote_server_binary`): a machine of this
   computer's kind gets the app's own server. For others, the app looks in
@@ -4582,7 +4585,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   machine (`network/settings.json`: This network, Tailscale, Browsers, Trust my Tailscale
   account, the port, and the port `tailscale serve` was turned on for). One port, 7400 or
   the next free one, saved so it stays the same; after a handoff the new server waits up to
-  10 seconds for the old one to let it go. This network listens on every IPv4 address
+  10 seconds for the old one to let it go, and moving the listeners as the switches change
+  waits for the old ones to close and the port to come free. This network listens on every IPv4 address
   (`0.0.0.0`) and lets in only connections from this network's addresses, the tailnet's
   while Tailscale is on, or this machine (`network/addresses.rs`, from `getifaddrs`;
   `route_at` names the route a connection came by). Without This network, Tailscale listens
