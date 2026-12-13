@@ -135,6 +135,9 @@ pub enum ServerUpdate {
     Started,
     /// These threads' turns are running, and would stop.
     TurnsRunning(Vec<String>),
+    /// The server can't hand off, so updating restarts it, stopping these threads' turns
+    /// (continued after) and this many terminals; nothing was done.
+    WouldRestart { turns: Vec<String>, terminals: u32 },
 }
 
 pub enum ServerClientEvent {
@@ -506,14 +509,6 @@ impl ServerClient {
             .map(|executable| (executable, welcome.server_version.clone()))
     }
 
-    /// What restarting the machine's server would stop: turns in progress, programs running in
-    /// front of a terminal's shell, and agent CLIs in workspace panes. Idle shells come back.
-    pub fn running(&self, cx: &App) -> Vec<String> {
-        let mut running = self.running_turns(cx);
-        running.extend(self.running_terminals(cx));
-        running
-    }
-
     /// The turns in progress, by their threads.
     pub fn running_turns(&self, cx: &App) -> Vec<String> {
         let store = self.projects.read(cx);
@@ -565,17 +560,24 @@ impl ServerClient {
         self.send(Request::Shutdown, cx);
     }
 
-    /// Whether the server can update without ending its terminals ([`Self::update_server`]).
-    /// One too old to connect to always can, over the bare connection.
+    /// Whether Update Server can reach the server: connected, or too old to connect to,
+    /// which takes it over the bare connection.
     pub fn can_update_server(&self) -> bool {
-        matches!(self.status, MachineStatus::NeedsUpdate { .. })
-            || self.has_capability(CAPABILITY_HAND_OFF)
+        matches!(self.status, MachineStatus::NeedsUpdate { .. }) || self.is_online()
+    }
+
+    /// Whether updating the server restarts it rather than handing its terminals and agents
+    /// over live: a server that can't hand off (Windows', round topic 8 A in
+    /// `design/windows/`). Its turns continue after, and its terminals start again.
+    pub fn restarts_to_update(&self) -> bool {
+        self.is_online() && !self.has_capability(CAPABILITY_HAND_OFF)
     }
 
     /// Has the server hand its terminals to the binary installed now and exit, as herdr's
     /// server handoff does. Agents start again in the new server and load their sessions. A
     /// turn that's running stops only with `stop_running_turns`. A server too old to connect
-    /// to is asked over a bare connection of its own.
+    /// to is asked over a bare connection of its own. One that can't hand off restarts into
+    /// the binary instead ([`Self::restarts_to_update`]), only with `stop_running_turns`.
     pub fn update_server(&self, stop_running_turns: bool, cx: &App) -> Task<Result<ServerUpdate>> {
         self.update_server_to(None, stop_running_turns, cx)
     }
@@ -621,6 +623,9 @@ impl ServerClient {
             match response.await? {
                 Response::Ok => Ok(ServerUpdate::Started),
                 Response::TurnsRunning(threads) => Ok(ServerUpdate::TurnsRunning(threads)),
+                Response::WouldRestart { turns, terminals } => {
+                    Ok(ServerUpdate::WouldRestart { turns, terminals })
+                }
                 response => Err(anyhow!("unexpected response: {response:?}")),
             }
         })

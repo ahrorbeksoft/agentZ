@@ -42,15 +42,20 @@ impl SettingsPage {
     }
 
     /// Hands the server's terminals to the binary installed now. While turns run, asks first
-    /// whether to stop them.
+    /// whether to stop them. One that can't hand off restarts instead, asking first.
     pub(super) fn update_server(
         &mut self,
         client: Entity<ServerClient>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // One that can't hand off restarts, which asks first (round topic 8 A in
+        // `design/windows/`).
+        if client.read(cx).restarts_to_update() {
+            self.confirm_restart_updates(vec![client], cx);
+            return;
+        }
         if !client.read(cx).can_update_server() {
-            self.restart_to_update(client, window, cx);
             return;
         }
         let machine = client.read(cx).machine();
@@ -88,6 +93,16 @@ impl SettingsPage {
                     }
                     let update = client.read_with(cx, |client, cx| client.update_server(true, cx));
                     update.await
+                }
+                // A server too old to connect to, asked over the bare connection, that can't
+                // hand off.
+                Ok(ServerUpdate::WouldRestart { .. }) => {
+                    this.update(cx, |this, cx| {
+                        this.updating.remove(&machine);
+                        this.confirm_restart_updates(vec![client.clone()], cx);
+                    })
+                    .ok();
+                    return;
                 }
                 result => result,
             };
@@ -130,37 +145,22 @@ impl SettingsPage {
         .detach();
     }
 
-    /// A server too old to hand its terminals over updates by restarting, which stops what
-    /// runs there; it asks first only when something does.
-    fn restart_to_update(
+    /// Update All: servers that hand off do it at once, since nothing stops; those that
+    /// restart are asked about together, then go one machine at a time.
+    fn update_all(
         &mut self,
-        client: Entity<ServerClient>,
+        clients: &[Entity<ServerClient>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let running = client.read(cx).running(cx);
-        if running.is_empty() {
-            client.read(cx).restart_server(cx);
-            return;
+        let (restarting, handing_off): (Vec<_>, Vec<_>) = clients
+            .iter()
+            .cloned()
+            .partition(|client| client.read(cx).restarts_to_update());
+        for client in handing_off {
+            self.update_server(client, window, cx);
         }
-        let detail = format!(
-            "Updating restarts agentz-server on {}, which stops {}.",
-            client.read(cx).label(),
-            running.join(", ")
-        );
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Stop what's running and update?",
-            Some(&detail),
-            &["Update", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                cx.update(|cx| client.read(cx).restart_server(cx));
-            }
-        })
-        .detach();
+        self.confirm_restart_updates(restarting, cx);
     }
 
     /// Settings › Machines: this Mac, the saved machines with how their connections are doing,
@@ -200,9 +200,7 @@ impl SettingsPage {
                         .label_size(LabelSize::Small)
                         .color(Color::Muted)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            for client in &updatable {
-                                this.update_server(client.clone(), window, cx);
-                            }
+                            this.update_all(&updatable, window, cx)
                         })),
                 )
             })

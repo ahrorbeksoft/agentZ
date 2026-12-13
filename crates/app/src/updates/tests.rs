@@ -393,3 +393,50 @@ fn the_notice_after_restarting_goes_by_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("updated-notice").is_none());
 }
+
+/// A server that can't hand off restarts to update (round topic 8 A in `design/windows/`):
+/// the dialog marks it, saying what restarting stops, and since that was the question, the
+/// run has it restart without asking again.
+#[gpui::test]
+fn a_server_that_cant_hand_off_restarts_as_the_dialog_said(cx: &mut TestAppContext) {
+    let asked: Rc<RefCell<Vec<bool>>> = Rc::default();
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        crate::sidebar::init(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.set_server_version_for_test("0.5.0");
+            let asked = asked.clone();
+            client.answer_for_test(move |request| match request {
+                Request::HandOff {
+                    stop_running_turns, ..
+                } => {
+                    asked.borrow_mut().push(*stop_running_turns);
+                    Some(Response::Ok)
+                }
+                _ => None,
+            });
+            client.set_outdated_for_test(cx);
+        });
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.run_until_parked();
+
+    let plan = cx.update(|_, cx| UpdatePlan::new(Updates::global(cx).read(cx), cx));
+    assert_eq!(plan.servers.len(), 1);
+    assert!(plan.servers[0].restarts);
+    assert_eq!(plan.servers[0].note.as_deref(), Some("restarts"));
+    assert!(plan.skipped.is_empty());
+
+    click(cx, "update-button");
+    click(cx, "update-dialog-update");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(*asked.borrow(), [true]);
+}

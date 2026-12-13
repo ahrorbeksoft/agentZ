@@ -88,8 +88,11 @@ pub(super) async fn hand_off(
         .spawn(async move {
             let mut connection = connect(&transport, plan).await?;
             match connection.hand_off(stop_running_turns).await? {
-                Ok(BareResponse::HandedOff) => Ok(ServerUpdate::Started),
+                Ok(BareResponse::HandedOff | BareResponse::Restarted) => Ok(ServerUpdate::Started),
                 Ok(BareResponse::TurnsRunning(threads)) => Ok(ServerUpdate::TurnsRunning(threads)),
+                Ok(BareResponse::WouldRestart { turns, terminals }) => {
+                    Ok(ServerUpdate::WouldRestart { turns, terminals })
+                }
                 Ok(response) => Err(anyhow!("unexpected response: {response:?}")),
                 Err(failure) => Err(failure.into()),
             }

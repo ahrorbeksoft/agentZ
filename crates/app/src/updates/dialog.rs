@@ -1,6 +1,6 @@
 //! The Update dialog (topic 3 A, t3code's UpdateEverythingDialog): "Update 4 machines?", the
 //! app marked "restarts last" and each server with its versions, the machines skipped with
-//! why, and what t3code can't say: nothing stops.
+//! why, and what t3code can't say: nothing stops, unless a server restarts.
 
 use gpui::{
     App, BoxShadow, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -91,6 +91,17 @@ impl UpdateDialog {
             note: server.note.clone(),
         }));
         rows
+    }
+
+    /// What stops: nothing, as running turns and terminals carry over, but on a server that
+    /// restarts.
+    pub(crate) fn footer(&self) -> &'static str {
+        if self.plan.servers.iter().any(|server| server.restarts) {
+            "Running turns and terminals carry over, except on servers that restart: their \
+             turns continue after."
+        } else {
+            "Nothing stops: running turns and terminals carry over to the new servers."
+        }
     }
 
     fn title(&self) -> String {
@@ -256,12 +267,9 @@ impl Render for UpdateDialog {
                     .bg(dialog_footer_fill(cx))
                     .child(
                         div().flex_1().min_w_0().child(
-                            Label::new(
-                                "Nothing stops: running turns and terminals carry over to the \
-                                 new servers.",
-                            )
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
+                            Label::new(self.footer())
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
                         ),
                     )
                     .child(

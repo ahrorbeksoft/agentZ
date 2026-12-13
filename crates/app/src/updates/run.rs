@@ -37,7 +37,7 @@ use crate::machines::MachineId;
 use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
 #[cfg(not(target_family = "wasm"))]
 use crate::server_client::{ServerFallback, release_server_binary};
-use crate::settings_page::handoff_failed_message;
+use crate::settings_page::{RestartStops, handoff_failed_message, restart_update_message};
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back after handing off.
 pub(super) const HANDOFF_TIMEOUT: Duration = Duration::from_secs(120);
@@ -73,6 +73,11 @@ enum Asked {
     /// It handed off; the new server is coming.
     Started,
     TurnsRunning(Vec<String>),
+    /// It can't hand off, and restarting would stop these turns and terminals.
+    WouldRestart {
+        turns: Vec<String>,
+        terminals: u32,
+    },
     /// It's on that version already.
     Current,
     /// The new server didn't take over, and the old one keeps running.
@@ -238,7 +243,8 @@ async fn update_server(
 ) -> RowState {
     let client = server.client.clone();
     let before = client.read_with(cx, |client, _| client.running_server());
-    let mut stop_running_turns = false;
+    // The dialog named what restarting stops, which was the question.
+    let mut stop_running_turns = server.restarts;
     loop {
         let asked = match &server.how {
             How::HandOff { executable } => {
@@ -248,6 +254,11 @@ async fn update_server(
                 match update.await {
                     Ok(ServerUpdate::Started) => Asked::Started,
                     Ok(ServerUpdate::TurnsRunning(threads)) => Asked::TurnsRunning(threads),
+                    Ok(ServerUpdate::WouldRestart { turns, terminals }) => {
+                        Asked::WouldRestart { turns, terminals }
+                    }
+                    // A restart's new server didn't start; the one before runs again.
+                    Err(error) if server.restarts => Asked::Failed(format!("{error:#}")),
                     Err(error) => Asked::HandOffFailed(format!("{error:#}")),
                 }
             }
@@ -273,7 +284,10 @@ async fn update_server(
                     set_state(this, index, RowState::Working(step_text(step).into()), cx);
                 }
                 match update.await {
-                    Ok(Ok(BareResponse::HandedOff)) => Asked::Started,
+                    Ok(Ok(BareResponse::HandedOff | BareResponse::Restarted)) => Asked::Started,
+                    Ok(Ok(BareResponse::WouldRestart { turns, terminals })) => {
+                        Asked::WouldRestart { turns, terminals }
+                    }
                     Ok(Ok(BareResponse::AlreadyCurrent(_))) => Asked::Current,
                     Ok(Ok(BareResponse::TurnsRunning(threads))) => Asked::TurnsRunning(threads),
                     Ok(Ok(response)) => Asked::Failed(format!("unexpected response: {response:?}")),
@@ -287,7 +301,12 @@ async fn update_server(
         };
         match asked {
             Asked::Started => {
-                set_state(this, index, RowState::Working("handing off".into()), cx);
+                let step = if server.restarts {
+                    "restarting"
+                } else {
+                    "handing off"
+                };
+                set_state(this, index, RowState::Working(step.into()), cx);
                 // A machine too old to connect to waits to retry; the new server is there now.
                 client.update(cx, |client, _| client.retry());
                 return wait_until_back(&client, before, cx).await;
@@ -299,7 +318,18 @@ async fn update_server(
                 }
                 stop_running_turns = true;
             }
-            Asked::TurnsRunning(_) => {
+            Asked::WouldRestart { turns, terminals } if !stop_running_turns => {
+                let stops = RestartStops {
+                    machine: server.label.clone(),
+                    turns: turns.len(),
+                    terminals: usize::try_from(terminals).unwrap_or(usize::MAX),
+                };
+                if !confirm_restarting(&stops, window, cx).await {
+                    return RowState::Failed("Not updated, so what runs there goes on.".into());
+                }
+                stop_running_turns = true;
+            }
+            Asked::TurnsRunning(_) | Asked::WouldRestart { .. } => {
                 return RowState::Failed("Its running turns didn't stop.".into());
             }
             Asked::HandOffFailed(error) => {
@@ -325,6 +355,7 @@ fn step_text(step: UpdateStep) -> String {
         UpdateStep::Verifying => "verifying".into(),
         UpdateStep::Installing => "installing".into(),
         UpdateStep::HandingOff => "handing off".into(),
+        UpdateStep::Restarting => "restarting".into(),
     }
 }
 
@@ -349,6 +380,27 @@ async fn confirm_stopping_turns(
             "Stop the running turns and update?",
             Some(&detail),
             &["Update", "Cancel"],
+            cx,
+        )
+    }) else {
+        return false;
+    };
+    answer.await == Ok(0)
+}
+
+/// Update Server's question for a server that can't hand off, which restarting answers.
+async fn confirm_restarting(
+    stops: &RestartStops,
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> bool {
+    let (title, message) = restart_update_message(std::slice::from_ref(stops));
+    let Ok(answer) = window.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(&message),
+            &["Restart and Update", "Cancel"],
             cx,
         )
     }) else {

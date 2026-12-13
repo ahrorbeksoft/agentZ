@@ -11,6 +11,7 @@ use super::{AppUpdate, Updates, install};
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::server_client::{MachineStatus, ServerClient, VERSION};
+use crate::settings_page::stops_phrase;
 
 #[derive(Clone)]
 pub(crate) struct UpdatePlan {
@@ -38,9 +39,13 @@ pub(crate) struct ServerRow {
     pub(crate) to: String,
     /// This Mac's, moving to the app's update with it.
     pub(crate) with_app: bool,
-    /// What the dialog says beside it: that it goes with the app, or the turns running.
+    /// What the dialog says beside it: that it goes with the app, the turns running, or
+    /// what restarting stops.
     pub(crate) note: Option<String>,
     pub(crate) how: How,
+    /// It can't hand off, so it restarts, which the dialog asks about (round topic 8 A in
+    /// `design/windows/`).
+    pub(crate) restarts: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,12 +174,20 @@ fn server_row(
         None if server.needs_update() => (VERSION.to_string(), How::HandOff { executable: None }),
         None => return Ok(None),
     };
-    if how != How::Download && !server.can_update_server() {
-        return Err("too old to hand over; restart it in Settings › Machines".into());
-    }
     let turns = server.running_turns(cx).len();
     let with_app = is_local && behind_update.is_some();
-    let note = if with_app {
+    let restarts = server.restarts_to_update();
+    let note = if restarts {
+        let restart = match stops_phrase(turns, server.running_terminals(cx).len()) {
+            Some(stopped) => format!("restarts, stopping {stopped}"),
+            None => "restarts".to_string(),
+        };
+        Some(if with_app {
+            format!("server, with the app; {restart}")
+        } else {
+            restart
+        })
+    } else if with_app {
         Some("server, with the app".to_string())
     } else {
         match turns {
@@ -192,5 +205,6 @@ fn server_row(
         with_app,
         note,
         how,
+        restarts,
     }))
 }
