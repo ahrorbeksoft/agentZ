@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skills Sharing Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="skills-sharing" data-title="Sharing skills and setup across agents, projects and machines">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Skills sharing <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p><b>What there is today.</b> agentZ’s own skills (<code>skills/&lt;name&gt;/</code> in each machine’s data folder; Settings › Skills: Add from Folder…, Create a Skill) are linked, one link per skill, into every account’s skills folder, and skipped where the account’s agent has a skill of that name. agentZ never writes into an agent’s real home or <code>~/.agents/skills</code>. Shared’s skills live in the app’s data folder, and the app gives them to each machine while it’s connected to it. The pictures marked Today are rendered from the app’s own code.</p>
+<p><b>The gaps</b>, one section each: the skills your agents already have (in <code>~/.claude/skills</code>, <code>~/.codex/skills</code>, <code>~/.agents/skills</code>…) and the ones they make in threads reach no other agent, nor agentZ’s accounts of the same agent; a project’s <code>.claude/skills</code> or <code>.agents/skills</code> reaches only some agents; CLIs in agentZ’s terminals get none of agentZ’s skills; your own instructions (<code>CLAUDE.md</code>, <code>AGENTS.md</code>), commands and subagents stay with one agent; skills can’t come from GitHub or a catalog, nor follow their source; and Shared reaches a machine only while the app is connected to it.</p>
+<p><b>What each agent reads</b> comes from its own docs (December 2026), checked against agentZ’s descriptions in <code>crates/agentz_server/src/accounts/</code>: Claude Code <code>~/.claude/skills</code> and <code>.claude/skills</code>; Codex <code>~/.agents/skills</code> and <code>.agents/skills</code> (and still <code>$CODEX_HOME/skills</code> in 0.173, though its docs dropped it); Devin <code>~/.config/devin/skills</code>, <code>~/.agents/skills</code>, Claude’s and others’; Grok <code>~/.grok/skills</code>, <code>~/.agents/skills</code>, <code>.grok/skills</code>; Antigravity <code>~/.gemini/config/skills</code> and <code>.agents/skills</code>; Qoder <code>~/.qoder/skills</code> and <code>.qoder/skills</code>. Where a doc was vague the option says so. Nothing here was tried on a real agent.</p>
+<p><b>Where the options come from.</b> Zed loads <code>~/.agents/skills</code> and a trusted worktree’s <code>.agents/skills</code>, and moved its Rules into skills and one global <code>AGENTS.md</code>. t3code lists each agent’s own skills with switches per machine, project and thread, and imports MCP servers “Found in your agents”. The skills CLI (skills.sh), <code>gh skill</code> and Claude Code’s plugin marketplaces install from git and update by commit. Options marked <b>new</b> come from none of them. MCP sign-in, MCP across machines and MCP servers from the agents’ own configs are in the parallel round, <code>design/mcp-auth</code>; the technical plan for the likely picks is <code>design/skills-sharing/plan.md</code>.</p>
+<p><b>The mocks</b> use demo data: agentZ’s skills <code>review</code>, <code>release-notes</code>, <code>frontend-design</code>; Claude Code’s own <code>design-board</code>, <code>frontend-design</code>, <code>prune-tests</code>, linked from <code>~/code/skills</code> as many people keep them; <code>find-skills</code> in <code>~/.agents/skills</code>; the project storefront with <code>.claude/skills/deploy</code> and <code>.agents/skills/db-migrate</code>; your machines This Mac, proton (a VPS on your tailnet), devbox1 (SSH) and studio (off).</p>`;
+</script>
+<script src="mock-skills.js"></script>
+<script src="topics-agents.js"></script>
+<script src="topics-projects.js"></script>
+<script src="topics-setup.js"></script>
+<script src="topics-sources.js"></script>
+<script src="topics-machines.js"></script>
+<script src="topics-more.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
