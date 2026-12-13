@@ -117,7 +117,7 @@ impl Server {
         }
     }
 
-    /// Reads the account now, unless a read of it is under way. A read that fails leaves the
+    /// Reads the account now, or once the read of it under way ends. A read that fails leaves the
     /// last one, and says why until one works (Add Account's dialog shows it); a logged-out
     /// account keeps what it had too.
     pub(super) fn read_account(
@@ -127,6 +127,10 @@ impl Server {
         reader: Reader,
     ) {
         if !self.reading_accounts.insert((agent_id.clone(), account)) {
+            // The read under way runs with what the account had as it started (its Network
+            // exit's route, its login), so another follows it.
+            self.accounts_to_read_again
+                .insert((agent_id.clone(), account));
             return;
         }
         self.accounts.update(agent_id, |accounts| {
@@ -154,7 +158,13 @@ impl Server {
                     server.back_off(&agent_id, account, ReadFailure::of(&error));
                 }
             }
+            let key = (agent_id.clone(), account);
+            let read_again = server.accounts_to_read_again.remove(&key);
             server.wait_for_limits_found(&agent_id, account, started);
+            // Unless a read started just now, with what the account has now.
+            if read_again && !server.reading_accounts.contains(&key) {
+                server.read_account_if_it_can(&agent_id, account);
+            }
         });
     }
 
