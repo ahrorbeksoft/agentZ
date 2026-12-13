@@ -138,9 +138,11 @@ pub async fn connect_local_stream(socket: &Path) -> std::io::Result<BoxedByteStr
         use interprocess::ConnectWaitMode;
         use interprocess::os::windows::named_pipe::{pipe_mode, tokio::DuplexPipeStream};
 
+        // Waits only while the pipe exists with every instance taken: the server makes the
+        // next one after each connection, which a busy machine can hold up for seconds.
         return DuplexPipeStream::<pipe_mode::Bytes>::connect_by_path_with_wait_mode(
             socket,
-            ConnectWaitMode::Timeout(Duration::from_secs(1)),
+            ConnectWaitMode::Timeout(Duration::from_secs(5)),
         )
         .await
         .map(|stream| Box::new(stream) as BoxedByteStream);
