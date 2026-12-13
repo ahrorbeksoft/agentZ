@@ -33,6 +33,7 @@ mod model_picker;
 mod new_space_picker;
 mod new_thread_modal;
 mod open_in_editor;
+mod pair_modal;
 mod pairing;
 mod project_copies;
 mod project_icon_picker;

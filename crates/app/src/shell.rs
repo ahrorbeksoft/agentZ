@@ -20,7 +20,6 @@ use crate::confirm_dialog::ConfirmDialog;
 use crate::diagnostics;
 use crate::diff_panel::{DiffPanel, UndoRevert};
 use crate::go_to_picker::Place;
-use crate::machine_modal::MachineModal;
 use crate::new_thread_modal::NewThreadModal;
 use crate::project_switcher::ProjectSwitcher;
 use crate::settings_page::{AccountDialog, SettingsPage};
@@ -183,7 +182,8 @@ pub struct Shell {
     new_thread_modal: Option<(Entity<NewThreadModal>, Vec<Subscription>)>,
     add_project_modal: Option<(Entity<AddProjectModal>, Vec<Subscription>)>,
     worktree_modal: Option<(Entity<WorktreeModal>, Vec<Subscription>)>,
-    machine_modal: Option<(Entity<MachineModal>, Subscription)>,
+    /// Add or edit a machine: over SSH in the app, by pairing in a browser.
+    machine_modal: Option<(AnyView, Subscription)>,
     confirm_dialog: Option<(Entity<ConfirmDialog>, Subscription)>,
     /// An agent's account dialog, over Settings. A confirmation it asks for shows in its place.
     account_dialog: Option<(Entity<AccountDialog>, Subscription)>,
@@ -812,11 +812,7 @@ impl Render for Shell {
                             .as_ref()
                             .map(|(modal, _)| AnyView::from(modal.clone()))
                     })
-                    .or_else(|| {
-                        self.machine_modal
-                            .as_ref()
-                            .map(|(modal, _)| AnyView::from(modal.clone()))
-                    })
+                    .or_else(|| self.machine_modal.as_ref().map(|(modal, _)| modal.clone()))
                     .or_else(|| {
                         self.confirm_dialog
                             .as_ref()

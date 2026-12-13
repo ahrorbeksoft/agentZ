@@ -303,12 +303,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        fn dismiss<Modal>(
+            this: &mut Shell,
+            _: &Entity<Modal>,
+            _: &DismissEvent,
+            window: &mut Window,
+            cx: &mut Context<Shell>,
+        ) {
+            this.dismiss_modal(window, cx);
+        }
+        // Decision 13 B: a browser adds machines by pairing with them.
+        #[cfg(target_family = "wasm")]
+        if profile.is_none() {
+            let modal = cx.new(|cx| crate::pair_modal::PairModal::new(window, cx));
+            let subscription = cx.subscribe_in(&modal, window, dismiss);
+            self.machine_modal = Some((modal.into(), subscription));
+            cx.notify();
+            return;
+        }
         let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
-        let subscription =
-            cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
-                this.dismiss_modal(window, cx);
-            });
-        self.machine_modal = Some((modal, subscription));
+        let subscription = cx.subscribe_in(&modal, window, dismiss);
+        self.machine_modal = Some((modal.into(), subscription));
         cx.notify();
     }
 

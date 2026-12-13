@@ -163,7 +163,10 @@ impl SettingsPage {
     /// and the form that adds or edits one (herdr's endpoints).
     pub(super) fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let profiles = self.app_settings.read(cx).settings().machines.clone();
-        let mut rows = vec![self.render_machine_row(None, cx)];
+        let mut rows = Vec::new();
+        // A browser has no machine of its own (decision 13 B).
+        #[cfg(not(target_family = "wasm"))]
+        rows.push(self.render_machine_row(None, cx));
         rows.extend(
             profiles
                 .iter()
@@ -231,7 +234,10 @@ impl SettingsPage {
             None => crate::machines::LOCAL_MACHINE_NAME.into(),
         };
         let transport = match profile {
+            #[cfg(not(target_family = "wasm"))]
             Some(profile) => format!("SSH {}", profile.target),
+            #[cfg(target_family = "wasm")]
+            Some(profile) => profile.target.clone(),
             None => "Local".to_string(),
         };
         let connection = match &client {
@@ -320,16 +326,19 @@ impl SettingsPage {
                     this.confirm_restart_server(Machines::local(cx), window, cx)
                 }))
         });
-        let edit_button = profile.map(|profile| {
-            let profile = profile.clone();
-            IconButton::new(element_id("edit"), IconName::Pencil)
-                .icon_size(IconSize::Small)
-                .icon_color(Color::Muted)
-                .tooltip(Tooltip::text("Edit…"))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(SettingsPageEvent::EditMachine(Some(profile.clone())))
-                }))
-        });
+        // A paired machine's address and name come from pairing; there's nothing to edit.
+        let edit_button = profile
+            .filter(|_| cfg!(not(target_family = "wasm")))
+            .map(|profile| {
+                let profile = profile.clone();
+                IconButton::new(element_id("edit"), IconName::Pencil)
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Muted)
+                    .tooltip(Tooltip::text("Edit…"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SettingsPageEvent::EditMachine(Some(profile.clone())))
+                    }))
+            });
         let remove_button = profile.map(|profile| {
             let id = profile.id;
             let name = label.clone();
@@ -445,7 +454,16 @@ impl SettingsPage {
                 this.update(cx, |this, cx| {
                     this.app_settings.update(cx, |store, cx| {
                         store.update(
-                            |settings| settings.machines.retain(|profile| profile.id != id),
+                            |settings| {
+                                // A browser forgets the machine's device token with it.
+                                #[cfg(target_family = "wasm")]
+                                if let Some(profile) =
+                                    settings.machines.iter().find(|profile| profile.id == id)
+                                {
+                                    crate::web_storage::forget_token(&profile.target).log_err();
+                                }
+                                settings.machines.retain(|profile| profile.id != id)
+                            },
                             cx,
                         )
                     });
