@@ -197,6 +197,10 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
+        // A browser's code where browsers come in and apps don't (This network off), and
+        // always from a browser, which pairs other browsers.
+        let browsers = status.settings.browsers
+            && (cfg!(target_family = "wasm") || !status.settings.this_network);
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
@@ -212,7 +216,7 @@ impl SettingsPage {
             })
             .on_click(cx.listener({
                 let client = client.clone();
-                move |this, _, _, cx| this.pair_device(machine, client.clone(), cx)
+                move |this, _, _, cx| this.pair_device(machine, client.clone(), browsers, cx)
             }));
         let paired = self
             .sharing_page
@@ -449,13 +453,14 @@ impl SettingsPage {
         &mut self,
         machine: MachineId,
         client: Entity<ServerClient>,
+        browsers: bool,
         cx: &mut Context<Self>,
     ) {
         self.sharing_page.paired = None;
         self.sharing_page.error = None;
         let created = client
             .read(cx)
-            .network_request(NetworkRequest::CreatePairing, cx);
+            .network_request(NetworkRequest::CreatePairing { browsers }, cx);
         self.sharing_page.waiting = Some(cx.spawn(async move |this, cx| {
             let offer = match created.await {
                 Ok(NetworkResponse::Pairing(offer)) => offer,

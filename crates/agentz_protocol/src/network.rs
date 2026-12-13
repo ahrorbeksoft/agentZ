@@ -232,7 +232,9 @@ pub enum NetworkRequest {
     /// status.
     Set(NetworkSettings),
     /// Pair a Device: a new [`NetworkResponse::Pairing`]. Refused while nothing listens.
-    CreatePairing,
+    /// For a browser, its address is the machine's tailnet name while `tailscale serve`
+    /// serves it, the only way a browser reaches it from elsewhere.
+    CreatePairing { browsers: bool },
     /// Answered with [`NetworkResponse::Paired`] once a device uses the offer, or an error once
     /// it expires or is withdrawn.
     WaitForPairing(u64),

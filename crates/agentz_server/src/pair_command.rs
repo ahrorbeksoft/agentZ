@@ -73,7 +73,16 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
     if let Some(error) = &status.error {
         bail!("the server can't listen: {error}");
     }
-    let offer = match network(&connection, NetworkRequest::CreatePairing).await? {
+    // A browser's code where Browsers is on, unless only This network was asked for.
+    let for_browsers = browsers || (!this_network && status.settings.browsers);
+    let offer = match network(
+        &connection,
+        NetworkRequest::CreatePairing {
+            browsers: for_browsers,
+        },
+    )
+    .await?
+    {
         NetworkResponse::Pairing(offer) => offer,
         response => bail!("unexpected response: {response:?}"),
     };

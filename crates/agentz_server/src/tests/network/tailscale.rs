@@ -199,6 +199,29 @@ async fn browsers_turn_tailscale_serve_on_and_off() {
     listen(&server, &mut client, settings(true, true)).await;
     assert_eq!(fake.changes().len(), 1);
 
+    // A browser's code names the tailnet name `tailscale serve` serves (round topic 9 A),
+    // where a browser elsewhere reaches it; an app's names the listener's address.
+    let for_browser = match network(
+        &mut client,
+        NetworkRequest::CreatePairing { browsers: true },
+    )
+    .await
+    {
+        NetworkResponse::Pairing(offer) => offer,
+        response => panic!("unexpected response: {response:?}"),
+    };
+    assert_eq!(for_browser.address, "devbox1.tail4c2e.ts.net");
+    assert!(
+        for_browser
+            .link
+            .starts_with("https://agent.1lc.uz/pair#devbox1.tail4c2e.ts.net/")
+    );
+    let for_app = create_pairing(&mut client).await;
+    assert!(
+        for_app.address.ends_with(&format!(":{port}")),
+        "{for_app:?}"
+    );
+
     listen(&server, &mut client, settings(false, true)).await;
     assert_eq!(fake.changes()[1], "serve --https=443 off");
     assert_eq!(status(&mut client).await.tailscale.serve_url, None);
