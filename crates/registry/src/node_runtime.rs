@@ -42,6 +42,7 @@ impl Node {
     /// configs, as in Zed, so the user's `.npmrc` (made for their own Node) doesn't apply.
     pub(crate) fn npm(&self, subcommand: &str, args: &[&str]) -> tokio::process::Command {
         match self {
+            #[cfg_attr(not(windows), allow(unused_variables))]
             Node::System { node, npm } => {
                 #[cfg(windows)]
                 if let Some(npm_cli) = system_npm_cli(node) {
