@@ -154,12 +154,15 @@ pub fn get_powershell() -> Option<String> {
 #[cfg(target_os = "windows")]
 pub fn get_windows_system_shell() -> String {
     static CMD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        log::warn!("Powershell not found, falling back to `cmd`");
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        std::path::PathBuf::from(system_root)
-            .join("System32\\cmd.exe")
-            .to_string_lossy()
-            .into_owned()
+        log::warn!("Powershell not found, falling back to `%ComSpec%`");
+        std::env::var("ComSpec").unwrap_or_else(|_| {
+            let system_root =
+                std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            std::path::PathBuf::from(system_root)
+                .join("System32\\cmd.exe")
+                .to_string_lossy()
+                .into_owned()
+        })
     });
     get_powershell().unwrap_or_else(|| (*CMD).clone())
 }

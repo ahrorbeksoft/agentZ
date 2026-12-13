@@ -250,14 +250,28 @@ impl Server {
     ) -> Option<(String, Vec<String>)> {
         match (&self.terminal_shell, command) {
             (Some(shell), None) => Some((shell.clone(), Vec::new())),
+            #[cfg(unix)]
             (Some(shell), Some(command)) => Some((shell.clone(), vec!["-c".into(), command])),
+            #[cfg(windows)]
+            (Some(shell), Some(command)) => {
+                let kind = util::shell::ShellKind::new(shell, true);
+                Some((shell.clone(), kind.args_for_shell(false, command)))
+            }
             (None, None) => None,
             // A login, interactive shell, so the command finds what the user's shell setup puts
-            // on `PATH` (Zed loads its environment the same way).
+            // on `PATH` (Zed loads its environment the same way). Windows has no login shell:
+            // its system shell runs the command directly.
+            #[cfg(unix)]
             (None, Some(command)) => Some((
                 util::shell::get_system_shell(),
                 vec!["-l".into(), "-i".into(), "-c".into(), command],
             )),
+            #[cfg(windows)]
+            (None, Some(command)) => {
+                let shell = util::shell::get_system_shell();
+                let kind = util::shell::ShellKind::new(&shell, true);
+                Some((shell, kind.args_for_shell(false, command)))
+            }
         }
     }
 
