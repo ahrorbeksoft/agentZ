@@ -43,7 +43,8 @@ pub(super) struct ExitState {
 struct ExitListening {
     address: SocketAddr,
     route: DeviceRoute,
-    accept: tokio::task::AbortHandle,
+    /// Owns the listener: it closes once the task has ended.
+    accept: tokio::task::JoinHandle<()>,
     /// A copy of the socket, for the server this one hands off to.
     #[cfg(unix)]
     socket: std::net::TcpListener,
@@ -114,7 +115,10 @@ impl Network {
         if wanted == current {
             return;
         }
-        self.stop_exit_listening(wanted.is_empty());
+        let stopped = self.stop_exit_listening(wanted.is_empty());
+        // As the devices' listeners do (`Network::listen_on`).
+        let wait_for_port = wait_for_port || !stopped.is_empty();
+        super::closed(stopped).await;
         if wanted.is_empty() {
             self.poke();
             return;
@@ -179,11 +183,7 @@ impl Network {
                 }
             };
             log::info!("the Agent HTTPS exit listens on {address}");
-            let accept = self
-                .inner
-                .runtime
-                .spawn(accept(self.clone(), listener))
-                .abort_handle();
+            let accept = self.inner.runtime.spawn(accept(self.clone(), listener));
             exit.listening.push(ExitListening {
                 address,
                 route,
@@ -213,20 +213,24 @@ impl Network {
             .ok()
     }
 
-    /// Stops accepting; with `close_tunnels`, the tunnels open through it end too.
-    fn stop_exit_listening(&self, close_tunnels: bool) {
+    /// Stops accepting; with `close_tunnels`, the tunnels open through it end too. Returns the
+    /// accepting tasks, whose listeners close once they've ended.
+    fn stop_exit_listening(&self, close_tunnels: bool) -> Vec<tokio::task::JoinHandle<()>> {
         let mut exit = self.inner.exit.lock();
+        let mut stopped = Vec::new();
         for listening in exit.listening.drain(..) {
             log::info!(
                 "the Agent HTTPS exit stopped listening on {}",
                 listening.address
             );
             listening.accept.abort();
+            stopped.push(listening.accept);
         }
         if close_tunnels {
             exit.tunnels.clear();
         }
         exit.error = None;
+        stopped
     }
 
     /// The sockets the server this one hands off to takes over.

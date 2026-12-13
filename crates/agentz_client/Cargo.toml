@@ -45,6 +45,12 @@ web-sys = { workspace = true, features = ["BinaryType", "CloseEvent", "Event", "
 
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2.4.11", features = ["tokio"] }
+# Which process listens on a forwarded port (`ssh/forwards/listeners.rs`).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+] }
 
 [dev-dependencies]
 agentz_server.workspace = true
