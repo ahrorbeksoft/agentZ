@@ -33,7 +33,9 @@ mod links;
 mod pty;
 mod replay;
 mod screen;
-#[cfg(test)]
+// The process tests use Unix shells, PTY inheritance and signal exit statuses. Windows'
+// ConPTY behavior is covered by the server binary tests and manual verification instead.
+#[cfg(all(test, unix))]
 mod tests;
 
 #[cfg(unix)]
@@ -55,6 +57,10 @@ pub(crate) struct TerminalSpawn {
     pub cwd: PathBuf,
     /// Added to the server's own environment.
     pub env: HashMap<String, String>,
+    /// Removed from the server's own environment. Windows needs this in the PTY's
+    /// environment block; Unix login terminals use `/usr/bin/env -u` instead.
+    #[serde(default)]
+    pub env_remove: Vec<String>,
 }
 
 /// `program` with `args`, run without the variables `removed`: a terminal only adds to the
@@ -189,6 +195,21 @@ impl Terminal {
         on_event: Arc<dyn Fn(AlacEvent) + Send + Sync>,
     ) -> Result<Self> {
         let mut env = spawn.env.clone();
+        #[cfg(windows)]
+        if !spawn.env_remove.is_empty() {
+            let removed: std::collections::HashSet<String> = spawn
+                .env_remove
+                .iter()
+                .map(|variable| variable.to_uppercase())
+                .collect();
+            let mut full: HashMap<String, String> = std::env::vars()
+                .filter(|(name, _)| !removed.contains(&name.to_uppercase()))
+                .collect();
+            // Once the whole parent environment is here, alacritty's merge can't bring a
+            // removed variable back; the terminal's own additions still override it.
+            full.extend(env);
+            env = full;
+        }
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         env.insert("TERM_PROGRAM".into(), "agentZ".into());

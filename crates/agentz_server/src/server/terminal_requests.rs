@@ -240,6 +240,7 @@ impl Server {
                 .thread_folder(thread_id)
                 .context("no such project")?,
             env: self.terminal_env(Some(thread_id)),
+            env_remove: Vec::new(),
         })
     }
 

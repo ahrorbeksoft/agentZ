@@ -232,6 +232,7 @@ impl Server {
             program: self.terminal_program(terminal.command.clone()),
             cwd,
             env: self.terminal_env(None),
+            env_remove: Vec::new(),
         })
     }
 

@@ -53,15 +53,25 @@ impl Server {
             .into_iter()
             .filter(|variable| !env.contains_key(variable))
             .collect();
-        let program = without_variables(
-            command.path.to_string_lossy().into_owned(),
-            command.args,
+        #[cfg(unix)]
+        let (program, env_remove) = (
+            without_variables(
+                command.path.to_string_lossy().into_owned(),
+                command.args,
+                removed,
+            ),
+            Vec::new(),
+        );
+        #[cfg(windows)]
+        let (program, env_remove) = (
+            (command.path.to_string_lossy().into_owned(), command.args),
             removed,
         );
         let spawn = TerminalSpawn {
             program: Some(program),
             cwd: thread.state.cwd.clone(),
             env,
+            env_remove,
         };
         self.update_thread(connection, AgentThread::terminal_login_started)?;
         self.terminals.logins.insert(connection, method_id);
@@ -231,6 +241,7 @@ impl Server {
                 program: Some((program, args)),
                 cwd,
                 env,
+                env_remove: Vec::new(),
             },
             TerminalSize::default(),
         )?;
