@@ -25,6 +25,7 @@ use agentz_protocol::artifacts::{Artifact, PageTheme};
 
 mod found;
 mod login_pushes;
+pub(crate) mod network_exits;
 mod project_groups;
 mod relay;
 mod sync;

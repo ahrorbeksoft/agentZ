@@ -441,6 +441,7 @@ impl Server {
         else {
             return;
         };
+        let release_exit = self.only_one_through(agent_id, account, &from.machine_id);
         self.runtime.spawn(async move {
             for address in &access.addresses {
                 let told = agentz_client::network::pull_synced_login(
@@ -448,7 +449,7 @@ impl Server {
                     &from.machine_id,
                     &access.fingerprint,
                     &access.token,
-                    SyncPull::Stop,
+                    SyncPull::Stop { release_exit },
                 )
                 .await;
                 if told.is_ok() {
@@ -457,6 +458,34 @@ impl Server {
             }
             log::info!("couldn't tell {} to stop syncing", from.machine_name);
         });
+    }
+
+    /// Whether the account is the only one here going out through `machine_id`'s exit, so
+    /// that machine's credential for this one goes with it.
+    pub(in crate::server) fn only_one_through(
+        &self,
+        agent_id: &AgentId,
+        account: AccountId,
+        machine_id: &str,
+    ) -> bool {
+        let mut through = self
+            .accounts
+            .all()
+            .iter()
+            .flat_map(|(found_agent, accounts)| {
+                accounts
+                    .accounts
+                    .iter()
+                    .filter(|found| {
+                        found
+                            .choices
+                            .network_exit
+                            .as_ref()
+                            .is_some_and(|exit| exit.machine_id == machine_id)
+                    })
+                    .map(move |found| (found_agent, found.id))
+            });
+        through.next() == Some((agent_id, account)) && through.next().is_none()
     }
 
     /// The long-lived token a synced account's agent runs on, in its description's variable.

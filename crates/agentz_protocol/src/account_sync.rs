@@ -212,7 +212,8 @@ pub enum AccountSyncRequest {
         machine_id: String,
         on: bool,
     },
-    /// On the source: Sharing's Revoke, every account synced to the machine.
+    /// On the source: Sharing's Revoke, every account synced to the machine, and its
+    /// credential for the Agent HTTPS exit.
     RevokeMachine { machine_id: String },
     /// On the source: runs `claude setup-token` again, after one that failed or was closed.
     MakeLongLivedLogin {
@@ -257,8 +258,10 @@ pub enum SyncPull {
     /// The latest login. `renew` has Codex renew its login first, when it nears its end
     /// or the vendor refused the copy.
     Latest { renew: bool },
-    /// Stop syncing here: Remove on the target.
-    Stop,
+    /// Stop syncing here: Remove on the target. `release_exit` when the removed account was
+    /// the target's last one going out through the source's Agent HTTPS exit, whose credential
+    /// for the target then goes too.
+    Stop { release_exit: bool },
 }
 
 #[cfg(test)]

@@ -1,24 +1,17 @@
 //! Sharing's Agent HTTPS exit (design/account-sync, topics 5 A and 9 A): a fourth switch under
 //! Network access, off by default and greyed while This network and Tailscale are both off,
-//! saying where it listens, with the vendors' hosts on hover; and "Your machines using <this
-//! machine>", each machine given a credential for it with the accounts that went through it
-//! and when, with Revoke.
-//!
-//! The account sync round adds the accounts synced to each machine to the same list, and its
-//! Revoke stops those too; this builds the exit's part.
+//! saying where it listens, with the vendors' hosts on hover. The machines given a credential
+//! for it are in Sharing's one list of machines using this one (`machines_using`).
 
-use std::time::{Duration, UNIX_EPOCH};
-
-use agentz_protocol::https_exit::{EXIT_HOSTS, ExitMachine, ExitStatus};
-use agentz_protocol::network::{DeviceRoute, NetworkRequest, NetworkStatus};
+use agentz_protocol::https_exit::{EXIT_HOSTS, ExitStatus};
+use agentz_protocol::network::{DeviceRoute, NetworkStatus};
 use gpui::{AnyElement, Context, Entity};
 use ui::{Tooltip, prelude::*};
 
-use super::{network_switch, set_network};
+use super::network_switch;
 use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
-use crate::settings_page::rows::{render_row_with_details, render_section};
-use crate::sidebar::format_relative_time;
+use crate::settings_page::rows::render_row_with_details;
 
 impl SettingsPage {
     /// The Agent HTTPS exit's switch, for Network access's section.
@@ -76,45 +69,6 @@ impl SettingsPage {
         };
         render_row_with_details("Agent HTTPS exit", description, details, control, cx)
     }
-
-    /// The machines given a credential for the exit, with Revoke; nothing while there are none
-    /// and it's off.
-    pub(super) fn render_exit_machines(
-        &self,
-        client: &Entity<ServerClient>,
-        status: &NetworkStatus,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let machines = &status.exit.machines;
-        if machines.is_empty() && !status.settings.https_exit {
-            return None;
-        }
-        let label = self.machines.read(cx).label(self.agents_machine, cx);
-        let rows = if machines.is_empty() {
-            vec![
-                h_flex()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        Label::new("No machines yet. Pick this one as an account’s Network exit.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            ]
-        } else {
-            machines
-                .iter()
-                .enumerate()
-                .map(|(index, machine)| render_exit_machine(client, index, machine, cx))
-                .collect()
-        };
-        Some(render_section(
-            format!("Your machines using {label}"),
-            rows,
-            cx,
-        ))
-    }
 }
 
 /// "On 100.88.0.4:7401 (Tailscale) and 192.168.1.20:7401 (this network)".
@@ -160,83 +114,4 @@ fn render_hosts() -> AnyElement {
                 )
         }))
         .into_any_element()
-}
-
-fn render_exit_machine(
-    client: &Entity<ServerClient>,
-    index: usize,
-    machine: &ExitMachine,
-    cx: &mut Context<SettingsPage>,
-) -> AnyElement {
-    let machine_id = machine.machine_id.clone();
-    let page = cx.entity().downgrade();
-    let client = client.clone();
-    h_flex()
-        .debug_selector(move || format!("sharing-exit-machine-{index}"))
-        .px_4()
-        .py(px(9.))
-        .gap_6()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .child(
-                            Icon::new(IconName::Server)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(Label::new(machine.name.clone())),
-                )
-                .child(
-                    Label::new(exit_machine_line(machine, crate::clock::now()))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                ),
-        )
-        .child(
-            div()
-                .debug_selector(move || format!("sharing-exit-revoke-{index}"))
-                .child(
-                    Button::new(("sharing-exit-revoke", index), "Revoke")
-                        .style(ButtonStyle::Subtle)
-                        .label_size(LabelSize::Small)
-                        .on_click(move |_, _, cx| {
-                            set_network(
-                                &page,
-                                &client,
-                                NetworkRequest::RevokeExit(machine_id.clone()),
-                                cx,
-                            )
-                        }),
-                ),
-        )
-        .into_any_element()
-}
-
-/// "Claude Agent · Work (exits here) · used 2m ago", or "Not used yet".
-pub(super) fn exit_machine_line(machine: &ExitMachine, now: std::time::SystemTime) -> String {
-    let accounts: Vec<String> = machine
-        .accounts
-        .iter()
-        .map(|account| format!("{} (exits here)", account.label))
-        .collect();
-    let used = match machine.last_used {
-        Some(last_used) => {
-            let last_used = UNIX_EPOCH + Duration::from_millis(last_used);
-            match format_relative_time(last_used, now).as_str() {
-                "now" => "used now".to_string(),
-                ago => format!("used {ago} ago"),
-            }
-        }
-        None => "Not used yet".to_string(),
-    };
-    if accounts.is_empty() {
-        used
-    } else {
-        format!("{} · {used}", accounts.join(" · "))
-    }
 }

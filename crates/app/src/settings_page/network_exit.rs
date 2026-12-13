@@ -1,16 +1,17 @@
 //! An account's Network exit (design/account-sync, topics 4 A, 6 B and 11 A): a row on every
 //! account's card, a dropdown of Direct (this machine) and each of your other machines, those
 //! whose Agent HTTPS exit is off marked "Exit off". Picking one asks that machine's server for
-//! a credential for this machine ([`NetworkRequest::GrantExit`]) and gives it to this
+//! a credential for this machine (`NetworkRequest::GrantExit`) and gives it to this
 //! machine's server with the account ([`Request::SetNetworkExit`]): servers don't talk to each
-//! other, the app talks to both. A machine whose exit is off asks first, and Turn On turns it
-//! on there. While the exit can't be reached, the row says so in red.
+//! other, the app talks to both ([`network_exits`]). A machine whose exit is off asks first,
+//! and Turn On turns it on there. While the exit can't be reached, the row says so in red. A
+//! synced account's row is its source's route switch too: changing it here tells the source.
 
 use agentz_protocol::Request;
+use agentz_protocol::account_sync::AccountSyncRequest;
 use agentz_protocol::accounts::AccountId;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::https_exit::NetworkExit;
-use agentz_protocol::network::{NetworkRequest, NetworkResponse};
-use anyhow::{Context as _, anyhow};
 use gpui::{AnyElement, Context, Entity, Window};
 use ui::{ContextMenu, DropdownMenu, prelude::*};
 use util::ResultExt as _;
@@ -19,7 +20,7 @@ use super::account_entries::account_selector;
 use super::rows::on_page;
 use super::{AVATAR_SIZE, SettingsPage, SettingsPageEvent};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::machines::MachineId;
+use crate::machines::{MachineId, network_exits};
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
 
@@ -252,33 +253,9 @@ impl SettingsPage {
         source: Entity<ServerClient>,
         cx: &mut Context<Self>,
     ) {
-        let status = source.read(cx).network_request(NetworkRequest::Status, cx);
-        let name = source.read(cx).label().clone();
+        let turned_on = network_exits::turn_on_exit(&source, cx);
         cx.spawn(async move |this, cx| {
-            let turned_on = async {
-                let NetworkResponse::Status(status) = status.await? else {
-                    return Err(anyhow!("{name} didn't say how it's reached"));
-                };
-                let mut settings = status.settings;
-                settings.https_exit = true;
-                let set = cx.update(|cx| {
-                    source
-                        .read(cx)
-                        .network_request(NetworkRequest::Set(settings), cx)
-                });
-                let NetworkResponse::Status(status) = set.await? else {
-                    return Err(anyhow!("{name} didn't say how it's reached"));
-                };
-                anyhow::ensure!(
-                    !status.exit.listening.is_empty(),
-                    "{}",
-                    status.exit.error.unwrap_or_else(|| format!(
-                        "Turn on This network or Tailscale in {name}’s Sharing first."
-                    ))
-                );
-                Ok(())
-            }
-            .await;
+            let turned_on = turned_on.await;
             this.update(cx, |this, cx| match turned_on {
                 Ok(()) => this.set_network_exit(account, Some(source), cx),
                 Err(error) => this.show_network_exit_error(&error, cx),
@@ -289,7 +266,8 @@ impl SettingsPage {
     }
 
     /// Sets the account's exit: Direct with `None`, else through `source`, with the credential
-    /// its server grants this machine.
+    /// its server grants this machine. A synced account's source learns of it too, for its
+    /// picker's route switch: one setting, shown in both places (topic 3 C).
     fn set_network_exit(
         &mut self,
         account: AccountId,
@@ -300,44 +278,14 @@ impl SettingsPage {
             return;
         };
         let agent_id = panel.agent_id.clone();
-        let Some(source) = source else {
-            let request = Request::SetNetworkExit {
-                agent_id,
-                account,
-                exit: None,
-            };
-            self.send_account_request(request, "Couldn't change the Network exit", cx);
-            return;
-        };
         let target = self.agents_client(cx);
-        let (machine_id, name) = {
-            let target = target.read(cx);
-            (target.machine_id(), target.label().to_string())
+        self.tell_sync_source(&agent_id, account, source.as_ref(), cx);
+        let set = match &source {
+            Some(source) => network_exits::exit_through(source, &target, agent_id, account, cx),
+            None => network_exits::exit_direct(&target, agent_id, account, cx),
         };
-        let Some(machine_id) = machine_id else {
-            self.show_network_exit_error(&anyhow!("{name} isn't connected."), cx);
-            return;
-        };
-        let granted = source
-            .read(cx)
-            .network_request(NetworkRequest::GrantExit { machine_id, name }, cx);
         cx.spawn(async move |this, cx| {
-            let set = async {
-                let NetworkResponse::ExitGrant(grant) = granted.await? else {
-                    return Err(anyhow!("expected the exit's credential"));
-                };
-                let response = cx.update(|cx| {
-                    target.read(cx).request(Request::SetNetworkExit {
-                        agent_id,
-                        account,
-                        exit: Some(grant),
-                    })
-                });
-                response.await.context("setting the account's exit")?;
-                anyhow::Ok(())
-            }
-            .await;
-            if let Err(error) = set {
+            if let Err(error) = set.await {
                 this.update(cx, |this, cx| this.show_network_exit_error(&error, cx))
                     .log_err();
             }
@@ -345,7 +293,46 @@ impl SettingsPage {
         .detach();
     }
 
-    fn show_network_exit_error(&mut self, error: &anyhow::Error, cx: &mut Context<Self>) {
+    /// A synced account's exit changed here: its source's route switch for this machine
+    /// follows, while the app has the source.
+    fn tell_sync_source(
+        &self,
+        agent_id: &AgentId,
+        account: AccountId,
+        exit: Option<&Entity<ServerClient>>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.agents_client(cx);
+        let from = target
+            .read(cx)
+            .accounts(agent_id)
+            .account(account)
+            .and_then(|found| found.synced_from.clone())
+            .filter(|from| !from.stopped);
+        let (Some(from), Some(machine_id)) = (from, target.read(cx).machine_id()) else {
+            return;
+        };
+        let Some(source) = super::account_sync::connected_client(&from.machine_id, cx) else {
+            return;
+        };
+        let on = exit.is_some_and(|exit| exit.read(cx).machine_id() == Some(from.machine_id));
+        let request = source
+            .read(cx)
+            .request(Request::AccountSync(AccountSyncRequest::SetRoute {
+                agent_id: agent_id.clone(),
+                account: from.account,
+                machine_id,
+                on,
+            }));
+        cx.background_spawn(async move { request.await.log_err() })
+            .detach();
+    }
+
+    pub(super) fn show_network_exit_error(
+        &mut self,
+        error: &anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(panel) = self.agent_panel_mut() {
             panel.account_error =
                 Some(format!("Couldn't change the Network exit: {error:#}").into());

@@ -43,6 +43,7 @@ mod permissions;
 mod project_page;
 mod search;
 mod server_update;
+mod synced_exits;
 
 pub(super) fn listing(id: &str, name: &str, install_state: InstallState) -> AgentListing {
     AgentListing {

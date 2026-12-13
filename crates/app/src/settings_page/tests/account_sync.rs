@@ -10,12 +10,12 @@ use agentz_protocol::account_sync::{
 
 use super::*;
 
-const SOURCE_ID: &str = "source-machine";
-const PROTON_ID: &str = "proton-machine";
+pub(super) const SOURCE_ID: &str = "source-machine";
+pub(super) const PROTON_ID: &str = "proton-machine";
 
-type Sent = Rc<RefCell<Vec<Request>>>;
+pub(super) type Sent = Rc<RefCell<Vec<Request>>>;
 
-fn support(login_sync: LoginSyncSupport) -> AccountSupport {
+pub(super) fn support(login_sync: LoginSyncSupport) -> AccountSupport {
     AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         reads_usage: true,
@@ -24,7 +24,7 @@ fn support(login_sync: LoginSyncSupport) -> AccountSupport {
     }
 }
 
-fn email(address: &str) -> Option<AccountStatus> {
+pub(super) fn email(address: &str) -> Option<AccountStatus> {
     Some(AccountStatus {
         email: Some(address.into()),
         plan: Some("Max".into()),
@@ -33,7 +33,7 @@ fn email(address: &str) -> Option<AccountStatus> {
 }
 
 /// A test machine whose server records what it's asked, and answers `answer`'s.
-fn machine(
+pub(super) fn machine(
     machine: MachineId,
     label: &str,
     machine_id: &str,
@@ -74,7 +74,7 @@ fn machine(
     client
 }
 
-fn mock_listing(login_sync: LoginSyncSupport) -> AgentListing {
+pub(super) fn mock_listing(login_sync: LoginSyncSupport) -> AgentListing {
     let mut listing = listing(
         "mock",
         "Mock",
@@ -87,7 +87,7 @@ fn mock_listing(login_sync: LoginSyncSupport) -> AgentListing {
     listing
 }
 
-fn click(selector: &'static str, cx: &mut gpui::VisualTestContext) {
+pub(super) fn click(selector: &'static str, cx: &mut gpui::VisualTestContext) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is shown"));
@@ -95,7 +95,7 @@ fn click(selector: &'static str, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn synced_from(error: Option<&str>) -> SyncedFrom {
+pub(super) fn synced_from(error: Option<&str>) -> SyncedFrom {
     SyncedFrom {
         machine_id: SOURCE_ID.into(),
         machine_name: "studio".into(),
@@ -386,8 +386,8 @@ fn the_app_pushes_changed_logins_and_sharing_revokes_them(cx: &mut TestAppContex
         client.set_network_for_test(Default::default(), cx)
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("sharing-synced-machine-0").is_some());
-    click("sharing-synced-revoke-0", cx);
+    assert!(cx.debug_bounds("sharing-machine-0").is_some());
+    click("sharing-machine-revoke-0", cx);
     assert!(
         on_mac
             .borrow()
