@@ -146,20 +146,16 @@ fn serve_command_lines() {
 #[cfg(unix)]
 #[tokio::test]
 async fn runs_the_cli_it_was_given() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let folder = tempfile::tempdir().expect("a folder");
     let script = folder.path().join("tailscale");
     let log = folder.path().join("calls");
-    std::fs::write(
+    crate::test_programs::write_program(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1\" in\n  status) cat <<'JSON'\n{STATUS}\nJSON\n;;\n  whois) echo 'no such peer' >&2; exit 1;;\nesac\n",
             log.display()
         ),
-    )
-    .expect("the script");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    );
     let tailscale = Tailscale::new(script);
     let status = tailscale.status().await.expect("status");
     assert_eq!(status.login.as_deref(), Some("dana@northwind.dev"));

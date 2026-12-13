@@ -83,8 +83,6 @@ async fn prepare_with(
     fresh: &str,
     has_master: bool,
 ) -> (Result<bool>, Vec<String>) {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let socket = control_directory()
         .expect("control directory")
         .join(format!("test-{}-{name}", std::process::id()));
@@ -105,8 +103,7 @@ esac
         log = log.display(),
         socket = socket.display(),
     );
-    std::fs::write(&program, script).expect("writes the fake ssh");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::test_programs::write_program(&program, &script);
     let ssh = Ssh::with_program(program, "devbox").expect("valid target");
     let prepared = ssh.prepare_shared_connection().await;
     drop(listener);
@@ -181,12 +178,8 @@ async fn retires_a_shared_connection_that_stopped_answering() {
 /// as one started at the same moment elsewhere in the app can.
 #[cfg(unix)]
 fn ssh_leaving_its_output_open(scratch: &Path, script: &str) -> Ssh {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let program = scratch.join("ssh");
-    std::fs::write(&program, format!("#!/bin/sh\nsleep 5 &\n{script}\n"))
-        .expect("writes the fake ssh");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::test_programs::write_program(&program, &format!("#!/bin/sh\nsleep 5 &\n{script}\n"));
     Ssh::with_program(program, "devbox").expect("valid target")
 }
 

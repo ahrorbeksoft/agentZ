@@ -20,6 +20,8 @@ pub mod routes;
 pub mod ssh;
 #[cfg(not(target_family = "wasm"))]
 pub mod tailscale;
+#[cfg(all(test, unix))]
+mod test_programs;
 #[cfg(target_family = "wasm")]
 pub mod web;
 pub mod web_address;
