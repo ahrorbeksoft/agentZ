@@ -24,6 +24,9 @@ impl Server {
     /// folder.
     pub(crate) fn refresh_favicons(&mut self) {
         if self.reading_favicons {
+            // The read in flight may have passed an icon put in place since, so another
+            // follows it.
+            self.favicons_asked_again = true;
             return;
         }
         self.reading_favicons = true;
@@ -54,6 +57,10 @@ impl Server {
             if let Some((projects, favicons)) = read.log_err() {
                 server.favicon_projects = projects;
                 server.projects.set_favicons(favicons);
+            }
+            if std::mem::take(&mut server.favicons_asked_again) {
+                server.refresh_favicons();
+            } else {
                 // An icon chosen while the folders were read.
                 server.refresh_new_favicons();
             }

@@ -4361,7 +4361,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   adopts them (`Terminal::adopt`: the process isn't its child, so its end is seen by the PTY
   hanging up or the pid disappearing), sends SIGWINCH so full-screen programs redraw, and says
   it's ready; the old one commits, stops saving and accepting pages, and exits without hanging
-  up on the terminals. Before the commit either side gives up and the old server resumes its
+  up on the terminals, once its connections have written their last answers
+  (`LocalConnections::finish`, 5 seconds at most: exiting at once cancelled the answer to
+  `update`, which then failed though the handoff had worked). Before the commit either side gives up and the old server resumes its
   terminals.
 - **Agent handoff** (`agent_thread/src/wire.rs`, `AgentThread::{pause, hand_off, adopt}`): an
   agent's pipes run through a wire under the ACP SDK that notes what's unanswered either way

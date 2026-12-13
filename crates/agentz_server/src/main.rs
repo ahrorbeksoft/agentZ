@@ -514,7 +514,10 @@ async fn serve(
     }
     // A server that took over listens on it now, and writes its own pid file: checking the
     // file's pid before removing it would race with that write and remove the new one's.
-    if !server.handed_off() {
+    if server.handed_off() {
+        // The client that asked for the handoff hears that it worked.
+        connections.finish().await;
+    } else {
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
         remove_own_pid_file();
