@@ -5,3 +5,4 @@
 # Antigravity's `agy` writes its built-in skills (skills/system/run-workflow/SKILL.md) into
 # the folder it works in, so a thread run with it leaves this folder at the repository root.
 /skills/
+site/web/.wrangler/
