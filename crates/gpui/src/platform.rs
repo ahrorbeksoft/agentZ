@@ -2977,6 +2977,10 @@ pub struct WindowParams {
 
     pub window_min_size: Option<Size<Pixels>>,
 
+    /// The initial appearance of the window background. X11 needs it when the
+    /// window is created, because its visual can't change afterward.
+    pub window_background: WindowBackgroundAppearance,
+
     #[cfg(target_os = "macos")]
     pub tabbing_identifier: Option<String>,
 

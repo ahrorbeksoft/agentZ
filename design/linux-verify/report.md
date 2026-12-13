@@ -2,7 +2,8 @@
 
 Run on Ubuntu 22.04.5 LTS x86_64 (kernel 6.8, glibc, `/bin/sh` is dash 0.5.11), Rust 1.100.0
 (the pinned toolchain), against `main` at `04196a4a`, then continued after rebasing on `789db9e3` (the
-pid-file handoff fix); it is rebased on `main` before each step and push.
+pid-file handoff fix) and on `d452aeb5` (network routes, Bonjour/mDNS and Tailscale); it is
+rebased on `main` before each step and push.
 Every server, service and update test used a scratch `AGENTZ_DATA_DIR=$(mktemp -d)` and, for
 installs, a scratch `HOME`; nothing touched `~/.agentz`.
 
@@ -19,11 +20,12 @@ GIT_CONFIG_GLOBAL=/dev/null cargo test --no-fail-fast -p app -p agent_thread -p 
   -p registry -p releases -p agentz_protocol -p agentz_server -p agentz_client -p child_process
 ```
 
-**Passes now:** the build, fmt, clippy with no warnings, and every test (agentz_server 443 +
-binary 8 + handoff 3 + restarts 1 + ssh 3 + browser 3 + agent_control 1, app 702,
-agent_thread 105, agentz_protocol 95, projects 33, registry 17, agentz_client 12, releases 5,
-child_process 4). The launcher's pidfd watch, subreaper and `/proc` zombie check, and the
-app's updater (`crates/app/src/updates/`), compiled and passed their tests without changes.
+**Passes now:** the build, fmt, clippy with no warnings, and every test: 1459 passed, 0
+failed (agentz_server 447 + main 2 + binary 8 + handoff 3 + restarts 1 + ssh 3 + browser 3 +
+agent_control 1, app 707, agent_thread 105, agentz_protocol 95, projects 33, registry 17,
+agentz_client 25, releases 5, child_process 4). The launcher's pidfd watch, subreaper and
+`/proc` zombie check, and the app's updater (`crates/app/src/updates/`), compiled and passed
+their tests.
 
 **Fixed:**
 
@@ -153,3 +155,168 @@ CLI's: the server downloads. Run without it, `update --latest` read GitHub and s
 already runs 0.5.0. And this branch's CLI can't talk to a 0.5.0 server (protocol 1 against
 2), so `update` and `update --latest` from it fail with "closed the connection before it
 answered" until that server is stopped (`stop` then sends it SIGTERM). Both are as designed.
+
+## 4. Linux app self-update and bundle
+
+Commands:
+
+```sh
+AGENTZ_RELEASE_TAG=v0.5.0 tooling/bundle-linux.sh
+tar -tJf target/bundle/agentZ-linux-x86_64.tar.xz | sort
+file target/bundle/linux/agentz.app/bin/agentz{,-server}
+ldd target/bundle/linux/agentz.app/bin/agentz-server
+
+# A scratch HOME with the bundle installed as ~/.local/agentz.app, then a fake v0.5.1
+# release serving the same bundle plus an update-test-version marker:
+H=$(mktemp -d /tmp/az-update-home.XXXX)
+mkdir -p "$H/.local" "$H/data"
+tar -xJf target/bundle/agentZ-linux-x86_64.tar.xz -C "$H/.local"
+python3 /tmp/fake_release.py 18732 0.5.1 <fake-agentZ-linux-x86_64.tar.xz> &
+HOME="$H" AGENTZ_DATA_DIR="$H/data" AGENTZ_RELEASES_URL=http://127.0.0.1:18732 \
+  DISPLAY=:99 "$H/.local/agentz.app/bin/agentz"
+# waited for the title bar's Update, clicked it, pressed Enter in the dialog
+```
+
+`/tmp/fake_release.py` is the same shape as `releases::test_support`: it answers
+`/releases/latest`, `/releases/tags/v…`, `SHA256SUMS` and the asset, with a correct hash and
+content length.
+
+**Passes:**
+
+- `tooling/bundle-linux.sh` builds `target/bundle/agentZ-linux-x86_64.tar.xz` (34 MiB). The
+  bundle has `bin/agentz`, `bin/agentz-server`, the desktop file and the hicolor icon; both
+  executables are 755. The app is a stripped dynamically linked x86-64 glibc executable; the
+  server is a stripped static x86-64 executable (`ldd`: not a dynamic executable).
+- The installed scratch app checks the fake release after startup, downloads
+  `agentZ-linux-x86_64.tar.xz`, checks it against `SHA256SUMS`, unpacks it and swaps it into
+  `$HOME/.local/agentz.app`. The log says `installed agentZ 0.5.1; it opens on Restart to
+  Update`; the title bar shows Update (`titlebar-update.png`).
+- Update opens the dialog (`update-dialog.png`): `This app 0.5.0 → 0.5.1, restarts last` and
+  `This Computer 0.5.0 → 0.5.1, server, with the app`. Confirming updates and hands off the
+  scratch server (`pid 138055` to `run --handoff` pid `138292`), relaunches the app (pid
+  `138324`), leaves the fake release's `update-test-version` marker reading `0.5.1`, removes
+  `.agentz.app.previous`, and consumes `updates/updated-to` (`update-restarted.png`).
+
+**Fixed (real bug):** the update check canceled itself. The running foreground task stored
+its own `Task` handle in `Updates::check_task`; when the check response was applied, assigning
+`None` dropped that handle inside the task itself, so GPUI canceled it at the next await and
+the download never finished. The handle is now detached before it is dropped
+(`crates/app/src/updates.rs`). Before the fix the filesystem swap could complete while the UI
+stayed at `Downloading agentZ 0.5.1…` forever; after it the whole flow above passed.
+
+**Not verifiable in the fake:** the fake 0.5.1 asset necessarily contains the same compiled
+0.5.0 binary, so the restarted app still reports 0.5.0 and the “Updated to agentZ 0.5.1”
+notice can't be genuine. File replacement, relaunch, server handoff and cleanup were verified;
+a real release's version string comes from its own build.
+
+## 5. Network listener, discovery, routes and devices
+
+Original LAN pairing commands:
+
+```sh
+A=$(mktemp -d /tmp/az-net-a.XXXX); B=$(mktemp -d /tmp/az-net-b.XXXX)
+for D in "$A" "$B"; do mkdir -p "$D/network"; printf '{"port": 0}' > "$D/network/settings.json"; done
+AGENTZ_DATA_DIR=$A target/debug/agentz-server run &
+AGENTZ_DATA_DIR=$B target/debug/agentz-server run &
+AGENTZ_DATA_DIR=$A target/debug/agentz-server pair --this-network
+# printed 172.16.255.2:35597 and the one-time code 265 250
+python3 /tmp/agentz_pair.py 172.16.255.2:35597 '265 250' 'Linux LAN device'
+AGENTZ_DATA_DIR=$A target/debug/agentz-server devices
+AGENTZ_DATA_DIR=$A target/debug/agentz-server devices revoke 'Linux LAN device'
+# the same on the second server, at 172.16.255.2:41501
+AGENTZ_DATA_DIR=$A target/debug/agentz-server stop
+AGENTZ_DATA_DIR=$B target/debug/agentz-server stop
+```
+
+The first helper spoke the network protocol directly over TLS: a length-prefixed
+`NetworkHello::Pair` frame with the printed code, as `tests/binary.rs` does.
+
+**Original listener passes:**
+
+- `pair --this-network` turns on This network in the scratch server's `network/settings.json`,
+  listens on `0.0.0.0` on its ephemeral port, and prints the machine's LAN address
+  (`172.16.255.2`, not `127.0.0.1`), code, link and QR code.
+- Pairing to that LAN address succeeds on both scratch servers; each answers `Accepted` with a
+  device id and token, `pair` prints `✓ Paired …` and exits, and the server log records the
+  pairing.
+- `devices` lists the device as `App · This network · just now`; `devices revoke` with the
+  device name case-insensitively removes it, after which `devices` says none are paired.
+- Each server took a different ephemeral port with `{"port": 0}`; both stopped cleanly.
+- Revocation needs the device's whole name (case-insensitive) or id, as documented;
+  `revoke second` for a device named `Second LAN device` is correctly refused.
+
+After rebasing on `d452aeb5`, the extended run used two fresh scratch servers:
+
+```sh
+for D in /tmp/az-net2-a /tmp/az-net2-b; do
+  mkdir -p "$D/network"
+  printf '%s' '{"port":0,"this_network":true,"tailscale":false,"browsers":false,"trust_tailscale":true}' \
+    > "$D/network/settings.json"
+  AGENTZ_TAILSCALE= AGENTZ_DATA_DIR="$D" target/debug/agentz-server run &
+done
+/tmp/az-network-probe/target/debug/az-network-probe browse
+AGENTZ_DATA_DIR=/tmp/az-net2-a target/debug/agentz-server pair --this-network
+# address 172.16.255.2:37023, code 208 364
+/tmp/az-network-probe/target/debug/az-network-probe pair-route 172.16.255.2:37023 '208 364'
+sudo ss -ulpn | grep ':5353'
+```
+
+**Discovery and network-route passes:**
+
+- Bonjour browse finds both scratch servers at once:
+  `b97522ea…` at `172.16.255.2:37023` and `22ff9f66…` at `172.16.255.2:45411`, each with its
+  own certificate fingerprint. The app's Settings › Machines shows both unknown servers under
+  Found (`machines-found-routes.png`).
+- `pair-route` paired over the LAN address, probed the server back, verified that connecting
+  with the other scratch server's machine id is rejected before token disclosure, and then
+  connected with the paired token: output `paired`, `probe`, `wrong-machine-rejected true`,
+  `route-connected`.
+- A route really moved from SSH to This network. A temporary `azsshtest` user, key and scratch
+  remote `$HOME/.agentz` were created; its `network/settings.json` enabled This network with
+  port 0. The scratch app connected to target `aztest` over SSH, uploaded the server, learned
+  its machine id and token, and its log then records:
+  `connected to agentz-server 0.5.0 on aztest (pid 105570)`,
+  `moving to This network 172.16.255.2`, and a new connection to the same pid. Settings ›
+  Machines then shows `aztest — This network 172.16.255.2 · 1 ms · Connected`
+  (`machines-found-routes.png`). The temporary user, keys, SSH control connection and scratch
+  app were removed afterward.
+- `sudo ss -ulpn` showed three `agentz-server` processes bound to `0.0.0.0:5353` at once, so
+  the Linux responder's reuse-port sharing works among multiple agentZ responders.
+
+**Fixed (real bug):** two scratch servers on one host both announced the instance
+`devin-box._agentz._tcp.local`; the browser keys Found entries by instance, so they overwrote
+each other and browse alternated between them. On Linux the responder now appends the first
+eight alphanumeric characters of the machine id to the instance name (`devin-box-b97522ea`),
+while the TXT record still shows the host name (`devin-box`). This is Linux-scoped because the
+platform mDNSResponder on macOS already probes and renames conflicts. The Bonjour packet and
+instance tests pass.
+
+**Not verifiable here:** Avahi is not installed and no `avahi-daemon` runs on this machine, so
+sharing 5353 with Avahi itself couldn't be tested. `tailscale` is also absent and there is no
+second physical LAN machine available from this VM. Real Tailscale was never touched: the app
+and servers ran with `AGENTZ_TAILSCALE=` (none), while the CLI parsing/behavior tests use their
+fake `tailscale` script and pass in the `agentz_client` test run.
+
+## 6. Xvfb screenshots
+
+Captured under `Xvfb :99` with openbox and xcompmgr, driven by `xdotool` and captured with
+`import -window root`, as `AGENTS.md` describes. Saved here:
+
+- `settings-general.png` — Settings › General: Updates (version, Check Now, automatic
+  downloads) and Server › Keep running.
+- `settings-sharing.png` — Settings › Sharing: This network, Tailscale absent, Browsers,
+  Trust my Tailscale account, pairing with a code, and Devices with access.
+- `titlebar-update.png` — the title bar's Update after the fake release downloaded.
+- `update-dialog.png` and `update-restarted.png` — the confirmation and the relaunched app.
+- `machines-found-routes.png` — Settings › Machines' Found list and the SSH machine after it
+  moved to This network.
+
+**Looked wrong, fixed:** server-side X11 decorations initially titled the window “Unnamed
+Window”. X11 can't count on client-side decorations here, so the app now gives Linux windows
+the title `agentZ`; `WM_NAME` and `_NET_WM_NAME` both read `agentZ`, and the final settings
+screenshots show it. (That fix is in `crates/app/src/main.rs`, Linux-only.)
+
+**Still looks wrong:** nothing in the requested screens. The Settings sheet is scrollable, so
+lower General rows are partly outside the visible area at the default size; that is layout,
+not a rendering failure. The debug build correctly does not offer to replace itself in the
+title bar; the release bundle does.

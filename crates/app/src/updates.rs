@@ -327,7 +327,11 @@ impl Updates {
             let release = this
                 .update(cx, |this, cx| {
                     this.checking = false;
-                    this.check_task = None;
+                    // This is that task: dropping its handle here would cancel it at its
+                    // next await, before a download it starts can finish.
+                    if let Some(task) = this.check_task.take() {
+                        task.detach();
+                    }
                     this.schedule_check(CHECK_INTERVAL, cx);
                     cx.notify();
                     this.found(release, &current, manual, cx)

@@ -375,7 +375,8 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: None,
+                        // X11's own frame shows it when client-side decorations fall back.
+                        title: cfg!(target_os = "linux").then(|| "agentZ".into()),
                         appears_transparent: true,
                         traffic_light_position: Some(point(px(12.), px(12.))),
                     }),
