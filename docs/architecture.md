@@ -452,6 +452,43 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   A panic's backtrace in a published build has addresses only: rebuild the commit with
   `CARGO_PROFILE_RELEASE_STRIP=debuginfo` to read it.
 
+### Windows (the server)
+
+The server runs natively on Windows (`design/windows/`, its `decisions.md` the spec and
+`progress.md` what's built). What differs from Unix, beside the named pipe, job objects,
+ConPTY and restarting to update (each under its own feature):
+
+- **Other processes** (`windows_processes.rs`): no `/proc`, process groups or controlling
+  terminal. The process tree comes from `sysinfo` (kept between reads), and a process's
+  command line, environment and folder from its parameters (its PEB), the user's own only.
+  A terminal's foreground "group" is its job: the shell's newest child that isn't a shell,
+  through nested shells and launchers (`cmd /c` for npm's `.cmd` shims, Git Bash's
+  `bash.exe`), as herdr finds an agent in a Windows pane (`detect/process.rs`'s Windows
+  `platform`); `pwsh`, `powershell`, `cmd` and `nu` count as shells. Agent CLIs' resuming
+  reads the agent's own environment from it as Linux reads `environ`.
+- **Local servers** (`local_servers.rs`): Windows' own TCP table of listeners with their pids
+  (`GetExtendedTcpTable`, what `netstat -ano` shows), and each one's environment as above;
+  stopped with `taskkill /T`.
+- **Usage history's file identity** (`usage_history/files.rs`): the volume's serial number and
+  the file's index (`GetFileInformationByHandle` on a handle that asks for no access), which
+  its metadata doesn't carry.
+- **Pastures** (`workspaces/pastures/windows_copy.rs`, round topic 14 A): block-cloned
+  (`FSCTL_DUPLICATE_EXTENTS_TO_FILE`, matching integrity streams and sparseness) when the
+  project and the pastures folder are on one volume that counts its blocks' references (ReFS,
+  which a Dev Drive is), else a full copy; both without the build output at the top. Links
+  are made again where the user may (Developer Mode or an administrator), else a folder's as
+  a junction (`mklink /J`) and a file's left out.
+- **This network** (`network/addresses.rs`): the adapters that are up from
+  `GetAdaptersAddresses`, leaving out Hyper-V's switches for WSL, Docker and its Default
+  Switch. **Bonjour** is the in-process mDNS responder and browser Linux uses
+  (`agentz_client::bonjour::mdns`), sharing port 5353 with Windows' own DNS Client.
+- **Agents' pages** (`browser.rs`): Windows has no `xdg-open`, and agents open pages through the
+  shell, which no program on `PATH` stands in for, so only `BROWSER` is caught (Python's
+  `webbrowser`): it names `browser/agentz-open-url.exe`, a hard link to the server's binary
+  (a copy across volumes), which `main` runs as `open-url` when started by that name (a batch
+  file would hand a page's `&` to `cmd`). Outside a login the page opens in the default
+  browser through Explorer. `PATH` is joined with `;`.
+
 ### Window, sidebar and settings
 
 - **Window** (`shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
@@ -3996,7 +4033,8 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 
 - A thread works in its project's checkout, a **worktree** (`git worktree add -b agentz/<id>`,
   submodules recursive), or a **pasture**: cow's `create` (`clonefile(2)` on macOS skipping build
-  folders, `cp --reflink` or a full copy on Linux, git fixes, runtime-file cleanup, `.cow.json`
+  folders, `cp --reflink` or a full copy on Linux, a block clone on a Dev Drive or a full copy
+  without build folders on Windows (Windows, above), git fixes, runtime-file cleanup, `.cow.json`
   `post_clone`, rollback on failure), then switched to its base, leaving out uncommitted
   changes that don't fit it.
 - `workspaces.rs` makes and removes them (pastures in `workspaces/pastures.rs`, branches in
@@ -4518,10 +4556,11 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
 - **Bonjour** (topic 2 A; `agentz_client/src/bonjour.rs`, `network/announce.rs`): while This
   network is on, the server announces `_agentz._tcp` with its machine id, name, version and
   certificate fingerprint in its TXT record. On macOS through the system's dns-sd API
-  (`bonjour/dns_sd.rs`); on Linux with agentZ's own small mDNS responder and browser
-  (`bonjour/mdns.rs`, `bonjour/packets.rs`), not Avahi, which headless machines (devbox1, a
-  VPS) often lack: it shares port 5353 with Avahi where it runs, and browses with one-shot
-  queries from its own port.
+  (`bonjour/dns_sd.rs`); on Linux and Windows with agentZ's own small mDNS responder and
+  browser (`bonjour/mdns.rs`, `bonjour/packets.rs`), not Avahi, which headless machines
+  (devbox1, a VPS) often lack, nor Windows' DNS-SD API, which the plan doesn't name: it
+  shares port 5353 with Avahi or Windows' DNS Client where they run, and browses with
+  one-shot queries from its own port.
 - **Found** (topic 2 A; `discovery.rs`, `machines/found.rs`): the app browses Bonjour and,
   where Tailscale runs, asks every online tailnet peer on port 7400 who it is (every 60
   seconds and on wake). Servers whose machine id is a saved machine's become routes of that
