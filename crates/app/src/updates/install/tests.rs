@@ -4,13 +4,16 @@
 use std::path::Path;
 
 use anyhow::Result;
+#[cfg(unix)]
 use releases::test_support::FakeRelease;
+#[cfg(unix)]
 use reqwest_client::ReqwestClient;
 
 use super::*;
 
 /// What `release.yml` publishes for this machine: a DMG holding `agentZ.app` on a Mac, a
 /// tar.xz holding `agentz.app` on Linux, each app marked with its version.
+#[cfg(unix)]
 fn packaged_app(version: &str, scratch: &Path) -> Result<(String, Vec<u8>)> {
     let source = scratch.join("source");
     let app = source.join(APP_NAME);
@@ -51,6 +54,7 @@ fn installed(version: &str, folder: &Path) -> Result<PathBuf> {
 /// A newer release is found, downloaded, checked against `SHA256SUMS`, unpacked and put in
 /// place of the installed app, which waits aside for the next launch; that launch is told
 /// it's the first of the new version, once.
+#[cfg(unix)]
 #[test]
 fn installs_a_newer_release_in_place_of_the_app() -> Result<()> {
     let scratch = tempfile::tempdir()?;
@@ -100,6 +104,7 @@ fn installs_a_newer_release_in_place_of_the_app() -> Result<()> {
 }
 
 /// A download that doesn't match the release's sums installs nothing.
+#[cfg(unix)]
 #[test]
 fn installs_nothing_that_fails_its_check() -> Result<()> {
     let scratch = tempfile::tempdir()?;
@@ -157,12 +162,19 @@ fn swaps_the_app_by_renaming() -> Result<()> {
 fn says_why_a_build_doesnt_update_itself() {
     assert_eq!(
         runs_from(Path::new("/Users/someone/projects/agentZ/target/debug")),
-        "Runs from target/debug, so it doesn't update itself."
+        if cfg!(windows) {
+            "Runs from target\\debug, so it doesn't update itself."
+        } else {
+            "Runs from target/debug, so it doesn't update itself."
+        }
     );
     let home = util::paths::home_dir();
     assert_eq!(
         runs_from(&home.join("Downloads").join(APP_NAME)),
-        format!("Runs from ~/Downloads/{APP_NAME}, so it doesn't update itself.")
+        format!(
+            "Runs from ~/Downloads{}{APP_NAME}, so it doesn't update itself.",
+            std::path::MAIN_SEPARATOR
+        )
     );
     if cfg!(target_os = "macos") {
         assert_eq!(

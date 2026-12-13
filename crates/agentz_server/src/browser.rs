@@ -133,8 +133,7 @@ pub fn real_program(program: &str, skip: &Path, path: &std::ffi::OsStr) -> Optio
     let skip = dunce::canonicalize(&skip).unwrap_or_else(|_| skip.to_path_buf());
     std::env::split_paths(path)
         .filter(|directory| {
-            dunce::canonicalize(&directory)
-                .map_or(true, |directory| directory != skip)
+            dunce::canonicalize(&directory).map_or(true, |directory| directory != skip)
         })
         .map(|directory| directory.join(program))
         .find(|candidate| candidate.is_file())

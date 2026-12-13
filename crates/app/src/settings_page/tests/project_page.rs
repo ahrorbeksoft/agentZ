@@ -330,8 +330,12 @@ fn a_project_icon_is_every_copy_s(cx: &mut TestAppContext) {
     let inside = Some(ProjectIcon::Image {
         path: "public/logo.png".into(),
     });
+    #[cfg(not(windows))]
+    let outside_path = "/Users/me/logo.png";
+    #[cfg(windows)]
+    let outside_path = r"C:\Users\me\logo.png";
     let outside = Some(ProjectIcon::Image {
-        path: "/Users/me/logo.png".into(),
+        path: outside_path.into(),
     });
     for icon in [&rocket, &inside, &outside] {
         page.update(cx, |page, cx| {

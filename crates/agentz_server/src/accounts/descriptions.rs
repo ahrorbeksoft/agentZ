@@ -443,7 +443,6 @@ fn link_entries(folder: &Path, user_folder: &Path, own: &[String]) -> Result<()>
     Ok(())
 }
 
-
 /// Windows distinguishes file and directory links; Unix has one call for both.
 fn link_target(target: &Path, link: &Path) -> Result<()> {
     #[cfg(unix)]

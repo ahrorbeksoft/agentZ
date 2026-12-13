@@ -217,8 +217,7 @@ fn left_checkouts(data_dir: &Path, known: &[PathBuf]) -> Vec<(PathBuf, Workspace
                     continue;
                 }
                 // Projects keep their workspaces' paths resolved.
-                let path =
-                    dunce::canonicalize(checkout.path()).unwrap_or_else(|_| checkout.path());
+                let path = dunce::canonicalize(checkout.path()).unwrap_or_else(|_| checkout.path());
                 if !known.contains(&path) {
                     left.push((path, kind, name.clone()));
                 }

@@ -109,8 +109,7 @@ fn codex_session(sessions: &Path, running: &RunningAgent) -> Option<String> {
     let first = chrono::DateTime::<chrono::Local>::from(running.since)
         .date_naive()
         .max(today - chrono::Days::new(MAX_DAYS.into()));
-    let folder = dunce::canonicalize(&running.folder)
-        .unwrap_or_else(|_| running.folder.clone());
+    let folder = dunce::canonicalize(&running.folder).unwrap_or_else(|_| running.folder.clone());
     let mut newest: Option<(SystemTime, String)> = None;
     for day in first.iter_days().take_while(|day| *day <= today) {
         let dir = sessions.join(day.format("%Y/%m/%d").to_string());

@@ -181,7 +181,7 @@ mod tests {
 
     /// A command that can't hold gives way to the next, as `systemd-inhibit` blocking sleep,
     /// refused over SSH, gives way to the idle inhibitor alone.
-#[cfg(unix)]
+    #[cfg(unix)]
     #[tokio::test]
     async fn falls_back_to_the_next_command() {
         let refused = KeepAwakeCommand::new(

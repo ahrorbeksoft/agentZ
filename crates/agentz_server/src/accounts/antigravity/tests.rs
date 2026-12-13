@@ -341,7 +341,9 @@ async fn an_account_reads_a_copy_of_its_login() {
              SSH={STAND_IN_SSH_CONNECTION}\nNO_BROWSER=true\nUPDATE=true\n\
              BROWSER={no_browser}\nopen={no_browser}\nxdg-open={no_xdg_open}\n",
             usage = usage_home.display(),
-            working = dunce::canonicalize(&usage_home).expect("usage home").display(),
+            working = dunce::canonicalize(&usage_home)
+                .expect("usage home")
+                .display(),
         )
     );
     let copy = usage_login_file(&home);

@@ -55,12 +55,10 @@ pub(crate) fn command(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Comman
     #[cfg(test)]
     {
         // The machine's own rewrites and line-ending settings mustn't decide what a test sees.
-        command
-            .env("GIT_CONFIG_NOSYSTEM", "true")
-            .env(
-                "GIT_CONFIG_GLOBAL",
-                std::env::temp_dir().join("agentz-test-gitconfig"),
-            );
+        command.env("GIT_CONFIG_NOSYSTEM", "true").env(
+            "GIT_CONFIG_GLOBAL",
+            std::env::temp_dir().join("agentz-test-gitconfig"),
+        );
     }
     command.envs(env.iter().copied());
     command

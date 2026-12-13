@@ -18,6 +18,7 @@ use ui::{
     ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, PopoverMenuHandle, Tooltip, prelude::*,
 };
 use util::ResultExt as _;
+use util::paths::PathStyle;
 
 use crate::OpenInEditor;
 use crate::app_settings::AppSettingsStore;
@@ -432,10 +433,21 @@ impl FileLink {
             return None;
         }
         let path = Path::new(path);
-        let path = if path.is_absolute() {
+        // Links from Linux and macOS machines keep POSIX roots and separators even when this
+        // app runs on Windows, which std::path alone doesn't treat as absolute there.
+        let style = if cfg!(windows)
+            && (path.as_os_str().as_encoded_bytes().starts_with(b"/")
+                || folder
+                    .is_some_and(|folder| folder.as_os_str().as_encoded_bytes().starts_with(b"/")))
+        {
+            PathStyle::Unix
+        } else {
+            PathStyle::local()
+        };
+        let path = if style.is_absolute(path) {
             path.to_path_buf()
         } else {
-            folder?.join(path)
+            style.join(folder?, path)
         };
         Some(Self { path, line })
     }

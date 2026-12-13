@@ -3,10 +3,13 @@
 
 use std::path::PathBuf;
 
+#[cfg(not(target_family = "wasm"))]
+use util::paths::UrlExt as _;
+
 /// The path a `file://` URL names, as `Url::to_file_path` gives it.
 pub fn to_path(url: &url::Url) -> Option<PathBuf> {
     #[cfg(not(target_family = "wasm"))]
-    return url.to_file_path().ok();
+    return url.to_file_path_with_unix_fallback().ok();
     #[cfg(target_family = "wasm")]
     {
         if url.scheme() != "file" || url.host_str().is_some_and(|host| host != "localhost") {

@@ -1443,6 +1443,13 @@ pub trait UrlExt {
     ///
     /// Prefer using this over `url::Url::to_file_path` when you need to handle paths in a cross-platform way as is the case for remoting interactions.
     fn to_file_path_ext(&self, path_style: PathStyle) -> Result<PathBuf, ()>;
+
+    /// Native file URLs first, then POSIX ones: a Windows app also reads links made on its
+    /// Linux and macOS machines.
+    fn to_file_path_with_unix_fallback(&self) -> Result<PathBuf, ()> {
+        self.to_file_path_ext(PathStyle::local())
+            .or_else(|_| self.to_file_path_ext(PathStyle::Unix))
+    }
 }
 
 impl UrlExt for url::Url {
