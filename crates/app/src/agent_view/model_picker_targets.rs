@@ -143,9 +143,7 @@ impl AgentView {
             })
             .collect();
         let entries = resolve_favorite_entries(targets, favorites, |target| {
-            data.get(target)
-                .and_then(Option::as_ref)
-                .map(|data| data.models.as_slice())
+            data.get(target).and_then(Option::as_ref)
         });
         (entries, data)
     }

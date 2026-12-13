@@ -11,6 +11,7 @@ use std::rc::Rc;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings};
+use agentz_protocol::models::devin::{DevinModel, parse};
 use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
@@ -30,11 +31,16 @@ const TITLE: &str = "Models";
 /// From this many models up, a field filters them, as t3code's list has from nine.
 const FILTER_FROM: usize = 9;
 
-/// A model of the agent's, as its model setting names it.
+/// A model of the agent's, as its model setting names it. A Devin fusion lead is one row:
+/// `id` its preferred pairing's real value and `members` every pair value it stands for.
 #[derive(Clone)]
 struct OfferedModel {
     id: String,
     name: SharedString,
+    /// A fusion lead's muted "+ sidekick" (its pairing's), `None` for plain models.
+    suffix: Option<SharedString>,
+    /// The values its switch and counts cover: the id itself, or all of a lead's pairs.
+    members: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,8 +50,12 @@ enum ModelGroup {
 }
 
 impl ModelGroup {
-    fn of(model: &str, preferences: &ModelPreferences) -> Self {
-        if preferences.is_shown(model) {
+    fn of(model: &OfferedModel, preferences: &ModelPreferences) -> Self {
+        if model
+            .members
+            .iter()
+            .any(|member| preferences.is_shown(member))
+        {
             Self::All
         } else {
             Self::Hidden
@@ -233,19 +243,56 @@ fn favorite_count(models: &[OfferedModel], starred: &HashSet<String>) -> usize {
         .count()
 }
 
-/// The models the agent's model setting offers, in its order.
-fn offered_models(settings: &AgentSettings) -> Vec<OfferedModel> {
+/// The models the agent's model setting offers, in its order. Devin's fold pairs into one
+/// row per lead where the first pair sits, effort words stripped everywhere.
+fn offered_models(
+    settings: &AgentSettings,
+    grammar: agentz_protocol::models::ModelGrammar,
+) -> Vec<OfferedModel> {
     let (Some(model), _) = model_and_effort(&settings.known_config_options) else {
         return Vec::new();
     };
     let acp::SessionConfigKind::Select(select) = &model.kind else {
         return Vec::new();
     };
-    select_choices(&select.options)
+    if grammar != agentz_protocol::models::ModelGrammar::Devin {
+        return select_choices(&select.options)
+            .into_iter()
+            .map(|(_, value, name)| OfferedModel {
+                members: vec![value.0.to_string()],
+                id: value.0.to_string(),
+                name,
+                suffix: None,
+            })
+            .collect();
+    }
+    // The picker's own fold: one row per lead on its resolved pairing, and `members` the
+    // lead family's every pair value so its switch and counts cover them all.
+    let folded = crate::model_picker::devin::fold(
+        &select.options,
+        &ModelPreferences::default(),
+        None,
+        Some(&model.id),
+        Some(settings),
+    );
+    folded
+        .models
         .into_iter()
-        .map(|(_, value, name)| OfferedModel {
-            id: value.0.to_string(),
-            name,
+        .map(|model| {
+            let members = match parse(&model.value.0) {
+                DevinModel::Fusion { lead, .. } => folded
+                    .members
+                    .get(lead)
+                    .cloned()
+                    .unwrap_or_else(|| vec![model.value.0.to_string()]),
+                DevinModel::Plain { .. } => vec![model.value.0.to_string()],
+            };
+            OfferedModel {
+                id: model.value.0.to_string(),
+                name: model.name,
+                suffix: model.suffix,
+                members,
+            }
         })
         .collect()
 }
@@ -262,7 +309,7 @@ fn shared_summary(
 ) -> String {
     let shown = models
         .iter()
-        .filter(|model| preferences.is_shown(&model.id))
+        .filter(|model| ModelGroup::of(model, preferences) == ModelGroup::All)
         .count();
     let mut summary = format!("{shown} of {} shown", models.len());
     if favorites > 0 {
@@ -280,7 +327,7 @@ fn list_counts(
 ) -> String {
     let hidden = models
         .iter()
-        .filter(|model| !preferences.is_shown(&model.id))
+        .filter(|model| ModelGroup::of(model, preferences) == ModelGroup::Hidden)
         .count();
     let mut counts = count(models.len(), "model", "models");
     if favorites > 0 {
@@ -344,12 +391,10 @@ impl SettingsPage {
             AccountView::Shared => AgentSettings::default(),
             AccountView::Account(account) => client.read(cx).account_settings(&agent_id, account),
         };
-        let models = offered_models(&with_offers(
-            offering,
-            client.read(cx),
-            &agent_id,
-            &accounts,
-        ));
+        let models = offered_models(
+            &with_offers(offering, client.read(cx), &agent_id, &accounts),
+            crate::model_picker::devin::model_grammar(client.read(cx), &agent_id, cx),
+        );
         if models.is_empty() {
             let agent_name = panel.external.connection.read(cx).agent_name().clone();
             let account = match view {
@@ -445,6 +490,10 @@ impl SettingsPage {
                 !is_filtering
                     || model.name.search_contains(&query)
                     || model.id.search_contains(&query)
+                    || model
+                        .members
+                        .iter()
+                        .any(|member| member.search_contains(&query))
             })
             .collect();
 
@@ -525,7 +574,7 @@ impl SettingsPage {
             let in_group: Vec<&OfferedModel> = matching
                 .iter()
                 .copied()
-                .filter(|model| ModelGroup::of(&model.id, preferences) == group)
+                .filter(|model| ModelGroup::of(model, preferences) == group)
                 .collect();
             if in_group.is_empty() {
                 continue;
@@ -616,7 +665,10 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = model.id.clone();
-        let is_shown = preferences.is_shown(&id);
+        let is_shown = model
+            .members
+            .iter()
+            .any(|member| preferences.is_shown(member));
         let drop_background = cx.theme().colors().drop_target_background;
         // While the list is filtered, rows between those shown would move unseen.
         let grip = div()
@@ -687,10 +739,17 @@ impl SettingsPage {
                     is_shown.into(),
                 )
                 .on_click({
-                    let (target, id) = (target.clone(), id.clone());
+                    let (target, members) = (target.clone(), model.members.clone());
                     move |state, _, cx| {
                         let shown = *state == ToggleState::Selected;
-                        target.change(|preferences| preferences.set_shown(&id, shown), cx)
+                        target.change(
+                            |preferences| {
+                                for member in &members {
+                                    preferences.set_shown(member, shown);
+                                }
+                            },
+                            cx,
+                        )
                     }
                 }),
             );
@@ -726,7 +785,19 @@ impl SettingsPage {
                     .flex_1()
                     .min_w_0()
                     .when(!is_shown, |name| name.opacity(0.5))
-                    .child(Label::new(model.name.clone()).truncate()),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(model.name.clone()).truncate()),
+                    )
+                    .when_some(model.suffix.clone(), |name, suffix| {
+                        name.child(
+                            Label::new(suffix)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                    }),
             )
             .child(switch)
             .into_any_element()
@@ -784,6 +855,8 @@ mod tests {
             .map(|name| OfferedModel {
                 id: name.to_lowercase(),
                 name: name.to_string().into(),
+                suffix: None,
+                members: vec![name.to_lowercase()],
             })
             .collect()
     }

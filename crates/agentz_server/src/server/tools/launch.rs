@@ -136,6 +136,7 @@ impl Server {
         let model = match requested_model {
             Some(requested) => Some(fusion::launch_model(
                 &settings,
+                &self.followed_model_preferences(&agent_id, account),
                 &known_options,
                 requested,
                 sidekick,

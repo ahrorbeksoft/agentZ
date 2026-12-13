@@ -536,7 +536,7 @@ async fn hidden_models_stay_launchable() {
             ModelPreferences {
                 hidden: [
                     "swe-2-high".to_string(),
-                    "fusion-claude-opus-5-5-medium-sidekick-swe-2-high".to_string(),
+                    "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium".to_string(),
                 ]
                 .into_iter()
                 .collect(),
@@ -549,16 +549,31 @@ async fn hidden_models_stay_launchable() {
         .await;
     let agent = &capabilities["agents"][0];
     assert!(!ids(&agent["models"]).iter().any(|id| id == "swe-2-high"));
-    // A hidden pairing is a combination left out; the sidekick stays for other leads' pairs.
+    // A hidden pairing is a combination left out; the sidekick stays for other leads'
+    // pairs, and Sonnet leads the shown list now that Opus's first pair is hidden.
     assert_eq!(
         agent["fusion"]["unpaired"],
         json!([
-            ["claude-opus-5-5", "swe-2-high"],
             ["claude-sonnet-5-5", "claude-sonnet-5-5-medium"],
+            ["claude-opus-5-5", "swe-2-medium"],
         ])
     );
 
-    // Naming them still launches them.
+    // A bare lead ask resolves among the shown pairings: Opus Medium hidden, it picks
+    // Opus High — agreeing with what the picker's lead row offers.
+    let done = delegate(
+        &mut client,
+        thread,
+        json!({"task": "settings", "model": "claude-opus-5-5"}),
+    )
+    .await;
+    assert_eq!(
+        done["summary"],
+        json!("Settings: fusion-claude-opus-5-5-medium-sidekick-swe-2-high medium"),
+        "{done}"
+    );
+
+    // Naming hidden models still launches them.
     let done = delegate(
         &mut client,
         thread,
@@ -575,13 +590,13 @@ async fn hidden_models_stay_launchable() {
         thread,
         json!({
             "task": "settings",
-            "model": "fusion-claude-opus-5-5-medium-sidekick-swe-2-high",
+            "model": "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
         }),
     )
     .await;
     assert_eq!(
         done["summary"],
-        json!("Settings: fusion-claude-opus-5-5-medium-sidekick-swe-2-high medium"),
+        json!("Settings: fusion-claude-opus-5-5-medium-sidekick-swe-2-medium medium"),
         "{done}"
     );
     let done = delegate(

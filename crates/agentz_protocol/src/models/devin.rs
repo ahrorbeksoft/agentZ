@@ -110,6 +110,13 @@ fn sidekick_display_name(name: &str) -> String {
     name.to_string()
 }
 
+/// A pairing's two display names from its choice name ("Fusion (Claude Opus 5.5 Medium +
+/// SWE-2 High Thinking)" → ("Claude Opus 5.5", "SWE-2 High")), for the chip and the pickers.
+pub fn pairing_names(name: &str) -> Option<(String, String)> {
+    let (lead, sidekick) = fusion_names(name)?;
+    Some((display_name("", lead), sidekick_display_name(sidekick)))
+}
+
 /// A fusion lead or sidekick as capabilities list it (`{id, name}`): a lead's id is its
 /// family, a sidekick's its value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,7 +144,8 @@ impl Fusion {
             let DevinModel::Fusion { lead, sidekick, .. } = parse(value) else {
                 continue;
             };
-            let (lead_name, sidekick_name) = fusion_names(name).unwrap_or((lead, sidekick));
+            let (lead_name, sidekick_name) = pairing_names(name)
+                .unwrap_or_else(|| (display_name(lead, lead), sidekick_display_name(sidekick)));
             let lead = fusion
                 .leads
                 .iter()
@@ -145,7 +153,7 @@ impl Fusion {
                 .unwrap_or_else(|| {
                     fusion.leads.push(Model {
                         id: lead.to_string(),
-                        name: display_name(lead, lead_name),
+                        name: lead_name,
                     });
                     fusion.leads.len() - 1
                 });
@@ -156,7 +164,7 @@ impl Fusion {
                 .unwrap_or_else(|| {
                     fusion.sidekicks.push(Model {
                         id: sidekick.to_string(),
-                        name: sidekick_display_name(sidekick_name),
+                        name: sidekick_name,
                     });
                     fusion.sidekicks.len() - 1
                 });
@@ -177,6 +185,12 @@ impl Fusion {
             .iter()
             .find(|(l, s, _)| *l == lead && *s == sidekick)
             .map(|(_, _, value)| value.as_str())
+    }
+
+    /// Drops every pair whose value `shown` rejects: what remains is what the pickers list
+    /// — the leads and sidekicks keep their names for menus and errors.
+    pub fn retain_values(&mut self, shown: impl Fn(&str) -> bool) {
+        self.pairs.retain(|(_, _, value)| shown(value));
     }
 
     /// The sidekicks a lead pairs with, in the agent's order.

@@ -12,6 +12,7 @@
 //! `render` draws the 3-column card and side flyout from it.
 
 mod data;
+pub(crate) mod devin;
 mod reads;
 mod render;
 
@@ -170,18 +171,58 @@ pub(crate) fn select_choices_with_descriptions(
     }
 }
 
+/// A select setting's choices borrowed, each with its `_meta`, for folds that read more
+/// than the name (Devin's image flag).
+pub(crate) fn raw_choices(
+    options: &acp::SessionConfigSelectOptions,
+) -> Vec<(
+    Option<SharedString>,
+    &acp::SessionConfigValueId,
+    &str,
+    Option<&acp::Meta>,
+)> {
+    match options {
+        acp::SessionConfigSelectOptions::Ungrouped(options) => options
+            .iter()
+            .map(|choice| {
+                (
+                    None,
+                    &choice.value,
+                    choice.name.as_str(),
+                    choice.meta.as_ref(),
+                )
+            })
+            .collect(),
+        acp::SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|group| {
+                let group_name: SharedString = group.name.clone().into();
+                group.options.iter().map(move |choice| {
+                    (
+                        Some(group_name.clone()),
+                        &choice.value,
+                        choice.name.as_str(),
+                        choice.meta.as_ref(),
+                    )
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The name of a select setting's current choice.
 pub(crate) fn current_choice_name(option: &acp::SessionConfigOption) -> Option<SharedString> {
     let acp::SessionConfigKind::Select(select) = &option.kind else {
         return None;
     };
     Some(
-        select_choices(&select.options)
+        raw_choices(&select.options)
             .into_iter()
-            .find(|(_, value, _)| *value == select.current_value)
+            .find(|(_, value, _, _)| **value == select.current_value)
             .map_or_else(
                 || select.current_value.0.to_string().into(),
-                |(_, _, name)| name,
+                |(_, _, name, _)| name.into(),
             ),
     )
 }
@@ -239,8 +280,22 @@ pub(crate) struct PickerModel {
     pub group: Option<SharedString>,
     pub value: acp::SessionConfigValueId,
     pub name: SharedString,
+    /// A muted suffix after the name: a fusion lead's chosen sidekick ("+ SWE-2 High").
+    pub suffix: Option<SharedString>,
+    /// Whether the model takes images (`_meta`'s flag); `None` when the agent says nothing.
+    pub takes_images: Option<bool>,
     /// Hidden from the pickers, and listed only because it's the one in use.
     pub is_hidden: bool,
+}
+
+impl PickerModel {
+    /// The row's name with its suffix: "Claude Opus 5.5 + SWE-2 Medium", or the name alone.
+    pub(crate) fn full_name(&self) -> SharedString {
+        match &self.suffix {
+            Some(suffix) => format!("{} {suffix}", self.name).into(),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// The models a target's tab lists, in the user's order inside the agent's groups. Hidden
@@ -251,16 +306,18 @@ pub(crate) fn picker_models(
     keep: Option<&acp::SessionConfigValueId>,
 ) -> Vec<PickerModel> {
     let mut group_ranks: HashMap<Option<SharedString>, usize> = HashMap::new();
-    let mut models: Vec<PickerModel> = select_choices(options)
+    let mut models: Vec<PickerModel> = raw_choices(options)
         .into_iter()
-        .filter_map(|(group, value, name)| {
+        .filter_map(|(group, value, name, meta)| {
             let ranks = group_ranks.len();
             group_ranks.entry(group.clone()).or_insert(ranks);
             let is_hidden = !preferences.is_shown(&value.0);
-            (!is_hidden || keep == Some(&value)).then(|| PickerModel {
+            (!is_hidden || keep == Some(value)).then(|| PickerModel {
                 group,
-                value,
-                name,
+                value: value.clone(),
+                name: name.into(),
+                suffix: None,
+                takes_images: devin::takes_images(meta),
                 is_hidden,
             })
         })
@@ -326,6 +383,7 @@ pub(super) enum PickerTab {
 /// Which right-column option row's side flyout is currently open.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum FlyoutKey {
+    Sidekick(usize),
     Mode(usize),
     Setting(usize, acp::SessionConfigId),
 }
@@ -436,10 +494,12 @@ impl ModelPicker {
             _subscriptions: subscriptions,
         };
         this.rebuild(cx);
-        // Open directly on the current thread's agent/account tab with search focused.
+        // Open directly on the current thread's agent/account tab with search focused, and
+        // the list scrolled to the model in use.
         if let Some(target) = this.default_target_index() {
             this.active_tab = PickerTab::Target(target);
             this.selected_index = this.target_data(target).current_model_index.unwrap_or(0);
+            this.scroll_selected_into_view(cx);
         }
         window.focus(&this.search.focus_handle(cx), cx);
         this
@@ -487,7 +547,7 @@ impl ModelPicker {
             PickerTab::Favorites => 0,
             PickerTab::Target(target) => self.target_data(target).current_model_index.unwrap_or(0),
         };
-        self.models_scroll.scroll_to_item(0);
+        self.scroll_selected_into_view(cx);
         if let PickerTab::Target(target) = tab {
             self.read_offers(target, cx);
         }
@@ -652,6 +712,30 @@ impl ModelPicker {
             return;
         };
         let choices = vec![(model_option.0.to_string(), model.0.to_string())];
+        self.pick(target, choices, window, cx);
+    }
+
+    /// A sidekick: a model pick to another pairing, which carries the current effort into a
+    /// non-session choice — a live session's effort isn't sent (it hasn't changed) and the
+    /// server replays it after the model answers.
+    pub(super) fn choose_sidekick(
+        &mut self,
+        target: usize,
+        model: acp::SessionConfigValueId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_flyout = None;
+        cx.notify();
+        let Some(model_option) = &self.target_data(target).model_option else {
+            return;
+        };
+        let mut choices = vec![(model_option.0.to_string(), model.0.to_string())];
+        if let Some(effort) = &self.target_data(target).effort
+            && let data::SettingKind::Levels { current, .. } = &effort.kind
+        {
+            choices.push((effort.id.0.to_string(), current.0.to_string()));
+        }
         self.pick(target, choices, window, cx);
     }
 

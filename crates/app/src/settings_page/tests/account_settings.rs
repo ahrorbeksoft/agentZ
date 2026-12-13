@@ -483,7 +483,7 @@ fn model_options(models: &[(&str, &str)]) -> Vec<acp::SessionConfigOption> {
     .expect("options")
 }
 
-fn shared_model_preferences(
+pub(super) fn shared_model_preferences(
     agent_id: &AgentId,
     cx: &mut gpui::VisualTestContext,
 ) -> ModelPreferences {

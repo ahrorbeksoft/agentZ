@@ -114,12 +114,14 @@ fn default_pairing<'a>(
 
 /// The model value a launch's `model` argument resolves to, with `sidekick` for a Devin
 /// pairing (decision 4 B's rules): `"fusion"` is the default pairing; a lead's id or name
-/// pairs with `sidekick`, or without one with the remembered or default sidekick; an exact
+/// pairs with `sidekick`, or without one with the remembered, default or first *shown*
+/// sidekick — hidden pairs launch only when asked for by full id or `sidekick`; an exact
 /// value is what it is — a real pairing or an ordinary model — and only a pairing's takes a
 /// `sidekick`. A value that merely reads as a pairing but isn't offered is no model, not
 /// another pairing. Matching is case-insensitive.
 pub(super) fn launch_model(
     settings: &AgentSettings,
+    preferences: &ModelPreferences,
     known_options: &[acp::SessionConfigOption],
     requested: &str,
     sidekick: Option<&str>,
@@ -203,8 +205,17 @@ pub(super) fn launch_model(
 
     if let Some(fusion) = &fusion {
         // A lead's id or name pairs — with `sidekick`, or the remembered, the default's or
-        // its first sidekick.
+        // its first sidekick. An implicit pick resolves only over the pairings still shown
+        // (a user who hid all but one gets that one); an explicit `sidekick`, and a lead
+        // left with none, keep every pair the agent offers.
         if let Some(lead) = lead_id(fusion, requested) {
+            if sidekick.is_none() {
+                let mut shown = fusion.clone();
+                shown.retain_values(|id| preferences.is_shown(id));
+                if shown.sidekicks_for(&lead).next().is_some() {
+                    return pairing(&shown, &lead, None, settings, &config_id, offered_by);
+                }
+            }
             return pairing(fusion, &lead, sidekick, settings, &config_id, offered_by);
         }
         if sidekick.is_some() {
