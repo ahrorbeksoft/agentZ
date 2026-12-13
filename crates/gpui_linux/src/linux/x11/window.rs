@@ -496,12 +496,17 @@ impl X11WindowState {
 
         let visual_set = find_visuals(xcb, x_screen_index);
 
-        let visual = match visual_set.transparent {
-            Some(visual) => visual,
-            None => {
-                log::warn!("Unable to find a transparent visual",);
-                visual_set.inherit
+        let transparent = params.window_background != WindowBackgroundAppearance::Opaque;
+        let visual = if transparent {
+            match visual_set.transparent {
+                Some(visual) => visual,
+                None => {
+                    log::warn!("Unable to find a transparent visual",);
+                    visual_set.inherit
+                }
             }
+        } else {
+            visual_set.inherit
         };
         log::info!("Using {:?}", visual);
 
@@ -779,11 +784,11 @@ impl X11WindowState {
                     // Note: this has to be done after the GPU init, or otherwise
                     // the sizes are immediately invalidated.
                     size: query_render_extent(xcb, x_window)?,
-                    // We set it to transparent by default, even if we have client-side
-                    // decorations, since those seem to work on X11 even without `true` here.
+                    // A 32-bit visual's alpha channel is composited, so the surface must
+                    // write meaningful alpha from the start.
                     // If the window appearance changes, then the renderer will get updated
-                    // too
-                    transparent: false,
+                    // too.
+                    transparent: visual.depth == 32,
                     preferred_present_mode: None,
                 };
                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
