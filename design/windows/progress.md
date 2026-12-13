@@ -87,6 +87,32 @@ Done:
   `node.exe` rather than npm's `.cmd`/`.ps1` shims; npm itself is invoked through the Node
   runtime's `npm-cli.js`.
 
+- Built on branch `agentz/7bcb5d89` (`w-app`), compiled, clippy-clean and tested on macOS
+  only so far (see Left):
+  - Settings › General › Terminals › Shell (decision 10 A): the server lists the shells it
+    finds (`Request::TerminalShells`: PowerShell 7, Windows PowerShell, Command Prompt, Git
+    Bash with `-i -l`, and WSL once a distribution is installed) and keeps the pick
+    (`Request::SetTerminalShell`, `terminal-shell.json`) for new plain terminals; commands
+    keep the default rule. No row where the server finds none (Macs, Linux). The user's
+    list included WSL, which the decision's text leaves out; it's shown only with a
+    distribution installed.
+  - A Windows machine over SSH (decision 15 A): found when `/bin/sh -c` fails or `uname`
+    names MSYS/MinGW/Cygwin, then driven through `powershell.exe -EncodedCommand` (probe,
+    upload to `~\.agentz\server\agentz-server.exe` through ssh's input with the running
+    binary renamed aside, `proxy` through `Start-Process -NoNewWindow`, `service` commands).
+    `start`/`proxy` in a kill-on-close job (sshd's) start `agentz-server start` through WMI
+    (`Win32_Process.Create` via PowerShell's CIM commands) so the server outlives the
+    session. `RemotePlatform` got `RemoteOs::Windows` (`x86_64-pc-windows-msvc`,
+    `aarch64-pc-windows-msvc`; a bundled server is `agentz-server-<target>.exe`), added
+    minimally here, ahead of the release work.
+  - The Windows app over SSH (decision 16 A): `%SystemRoot%\System32\OpenSSH\ssh.exe`,
+    no ControlMaster (already), and each forwarded port an `ssh -N -L` of its own.
+  - Sounds through `PlaySound` with the volume applied to the WAV's samples (the input sound
+    is now a WAV for it); toasts once the app sets its AppUserModelID; "File Explorer" in the
+    reveal and show labels; t3code's Windows editor lookup for Open In.
+- Checked against the Linux box from the Mac: the Unix probe and upload still work after the
+  probe was reworked (a 30 MB server uploaded and its hash recorded; removed afterwards).
+
 Verified:
 
 - The app launched, connected to the server and rendered the welcome UI.
@@ -98,11 +124,21 @@ Verified:
 Left:
 
 - Windows snap layouts were not explicitly exercised, although the caption buttons use the
-  native hit-test areas.
+  native hit-test areas. Upstream GPUI has since stopped treating a move between the client
+  area and the caption buttons as leaving the window (`handle_mouse_leave_msg`), not ported:
+  check the buttons' hover and the Snap layouts flyout first.
 - No real npm coding agent was installed or prompted; npm/`node.exe` behavior is unit-tested
   and the mock agent was verified. Per the rule, no real coding agent was prompted.
-- Sounds, toast notifications, Explorer integration polish, shell selection in Settings,
-  Windows SSH both ways and remote Windows machines are not done.
+- Everything in w-app's list above is unbuilt and unrun on Windows: the box's SSH login
+  wasn't up during that work. To run there: Windows clippy and tests; the Shell row's
+  shells and a Git Bash terminal; a toast and a sound; Reveal in File Explorer and Open In;
+  the box reaching itself over SSH with Windows' `ssh.exe` (probe, upload, proxy, the server
+  outliving the session through WMI, a forwarded port), and the Mac reaching the box. Not
+  known until then: whether `Start-Process -NoNewWindow` passes ssh's pipes to `proxy` as
+  they are, and whether a PowerShell account shell (not cmd or Git Bash) turns `proxy`'s
+  output into text.
+- The Windows app reaching a Mac or Linux machine can't be run from the box (it reaches no
+  Unix machine); only the client side (`ssh.exe`, forwards) is exercised against the box.
 
 ## 4. Optional login startup and updates
 
