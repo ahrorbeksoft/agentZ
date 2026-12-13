@@ -320,3 +320,24 @@ screenshots show it. (That fix is in `crates/app/src/main.rs`, Linux-only.)
 lower General rows are partly outside the visible area at the default size; that is layout,
 not a rendering failure. The debug build correctly does not offer to replace itself in the
 title bar; the release bundle does.
+
+## December 13, on a Devin box (Ubuntu 22.04, KDE over VNC), by the main thread
+
+- **Real Tailscale** (the box joined the tailnet as an ephemeral `tag:fleet` node):
+  Browsers turned on `tailscale serve` at `https://devin-linux.tail7f203f.ts.net`; from a Mac
+  on the tailnet, `/connect` upgraded with agent.1lc.uz's origin and refused any other (403);
+  pairing by code worked, and the device shows as Browser · Tailscale. Found and fixed:
+  `pair --browsers` printed `127.0.0.1:<port>`, which no browser elsewhere can reach; a
+  browser's code now names the tailnet name. Trust my Tailscale account refuses a tagged
+  machine (Tailscale gives it no user), so fleet boxes pair with a code.
+- **Avahi** (avahi-daemon 0.8): our responder shares port 5353 with it, and `avahi-browse`
+  resolves our record. Found and fixed: it announced Docker's bridge (`docker0`, up with no
+  link) beside the machine's address; only reachable addresses are announced now.
+- **Window frame**: with KWin's compositing off, GPUI took KWin for a compositor and drew the
+  shadow, which showed black. agentZ now draws an opaque frame of its own there (border,
+  square corners, grips inside the edges); resizing, Maximize, Restore and Close work.
+  The desktop's 2× scale came only through `GDK_SCALE` (no `Xft.dpi`), so the app was at 1×;
+  it reads `GDK_SCALE` now. Not seen: the frame with a compositor running.
+- **Tests on Linux**: all pass, except three that fail only under Devin's global git
+  `insteadOf` (they pass with `GIT_CONFIG_GLOBAL=/dev/null`), and a "Text file busy" race in
+  the binary tests, fixed.
