@@ -643,6 +643,7 @@ impl Server {
             sent_times: &fork_view.state.sent_times,
             handoffs: &fork_view.state.handoffs,
             agent_updates: &fork_view.state.agent_updates,
+            mcp_sign_in_cards: &fork_view.state.mcp_sign_in_cards,
             // A fork starts on the account's defaults.
             choices: None,
             usage: None,

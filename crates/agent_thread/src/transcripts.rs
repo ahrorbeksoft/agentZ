@@ -4,6 +4,7 @@
 
 use std::time::SystemTime;
 
+use agentz_protocol::mcp_sign_in::McpSignInCard;
 use agentz_protocol::thread::{
     AgentUpdate, ConnectionStatus, ContextUsage, EditMark, Entry, HandoffMark, KeyedPlan, PlanItem,
     ReplacedPart, SessionDefaults, TurnTime, replaced_message_count,
@@ -28,6 +29,8 @@ pub struct Transcript {
     pub sent_times: Vec<(usize, SystemTime)>,
     pub handoffs: Vec<HandoffMark>,
     pub agent_updates: Vec<AgentUpdate>,
+    #[serde(default)]
+    pub mcp_sign_in_cards: Vec<McpSignInCard>,
     /// The session's settings as the thread last had them, for its next session.
     pub choices: Option<SessionDefaults>,
     /// How full the agent's context was when it last said, shown until it says again.
@@ -53,6 +56,7 @@ pub struct TranscriptRef<'a> {
     pub sent_times: &'a [(usize, SystemTime)],
     pub handoffs: &'a [HandoffMark],
     pub agent_updates: &'a [AgentUpdate],
+    pub mcp_sign_in_cards: &'a [McpSignInCard],
     pub choices: Option<&'a SessionDefaults>,
     pub usage: Option<ContextUsage>,
     pub edits: &'a [ReplacedPart],
@@ -72,6 +76,7 @@ impl From<TranscriptRef<'_>> for Transcript {
             sent_times: transcript.sent_times.to_vec(),
             handoffs: transcript.handoffs.to_vec(),
             agent_updates: transcript.agent_updates.to_vec(),
+            mcp_sign_in_cards: transcript.mcp_sign_in_cards.to_vec(),
             choices: transcript.choices.cloned(),
             usage: transcript.usage,
             edits: transcript.edits.to_vec(),
@@ -128,6 +133,7 @@ impl AgentThread {
         let current_sent_times = std::mem::take(&mut self.view.state.sent_times);
         let current_handoffs = std::mem::take(&mut self.view.state.handoffs);
         let current_updates = std::mem::take(&mut self.view.state.agent_updates);
+        let current_cards = std::mem::take(&mut self.view.state.mcp_sign_in_cards);
         let current_usage = self.view.state.usage.take();
         let current_edits = std::mem::take(&mut self.replaced);
         let current_choices = self.choices.take();
@@ -193,6 +199,20 @@ impl AgentThread {
                 update.entry += offset;
                 update
             }));
+        // A card the file kept can no longer hold a call's wait — its waiter died with
+        // the last server — so it comes back quiet, still offering the sign-in. The
+        // cards the live thread made since keep their waiting.
+        self.view.state.mcp_sign_in_cards = transcript.mcp_sign_in_cards;
+        for card in &mut self.view.state.mcp_sign_in_cards {
+            card.waiting = false;
+        }
+        self.view
+            .state
+            .mcp_sign_in_cards
+            .extend(current_cards.into_iter().map(|mut card| {
+                card.entry += offset;
+                card
+            }));
         self.choices = current_choices.or(transcript.choices);
         self.view.state.usage = current_usage.or(transcript.usage);
         self.replaced = transcript.edits;
@@ -224,6 +244,11 @@ impl AgentThread {
         self.view.state.sent_times = transcript.sent_times;
         self.view.state.handoffs = transcript.handoffs;
         self.view.state.agent_updates = transcript.agent_updates;
+        self.view.state.mcp_sign_in_cards = transcript.mcp_sign_in_cards;
+        // No wait survives a restart — the cards come back quiet, still actionable.
+        for card in &mut self.view.state.mcp_sign_in_cards {
+            card.waiting = false;
+        }
         self.choices = transcript.choices;
         self.view.state.usage = transcript.usage;
         self.view.state.edits = transcript.edits.iter().map(|part| part.mark).collect();
@@ -252,6 +277,7 @@ impl AgentThread {
             sent_times: &self.view.state.sent_times,
             handoffs: &self.view.state.handoffs,
             agent_updates: &self.view.state.agent_updates,
+            mcp_sign_in_cards: &self.view.state.mcp_sign_in_cards,
             choices: self.choices.as_ref(),
             usage: self.view.state.usage,
             edits: &self.replaced,
@@ -281,6 +307,149 @@ impl AgentThread {
             version: version.to_string(),
         });
         self.conversation_revision += 1;
+    }
+
+    /// A card asking the user to sign `server` in, shown after `tool_call_id`'s entry —
+    /// or the conversation's end when the call isn't an entry of it (`requested_by`
+    /// still names it). `waiting` while the call holds on the answer; a mid-thread
+    /// notice that holds nothing comes `waiting: false`.
+    pub fn add_mcp_sign_in_card(
+        &mut self,
+        server: &str,
+        url: String,
+        url_fingerprint: String,
+        requested_by: Option<String>,
+        waiting: bool,
+    ) {
+        let entry = requested_by
+            .as_deref()
+            .and_then(|tool_call_id| {
+                self.view.entries.iter().position(|entry| {
+                    matches!(entry, Entry::ToolCall(tool_call) if tool_call.id.0.as_ref() == tool_call_id)
+                })
+            })
+            .map_or(self.view.entries.len(), |position| position + 1);
+        self.view.state.mcp_sign_in_cards.push(McpSignInCard {
+            entry,
+            server: server.to_string(),
+            url,
+            requested_by,
+            turn_started_at: self.view.state.turn_started_at,
+            waiting,
+            signed_in: false,
+            notify_on_sign_in: false,
+            url_fingerprint,
+        });
+        self.conversation_revision += 1;
+    }
+
+    /// Whether `server`'s sign-in already has a card this turn — a mid-thread notice
+    /// shows once per (turn, server).
+    pub fn has_mcp_sign_in_card(&self, server: &str, turn_started_at: SystemTime) -> bool {
+        self.view
+            .state
+            .mcp_sign_in_cards
+            .iter()
+            .any(|card| card.server == server && card.turn_started_at == Some(turn_started_at))
+    }
+
+    /// The wait's end without a sign-in (Not now, or its time out): `tool_call_id`'s
+    /// card stops holding the call — still shown, still offering the sign-in.
+    /// `notify` when the call was told the sign-in lands a message with it. Whether
+    /// a card changed.
+    pub fn mcp_sign_in_wait_ended(&mut self, tool_call_id: &str, notify: bool) -> bool {
+        let mut changed = false;
+        for card in &mut self.view.state.mcp_sign_in_cards {
+            if card.requested_by.as_deref() == Some(tool_call_id) && card.waiting {
+                card.waiting = false;
+                card.notify_on_sign_in |= notify;
+                changed = true;
+            }
+        }
+        if changed {
+            self.conversation_revision += 1;
+        }
+        changed
+    }
+
+    /// `server`'s sign-in finished: its cards settle, once each — an already-settled
+    /// card isn't touched again. (Whether any changed, whether one owed the agent the
+    /// sign-in message its wait was promised.)
+    pub fn settle_mcp_sign_in_cards(&mut self, server: &str) -> (bool, bool) {
+        let mut changed = false;
+        let mut notify = false;
+        for card in &mut self.view.state.mcp_sign_in_cards {
+            if card.server == server && !card.signed_in {
+                card.waiting = false;
+                card.signed_in = true;
+                notify |= std::mem::take(&mut card.notify_on_sign_in);
+                changed = true;
+            }
+        }
+        if changed {
+            self.conversation_revision += 1;
+        }
+        (changed, notify)
+    }
+
+    /// `server`'s cards go with the server, when it's removed or its configuration
+    /// replaced (`keep_fingerprint` is the fingerprint of the address it still answers
+    /// at — a card made on exactly it survives). Whether any went.
+    pub fn remove_mcp_sign_in_cards(
+        &mut self,
+        server: &str,
+        keep_fingerprint: Option<&str>,
+    ) -> bool {
+        let had = self.view.state.mcp_sign_in_cards.len();
+        self.view.state.mcp_sign_in_cards.retain(|card| {
+            card.server != server || keep_fingerprint == Some(card.url_fingerprint.as_str())
+        });
+        let changed = self.view.state.mcp_sign_in_cards.len() != had;
+        if changed {
+            self.conversation_revision += 1;
+        }
+        changed
+    }
+
+    /// The cards a transcript brought back meet the machine's sign-ins
+    /// (`is_signed_in` gets the server and the card's fingerprint: `Some` whether
+    /// signed in, `None` when the server is gone or can't take one): a sign-in that
+    /// finished settles its card — a wait's promise still goes out once — and a
+    /// server's end takes its cards with it. (Whether any changed, the servers the
+    /// agent is owed a message about.)
+    pub fn reconcile_mcp_sign_in_cards(
+        &mut self,
+        mut is_signed_in: impl FnMut(&str, &str) -> Option<bool>,
+    ) -> (bool, Vec<String>) {
+        let mut changed = false;
+        let mut notify = Vec::new();
+        let mut cards = std::mem::take(&mut self.view.state.mcp_sign_in_cards);
+        cards.retain_mut(|card| {
+            if card.signed_in {
+                return true;
+            }
+            match is_signed_in(&card.server, &card.url_fingerprint) {
+                Some(true) => {
+                    card.waiting = false;
+                    card.signed_in = true;
+                    if std::mem::take(&mut card.notify_on_sign_in) {
+                        notify.push(card.server.clone());
+                    }
+                    changed = true;
+                    true
+                }
+                Some(false) => true,
+                None => {
+                    changed = true;
+                    false
+                }
+            }
+        });
+        self.view.state.mcp_sign_in_cards = cards;
+        if changed {
+            self.conversation_revision += 1;
+        }
+        (changed, notify)
     }
 
     /// Cuts the conversation before the user message at `entry`, for an edit of it: what
@@ -313,6 +482,7 @@ impl AgentThread {
         state.handoffs.retain(|mark| mark.entry < entry);
         // An update marked at `entry` came before the edited message, so it stays.
         state.agent_updates.retain(|mark| mark.entry <= entry);
+        state.mcp_sign_in_cards.retain(|card| card.entry <= entry);
         // Edits within what's replaced go with it.
         state.edits.retain(|mark| mark.entry < entry);
         state.edits.push(mark);

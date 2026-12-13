@@ -21,6 +21,8 @@ impl Server {
             .retain(|_, thread_id| threads.contains_key(thread_id));
         self.mcp_proxy
             .retain_threads(|thread_id| threads.contains_key(&thread_id));
+        self.mcp_sign_in_waits
+            .retain(|wait| threads.contains_key(&wait.thread_id));
         self.saved_transcripts
             .retain(|thread_id, _| threads.contains_key(thread_id));
         self.close_orphaned_panes();

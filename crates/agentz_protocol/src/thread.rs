@@ -146,6 +146,10 @@ pub struct ThreadState {
     /// Where the agent was updated, in order: the conversation shows a divider at each.
     #[serde(default)]
     pub agent_updates: Vec<AgentUpdate>,
+    /// The MCP sign-in cards the conversation shows, each anchored after the tool call
+    /// whose request needs it (design/mcp-auth topics 3+4).
+    #[serde(default)]
+    pub mcp_sign_in_cards: Vec<crate::mcp_sign_in::McpSignInCard>,
     /// Where the user edited an earlier message and the conversation from it on was replaced,
     /// in order. What each replaced stays on the server ([`ReplacedPart`]).
     #[serde(default)]
@@ -587,12 +591,14 @@ impl ThreadView {
         self.state.workspace_setup.as_ref()
     }
 
-    /// Whether the agent is waiting on the user to answer a request for input.
+    /// Whether the agent is waiting on the user to answer a request for input — a
+    /// question it asked, or a tool call held on an MCP sign-in's card.
     pub fn is_awaiting_input(&self) -> bool {
         self.state
             .elicitations
             .iter()
             .any(|elicitation| !elicitation.opened)
+            || self.state.mcp_sign_in_cards.iter().any(|card| card.waiting)
     }
 
     pub fn auth_status(&self) -> Option<&AuthStatus> {

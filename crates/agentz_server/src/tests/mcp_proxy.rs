@@ -25,7 +25,7 @@ use super::*;
 
 /// A server with agent control on, so sessions get relay routes; the bridge binary is
 /// never spawned (the mock takes HTTP when the test needs it).
-fn start_server_with(http_capable: bool) -> TestServer {
+pub(super) fn start_server_with(http_capable: bool) -> TestServer {
     let mut command = mock_agent().expect("python3 (the mock agent) on PATH");
     if http_capable {
         command.env.insert("MOCK_MCP_HTTP".into(), "1".into());
@@ -48,7 +48,7 @@ fn start_server_with(http_capable: bool) -> TestServer {
     .expect("the test server to start")
 }
 
-fn remote(name: &str, url: &str, headers: &[(&str, &str)]) -> McpServer {
+pub(super) fn remote(name: &str, url: &str, headers: &[(&str, &str)]) -> McpServer {
     McpServer {
         name: name.into(),
         enabled: true,
@@ -66,13 +66,13 @@ fn remote(name: &str, url: &str, headers: &[(&str, &str)]) -> McpServer {
     }
 }
 
-async fn connect(server: &TestServer) -> TestClient {
+pub(super) async fn connect(server: &TestServer) -> TestClient {
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     client
 }
 
-async fn save(client: &mut TestClient, server: McpServer) {
+pub(super) async fn save(client: &mut TestClient, server: McpServer) {
     client
         .ok(Request::SaveMcpServer {
             replacing: None,
@@ -81,7 +81,7 @@ async fn save(client: &mut TestClient, server: McpServer) {
         .await;
 }
 
-fn sign_in(client: &TestClient, name: &str) -> Option<McpSignInStatus> {
+pub(super) fn sign_in(client: &TestClient, name: &str) -> Option<McpSignInStatus> {
     client.events.iter().rev().find_map(|event| match event {
         Event::McpServers(servers) => servers
             .iter()
@@ -91,14 +91,14 @@ fn sign_in(client: &TestClient, name: &str) -> Option<McpSignInStatus> {
     })
 }
 
-async fn wait_for_sign_in(client: &mut TestClient, name: &str, state: McpSignInState) {
+pub(super) async fn wait_for_sign_in(client: &mut TestClient, name: &str, state: McpSignInState) {
     client
         .wait_until(|client| sign_in(client, name).is_some_and(|status| status.state == state))
         .await;
 }
 
 /// The whole sign-in: save, probe's NeedsSignIn, Start, the browser steps, paste-back.
-async fn signed_in(client: &mut TestClient, fake: &FakeOAuth, name: &str) {
+pub(super) async fn signed_in(client: &mut TestClient, fake: &FakeOAuth, name: &str) {
     save(client, remote(name, &fake.mcp_url, &[])).await;
     wait_for_sign_in(client, name, McpSignInState::NeedsSignIn).await;
     let authorization_url = match client
@@ -129,7 +129,7 @@ async fn signed_in(client: &mut TestClient, fake: &FakeOAuth, name: &str) {
 
 /// A thread's session on the mock agent, and the `mcpServers` entry it was handed for
 /// `name` — its loopback `url` and `Bearer` session credential.
-async fn session_server_entry(
+pub(super) async fn session_server_entry(
     client: &mut TestClient,
     server: &TestServer,
     name: &str,
@@ -165,7 +165,7 @@ async fn session_server_entry(
 }
 
 /// The bearer the session's entry carries (`Authorization: Bearer <session>`).
-fn session_bearer(entry: &serde_json::Value) -> String {
+pub(super) fn session_bearer(entry: &serde_json::Value) -> String {
     entry["headers"]
         .as_array()
         .expect("headers")
@@ -178,7 +178,7 @@ fn session_bearer(entry: &serde_json::Value) -> String {
 }
 
 /// The pages port, where `/mcp/up/` is answered (the data dir's `artifacts/server.json`).
-fn pages_port(server: &TestServer) -> u16 {
+pub(super) fn pages_port(server: &TestServer) -> u16 {
     let text = std::fs::read_to_string(server.data_dir.path().join("artifacts/server.json"))
         .expect("the pages server file");
     serde_json::from_str::<serde_json::Value>(&text).expect("json")["port"]
@@ -186,7 +186,7 @@ fn pages_port(server: &TestServer) -> u16 {
         .expect("a port") as u16
 }
 
-fn relay_url(server: &TestServer, name: &str) -> Url {
+pub(super) fn relay_url(server: &TestServer, name: &str) -> Url {
     Url::parse(&format!(
         "http://127.0.0.1:{}/mcp/up/{}",
         pages_port(server),
@@ -195,10 +195,10 @@ fn relay_url(server: &TestServer, name: &str) -> Url {
     .expect("a relay URL")
 }
 
-struct RawResponse {
-    status: u16,
-    headers: BTreeMap<String, String>,
-    body: String,
+pub(super) struct RawResponse {
+    pub(super) status: u16,
+    pub(super) headers: BTreeMap<String, String>,
+    pub(super) body: String,
 }
 
 impl std::fmt::Debug for RawResponse {
@@ -212,7 +212,7 @@ impl std::fmt::Debug for RawResponse {
 
 /// A bare HTTP request to a loopback page — full control over method, headers and body,
 /// since the checks under test are the wire's.
-async fn raw_request(
+pub(super) async fn raw_request(
     method: &str,
     url: &Url,
     headers: &[(&str, String)],
@@ -256,12 +256,12 @@ async fn raw_request(
     })
 }
 
-async fn raw_get(url: &Url) -> Result<RawResponse> {
+pub(super) async fn raw_get(url: &Url) -> Result<RawResponse> {
     raw_request("GET", url, &[], &[]).await
 }
 
 /// A POST through the relay with the session credential.
-async fn relayed(url: &Url, bearer: &str, body: &[u8]) -> Result<RawResponse> {
+pub(super) async fn relayed(url: &Url, bearer: &str, body: &[u8]) -> Result<RawResponse> {
     raw_request(
         "POST",
         url,
@@ -276,7 +276,7 @@ async fn relayed(url: &Url, bearer: &str, body: &[u8]) -> Result<RawResponse> {
 }
 
 /// An MCP request line's JSON-RPC payload.
-fn rpc(id: u64, method: &str) -> Vec<u8> {
+pub(super) fn rpc(id: u64, method: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "jsonrpc": "2.0", "id": id, "method": method,
         "params": {"protocolVersion": "2025-06-18", "capabilities": {},

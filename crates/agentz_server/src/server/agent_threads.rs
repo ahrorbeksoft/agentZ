@@ -370,6 +370,10 @@ impl Server {
                     }
                     (thread.conversation_revision(), file_is_current)
                 };
+                // The file's cards meet the grants the machine has: a sign-in that
+                // finished while the thread was away settles its card (and delivers a
+                // promised message); a server's end takes its cards with it.
+                server.reconcile_mcp_sign_in_cards(thread_id);
                 server.saved_transcripts.remove(&thread_id);
                 if let (Some(revision), true) = revision_and_file_current {
                     server.saved_transcripts.insert(thread_id, revision);

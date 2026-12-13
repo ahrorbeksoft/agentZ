@@ -7,15 +7,16 @@
 
 use std::time::Instant;
 
-use agentz_protocol::Response;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
-use agentz_protocol::mcp_sign_in::McpSignInRequest;
+use agentz_protocol::mcp_sign_in::{McpSignInRequest, McpSignInState, display_url};
+use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use projects::ThreadId;
 use url::Url;
 use util::ResultExt as _;
 
+use super::mcp_cards::url_fingerprint;
 use super::{ClientId, Input, Server};
 use crate::mcp_auth::{self, Grant, Note, Probe};
 use crate::mcp_servers;
@@ -42,6 +43,14 @@ impl Server {
                 self.respond(client, id, Ok(Response::Ok));
             }
             McpSignInRequest::LogOut { server } => self.log_out_sign_in(client, id, &server),
+            McpSignInRequest::NotNow {
+                thread_id,
+                server,
+                tool_call_id,
+            } => {
+                self.mcp_sign_in_not_now(thread_id, &server, &tool_call_id);
+                self.respond(client, id, Ok(Response::Ok));
+            }
         }
     }
 
@@ -506,12 +515,29 @@ impl Server {
     }
 
     /// The sign-in statuses on `self.mcp_servers`, republished through `send_changes`.
+    /// A server crossing into `SignedIn` resolves its waits and cards (`mcp_cards`);
+    /// a refresh that changes nothing notifies nothing.
     pub(super) fn refresh_sign_in_statuses(&mut self) {
+        let mut signed_in = Vec::new();
         for index in 0..self.mcp_servers.len() {
             let status = self.mcp_auth.status_for(&self.mcp_servers[index]);
+            let was_signed_in = self.mcp_servers[index]
+                .sign_in
+                .as_ref()
+                .is_some_and(|status| status.state == McpSignInState::SignedIn);
+            if status
+                .as_ref()
+                .is_some_and(|status| status.state == McpSignInState::SignedIn)
+                && !was_signed_in
+            {
+                signed_in.push(self.mcp_servers[index].name.clone());
+            }
             self.mcp_servers[index].sign_in = status;
             self.mcp_servers[index].missing_environment =
                 mcp_servers::missing_environment(&self.mcp_servers[index]);
+        }
+        for name in signed_in {
+            self.mcp_signed_in(&name);
         }
     }
 
@@ -575,6 +601,7 @@ impl Server {
         {
             self.mcp_auth.server_changed(&data_dir, replaced, None);
             self.mcp_proxy.server_removed(replaced);
+            self.mcp_sign_in_server_gone(replaced, None);
         }
         if let Some(saved) = saved {
             let server = self
@@ -608,6 +635,14 @@ impl Server {
                     .as_ref()
                     .is_some_and(|server| server.reaches(account))
             });
+            // A wait or card only holds while the sign-in it names is still this
+            // server's — a save that kept the address keeps them, one that gave the
+            // server a static Authorization leaves nothing to wait on.
+            let keep_url = server
+                .as_ref()
+                .filter(|server| mcp_auth::can_sign_in(server))
+                .and_then(mcp_auth::sign_in_url);
+            self.mcp_sign_in_server_gone(&saved, keep_url);
             self.refresh_sign_in_statuses();
             if let Some(server) = server {
                 self.probe_sign_in_server(&server);
@@ -631,6 +666,12 @@ impl Server {
                 .as_ref()
                 .is_some_and(|server| server.reaches(account))
         });
+        // A disabled server can't be signed into — its waits end; its cards stay.
+        let keep_url = server
+            .as_ref()
+            .filter(|server| server.enabled)
+            .and_then(mcp_auth::sign_in_url);
+        self.mcp_sign_in_release_waits(name, keep_url);
     }
 
     /// After a delete: the grant and any attempt under the name are gone.
@@ -638,6 +679,7 @@ impl Server {
         let data_dir = self.data_dir.clone();
         self.mcp_auth.server_changed(&data_dir, name, None);
         self.mcp_proxy.server_removed(name);
+        self.mcp_sign_in_server_gone(name, None);
         self.refresh_sign_in_statuses();
     }
 
@@ -654,19 +696,45 @@ impl Server {
         rejected: Option<&str>,
     ) {
         self.mcp_proxy.end_streams(thread_id, name);
-        if let Some(url) = self
+        let Some(mcp_server) = self
             .mcp_servers
             .iter()
             .find(|server| server.name == name)
-            .and_then(mcp_auth::sign_in_url)
-            .map(str::to_string)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(url) = mcp_auth::sign_in_url(&mcp_server).map(str::to_string) else {
+            return;
+        };
+        self.mcp_auth
+            .sign_in_ended(&self.data_dir, name, &url, rejected)
+            .log_err();
+        // The mid-thread card (topic 4): the thread's own, once per turn — and
+        // only while a turn runs: a session's handshake asking has none, and a
+        // notice holds no call (`requested_by: None`, never `waiting`). A 401 on a
+        // token a newer grant has already replaced shows none either — the sign-in
+        // it mourns never ended.
+        let still_signed_in = self
+            .mcp_auth
+            .status_for(&mcp_server)
+            .is_some_and(|status| status.state == McpSignInState::SignedIn);
+        if !still_signed_in
+            && let Some(thread) = self.threads.get_mut(&thread_id)
+            && let Some(turn_started_at) = thread.turn_started_at()
+            && !thread.has_mcp_sign_in_card(name, turn_started_at)
         {
-            self.mcp_auth
-                .sign_in_ended(&self.data_dir, name, &url, rejected)
-                .log_err();
-            self.refresh_sign_in_statuses();
-            self.send_changes();
+            thread.add_mcp_sign_in_card(
+                name,
+                display_url(&url),
+                url_fingerprint(&url),
+                None,
+                false,
+            );
+            self.thread_changed(ConnectionId::Thread(thread_id));
         }
+        self.refresh_sign_in_statuses();
+        self.send_changes();
     }
 }
 

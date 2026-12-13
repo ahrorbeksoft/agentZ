@@ -154,7 +154,8 @@ pub struct CustomAgent {
 #[derive(Clone)]
 pub struct ServerHandle {
     runtime: tokio::runtime::Handle,
-    inputs: mpsc::UnboundedSender<Input>,
+    /// The actor's inbox — tests send `Input::Run` on it to drive internals directly.
+    pub(crate) inputs: mpsc::UnboundedSender<Input>,
     welcome: Arc<ServerWelcome>,
     next_client_id: Arc<AtomicU64>,
     stopped: tokio::sync::watch::Receiver<bool>,

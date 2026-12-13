@@ -179,6 +179,8 @@ impl Server {
             tool_sessions: HashMap::default(),
             mcp_proxy: crate::mcp_proxy::Sessions::default(),
             renewals: collections::HashMap::default(),
+            mcp_sign_in_waits: Vec::new(),
+            mcp_sign_in_wait_generation: 0,
             follow_ups: HashMap::default(),
             moving_threads: HashMap::default(),
             pending_session_choices: HashMap::default(),

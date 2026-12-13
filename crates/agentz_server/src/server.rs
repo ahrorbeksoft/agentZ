@@ -28,6 +28,7 @@ mod limit_waits;
 mod local_server_scans;
 mod login_checks;
 mod machine_load_requests;
+mod mcp_cards;
 mod mcp_over_acp;
 mod mcp_renewal;
 mod mcp_server_requests;
@@ -165,6 +166,10 @@ pub(crate) struct FollowUp {
     /// The subthread and question this wakes the parent to, which it isn't sent once the
     /// question was answered or dismissed.
     question: Option<(ThreadId, u64)>,
+    /// A sign-in's word to a call that waited for it — sent like a task result, with no
+    /// task it announces (`mcp_cards`).
+    #[serde(default)]
+    mcp_notice: bool,
 }
 
 struct Client {
@@ -246,6 +251,10 @@ pub(crate) struct Server {
     mcp_proxy: crate::mcp_proxy::Sessions,
     /// The MCP sign-in renewals in flight, by server name — one per server (`mcp_renewal`).
     renewals: mcp_renewal::Renewals,
+    /// Tool calls holding on an MCP sign-in's card, in order asked (`mcp_cards`).
+    mcp_sign_in_waits: Vec<mcp_cards::McpSignInWait>,
+    /// Bumped per sign-in wait, so a late timer can't end a newer one.
+    mcp_sign_in_wait_generation: u64,
     follow_ups: HashMap<ThreadId, VecDeque<FollowUp>>,
     /// Threads handed off to a new workspace, with their continuation prompts, whose agents
     /// restart there once their turn ends.

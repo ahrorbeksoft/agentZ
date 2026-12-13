@@ -61,6 +61,7 @@ mod logins;
 mod machine_load;
 mod machines;
 mod mcp_auth;
+mod mcp_cards;
 mod mcp_proxy;
 mod message_edits;
 mod message_search;

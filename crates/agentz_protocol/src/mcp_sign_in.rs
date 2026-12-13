@@ -31,6 +31,13 @@ pub enum McpSignInRequest {
     Cancel { server: String },
     /// Forgets the sign-in, revoking its refresh token where the issuer offers it.
     LogOut { server: String },
+    /// The card's "Not now": the tool call's wait on `server`'s sign-in ends without it,
+    /// the card stays (its Sign in still works) and a later sign-in tells the agent.
+    NotNow {
+        thread_id: projects::ThreadId,
+        server: String,
+        tool_call_id: String,
+    },
 }
 
 // The callback address carries the code and state, and `client_secret` is one: Debug names
@@ -50,6 +57,16 @@ impl std::fmt::Debug for McpSignInRequest {
                 .finish(),
             Self::Cancel { server } => f.debug_tuple("Cancel").field(server).finish(),
             Self::LogOut { server } => f.debug_tuple("LogOut").field(server).finish(),
+            Self::NotNow {
+                thread_id,
+                server,
+                tool_call_id,
+            } => f
+                .debug_struct("NotNow")
+                .field("thread_id", thread_id)
+                .field("server", server)
+                .field("tool_call_id", tool_call_id)
+                .finish(),
         }
     }
 }
@@ -116,4 +133,54 @@ impl McpSignInStatus {
             used_by: Vec::new(),
         }
     }
+}
+
+/// A thread's card asking the user to sign an MCP server in (design/mcp-auth topics
+/// 3+4): a view of the sign-in's shared status, anchored in the conversation after the
+/// tool call that needs it. Nothing secret ever lands on it — `url` is [`display_url`]'s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpSignInCard {
+    /// The entry it shows after: the tool call's, or the conversation's end.
+    pub entry: usize,
+    /// The MCP server's name, as `mcp_servers` knows it.
+    pub server: String,
+    /// Its address as it shows, sanitized by [`display_url`].
+    pub url: String,
+    /// The tool call waiting on the sign-in, when one is — `None` for a mid-thread
+    /// notice that holds nothing (a call that already failed for want of it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
+    /// The turn the card belongs to; a mid-thread notice shows once per (turn, server).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<SystemTime>,
+    /// A tool call holds on the user's answer — attention, as a pending question's.
+    pub waiting: bool,
+    /// The sign-in finished; the card settles to "Signed in to …".
+    pub signed_in: bool,
+    /// The call was answered "agentZ will tell you when they do" — the sign-in owes it
+    /// one message, cleared once it's sent.
+    #[serde(default)]
+    pub notify_on_sign_in: bool,
+    /// sha256 hex of the server's exact address, stamped by the server — a save that
+    /// changed even only its query ends the cards and waits that hold it.
+    #[serde(default)]
+    pub url_fingerprint: String,
+}
+
+/// A server's address as a card shows it: the query, fragment and credentials a
+/// configuration's URL could carry never leave the server in one. What doesn't parse
+/// shows nothing.
+pub fn display_url(server_url: &str) -> String {
+    let Ok(url) = url::Url::parse(server_url) else {
+        return String::new();
+    };
+    let mut display = format!("{}://", url.scheme());
+    if let Some(host) = url.host_str() {
+        display.push_str(host);
+    }
+    if let Some(port) = url.port() {
+        display.push_str(&format!(":{port}"));
+    }
+    display.push_str(url.path());
+    display
 }
