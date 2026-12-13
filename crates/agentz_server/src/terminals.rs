@@ -23,7 +23,9 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, SEMANTIC_ESCAPE_CHARS, Term};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Processor, Rgb};
-use anyhow::{Context as _, Result, anyhow};
+#[cfg(unix)]
+use anyhow::anyhow;
+use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
 

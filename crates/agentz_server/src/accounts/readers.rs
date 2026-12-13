@@ -283,7 +283,9 @@ pub(super) fn format_number(amount: f64, decimals: usize, fixed: bool) -> String
 
 #[cfg(test)]
 mod tests {
-    use http_client::{BlockedHttpClient, FakeHttpClient};
+    #[cfg(unix)]
+    use http_client::BlockedHttpClient;
+    use http_client::FakeHttpClient;
 
     use super::*;
 

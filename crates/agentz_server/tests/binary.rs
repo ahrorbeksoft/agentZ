@@ -22,7 +22,9 @@ use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
 
 #[path = "support/processes.rs"]
 mod processes;
-use processes::{is_running, listening};
+#[cfg(unix)]
+use processes::is_running;
+use processes::listening;
 
 fn server(data_dir: &Path, argument: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentz-server"));
