@@ -7,6 +7,12 @@
 //!
 //! Every machine's agents get them: one that opens a page while its session opens, with nobody
 //! asking it to log in, started a login of its own, which the server doesn't open.
+//!
+//! Windows has no `xdg-open`, and agents there open pages through the shell
+//! (`ShellExecute`, `start`), which no program on `PATH` stands in for: only `BROWSER`
+//! reaches them, as Python's `webbrowser` reads it (the plan's accepted limit, as herdr's).
+//! It names [`WINDOWS_PROGRAM`], a link to the server's own binary, which `main` runs as
+//! `open-url` when started by that name: a batch file would hand a page's `&` to `cmd`.
 
 use std::path::{Path, PathBuf};
 
@@ -18,6 +24,7 @@ pub const CONNECTION_ENV_VAR: &str = "AGENTZ_CONNECTION";
 
 /// The programs agents open pages with: `xdg-open` (Node's `open`, Rust's `open`, Go's
 /// `pkg/browser`), the Debian alternatives, and on a Mac, `open`.
+#[cfg(unix)]
 const PROGRAMS: &[&str] = &[
     "xdg-open",
     "x-www-browser",
@@ -37,8 +44,34 @@ pub fn hands_pages_to_clients() -> bool {
             .is_some_and(|connection| connection != crate::accounts::STAND_IN_SSH_CONNECTION)
 }
 
+/// The name `BROWSER` runs the server's binary by on Windows, which makes it `open-url`.
+#[cfg(windows)]
+pub const WINDOWS_PROGRAM: &str = WINDOWS_PROGRAM_NAME;
+
+/// Links [`WINDOWS_PROGRAM`] in `directory` to `executable`: a hard link, which costs nothing,
+/// else a copy. Made again at every start, since an update replaces the executable; one an
+/// agent is running stays until the next.
+#[cfg(windows)]
+pub fn install(directory: &Path, executable: &Path) -> Result<()> {
+    std::fs::create_dir_all(directory)
+        .with_context(|| format!("creating {}", directory.display()))?;
+    let path = directory.join(WINDOWS_PROGRAM);
+    if path.exists() {
+        if let Err(error) = std::fs::remove_file(&path) {
+            log::info!("keeping {}, which runs: {error}", path.display());
+            return Ok(());
+        }
+    }
+    if std::fs::hard_link(executable, &path).is_err() {
+        std::fs::copy(executable, &path)
+            .with_context(|| format!("copying {} to {}", executable.display(), path.display()))?;
+    }
+    Ok(())
+}
+
 /// Writes the programs into `directory`, each running `executable`'s `open-url`. Written at
 /// every start, since an update may move the executable.
+#[cfg(unix)]
 pub fn install(directory: &Path, executable: &Path) -> Result<()> {
     std::fs::create_dir_all(directory)
         .with_context(|| format!("creating {}", directory.display()))?;
@@ -80,21 +113,27 @@ pub fn agent_env(
     connection: ConnectionId,
     path: Option<&str>,
 ) -> Vec<(String, String)> {
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let browser = if cfg!(windows) {
+        directory.join(WINDOWS_PROGRAM_NAME)
+    } else if cfg!(target_os = "macos") {
+        // A Mac has no `xdg-open` to fall back on.
+        directory.join("open")
+    } else {
+        directory.join("xdg-open")
+    };
     let directory = directory.to_string_lossy().into_owned();
     let path = match path.filter(|path| !path.is_empty()) {
-        Some(path) => format!("{directory}:{path}"),
-        None => directory.clone(),
-    };
-    // A Mac has no `xdg-open` to fall back on.
-    let browser = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
+        Some(path) => format!("{directory}{separator}{path}"),
+        None => directory,
     };
     vec![
         ("PATH".to_string(), path),
         // Python's `webbrowser` and Rust's `webbrowser` try it first.
-        ("BROWSER".to_string(), format!("{directory}/{browser}")),
+        (
+            "BROWSER".to_string(),
+            browser.to_string_lossy().into_owned(),
+        ),
         (
             CONNECTION_ENV_VAR.to_string(),
             connection_to_string(connection),
@@ -129,6 +168,7 @@ pub fn page_to_hand_over(arguments: &[String]) -> Option<&str> {
 
 /// The program that `program` stands in for: the next one on `path` (a `PATH`) outside
 /// `skip`.
+#[cfg(unix)]
 pub fn real_program(program: &str, skip: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
     let skip = dunce::canonicalize(&skip).unwrap_or_else(|_| skip.to_path_buf());
     std::env::split_paths(path)
@@ -139,7 +179,11 @@ pub fn real_program(program: &str, skip: &Path, path: &std::ffi::OsStr) -> Optio
         .find(|candidate| candidate.is_file())
 }
 
+/// [`WINDOWS_PROGRAM`]'s name on every system, for [`agent_env`].
+const WINDOWS_PROGRAM_NAME: &str = "agentz-open-url.exe";
+
 /// Quotes a word for a POSIX shell.
+#[cfg(unix)]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -178,6 +222,7 @@ mod tests {
         assert_eq!(page(&[]), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_program_it_stands_in_for() {
         let shims = tempfile::tempdir().expect("temp dir");

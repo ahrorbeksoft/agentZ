@@ -175,6 +175,15 @@ fn main() {
         return;
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Agents' `BROWSER` on Windows runs this binary by another name (`browser.rs`).
+    #[cfg(windows)]
+    if let Some(skip) = run_as_browser() {
+        if let Err(error) = open_url("browser", &skip, std::env::args().skip(1).collect()) {
+            log::error!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Claude Agent runs this binary as its Claude Code, with the real one named here.
     if let Some(real_cli) = std::env::var_os(agentz_server::claude_steering::REAL_CLI_VARIABLE) {
         if let Err(error) = agentz_server::claude_steering::run(real_cli) {
@@ -830,6 +839,16 @@ async fn call(tool: String, arguments: Option<String>, thread: Option<u64>) -> R
     }
 }
 
+/// The folder of agents' browser programs, when this binary runs as `BROWSER` there.
+#[cfg(windows)]
+fn run_as_browser() -> Option<std::path::PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let name = executable.file_name()?.to_str()?;
+    name.eq_ignore_ascii_case(agentz_server::browser::WINDOWS_PROGRAM)
+        .then(|| executable.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
 // A browser shim is a short-lived synchronous command here, before any async runtime runs.
 #[cfg_attr(windows, allow(clippy::disallowed_methods))]
 fn open_url(program: &str, skip: &Path, arguments: Vec<String>) -> Result<()> {
@@ -857,28 +876,36 @@ fn open_url(program: &str, skip: &Path, arguments: Vec<String>) -> Result<()> {
             }
         }
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let Some(real) = agentz_server::browser::real_program(program, skip, &path) else {
-        eprintln!("{program}: no program to open {}", arguments.join(" "));
-        // xdg-open's code for a missing tool.
-        std::process::exit(3);
-    };
     #[cfg(unix)]
     {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let Some(real) = agentz_server::browser::real_program(program, skip, &path) else {
+            eprintln!("{program}: no program to open {}", arguments.join(" "));
+            // xdg-open's code for a missing tool.
+            std::process::exit(3);
+        };
         let error = std::process::Command::new(&real)
             .arg0(program)
             .args(&arguments)
             .exec();
         Err(error).with_context(|| format!("running {}", real.display()))
     }
+    // No program stands in for another here: the page opens as the shell opens it, in the
+    // default browser.
     #[cfg(windows)]
     {
-        log::debug!("running {program} as {}", real.display());
-        let status = std::process::Command::new(&real)
-            .args(&arguments)
-            .status()
-            .with_context(|| format!("running {}", real.display()))?;
-        std::process::exit(status.code().unwrap_or(1));
+        log::debug!(
+            "{program} in {} opens {} with the system",
+            skip.display(),
+            arguments.join(" ")
+        );
+        for page in &arguments {
+            std::process::Command::new("explorer")
+                .arg(page)
+                .status()
+                .with_context(|| format!("opening {page}"))?;
+        }
+        Ok(())
     }
 }
 

@@ -96,10 +96,10 @@ pub(crate) fn scan(
         .iter()
         .map(|source| {
             let canonical = dunce::canonicalize(&source.folder).ok();
-            let identity = canonical
-                .as_ref()
-                .and_then(|folder| std::fs::metadata(folder).ok())
-                .map(|metadata| device_and_inode(&metadata));
+            let identity = canonical.as_ref().and_then(|folder| {
+                let metadata = std::fs::metadata(folder).ok()?;
+                Some(device_and_inode(folder, &metadata))
+            });
             Root {
                 canonical,
                 identity,
@@ -207,7 +207,7 @@ pub(crate) fn scan(
                     .ok()
                     .filter(|metadata| metadata.is_file())
                     .map(|metadata| Found {
-                        identity: FileIdentity::of(&metadata),
+                        identity: FileIdentity::of(&database, &metadata),
                         path: database,
                     });
                 files::Walked {

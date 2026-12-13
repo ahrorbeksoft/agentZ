@@ -1,5 +1,6 @@
 //! mDNS where there's no dns-sd: a responder that answers for the server's records on port
-//! 5353, sharing it with Avahi where that runs, and a browser that asks with one-shot queries
+//! 5353, sharing it with Avahi where that runs (and Windows' DNS Client service, which
+//! binds it without excluding others), and a browser that asks with one-shot queries
 //! from a port of its own (RFC 6762 5.1), which every responder answers directly.
 
 use std::collections::HashMap;
@@ -65,6 +66,8 @@ fn multicast_socket(addresses: &[Ipv4Addr]) -> Result<UdpSocket> {
     socket
         .set_reuse_address(true)
         .context("sharing port 5353")?;
+    // Windows has no `SO_REUSEPORT`: its `SO_REUSEADDR` alone shares the port.
+    #[cfg(unix)]
     socket.set_reuse_port(true).context("sharing port 5353")?;
     let bind = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT);
     socket

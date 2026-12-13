@@ -21,13 +21,13 @@ pub(super) struct FileIdentity {
 }
 
 impl FileIdentity {
-    pub fn of(metadata: &Metadata) -> Self {
+    pub fn of(path: &Path, metadata: &Metadata) -> Self {
         let modified_ms = metadata
             .modified()
             .ok()
             .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as i64);
-        let (device, inode) = device_and_inode(metadata);
+        let (device, inode) = device_and_inode(path, metadata);
         Self {
             device,
             inode,
@@ -42,15 +42,47 @@ impl FileIdentity {
     }
 }
 
+/// The file's volume and number on it, which stay as it's renamed or grows.
 #[cfg(unix)]
-pub(super) fn device_and_inode(metadata: &Metadata) -> (u64, u64) {
+pub(super) fn device_and_inode(_path: &Path, metadata: &Metadata) -> (u64, u64) {
     use std::os::unix::fs::MetadataExt as _;
     (metadata.dev(), metadata.ino())
 }
 
-#[cfg(not(unix))]
-pub(super) fn device_and_inode(_metadata: &Metadata) -> (u64, u64) {
-    (0, 0)
+/// The volume's serial number and the file's index on it, Windows' device and inode, which
+/// its metadata doesn't carry: read from a handle that asks for no access, so a file an
+/// agent has open is read too. Should that fail, the path stands in for the index.
+#[cfg(windows)]
+pub(super) fn device_and_inode(path: &Path, _metadata: &Metadata) -> (u64, u64) {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFileInformationByHandle,
+    };
+
+    let opened = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        // Folders open only with it.
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path);
+    if let Ok(file) = opened {
+        // SAFETY: plain data, filled by the call.
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is open for the call, and the information is the size it fills.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } != 0 {
+            return (
+                u64::from(information.dwVolumeSerialNumber),
+                (u64::from(information.nFileIndexHigh) << 32)
+                    | u64::from(information.nFileIndexLow),
+            );
+        }
+    }
+    (
+        0,
+        super::fnv1a(path.as_os_str().as_encoded_bytes(), FNV_OFFSET),
+    )
 }
 
 pub(super) struct Found {
@@ -111,7 +143,7 @@ pub(super) fn walk(
                     }
                 }
                 match entry.metadata() {
-                    Ok(metadata) if !skip.contains(&device_and_inode(&metadata)) => {
+                    Ok(metadata) if !skip.contains(&device_and_inode(&entry.path(), &metadata)) => {
                         folders.push((entry.path(), depth + 1));
                     }
                     Ok(_) => {}
@@ -123,7 +155,7 @@ pub(super) fn walk(
             {
                 match entry.metadata() {
                     Ok(metadata) => {
-                        let identity = FileIdentity::of(&metadata);
+                        let identity = FileIdentity::of(&entry.path(), &metadata);
                         if !filter_mtime || identity.modified_ms >= since_ms {
                             walked.files.push(Found {
                                 path: entry.path(),

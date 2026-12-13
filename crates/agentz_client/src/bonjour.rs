@@ -3,10 +3,12 @@
 //! certificate's fingerprint in the TXT record, and the app browses for it.
 //!
 //! - **macOS** ([`dns_sd`]): the system's dns-sd API, which mDNSResponder serves.
-//! - **Linux and the rest** ([`mdns`]): a small mDNS responder and browser in Rust, rather
-//!   than Avahi over D-Bus. Headless machines (devbox1, a VPS) often lack Avahi, and where it
-//!   runs the two share port 5353. The browser asks with one-shot queries from a port of its
-//!   own, which Avahi and mDNSResponder answer directly too.
+//! - **Linux, Windows and the rest** ([`mdns`]): a small mDNS responder and browser in
+//!   Rust, rather than Avahi over D-Bus or Windows' DNS-SD API, which the network plan names
+//!   for neither. Headless machines (devbox1, a VPS) often lack Avahi, and where it runs the
+//!   two share port 5353, as they do with Windows' own mDNS in its DNS Client service. The
+//!   browser asks with one-shot queries from a port of its own, which Avahi, mDNSResponder
+//!   and Windows answer directly too.
 //!
 //! [`packets`] reads and writes the DNS messages for the latter, and the TXT record for both.
 
@@ -14,7 +16,6 @@ pub mod packets;
 
 #[cfg(target_os = "macos")]
 mod dns_sd;
-#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod mdns;
 
@@ -44,7 +45,7 @@ impl Announcement {
     /// share one machine's.
     pub fn instance(&self) -> String {
         let base = instance_name(&self.identity.name);
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(not(target_os = "macos"))]
         {
             let suffix: String = self
                 .identity
@@ -63,7 +64,7 @@ impl Announcement {
             }
             return format!("{base}{suffix}");
         }
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        #[cfg(target_os = "macos")]
         base
     }
 
@@ -138,7 +139,7 @@ fn instance_name(name: &str) -> String {
 pub struct Registration {
     #[cfg(target_os = "macos")]
     _inner: dns_sd::Registration,
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     _inner: mdns::Responder,
 }
 
@@ -146,11 +147,8 @@ pub struct Registration {
 pub fn announce(announcement: &Announcement) -> Result<Registration> {
     #[cfg(target_os = "macos")]
     let inner = dns_sd::Registration::new(announcement)?;
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     let inner = mdns::Responder::start(announcement.clone())?;
-    #[cfg(not(unix))]
-    anyhow::bail!("Bonjour isn't available here ({})", announcement.instance());
-    #[cfg(unix)]
     Ok(Registration { _inner: inner })
 }
 
@@ -158,7 +156,7 @@ pub fn announce(announcement: &Announcement) -> Result<Registration> {
 pub struct Browser {
     #[cfg(target_os = "macos")]
     _inner: dns_sd::Browser,
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     _inner: mdns::Browser,
 }
 
@@ -167,14 +165,8 @@ pub struct Browser {
 pub fn browse(on_change: impl Fn(Vec<FoundServer>) + Send + 'static) -> Result<Browser> {
     #[cfg(target_os = "macos")]
     let inner = dns_sd::Browser::start(Box::new(on_change))?;
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     let inner = mdns::Browser::start(Box::new(on_change))?;
-    #[cfg(not(unix))]
-    {
-        drop(on_change);
-        anyhow::bail!("Bonjour isn't available here");
-    }
-    #[cfg(unix)]
     Ok(Browser { _inner: inner })
 }
 
@@ -206,9 +198,9 @@ mod tests {
         assert_eq!(found.identity, announcement.identity);
         assert_eq!(found.fingerprint, announcement.fingerprint);
         assert_eq!(found.address(), "192.168.1.40:7400");
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(announcement.instance(), "studio-0b8f6c1e");
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        #[cfg(target_os = "macos")]
         assert_eq!(announcement.instance(), "studio");
         assert_eq!(
             FoundServer::from_txt(&packets::txt_record(&[("name", "x")]), "h".into(), 1),

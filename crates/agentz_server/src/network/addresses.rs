@@ -34,14 +34,113 @@ pub(crate) fn this_network() -> Vec<Ipv4Addr> {
         }
         Err(error) => log::error!("failed to list the network interfaces: {error}"),
     }
+    #[cfg(windows)]
+    match windows_interfaces() {
+        Ok(interfaces) => {
+            for (name, address) in interfaces {
+                if !is_virtual_bridge(&name)
+                    && is_this_network(IpAddr::V4(address))
+                    && !addresses.contains(&address)
+                {
+                    addresses.push(address);
+                }
+            }
+        }
+        Err(error) => log::error!("failed to list the network interfaces: {error}"),
+    }
     addresses
 }
 
-/// Docker's, other container networks' and libvirt's bridges and their ends.
+/// The IPv4 addresses of the adapters that are up, with each adapter's name, from
+/// `GetAdaptersAddresses` (what `ipconfig` shows).
+#[cfg(windows)]
+fn windows_interfaces() -> std::io::Result<Vec<(String, Ipv4Addr)>> {
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        GetAdaptersAddresses, IF_TYPE_SOFTWARE_LOOPBACK, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    // Microsoft's suggested first size; 8-byte units for the structures' alignment.
+    let mut size: u32 = 15_000;
+    let mut buffer: Vec<u64>;
+    let mut tries = 0;
+    loop {
+        buffer = vec![0; (size as usize).div_ceil(8)];
+        size = (buffer.len() * 8) as u32;
+        // SAFETY: the buffer holds `size` bytes.
+        let result = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_INET),
+                GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                std::ptr::null(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        match result {
+            NO_ERROR => break,
+            ERROR_BUFFER_OVERFLOW if tries < 4 => tries += 1,
+            error => return Err(std::io::Error::from_raw_os_error(error as i32)),
+        }
+    }
+    let mut interfaces = Vec::new();
+    let mut adapter = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    // SAFETY: Windows filled the buffer with a list of adapters, each with a list of its
+    // addresses, all within the buffer, which outlives the walk.
+    unsafe {
+        while !adapter.is_null() {
+            let current = &*adapter;
+            adapter = current.Next;
+            if current.OperStatus != IfOperStatusUp || current.IfType == IF_TYPE_SOFTWARE_LOOPBACK {
+                continue;
+            }
+            let name = if current.FriendlyName.is_null() {
+                String::new()
+            } else {
+                let length = (0..)
+                    .take_while(|i| *current.FriendlyName.add(*i) != 0)
+                    .count();
+                String::from_utf16_lossy(std::slice::from_raw_parts(current.FriendlyName, length))
+            };
+            let mut unicast = current.FirstUnicastAddress;
+            while !unicast.is_null() {
+                let address = (*unicast).Address.lpSockaddr;
+                unicast = (*unicast).Next;
+                if address.is_null() || (*address).sa_family != AF_INET {
+                    continue;
+                }
+                let address = &*address.cast::<SOCKADDR_IN>();
+                interfaces.push((
+                    name.clone(),
+                    Ipv4Addr::from(u32::from_be(address.sin_addr.S_un.S_addr)),
+                ));
+            }
+        }
+    }
+    Ok(interfaces)
+}
+
+/// Docker's, other container networks' and libvirt's bridges and their ends, and on Windows
+/// Hyper-V's switches for WSL, Docker and its Default Switch (an external switch, which
+/// carries the machine's own network, is kept).
 fn is_virtual_bridge(name: &str) -> bool {
-    ["docker", "br-", "veth", "virbr", "cni", "podman"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
+    [
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "cni",
+        "podman",
+        "vEthernet (WSL",
+        "vEthernet (Default Switch)",
+        "vEthernet (DockerNAT)",
+        "vEthernet (nat)",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
 }
 
 /// Whether a connection that arrived at `address` came over this network.

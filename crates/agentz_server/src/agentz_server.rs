@@ -55,6 +55,8 @@ mod terminals;
 mod title_generation;
 mod transcripts;
 mod usage_history;
+#[cfg(windows)]
+mod windows_processes;
 mod workspaces;
 
 use std::collections::{BTreeMap, BTreeSet};

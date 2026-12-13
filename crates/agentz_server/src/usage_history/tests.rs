@@ -69,7 +69,7 @@ fn read(format: HistoryFormat, path: &Path) -> CachedFile {
     let metadata = std::fs::metadata(path).expect("the fixture");
     let found = Found {
         path: path.to_path_buf(),
-        identity: FileIdentity::of(&metadata),
+        identity: FileIdentity::of(path, &metadata),
     };
     super::scan::read_file(
         &source("agent", account(1), format, Path::new("/")),
