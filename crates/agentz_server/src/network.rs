@@ -478,7 +478,10 @@ impl Network {
     /// Where a device reaches this machine, for a pairing link: this network's first
     /// address while it listens there, else 127.0.0.1, where `tailscale serve` hands
     /// browsers over.
-    fn pairing_address(&self) -> Result<String> {
+    /// Where the device pairing goes: a browser to the tailnet name `tailscale serve` serves,
+    /// while it does (round topic 9 A); else this network's address, the tailnet's, or this
+    /// machine's own, as Sharing has them on.
+    fn pairing_address(&self, browsers: bool) -> Result<String> {
         let state = self.inner.state.lock();
         let Some(listening) = state.listening.first() else {
             bail!(
@@ -488,6 +491,12 @@ impl Network {
         };
         let port = listening.address.port();
         let switches = state.settings.switches;
+        if browsers
+            && switches.browsers
+            && let Some(url) = state.tailscale.status(state.settings.served).serve_url
+        {
+            return Ok(url.trim_start_matches("https://").to_string());
+        }
         let host = match (addresses::this_network().first(), state.tailscale.address()) {
             (Some(address), _) if switches.this_network => address.to_string(),
             (_, Some(address)) if switches.tailscale => address.to_string(),
@@ -496,8 +505,8 @@ impl Network {
         Ok(format!("{host}:{port}"))
     }
 
-    pub(crate) fn create_pairing(&self) -> Result<PairingOffer> {
-        let address = self.pairing_address()?;
+    pub(crate) fn create_pairing(&self, browsers: bool) -> Result<PairingOffer> {
+        let address = self.pairing_address(browsers)?;
         let offer = self.inner.state.lock().offers.create(&address, now())?;
         let network = self.clone();
         self.inner.runtime.spawn(async move {

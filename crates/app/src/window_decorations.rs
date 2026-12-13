@@ -1,11 +1,13 @@
 //! The window's frame where agentZ draws it itself: on Linux, unless the desktop draws it.
 //! Zed's `workspace::client_side_decorations` (a shadow and border to resize the window by)
-//! and `platform_title_bar`'s Linux window controls.
+//! and `platform_title_bar`'s Linux window controls. Where nothing shows through the window
+//! (X11 without a compositor, where Zed leaves the frame to the window manager), the frame is
+//! opaque: a border, square corners, and grips just inside the edges to resize by.
 
 use gpui::{
     AnyElement, Bounds, CursorStyle, Decorations, Div, Global, HitboxBehavior, Hsla, MouseButton,
-    Point, ResizeEdge, Size, Stateful, Tiling, WindowButton, canvas, point, prelude::*, px, size,
-    svg, transparent_black,
+    Pixels, Point, ResizeEdge, Size, Stateful, Tiling, WindowButton, canvas, point, prelude::*, px,
+    size, svg, transparent_black,
 };
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -27,6 +29,20 @@ pub trait RoundedTopCorners: Styled {
 
 impl<E: Styled> RoundedTopCorners for E {}
 
+/// The window's decorations as its frame is drawn: where nothing shows through the window,
+/// as if tiled on every side, so nothing is rounded or shadowed.
+pub fn frame(window: &Window) -> Decorations {
+    match window.window_decorations() {
+        Decorations::Client { .. } if !window.shows_transparency() => Decorations::Client {
+            tiling: Tiling::tiled(),
+        },
+        decorations => decorations,
+    }
+}
+
+/// How far inside an opaque frame's edges a press resizes the window.
+const OPAQUE_GRIP: Pixels = px(5.0);
+
 /// Which end of the title bar window controls go at, as the desktop lays them out.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -41,8 +57,13 @@ pub fn client_side_decorations(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let decorations = window.window_decorations();
     let is_resizable = window.is_resizable();
+    if let Decorations::Client { tiling } = window.window_decorations()
+        && !window.shows_transparency()
+    {
+        return opaque_frame(element, tiling, is_resizable, window, cx);
+    }
+    let decorations = window.window_decorations();
     let tiling = match decorations {
         Decorations::Server => Tiling::default(),
         Decorations::Client { tiling } => tiling,
@@ -192,6 +213,87 @@ pub fn client_side_decorations(
                 .absolute(),
             ),
             Decorations::Client { .. } => div,
+        })
+}
+
+/// The frame where nothing shows through the window: a border on the sides that aren't
+/// tiled, and grips over the content just inside them to resize by.
+fn opaque_frame(
+    element: impl IntoElement,
+    tiling: Tiling,
+    is_resizable: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    window.set_client_inset(px(0.0));
+    let grip = |edge: ResizeEdge| {
+        let (cursor, id) = match edge {
+            ResizeEdge::Top => (CursorStyle::ResizeUpDown, "resize-top"),
+            ResizeEdge::Bottom => (CursorStyle::ResizeUpDown, "resize-bottom"),
+            ResizeEdge::Left => (CursorStyle::ResizeLeftRight, "resize-left"),
+            ResizeEdge::Right => (CursorStyle::ResizeLeftRight, "resize-right"),
+            ResizeEdge::TopLeft => (CursorStyle::ResizeUpLeftDownRight, "resize-top-left"),
+            ResizeEdge::BottomRight => (CursorStyle::ResizeUpLeftDownRight, "resize-bottom-right"),
+            ResizeEdge::TopRight => (CursorStyle::ResizeUpRightDownLeft, "resize-top-right"),
+            ResizeEdge::BottomLeft => (CursorStyle::ResizeUpRightDownLeft, "resize-bottom-left"),
+        };
+        let corner = OPAQUE_GRIP * 3.;
+        div()
+            .id(id)
+            .absolute()
+            .map(|grip| match edge {
+                ResizeEdge::Top => grip.top_0().left(corner).right(corner).h(OPAQUE_GRIP),
+                ResizeEdge::Bottom => grip.bottom_0().left(corner).right(corner).h(OPAQUE_GRIP),
+                ResizeEdge::Left => grip.left_0().top(corner).bottom(corner).w(OPAQUE_GRIP),
+                ResizeEdge::Right => grip.right_0().top(corner).bottom(corner).w(OPAQUE_GRIP),
+                ResizeEdge::TopLeft => grip.top_0().left_0().size(corner),
+                ResizeEdge::TopRight => grip.top_0().right_0().size(corner),
+                ResizeEdge::BottomLeft => grip.bottom_0().left_0().size(corner),
+                ResizeEdge::BottomRight => grip.bottom_0().right_0().size(corner),
+            })
+            .cursor(cursor)
+            .block_mouse_except_scroll()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.start_window_resize(edge);
+            })
+    };
+    // A corner reaches along both its sides, so it's there only where neither is tiled.
+    let edges = [
+        (ResizeEdge::Top, !tiling.top),
+        (ResizeEdge::Bottom, !tiling.bottom),
+        (ResizeEdge::Left, !tiling.left),
+        (ResizeEdge::Right, !tiling.right),
+        (ResizeEdge::TopLeft, !tiling.top && !tiling.left),
+        (ResizeEdge::TopRight, !tiling.top && !tiling.right),
+        (ResizeEdge::BottomLeft, !tiling.bottom && !tiling.left),
+        (ResizeEdge::BottomRight, !tiling.bottom && !tiling.right),
+    ];
+    div()
+        .id("window-backdrop")
+        .relative()
+        .size_full()
+        .border_color(cx.theme().colors().border)
+        .when(!tiling.top, |div| {
+            div.border_t(theme::CLIENT_SIDE_DECORATION_BORDER)
+        })
+        .when(!tiling.bottom, |div| {
+            div.border_b(theme::CLIENT_SIDE_DECORATION_BORDER)
+        })
+        .when(!tiling.left, |div| {
+            div.border_l(theme::CLIENT_SIDE_DECORATION_BORDER)
+        })
+        .when(!tiling.right, |div| {
+            div.border_r(theme::CLIENT_SIDE_DECORATION_BORDER)
+        })
+        .child(div().cursor(CursorStyle::Arrow).size_full().child(element))
+        .when(is_resizable, |div| {
+            div.children(
+                edges
+                    .into_iter()
+                    .filter(|(_, shown)| *shown)
+                    .map(|(edge, _)| grip(edge)),
+            )
         })
 }
 

@@ -40,7 +40,7 @@ async fn status(client: &mut TestClient) -> NetworkStatus {
 }
 
 async fn create_pairing(client: &mut TestClient) -> PairingOffer {
-    match network(client, NetworkRequest::CreatePairing).await {
+    match network(client, NetworkRequest::CreatePairing { browsers: false }).await {
         NetworkResponse::Pairing(offer) => offer,
         response => panic!("unexpected response: {response:?}"),
     }

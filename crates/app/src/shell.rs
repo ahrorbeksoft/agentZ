@@ -592,7 +592,7 @@ impl Render for Shell {
         self.sync_hidden_terminal_threads(shows_workspaces || is_diff_full_screen, cx);
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
-        let decorations = window.window_decorations();
+        let decorations = window_decorations::frame(window);
         let picture = window_background::shown_picture(cx);
         text_size::apply(window, cx);
 

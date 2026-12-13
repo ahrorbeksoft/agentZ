@@ -302,6 +302,8 @@ pub struct X11WindowState {
 impl X11WindowState {
     fn is_transparent(&self) -> bool {
         self.background_appearance != WindowBackgroundAppearance::Opaque
+            || (self.decorations == WindowDecorations::Client
+                && self.client_side_decorations_supported)
     }
 
     fn update_transparency(&mut self) {
@@ -496,7 +498,11 @@ impl X11WindowState {
 
         let visual_set = find_visuals(xcb, x_screen_index);
 
-        let transparent = params.window_background != WindowBackgroundAppearance::Opaque;
+        // A client-side frame's shadow shows what's behind the window wherever a compositor
+        // runs, whatever the background.
+        let transparent = params.window_background != WindowBackgroundAppearance::Opaque
+            || (params.window_decorations == WindowDecorations::Client
+                && client_side_decorations_supported);
         let visual = if transparent {
             match visual_set.transparent {
                 Some(visual) => visual,
@@ -1882,11 +1888,6 @@ impl PlatformWindow for X11Window {
     fn window_decorations(&self) -> gpui::Decorations {
         let state = self.0.state.borrow();
 
-        // Client window decorations require compositor support
-        if !state.client_side_decorations_supported {
-            return Decorations::Server;
-        }
-
         match state.decorations {
             WindowDecorations::Server => Decorations::Server,
             WindowDecorations::Client => {
@@ -1908,8 +1909,17 @@ impl PlatformWindow for X11Window {
         }
     }
 
+    fn shows_transparency(&self) -> bool {
+        self.0.state.borrow().client_side_decorations_supported
+    }
+
     fn set_client_inset(&self, inset: Pixels) {
         let mut state = self.0.state.borrow_mut();
+        // Without a compositor nothing shows through an inset, and the frame is drawn
+        // inside the window (`shows_transparency`).
+        if !state.client_side_decorations_supported {
+            return;
+        }
 
         let dp = (f32::from(inset) * state.scale_factor) as u32;
 
@@ -1955,16 +1965,16 @@ impl PlatformWindow for X11Window {
         }
     }
 
-    fn request_decorations(&self, mut decorations: gpui::WindowDecorations) {
+    fn request_decorations(&self, decorations: gpui::WindowDecorations) {
         let mut state = self.0.state.borrow_mut();
 
+        // Without a compositor (Zed falls back to the window manager's frame there) the app
+        // still draws its own, opaque: no shadow or rounded corners, which would show black,
+        // and resized from inside its edges (`shows_transparency`).
         if matches!(decorations, gpui::WindowDecorations::Client)
             && !state.client_side_decorations_supported
         {
-            log::info!(
-                "x11: no compositor present, falling back to server-side window decorations"
-            );
-            decorations = gpui::WindowDecorations::Server;
+            log::info!("x11: no compositor present, drawing an opaque client-side frame");
         }
 
         // https://github.com/rust-windowing/winit/blob/master/src/platform_impl/linux/x11/util/hint.rs#L53-L87

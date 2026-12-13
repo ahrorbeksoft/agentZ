@@ -58,11 +58,17 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
         ..status.settings
     };
     if wanted != status.settings {
+        // Only what this turned on, not what was on already.
+        let turned_on = NetworkSettings {
+            this_network: wanted.this_network && !status.settings.this_network,
+            browsers: wanted.browsers && !status.settings.browsers,
+            ..wanted
+        };
         status = match network(&connection, NetworkRequest::Set(wanted)).await? {
             NetworkResponse::Status(status) => status,
             response => bail!("unexpected response: {response:?}"),
         };
-        println!("Turned on {} (Settings › Sharing).", switches(&wanted));
+        println!("Turned on {} (Settings › Sharing).", switches(&turned_on));
     }
     if !status.settings.is_on() {
         bail!(
@@ -73,7 +79,16 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
     if let Some(error) = &status.error {
         bail!("the server can't listen: {error}");
     }
-    let offer = match network(&connection, NetworkRequest::CreatePairing).await? {
+    // A browser's code where Browsers is on, unless only This network was asked for.
+    let for_browsers = browsers || (!this_network && status.settings.browsers);
+    let offer = match network(
+        &connection,
+        NetworkRequest::CreatePairing {
+            browsers: for_browsers,
+        },
+    )
+    .await?
+    {
         NetworkResponse::Pairing(offer) => offer,
         response => bail!("unexpected response: {response:?}"),
     };

@@ -228,7 +228,7 @@ impl Shell {
             .child(view_tabs)
             .children(badge_after);
 
-        let decorations = window.window_decorations();
+        let decorations = window_decorations::frame(window);
         let supported_controls = window.window_controls();
         let right_controls = (!window.is_fullscreen())
             .then(|| window_decorations::window_controls(Side::Right, window, cx))

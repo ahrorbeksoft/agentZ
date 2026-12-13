@@ -76,7 +76,7 @@ fn sharing_client(
             };
             requests.borrow_mut().push(request.clone());
             match request {
-                NetworkRequest::CreatePairing => {
+                NetworkRequest::CreatePairing { .. } => {
                     Some(Response::Network(NetworkResponse::Pairing(offer())))
                 }
                 NetworkRequest::WaitForPairing(_) => paired
@@ -141,7 +141,12 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
 
     // Nothing listens, so there's nothing to pair with yet.
     click("sharing-pair", cx);
-    assert!(!requests.borrow().contains(&NetworkRequest::CreatePairing));
+    assert!(
+        !requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, NetworkRequest::CreatePairing { .. }))
+    );
 
     click("sharing-this-network", cx);
     assert_eq!(
@@ -158,7 +163,11 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
 
     // Pair a Device shows the code, the link and its QR code until a device uses it.
     click("sharing-pair", cx);
-    assert!(requests.borrow().contains(&NetworkRequest::CreatePairing));
+    assert!(
+        requests
+            .borrow()
+            .contains(&NetworkRequest::CreatePairing { browsers: false })
+    );
     assert!(
         requests
             .borrow()

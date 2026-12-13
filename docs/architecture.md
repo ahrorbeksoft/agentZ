@@ -420,7 +420,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   maximize and right-click for the window menu; it dims while the window is inactive. Only the
   top corners are rounded: the sidebar and panes reach the bottom with square backgrounds,
   which GPUI can't clip. No traffic-light room, and no app menu (its items all have keys, the
-  command palette and buttons).
+  command palette and buttons). On X11 without a compositor (no owner of `_NET_WM_CM_S0`, as
+  with KWin's compositing off over VNC), where Zed leaves the frame to the window manager,
+  agentZ still draws its own (the user's word, December 13: no desktop title bar), opaque:
+  `Window::shows_transparency` is false, so it has a border and square corners, no shadow,
+  and grips just inside the edges to resize by (`window_decorations::frame`). The scale
+  comes from `Xft.dpi`, else `GDK_SCALE` (a desktop that scales without `Xft.dpi`), else
+  RandR.
 - **Keep running** (`boot_service.rs`): a systemd user unit with lingering, so the server runs
   from boot (Keep running, under Machines over SSH).
 - **Sounds** (`sound.rs`): the desktop's player, `pw-play` else `paplay`, on a copy of the sound

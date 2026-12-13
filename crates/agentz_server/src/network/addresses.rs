@@ -1,18 +1,24 @@
 //! This network's addresses: the machine's IPv4 addresses that aren't its own loopback, a
-//! link-local one or its tailnet's (Tailscale's switch comes with its own step).
+//! link-local one or its tailnet's (Tailscale's switch comes with its own step), on interfaces
+//! with a link that aren't a container's or a virtual machine's bridge.
 
 use std::net::{IpAddr, Ipv4Addr};
 
 /// The addresses of the interfaces that are up, in the system's order.
+///
+/// Up isn't enough: Docker's bridge stays up with no link while no container runs (its
+/// address announced over Bonjour beside the machine's), and its address, like a virtual
+/// machine's bridge's, can't be reached from another device anyway.
 pub(crate) fn this_network() -> Vec<Ipv4Addr> {
     let mut addresses = Vec::new();
     #[cfg(unix)]
     match nix::ifaddrs::getifaddrs() {
         Ok(interfaces) => {
             for interface in interfaces {
-                let up = interface
-                    .flags
-                    .contains(nix::net::if_::InterfaceFlags::IFF_UP);
+                let up = interface.flags.contains(
+                    nix::net::if_::InterfaceFlags::IFF_UP
+                        | nix::net::if_::InterfaceFlags::IFF_RUNNING,
+                ) && !is_virtual_bridge(&interface.interface_name);
                 let Some(address) = interface
                     .address
                     .as_ref()
@@ -29,6 +35,13 @@ pub(crate) fn this_network() -> Vec<Ipv4Addr> {
         Err(error) => log::error!("failed to list the network interfaces: {error}"),
     }
     addresses
+}
+
+/// Docker's, other container networks' and libvirt's bridges and their ends.
+fn is_virtual_bridge(name: &str) -> bool {
+    ["docker", "br-", "veth", "virbr", "cni", "podman"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 /// Whether a connection that arrived at `address` came over this network.
@@ -73,5 +86,22 @@ mod tests {
         assert!(is_this_network(address("100.128.0.1")));
         assert!(is_tailnet(address("fd7a:115c:a1e0::1")));
         assert!(!is_this_network(address("169.254.3.4")));
+    }
+
+    #[test]
+    fn container_and_vm_bridges_are_left_out() {
+        for name in [
+            "docker0",
+            "br-3f2a9c1d",
+            "veth12ab",
+            "virbr0",
+            "cni0",
+            "podman0",
+        ] {
+            assert!(is_virtual_bridge(name), "{name}");
+        }
+        for name in ["en0", "eth0", "ens5", "wlan0", "wlp2s0", "bridge0"] {
+            assert!(!is_virtual_bridge(name), "{name}");
+        }
     }
 }

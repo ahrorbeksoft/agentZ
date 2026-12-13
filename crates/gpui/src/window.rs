@@ -2003,6 +2003,7 @@ impl Window {
                 display_id,
                 window_min_size,
                 window_background,
+                window_decorations: window_decorations.unwrap_or(WindowDecorations::Server),
                 app_id: app_id.clone(),
                 icon,
                 #[cfg(target_os = "macos")]
@@ -3723,6 +3724,12 @@ impl Window {
     /// Returns whether the title bar window controls need to be rendered by the application (Wayland and X11)
     pub fn window_decorations(&self) -> Decorations {
         self.platform_window.window_decorations()
+    }
+
+    /// Whether what the window leaves transparent shows what's behind it (not on X11 without a
+    /// compositor), so client-side decorations can draw a shadow and rounded corners.
+    pub fn shows_transparency(&self) -> bool {
+        self.platform_window.shows_transparency()
     }
 
     /// Returns whether this window is resizable.
