@@ -13,6 +13,7 @@
 //!   t3code's rule). A change the other side would refuse raises [`PROTOCOL_VERSION`]; peers
 //!   whose versions differ then speak only the [`bare`] protocol, which updates the server.
 
+pub mod account_sync;
 pub mod accounts;
 pub mod agents;
 pub mod artifacts;

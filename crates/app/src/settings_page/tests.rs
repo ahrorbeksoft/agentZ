@@ -33,6 +33,7 @@ use crate::server_client::ServerClient;
 use crate::sound::{self, Sound};
 
 mod account_settings;
+mod account_sync;
 mod accounts;
 mod agents;
 mod general;
@@ -149,6 +150,11 @@ pub(super) fn account(id: u64, label: Option<&str>, status: Option<AccountStatus
             read_at: crate::clock::now() - Duration::from_secs(180),
         }),
         read_error: None,
+        sync_targets: Vec::new(),
+        credential_revision: 0,
+        credential_sha256: None,
+        synced_from: None,
+        long_lived_login: Default::default(),
     }
 }
 

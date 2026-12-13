@@ -3064,6 +3064,48 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Network exit**: each account's card has a Network exit row, Direct or through another of
   your machines' Agent HTTPS exit, with its agent, logins and usage reads given the proxy
   variables (Agent HTTPS exit, under Network access).
+- **Account sync** (`design/account-sync/decisions.md`, topics 1 B, 2, 3 C, 7 A and 8 A;
+  `agentz_protocol::account_sync`, `agentz_server::accounts::login_sync`,
+  `server/account_sync.rs` with `account_sync/{targets, renewals, long_lived_logins}.rs`,
+  `network/synced_logins.rs`, `agentz_client::network::pull_synced_login`, the app's
+  `machines/login_pushes.rs` and `settings_page/account_sync.rs` with
+  `account_sync/{targets_picker, synced_machines}.rs`): a local account's login runs on the
+  user's other machines, each keeping its own account folder for sessions, transcripts,
+  skills, MCP servers and Stats; only the login syncs. What each agent sends is its
+  description's `login_sync`: Claude's long-lived token (`Token`: the first sync runs
+  `claude setup-token` in the account's folder by itself, in a `TerminalKey::LongLivedLogin`
+  terminal shown under the card's row, takes the `sk-ant-oat01-` token it prints, and keeps it
+  in `agentz-long-lived-token`, 0600; targets run with it as `CLAUDE_CODE_OAUTH_TOKEN`, the one
+  login variable not stripped, and take the email, name and plan from the source's status,
+  `SyncedIdentity`, since `claude auth status` omits them with a token); Devin's
+  `credentials.toml` (`Files`); Codex's `auth.json` with `tokens.refresh_token: ""`, the key
+  kept, and `last_refresh` as it was (`CodexAuth`); a key account's `agentz-api-key`
+  (`KeyAccounts`, every agent's default); and never Antigravity's (`Never`: refused to sync
+  and to store). The source watches the login files (mtime and size, then SHA-256 of what it
+  would send) every minute and bumps the account's `credential_revision` on each change. Only
+  the source renews Codex's login, the way the usage reader runs Codex (`codex::renew_login`:
+  its app-server's `account/read` with `refreshToken: true`), when the access token's JWT
+  `exp` is within an hour, `last_refresh` is 7 days old (Codex renews at 8), or a target asks;
+  Codex writes `auth.json` and the watcher sends it on. While the app is open it pushes each
+  new revision to every connected target (`Machines::sync_logins`: `Export` on the source,
+  `Store` on the target). With it closed, the target's server pulls over the source's network
+  listener (`NetworkHello::SyncedLogin`, TLS pinned to the source's key, the machine id
+  checked first) with a token per target the source keeps in `agentz-sync-targets.json`
+  (0600) and the target in `agentz-sync-source.json`: before starting a thread (waiting up to
+  15 seconds), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
+  renewal), when the vendor refuses the copy (a login check or usage read finds it logged
+  out), and on Sync Now. A target's Remove from <machine>… removes its account and tells the
+  source to stop; Stop syncing (unchecking in the picker) and Sharing's Revoke drop the
+  target's token, delete the copy there at once while the app has that machine
+  (`SourceStopped`), and else at its next pull, which the source refuses. The card: “Synced
+  to” over “When a limit is reached” with the picker (a checkbox per other machine, the
+  route switch under a checked one), none for Antigravity or a synced account; a synced
+  account's “Synced from <machine>” tag, its row with when it last synced or why it couldn't
+  and Sync Now, and Remove from <machine>… in place of Log Out and Remove Account…; the list's
+  lines carry the target machines' tags. Settings › Sharing lists “Your machines using this
+  Mac”: each machine the accounts are synced to, with Revoke (`RevokeMachine`). The route
+  switch's value (`SyncTarget::route_through_source`, `SyncedFrom::route_through_source` on the
+  target) is the network exit's to act on.
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a
   thread's "…" menu first asks in a dialog in the shell's modal layer, since it stops every
   thread that shares the login. Uninstall asks in the same dialog.

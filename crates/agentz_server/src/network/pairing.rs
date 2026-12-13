@@ -307,11 +307,11 @@ fn random_bytes(count: usize) -> Result<Vec<u8>> {
 }
 
 /// Random bytes in URL-safe base64, for tokens and links.
-pub(super) fn random_text(count: usize) -> Result<String> {
+pub(crate) fn random_text(count: usize) -> Result<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes(count)?))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

@@ -216,7 +216,12 @@ From Zed's guidelines, which this code follows:
   turn on v2, as Claude Agent does before its prompt cache expires (`idle-compact fail`
   fails to). `settings` names the model and effort the turn runs on, and
   with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does. With
-  `MOCK_AGENT_VERSION` its `agentInfo` names that version. `background-task [seconds]` leaves a command running
+  `MOCK_AGENT_VERSION` its `agentInfo` names that version. For account sync,
+  `MOCK_OAUTH_TOKEN` logs it in as Claude's long-lived token does, with no email or plan in
+  `--usage`; `--setup-token` prints a `mock-oat01-` token as `claude setup-token` does
+  (`MOCK_SETUP_TOKEN_FAILS` fails it); and `cli app-server` answers as Codex's app-server,
+  where `account/read` with `refreshToken: true` renews `auth.json` in its home and notes it
+  in `renewals` (`MOCK_RENEW_FAILS` fails it). `background-task [seconds]` leaves a command running
   as Claude Agent does, then goes on with no prompt once it ends (reported as running, then
   `idle`, on v2, where its tool call runs until the command ends, every `idle` lists the
   command in `background`, and `tool_call/cancel` stops it; the command is `sleep`, a timer,
@@ -373,11 +378,12 @@ From Zed's guidelines, which this code follows:
   and removed as the account logs out, as t3code does, so the CLI's renewal never writes the
   login the agent runs on; it runs where `open` does nothing. Google asks that its quota not be
   polled, so it's read only after a login or a turn and on Refresh (`no_usage_polling`). Don't read an agent's terminal UI for its quota.
-  The account sync round (`design/account-sync/spec.md`, the user's word of December 13,
-  2026) is the other exception, for these agents and in these ways only: Claude's
-  `setup-token`, Devin's `credentials.toml`, Codex's `auth.json` (refreshed by the source
-  machine alone, sent to other machines with `refresh_token: ""`) and API keys may be copied
-  to your own other machines. Antigravity's login is never copied across machines; an
+  Account sync is the other exception, by the user's spec of December 13, 2026
+  (`design/account-sync/spec.md`), for these agents and ways only: Claude's long-lived
+  `setup-token` login, which agentZ makes itself; Devin's `credentials.toml`; Codex's
+  `auth.json`, renewed only on its source by Codex's own app-server (`account/read` with
+  `refreshToken: true`) and sent to other machines with `refresh_token: ""`; and API keys.
+  Antigravity's login never leaves its machine (Account sync in `docs/architecture.md`); an
   account there may only exit through another machine's Agent HTTPS exit, a plain CONNECT
   tunnel with TLS end to end to the vendor (never a reverse proxy, a vendor base URL pointed
   at agentZ, or rotating accounts on a 429).

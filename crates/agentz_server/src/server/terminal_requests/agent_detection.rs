@@ -182,7 +182,9 @@ impl Server {
                     program,
                     leader.as_ref().and_then(command_line),
                 ),
-                TerminalKey::Agent { .. } | TerminalKey::Login(_) => {}
+                TerminalKey::Agent { .. }
+                | TerminalKey::Login(_)
+                | TerminalKey::LongLivedLogin { .. } => {}
             }
         }
         for (thread_id, folder) in folders {
@@ -223,7 +225,8 @@ impl Server {
                 TerminalKey::Drawer(_)
                 | TerminalKey::DrawerTerminal { .. }
                 | TerminalKey::Agent { .. }
-                | TerminalKey::Login(_) => {}
+                | TerminalKey::Login(_)
+                | TerminalKey::LongLivedLogin { .. } => {}
             }
         }
         if let Some(next_tick) = next_tick {

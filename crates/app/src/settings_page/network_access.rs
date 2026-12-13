@@ -118,6 +118,7 @@ impl SettingsPage {
             self.render_devices(&client, &status, cx),
         ];
         sections.extend(self.render_exit_machines(&client, &status, cx));
+        sections.extend(self.render_synced_machines(&client, cx));
         sections
     }
 

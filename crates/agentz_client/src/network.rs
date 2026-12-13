@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentz_protocol::account_sync::{SyncPull, SyncedLogin};
 use agentz_protocol::network::{
     DeviceId, DeviceKind, NetworkHello, NetworkWelcome, ServerIdentity,
 };
@@ -24,6 +25,8 @@ use crate::{Connection, Events};
 
 /// How long connecting and the TLS handshake may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a source may take to answer a synced login: renewing Codex's runs Codex.
+const PULL_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// A connection to a server's listener, let in as a device.
 pub struct NetworkConnection {
@@ -171,7 +174,9 @@ pub async fn identify(
     match welcome {
         NetworkWelcome::Server(identity) => Ok(identity),
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
-        NetworkWelcome::Accepted { .. } => bail!("the server didn't say who it is"),
+        NetworkWelcome::Accepted { .. }
+        | NetworkWelcome::SyncedLogin(_)
+        | NetworkWelcome::SyncStopped => bail!("the server didn't say who it is"),
     }
 }
 
@@ -235,7 +240,54 @@ pub async fn say_hello(
     match welcome {
         NetworkWelcome::Accepted { device, token } => Ok((device, token)),
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
-        NetworkWelcome::Server(_) => bail!("the server answered out of turn"),
+        NetworkWelcome::Server(_)
+        | NetworkWelcome::SyncedLogin(_)
+        | NetworkWelcome::SyncStopped => {
+            bail!("the server answered out of turn")
+        }
+    }
+}
+
+/// What a source's server answered a synced account's target.
+#[derive(Debug)]
+pub enum PulledLogin {
+    Login(Box<SyncedLogin>),
+    /// It no longer syncs the account here.
+    Stopped,
+}
+
+/// Asks the source's server at `address` (account sync) for an account's login with the
+/// target's `token`, over TLS pinned to `fingerprint`, once its machine id is checked: the
+/// token never reaches another server that took the address.
+pub async fn pull_synced_login(
+    address: &str,
+    machine_id: &str,
+    fingerprint: &str,
+    token: &str,
+    pull: SyncPull,
+) -> Result<PulledLogin> {
+    let (mut stream, _) = connect_tls(address, Some(fingerprint)).await?;
+    let identity = identify(&mut stream).await?;
+    if identity.machine_id != machine_id {
+        bail!("{address} is another machine's server ({})", identity.name);
+    }
+    let hello = NetworkHello::SyncedLogin {
+        token: token.to_string(),
+        pull,
+    };
+    write_message(&mut stream, &hello).await?;
+    // A renewal runs Codex first.
+    let welcome: NetworkWelcome = tokio::time::timeout(PULL_TIMEOUT, read_message(&mut stream))
+        .await
+        .map_err(|_| anyhow!("the server didn't answer"))??
+        .context("the server closed the connection")?;
+    match welcome {
+        NetworkWelcome::SyncedLogin(login) => Ok(PulledLogin::Login(login)),
+        NetworkWelcome::SyncStopped => Ok(PulledLogin::Stopped),
+        NetworkWelcome::Refused(reason) => bail!("{reason}"),
+        NetworkWelcome::Accepted { .. } | NetworkWelcome::Server(_) => {
+            bail!("the server answered out of turn")
+        }
     }
 }
 

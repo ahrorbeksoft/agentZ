@@ -221,6 +221,11 @@ impl Server {
                     "a login terminal starts when a login method is chosen"
                 ));
             }
+            TerminalKey::LongLivedLogin { .. } => {
+                return Err(anyhow!(
+                    "a long-lived login's terminal starts when the account first syncs"
+                ));
+            }
             TerminalKey::Pane(pane) => return self.pane_terminal_spawn(*pane),
         };
         let thread = self.projects.thread(thread_id).context("no such thread")?;
@@ -359,7 +364,8 @@ impl Server {
             TerminalKey::Drawer(_)
             | TerminalKey::DrawerTerminal { .. }
             | TerminalKey::Agent { .. }
-            | TerminalKey::Login(_) => None,
+            | TerminalKey::Login(_)
+            | TerminalKey::LongLivedLogin { .. } => None,
         };
         self.terminals.running.insert(
             key.clone(),
@@ -415,7 +421,10 @@ impl Server {
             let ends_with_agent = matches!(
                 key,
                 TerminalKey::Agent { thread_id, .. } if !handed_threads.contains(thread_id)
-            ) || matches!(key, TerminalKey::Login(_));
+            ) || matches!(
+                key,
+                TerminalKey::Login(_) | TerminalKey::LongLivedLogin { .. }
+            );
             if ends_with_agent || running.terminal.exit().is_some() {
                 continue;
             }
@@ -487,7 +496,8 @@ impl Server {
                 TerminalKey::Drawer(_)
                 | TerminalKey::DrawerTerminal { .. }
                 | TerminalKey::Agent { .. }
-                | TerminalKey::Login(_) => None,
+                | TerminalKey::Login(_)
+                | TerminalKey::LongLivedLogin { .. } => None,
             };
             self.terminals.running.insert(
                 key.clone(),
@@ -534,6 +544,7 @@ impl Server {
             TerminalKey::Login(connection) => {
                 self.terminals.logins.remove(connection);
             }
+            TerminalKey::LongLivedLogin { .. } => {}
         }
         for client in self.clients.values_mut() {
             if client.terminals.remove(key).is_some() {
@@ -582,6 +593,13 @@ impl Server {
                 TerminalKey::Pane(pane) => running.terminal.exit().is_some().then_some(pane),
                 _ => None,
             };
+            let long_lived_login = match &key {
+                TerminalKey::LongLivedLogin { agent_id, account } => running
+                    .terminal
+                    .exit()
+                    .map(|exit| (agent_id.clone(), *account, exit.code == Some(0))),
+                _ => None,
+            };
             let logged_in = match key {
                 TerminalKey::Login(connection)
                     if running
@@ -603,6 +621,9 @@ impl Server {
             }
             if let Some(connection) = logged_in {
                 self.terminal_login_finished(connection);
+            }
+            if let Some((agent_id, account, succeeded)) = long_lived_login {
+                self.long_lived_login_ended(&agent_id, account, succeeded);
             }
         }
     }
@@ -649,6 +670,9 @@ impl Server {
                 TerminalKey::Pane(pane) => self.spaces.pane(*pane).is_none(),
                 TerminalKey::Login(ConnectionId::LoginSession(login_session_id)) => {
                     !self.login_sessions.contains_key(login_session_id)
+                }
+                TerminalKey::LongLivedLogin { agent_id, account } => {
+                    self.accounts.get(agent_id).account(*account).is_none()
                 }
                 key => key
                     .thread_id()

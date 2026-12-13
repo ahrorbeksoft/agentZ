@@ -47,6 +47,7 @@ use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use crate::{CustomAgent, ServerConfig, ServerHandle};
 
 mod account_homes;
+mod account_sync;
 mod accounts;
 mod agent_resume;
 mod agent_updates;
@@ -436,6 +437,7 @@ fn mock_accounts() -> crate::AgentDescription {
         usage_page: None,
         no_usage_polling: false,
         history: None,
+        login_sync: crate::accounts::LoginSync::KeyAccounts,
     }
 }
 

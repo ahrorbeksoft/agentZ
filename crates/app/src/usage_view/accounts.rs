@@ -218,6 +218,11 @@ mod tests {
                 read_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - age),
             }),
             read_error: None,
+            sync_targets: Vec::new(),
+            credential_revision: 0,
+            credential_sha256: None,
+            synced_from: None,
+            long_lived_login: Default::default(),
             settings_from: SettingsSource::default(),
         }
     }

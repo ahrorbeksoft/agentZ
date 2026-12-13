@@ -114,8 +114,10 @@ async fn open_as_device(
     match welcome {
         NetworkWelcome::Accepted { device, token } => Ok((socket, device, token)),
         NetworkWelcome::Refused(reason) => Err(Refused(reason).into()),
-        // Only the answer to `Identify`, which this never sends.
-        NetworkWelcome::Server(_) => bail!("the machine answered out of turn"),
+        // Answers to `Identify` and to a server pulling a synced login, which this never sends.
+        NetworkWelcome::Server(_)
+        | NetworkWelcome::SyncedLogin(_)
+        | NetworkWelcome::SyncStopped => bail!("the machine answered out of turn"),
     }
 }
 

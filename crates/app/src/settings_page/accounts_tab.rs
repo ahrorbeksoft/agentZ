@@ -14,6 +14,7 @@ use super::account_entries::{
     AccountEntry, account_entry, account_selector, account_tag, login_method_subject,
     render_entry_avatar,
 };
+use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
 use super::rows::{ContentRow, render_section_title, render_status_row};
 use super::{
@@ -449,6 +450,7 @@ impl SettingsPage {
             } else {
                 &entry.windows[..]
             };
+            let found = account.and_then(|id| accounts.account(id));
             let line_selector = format!("account-line-{selector}");
             let line = h_flex()
                 .id(SharedString::from(line_selector.clone()))
@@ -482,7 +484,9 @@ impl SettingsPage {
                                         })
                                         .when(default == account, |name| {
                                             name.child(account_tag("Default", Color::Accent, cx))
-                                        }),
+                                        })
+                                        .children(account_sync::target_tags(found, cx))
+                                        .children(account_sync::synced_tags(found, cx)),
                                 )
                                 .when(!detail.0.is_empty(), |column| {
                                     column.child(

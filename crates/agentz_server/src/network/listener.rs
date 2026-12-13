@@ -186,6 +186,18 @@ async fn framed(
         };
         write_message(&mut stream, &answer).await?;
     };
+    if let NetworkHello::SyncedLogin { token, pull } = hello {
+        let answer = network.synced_login(token, pull).await;
+        let refused = match &answer {
+            NetworkWelcome::Refused(reason) => Some(reason.clone()),
+            _ => None,
+        };
+        write_message(&mut stream, &answer).await?;
+        if let Some(reason) = refused {
+            bail!("refused a synced login: {reason}");
+        }
+        return Ok(());
+    }
     let admitted = match hello {
         NetworkHello::Tailnet { name, kind } if route == DeviceRoute::Tailscale => {
             network.admit_tailnet(peer.ip(), None, name, kind).await

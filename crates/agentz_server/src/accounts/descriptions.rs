@@ -8,7 +8,7 @@ use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{LoginCheck, Reader};
+use super::{LoginCheck, LoginSync, Reader};
 
 /// The skills folder Codex, Devin, Grok, OpenCode and others read whatever their home, in the
 /// user's home.
@@ -74,6 +74,8 @@ pub struct AgentDescription {
     /// Where the agent writes the history Stats reads its tokens from, and in what format.
     /// Without it, its usage isn't counted.
     pub history: Option<HistoryFiles>,
+    /// What of an account's login syncs to the user's other machines.
+    pub login_sync: LoginSync,
 }
 
 /// An agent's history files, which Stats reads ([`crate::usage_history`]). A custom agent
@@ -154,6 +156,8 @@ impl AgentDescription {
             usage_page: self.usage_page.clone(),
             copies_settings_files: !self.settings_files.is_empty(),
             loads_skills: self.skill_folders(None).ok().flatten().is_some(),
+            login_sync: self.login_sync.support(),
+            makes_long_lived_login: self.login_sync.token_login(false).is_some(),
         }
     }
 
@@ -347,7 +351,7 @@ impl AgentDescription {
 }
 
 /// `path` in `home`. A custom agent names these paths, so one must not reach outside it.
-fn inside(home: &Path, path: &str) -> Result<PathBuf> {
+pub(super) fn inside(home: &Path, path: &str) -> Result<PathBuf> {
     anyhow::ensure!(
         !path.is_empty()
             && Path::new(path)
@@ -512,6 +516,7 @@ mod tests {
             usage_page: None,
             no_usage_polling: false,
             history: None,
+            login_sync: LoginSync::KeyAccounts,
         };
         let registry_command = AgentCommand {
             env: [

@@ -200,6 +200,16 @@ tool call id that starts with `interaction_`. From version 1.5.0, a prompt sent 
 "running" prompt runs steers its turn, as `agy acp` does: it answers the running prompt
 `end_turn` and carries the turn on under the new one. A prompt that came with agentZ's
 `agentz/steered` mark in its `_meta` names it in its echo, as it names context.
+
+For account sync, MOCK_OAUTH_TOKEN logs it in as a long-lived token does Claude Code (unless
+it's "refused"), and with it `--usage` reports no email or plan, as `claude auth status` omits
+them with a token. Run with `--setup-token`, it makes one as `claude setup-token` does: it
+prints a link to approve and then "Your OAuth token (valid for 1 year):" and a token starting
+with `mock-oat01-`, and exits; with MOCK_SETUP_TOKEN_FAILS it exits with 1 and no token. Run
+with `cli app-server`, it answers as Codex's app-server does: `account/read` with
+`refreshToken: true` renews the login in MOCK_HOME's `auth.json` as Codex does (a new access
+token, a JWT whose `exp` is an hour on, a new refresh token, `last_refresh` now; it fails
+without that file, or with MOCK_RENEW_FAILS), and notes each renewal in `renewals` there.
 """
 import json
 import os
@@ -245,6 +255,8 @@ def stored_login():
     # A key overrides the stored login, refused or not.
     if os.environ.get("MOCK_API_KEY"):
         return os.environ["MOCK_API_KEY"] != "refused"
+    if os.environ.get("MOCK_OAUTH_TOKEN"):
+        return os.environ["MOCK_OAUTH_TOKEN"] != "refused"
     return not LOGIN_FILE or os.path.exists(LOGIN_FILE)
 
 
@@ -366,7 +378,10 @@ if sys.argv[-1] == "--usage":
         sys.exit(0)
     used = used_percent()
     five_hours = {"secs": 5 * 3600, "nanos": 0}
-    read = {"logged_in": True, "email": email(), "plan": "Pro",
+    # A long-lived token doesn't say who it is.
+    token_only = bool(os.environ.get("MOCK_OAUTH_TOKEN")) and not os.environ.get("MOCK_API_KEY")
+    read = {"logged_in": True, "email": None if token_only else email(),
+            "plan": None if token_only else "Pro",
             "windows": [{"label": "5-hour", "used_percent": used,
                          "resets_at": {"secs_since_epoch": resets_at(), "nanos_since_epoch": 0},
                          "length": five_hours}]}
@@ -384,6 +399,64 @@ if sys.argv[-1] == "--usage":
                                 "next_expires_at": {"secs_since_epoch": expires_at,
                                                     "nanos_since_epoch": 0}}
     print(json.dumps(read), flush=True)
+    sys.exit(0)
+
+if sys.argv[-1] == "--setup-token":
+    print("Approve the long-lived login at https://example.com/oauth/authorize?code=mock", flush=True)
+    if os.environ.get("MOCK_SETUP_TOKEN_FAILS"):
+        print("Login was cancelled.", flush=True)
+        sys.exit(1)
+    import secrets
+    print("\nYour OAuth token (valid for 1 year):\n", flush=True)
+    print("mock-oat01-" + secrets.token_urlsafe(24), flush=True)
+    print("\nStore this token securely.", flush=True)
+    sys.exit(0)
+
+if sys.argv[-2:] == ["cli", "app-server"]:
+    import base64
+
+    def jwt(exp):
+        def encode(value):
+            return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+        return encode({"alg": "none"}) + "." + encode({"exp": exp}) + ".signature"
+
+    def answer(message, result=None, error=None):
+        reply = {"id": message["id"]}
+        if error:
+            reply["error"] = {"code": -32603, "message": error}
+        else:
+            reply["result"] = result
+        sys.stdout.write(json.dumps(reply) + "\n")
+        sys.stdout.flush()
+
+    home = os.environ.get("MOCK_HOME", "")
+    auth_path = os.path.join(home, "auth.json")
+    for line in sys.stdin:
+        message = json.loads(line)
+        method = message.get("method")
+        if method == "initialize":
+            answer(message, {"userAgent": "mock/1.2.3"})
+        elif method == "account/read":
+            if not os.path.exists(auth_path):
+                answer(message, {"account": None, "requiresOpenaiAuth": True})
+                continue
+            if message["params"].get("refreshToken"):
+                if os.environ.get("MOCK_RENEW_FAILS"):
+                    answer(message, error="refresh token was already used")
+                    continue
+                with open(auth_path) as file:
+                    auth = json.load(file)
+                count = len(read_text(os.path.join(home, "renewals")) or "") + 1
+                auth.setdefault("tokens", {})
+                auth["tokens"]["access_token"] = jwt(int(time.time()) + 3600)
+                auth["tokens"]["refresh_token"] = "rt-renewed-%d" % count
+                auth["last_refresh"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                with open(auth_path, "w") as file:
+                    json.dump(auth, file)
+                with open(os.path.join(home, "renewals"), "a") as file:
+                    file.write(".")
+            answer(message, {"account": {"type": "chatgpt", "email": email(), "planType": "plus"},
+                             "requiresOpenaiAuth": True})
     sys.exit(0)
 
 if sys.argv[-1] == "--login":

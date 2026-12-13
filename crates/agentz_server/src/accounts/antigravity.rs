@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::login_checks::account_command;
 use super::readers::{Read, account_variable};
-use super::{AgentDescription, KeyLogin, LoginCheck, Reader};
+use super::{AgentDescription, KeyLogin, LoginCheck, LoginSync, Reader};
 
 const HOME_VARIABLE: &str = "GEMINI_HOME";
 const GEMINI_FOLDER: &str = ".gemini";
@@ -147,6 +147,8 @@ pub(super) fn description() -> AgentDescription {
             folder: ".gemini".into(),
             title_runs: false,
         }),
+        // Its login never leaves its machine (the user's spec), not even a key.
+        login_sync: LoginSync::Never,
     }
 }
 

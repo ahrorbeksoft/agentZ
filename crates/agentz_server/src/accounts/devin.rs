@@ -16,7 +16,7 @@ use serde::Deserialize;
 use super::login_checks::run_with_account_env;
 use super::readers::{Read, account_variable, format_number, send};
 use super::{
-    AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, Reader,
+    AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, LoginSync, Reader,
     SHARED_SKILLS_FOLDER, StatusCommand,
 };
 
@@ -85,6 +85,7 @@ pub(super) fn description() -> AgentDescription {
             folder: ".local/share/devin/cli".into(),
             title_runs: false,
         }),
+        login_sync: LoginSync::Files(vec![format!(".local/share/{CREDENTIALS}")]),
     }
 }
 

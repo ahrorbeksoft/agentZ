@@ -80,6 +80,11 @@ pub(super) fn account(
             read_at: crate::clock::now() - age,
         }),
         read_error: None,
+        sync_targets: Vec::new(),
+        credential_revision: 0,
+        credential_sha256: None,
+        synced_from: None,
+        long_lived_login: Default::default(),
     }
 }
 

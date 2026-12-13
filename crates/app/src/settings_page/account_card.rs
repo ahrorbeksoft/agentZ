@@ -297,6 +297,11 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
+        tags.extend(super::account_sync::synced_tags(kept, cx));
+        // A synced account's login is its source's: it's removed from here, not logged out.
+        let synced_here = kept
+            .filter(|found| found.synced_from.is_some())
+            .map(|_| self.machines.read(cx).label(self.agents_machine, cx));
 
         let is_renaming = panel
             .renaming
@@ -368,7 +373,8 @@ impl SettingsPage {
             folder: account
                 .filter(|_| is_local)
                 .map(|account| (self.agents_machine, support.home(account))),
-            can_log_out: can_log_out && state == AccountState::LoggedIn,
+            can_log_out: can_log_out && state == AccountState::LoggedIn && synced_here.is_none(),
+            synced_here,
         };
         actions.push(render_account_menu(&selector, menu, cx));
         actions.extend(close);
@@ -404,7 +410,10 @@ impl SettingsPage {
                 support.usage_page.clone(),
             ))
         });
+        let sync_rows =
+            self.render_account_sync_rows(account, accounts, support, &agent_name, window, cx);
         let shows_login = account.is_some()
+            && kept.is_none_or(|found| found.synced_from.is_none())
             && has_auth_methods
             && matches!(state, AccountState::LoggedOut | AccountState::LoggingIn);
         // Every account picks where its vendor traffic leaves from (topic 4 A).
@@ -472,16 +481,20 @@ impl SettingsPage {
                 )
             },
         )
-        .when(network_exit_row.is_some() || at_limit.is_some(), |card| {
-            card.child(
-                v_flex()
-                    .py(px(6.))
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .children(network_exit_row)
-                    .children(at_limit),
-            )
-        })
+        .when(
+            network_exit_row.is_some() || at_limit.is_some() || !sync_rows.is_empty(),
+            |card| {
+                card.child(
+                    v_flex()
+                        .py(px(6.))
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .children(sync_rows)
+                        .children(network_exit_row)
+                        .children(at_limit),
+                )
+            },
+        )
         .when(shows_login, |card| card.child(session.login.clone()))
         .into_any_element()
     }
@@ -686,6 +699,8 @@ struct AccountMenu {
     /// Show in Finder's (or the file manager's), on the machine the user is at.
     folder: Option<(MachineId, PathBuf)>,
     can_log_out: bool,
+    /// This machine's name, for a synced account: Remove from <machine>….
+    synced_here: Option<SharedString>,
 }
 
 /// An account card's line under its name: the email when Rename gave it another name, and the
@@ -848,6 +863,17 @@ fn build_account_menu(
         );
     }
     // The External account is the agent's own login, which agentZ never removes.
+    if let (Some(id), Some(machine)) = (account, &menu.synced_here) {
+        let name = menu.name.clone();
+        return context_menu.item(
+            ContextMenuEntry::new(format!("Remove from {machine}…"))
+                .icon(IconName::Trash)
+                .icon_color(Color::Muted)
+                .handler(on_page(page, move |page, _, cx| {
+                    page.confirm_remove_synced(id, name.clone(), cx)
+                })),
+        );
+    }
     if let Some(id) = account {
         let name = menu.name.clone();
         context_menu = context_menu.item(

@@ -260,6 +260,7 @@ impl Server {
         }
         if read.logged_in == Some(false) {
             self.back_off(agent_id, account, ReadFailure::LoginRefused);
+            self.synced_login_refused(agent_id, account);
         } else if let Some((_, retry)) = self.usage_backoffs.remove(&(agent_id.clone(), account)) {
             retry.abort();
         }
@@ -269,10 +270,18 @@ impl Server {
                 accounts.set_logged_in(account, logged_in);
             }
             if read.logged_in != Some(false) {
+                let mut status = read.status;
+                // Claude's long-lived login doesn't say who it is: its source does.
+                if let Some(from) = account
+                    .and_then(|id| accounts.account(id))
+                    .and_then(|found| found.synced_from.as_ref())
+                {
+                    from.identity.fill(&mut status);
+                }
                 accounts.set_status(
                     account,
                     StatusRead {
-                        status: read.status,
+                        status,
                         read_at: SystemTime::now(),
                     },
                 );
@@ -402,7 +411,7 @@ impl Server {
         }
     }
 
-    fn account_lock(
+    pub(super) fn account_lock(
         &mut self,
         agent_id: &AgentId,
         account: Option<AccountId>,

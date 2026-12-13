@@ -16,7 +16,8 @@ use util::ResultExt as _;
 use super::login_checks::account_command;
 use super::readers::{LimitResetOutcome, LimitResetUse, Read, format_number, json_rpc_answer};
 use super::{
-    AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, Reader, SHARED_SKILLS_FOLDER,
+    AgentDescription, HistoryFiles, HistoryFormat, LoginCheck, LoginSync, Reader,
+    SHARED_SKILLS_FOLDER,
 };
 
 /// The adapter runs Codex itself with the arguments after this one.
@@ -39,6 +40,9 @@ const MAIN_LIMIT: &str = "codex";
 const SESSION_MINUTES: u64 = 5 * 60;
 const WEEK_MINUTES: u64 = 7 * 24 * 60;
 const MONTH_MINUTES: u64 = 30 * 24 * 60;
+
+/// Where Codex keeps its login, in its home.
+const AUTH_FILE: &str = "auth.json";
 
 /// Codex keeps its config, login (`auth.json`) and sessions in `CODEX_HOME`, or else
 /// `~/.codex`.
@@ -71,6 +75,7 @@ pub(super) fn description() -> AgentDescription {
             folder: "sessions".into(),
             title_runs: false,
         }),
+        login_sync: LoginSync::CodexAuth(AUTH_FILE.into()),
     }
 }
 
@@ -135,6 +140,38 @@ pub(super) async fn use_limit_reset(
     tokio::time::timeout(RESET_TIMEOUT, used)
         .await
         .map_err(|_| anyhow!("Codex didn't answer in {}s", RESET_TIMEOUT.as_secs()))?
+}
+
+/// Has Codex renew the login of the account whose agent command is `agent` (account sync,
+/// topic 7 A): its app-server's `account/read` with `refreshToken: true` renews the login
+/// before it answers, and Codex writes `auth.json` itself, as it does when one of its threads
+/// renews it. Only the source of a synced account runs this, so only it spends the refresh
+/// token.
+pub async fn renew_login(agent: AgentCommand, folder: &Path) -> Result<()> {
+    let mut app_server = AppServer::start(&agent, folder)?;
+    let renew = serde_json::json!({
+        "id": ACCOUNT_REQUEST,
+        "method": "account/read",
+        "params": {"refreshToken": true},
+    });
+    let renewed = async move {
+        app_server
+            .send(&[initialize(), initialized(), renew])
+            .await?;
+        let answer = answer_to(&mut app_server.output, ACCOUNT_REQUEST).await?;
+        app_server.quit().await.log_err();
+        let answer = answer.map_err(|error| anyhow!("Codex couldn't renew the login: {error}"))?;
+        let response: AccountResponse = serde_json::from_value(answer)
+            .context("Codex's answer to the renewal isn't in the expected shape")?;
+        anyhow::ensure!(
+            response.account.is_some() || !response.requires_openai_auth,
+            "Codex isn't logged in"
+        );
+        anyhow::Ok(())
+    };
+    tokio::time::timeout(READ_TIMEOUT, renewed)
+        .await
+        .map_err(|_| anyhow!("Codex didn't answer in {}s", READ_TIMEOUT.as_secs()))?
 }
 
 /// Codex's app-server, run through the adapter.
@@ -771,6 +808,9 @@ for line in sys.stdin:
         send({"method": "remoteControl/status/changed", "params": {"status": "disabled"}})
     elif method == "account/rateLimitResetCredit/consume":
         send({"id": message["id"], "result": {"outcome": os.environ.get("CODEX_RESET_OUTCOME", "reset")}})
+    elif method == "account/read" and message["params"].get("refreshToken"):
+        name = "account-logged-out.json" if logged_out else "account.json"
+        send({"id": message["id"], "result": fixture(name)})
     elif method == "account/read":
         account_read = message
     elif method == "account/rateLimits/read":
@@ -896,6 +936,28 @@ with open("run.json", "w") as file:
             .await
             .expect("used");
         assert_eq!(used.outcome, LimitResetOutcome::NothingToReset);
+    }
+
+    #[tokio::test]
+    async fn renews_the_login_through_the_adapter() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let folder = dir.path().join("reader");
+        let Some(agent) = fake_adapter(dir.path()) else {
+            return;
+        };
+        renew_login(agent.clone(), &folder).await.expect("renewed");
+        let run: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(folder.join("run.json")).expect("run"))
+                .expect("json");
+        assert_eq!(run["received"][2]["method"], "account/read");
+        assert_eq!(
+            run["received"][2]["params"],
+            serde_json::json!({"refreshToken": true})
+        );
+
+        let mut logged_out = agent;
+        logged_out.env.insert("CODEX_LOGGED_OUT".into(), "1".into());
+        assert!(renew_login(logged_out, &folder).await.is_err());
     }
 
     #[test]

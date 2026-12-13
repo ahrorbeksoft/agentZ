@@ -259,6 +259,11 @@ impl Server {
                 id,
                 request: Request::BrowserFiles(request),
             } => self.browser_files_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::AccountSync(request),
+            } => self.account_sync_request(client, id, request),
             Input::Run(then) => then(self),
             Input::Request {
                 client,
@@ -975,9 +980,10 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Ok)
             }
-            Request::ReplacedEntries { .. } | Request::Network(_) | Request::BrowserFiles(_) => {
-                Err(anyhow!("this request is handled before the others"))
-            }
+            Request::ReplacedEntries { .. }
+            | Request::Network(_)
+            | Request::BrowserFiles(_)
+            | Request::AccountSync(_) => Err(anyhow!("this request is handled before the others")),
         }
     }
 

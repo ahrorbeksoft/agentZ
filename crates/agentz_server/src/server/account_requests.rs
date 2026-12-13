@@ -20,30 +20,8 @@ impl Server {
     pub(super) fn account_request(&mut self, request: Request) -> Result<Response> {
         match request {
             Request::AddAccount(agent_id) => {
-                let Some(description) = self.account_description(&agent_id) else {
-                    bail!(
-                        "{} can't have more than one account",
-                        self.agent_name(&agent_id)
-                    );
-                };
-                // Every account gets a folder, named after its agent.
-                accounts::agent_folder(&self.data_dir, &agent_id)?;
-                self.start_account_sharing(&agent_id);
-                let source = self.accounts.get(&agent_id).default_settings_source();
-                let id = self.accounts.update(&agent_id, AgentAccounts::add);
-                let started = accounts::home(&self.data_dir, &agent_id, id)
-                    .and_then(|home| description.start_home(&home));
-                if let Err(error) = started {
-                    accounts::remove_home(&self.data_dir, &agent_id, id).log_err();
-                    self.accounts
-                        .update(&agent_id, |accounts| accounts.remove(id))
-                        .log_err();
-                    return Err(error);
-                }
-                // A copy that fails leaves the account with nothing copied, to pick again.
-                self.copy_account_settings(&agent_id, id, source).log_err();
+                let id = self.add_account(&agent_id)?;
                 self.added_accounts.insert((agent_id.clone(), id));
-                self.give_drafts_the_account(&agent_id);
                 Ok(Response::AccountAdded(id))
             }
             Request::CopyAccountSettings {
@@ -68,6 +46,8 @@ impl Server {
                 Ok(Response::Ok)
             }
             Request::RemoveAccount { agent_id, account } => {
+                // A synced account's source stops syncing it here.
+                self.stop_syncing_here(&agent_id, account);
                 self.remove_account(&agent_id, account)?;
                 Ok(Response::Ok)
             }
@@ -103,6 +83,35 @@ impl Server {
             }
             request => Err(anyhow!("not an account request: {request:?}")),
         }
+    }
+
+    /// A new account, logged out, its folder started and its settings copied from the account
+    /// for new threads. Drafts waiting for an account start on it.
+    pub(super) fn add_account(&mut self, agent_id: &AgentId) -> Result<AccountId> {
+        let Some(description) = self.account_description(agent_id) else {
+            bail!(
+                "{} can't have more than one account",
+                self.agent_name(agent_id)
+            );
+        };
+        // Every account gets a folder, named after its agent.
+        accounts::agent_folder(&self.data_dir, agent_id)?;
+        self.start_account_sharing(agent_id);
+        let source = self.accounts.get(agent_id).default_settings_source();
+        let id = self.accounts.update(agent_id, AgentAccounts::add);
+        let started = accounts::home(&self.data_dir, agent_id, id)
+            .and_then(|home| description.start_home(&home));
+        if let Err(error) = started {
+            accounts::remove_home(&self.data_dir, agent_id, id).log_err();
+            self.accounts
+                .update(agent_id, |accounts| accounts.remove(id))
+                .log_err();
+            return Err(error);
+        }
+        // A copy that fails leaves the account with nothing copied, to pick again.
+        self.copy_account_settings(agent_id, id, source).log_err();
+        self.give_drafts_the_account(agent_id);
+        Ok(id)
     }
 
     /// Removes the account with its folder, stopping what runs on it.
@@ -222,7 +231,11 @@ impl Server {
 
     /// Stops the agents running on the account: its threads' and its login sessions'. Returns
     /// the threads.
-    fn stop_account_agents(&mut self, agent_id: &AgentId, account: AccountId) -> Vec<ThreadId> {
+    pub(super) fn stop_account_agents(
+        &mut self,
+        agent_id: &AgentId,
+        account: AccountId,
+    ) -> Vec<ThreadId> {
         let on_account = |thread: &projects::Thread| {
             thread.agent_id.as_deref() == Some(&*agent_id.0) && thread.account == Some(account)
         };

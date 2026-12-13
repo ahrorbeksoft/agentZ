@@ -12,13 +12,21 @@ use serde::Deserialize;
 use super::login_checks::{account_command, run_with_account_env};
 use super::readers::{Read, format_number};
 use super::{
-    AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, Reader, StatusCommand,
+    AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, LoginSync, Reader,
+    StatusCommand, TokenLogin,
 };
 
 /// The adapter runs Claude Code itself with the arguments around this one, as its terminal
 /// logins do.
 const CLI: &str = "--cli";
 const AUTH_STATUS: [&str; 3] = ["auth", "status", "--json"];
+/// Makes a long-lived login for the user's other machines (account sync): Claude's OAuth in
+/// the browser, then the token printed, good for a year.
+const SETUP_TOKEN: [&str; 1] = ["setup-token"];
+/// Where Claude Code takes a long-lived token from, which no other login variable overrides.
+const OAUTH_TOKEN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+/// How `setup-token`'s tokens start.
+const OAUTH_TOKEN_PREFIX: &str = "sk-ant-oat01-";
 /// Claude Code reading control requests from its input with no prompt, as the Agent SDK
 /// starts it: nothing reaches the model. It keeps no session, starts no MCP servers, and runs
 /// none of the user's hooks, which would take each read for a session starting (t3code's
@@ -118,6 +126,13 @@ pub(super) fn description() -> AgentDescription {
             format: HistoryFormat::ClaudeCode,
             folder: "projects".into(),
             title_runs: true,
+        }),
+        login_sync: LoginSync::Token(TokenLogin {
+            program: None,
+            args: cli_args(&SETUP_TOKEN),
+            after_agent_args: true,
+            variable: OAUTH_TOKEN_VARIABLE.into(),
+            prefix: OAUTH_TOKEN_PREFIX.into(),
         }),
     }
 }
