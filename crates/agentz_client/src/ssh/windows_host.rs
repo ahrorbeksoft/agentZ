@@ -98,7 +98,9 @@ pub(super) fn platform(arch: &str) -> Result<RemotePlatform> {
 /// renames them in as `agentz-server.exe`, the binary there moved aside to
 /// `.agentz-server.exe.previous` (as `previous_binary` does), which the next server to start
 /// deletes. A copy aside still in use (the server running from it) can't be replaced; the
-/// binary in place is then one nothing runs from, and is deleted instead.
+/// binary in place is then one nothing runs from, and is deleted instead. The input is read as
+/// a file from its handle: `[Console]::OpenStandardInput()` stopped after about 130 KB under
+/// Windows' sshd and never saw the end, whichever client sent it.
 pub(super) fn install_script(size: usize, hash: &str) -> String {
     let hash = quote(hash);
     format!(
@@ -107,7 +109,10 @@ pub(super) fn install_script(size: usize, hash: &str) -> String {
          $tmp = Join-Path $dir ('agentz-server.tmp.' + $PID)\n\
          $size = {size}\n\
          $left = $size\n\
-         $in = [Console]::OpenStandardInput()\n\
+         Add-Type -Namespace AgentZ -Name Input -MemberDefinition \
+         '[DllImport(\"kernel32.dll\")] public static extern IntPtr GetStdHandle(int which);'\n\
+         $handle = New-Object Microsoft.Win32.SafeHandles.SafeFileHandle([AgentZ.Input]::GetStdHandle(-10), $false)\n\
+         $in = New-Object IO.FileStream($handle, [IO.FileAccess]::Read, 65536, $false)\n\
          $file = [IO.File]::Create($tmp)\n\
          try {{\n\
            $buffer = New-Object byte[] 65536\n\
