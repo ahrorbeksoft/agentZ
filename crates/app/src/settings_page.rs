@@ -30,6 +30,7 @@ mod machines_page;
 mod mcp_servers;
 mod nav;
 mod network_access;
+mod network_exit;
 mod notifications;
 mod permissions;
 mod project_page;

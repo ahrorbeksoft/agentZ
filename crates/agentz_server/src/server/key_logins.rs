@@ -57,12 +57,12 @@ impl Server {
         };
         let check = key.as_ref().and_then(|key| {
             let reader = key_login.reader.clone()?;
-            let (agent_id, _) = on_account.as_ref()?;
+            let (agent_id, account) = on_account.as_ref()?;
             let folder = accounts::reader_folder(&self.data_dir, agent_id);
             let command = self.connection_thread(connection)?.state.command.clone()?;
             let command = with_key(command, &key_login.variable, Some(key.clone()));
-            let http = self.http_client.clone();
-            Some(async move { reader.read(command, http, &folder?).await })
+            let http = self.account_http_client(agent_id, *account);
+            Some(async move { reader.read(command, http?, &folder?).await })
         });
         let Some(check) = check else {
             let result = self.log_in(connection, method_id, meta, &key_login, key);

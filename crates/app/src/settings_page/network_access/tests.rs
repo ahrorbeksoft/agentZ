@@ -1,9 +1,10 @@
 //! Settings › Sharing's tests: watching the machine shown, the switches, Pair a Device's code
-//! and QR code, Revoke, and the machine picker.
+//! and QR code, Revoke, the machine picker, and the Agent HTTPS exit.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use agentz_protocol::https_exit::{ExitAccount, ExitAddress, ExitMachine, ExitStatus};
 use agentz_protocol::network::{Device, DeviceId, DeviceRoute, PairingOffer};
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
@@ -36,6 +37,7 @@ fn status(this_network: bool, port: Option<u16>) -> NetworkStatus {
         fingerprint: "ab".repeat(32),
         devices: vec![device()],
         tailscale: Default::default(),
+        exit: Default::default(),
     }
 }
 
@@ -359,5 +361,110 @@ fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
             trust_tailscale: false,
             ..status.settings
         }))
+    );
+}
+
+#[gpui::test]
+fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppContext) {
+    let requests: Requests = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = sharing_client(MachineId::Local, "This Mac", &requests, None, cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Sharing, window, cx)
+    });
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(status(false, None), cx)
+    });
+    cx.run_until_parked();
+
+    // With This network and Tailscale off it's greyed, saying why, and has no machines' list.
+    assert!(cx.debug_bounds("sharing-exit-line").is_some());
+    assert!(cx.debug_bounds("sharing-exit-machine-0").is_none());
+    let sent = requests.borrow().len();
+    click("sharing-https-exit", cx);
+    assert_eq!(
+        requests.borrow().len(),
+        sent,
+        "a greyed switch sends nothing"
+    );
+
+    client.update(cx, |client, cx| {
+        client.set_network_for_test(status(true, Some(7400)), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sharing-exit-line").is_none());
+    click("sharing-https-exit", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&NetworkRequest::Set(NetworkSettings {
+            this_network: true,
+            https_exit: true,
+            ..NetworkSettings::default()
+        }))
+    );
+
+    let mut on = status(true, Some(7400));
+    on.settings.https_exit = true;
+    on.exit = ExitStatus {
+        listening: vec![ExitAddress {
+            address: "192.168.1.40:7401".into(),
+            route: DeviceRoute::ThisNetwork,
+        }],
+        error: None,
+        machines: vec![ExitMachine {
+            machine_id: "devbox".into(),
+            name: "devbox1".into(),
+            granted_at: 1,
+            last_used: Some(1),
+            accounts: vec![ExitAccount {
+                label: "Claude Agent · Work".into(),
+                last_used: 1,
+            }],
+        }],
+    };
+    client.update(cx, |client, cx| client.set_network_for_test(on, cx));
+    cx.run_until_parked();
+    // It says where it listens, and lists the machine given a credential.
+    assert!(cx.debug_bounds("sharing-exit-line").is_some());
+    assert!(cx.debug_bounds("sharing-exit-machine-0").is_some());
+    click("sharing-exit-revoke-0", cx);
+    assert_eq!(
+        requests.borrow().last(),
+        Some(&NetworkRequest::RevokeExit("devbox".into()))
+    );
+}
+
+#[test]
+fn an_exit_machine_says_which_accounts_went_through_and_when() {
+    let used = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    let machine = ExitMachine {
+        machine_id: "devbox".into(),
+        name: "devbox1".into(),
+        granted_at: 0,
+        last_used: Some(1_000_000 - 120_000),
+        accounts: vec![ExitAccount {
+            label: "Claude Agent · Work".into(),
+            last_used: 1,
+        }],
+    };
+    let line = super::https_exit::exit_machine_line(&machine, used);
+    assert!(
+        line.starts_with("Claude Agent · Work (exits here) · used 2"),
+        "{line}"
+    );
+    let unused = ExitMachine {
+        last_used: None,
+        accounts: Vec::new(),
+        ..machine
+    };
+    assert_eq!(
+        super::https_exit::exit_machine_line(&unused, used),
+        "Not used yet"
     );
 }

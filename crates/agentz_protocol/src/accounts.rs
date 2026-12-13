@@ -76,6 +76,10 @@ pub struct Account {
     /// The account "Copy settings from" last copied, which its card shows until it logs in.
     #[serde(default, deserialize_with = "settings_source_or_nothing")]
     pub settings_from: SettingsSource,
+    /// Why its Network exit can't be used, since a tunnel through it last failed: the card
+    /// says so until one works ([`crate::https_exit::unreachable_message`]).
+    #[serde(default)]
+    pub exit_error: Option<String>,
 }
 
 /// Whose settings a new account copies: its Environment, defaults, and the agent's own settings
@@ -348,6 +352,9 @@ pub struct AccountChoices {
     pub own_defaults: bool,
     /// Its Environment tab's "Use shared settings" is off.
     pub own_env: bool,
+    /// Its Network exit: the machine its vendor traffic leaves from, or `None` for Direct
+    /// ([`crate::Request::SetNetworkExit`]).
+    pub network_exit: Option<crate::https_exit::NetworkExit>,
 }
 
 /// What an agent's accounts share (`design/settings-2`, topic 3): the Environment and the
@@ -616,6 +623,7 @@ impl AgentAccounts {
             status: None,
             read_error: None,
             settings_from: SettingsSource::Nothing,
+            exit_error: None,
         });
         id
     }

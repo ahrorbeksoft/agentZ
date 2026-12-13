@@ -380,6 +380,7 @@ impl Server {
                     title_generation: self.title_generation.clone(),
                     storage: self.storage.clone(),
                     artifacts: self.artifacts_snapshot(),
+                    https_exit: self.network.exit_listens(),
                 }))
             }
             Request::SubscribeThread(connection) => {
@@ -804,6 +805,7 @@ impl Server {
             | Request::CopyAccountSettings { .. }
             | Request::RemoveAccount { .. }
             | Request::UpdateAccount { .. }
+            | Request::SetNetworkExit { .. }
             | Request::RefreshUsage { .. }) => self.account_request(request),
             request @ (Request::AddSkill(_)
             | Request::CreateSkill { .. }

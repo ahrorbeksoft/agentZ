@@ -222,6 +222,9 @@ pub struct SessionSnapshot {
     pub storage: Storage,
     #[serde(default)]
     pub artifacts: Artifacts,
+    /// Whether the machine's Agent HTTPS exit is on, for other machines' Network exit.
+    #[serde(default)]
+    pub https_exit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -238,6 +241,8 @@ pub enum Event {
     TitleGeneration(title_generation::TitleGenerationState),
     Storage(Storage),
     Artifacts(Artifacts),
+    /// [`SessionSnapshot::https_exit`] changed.
+    HttpsExit(bool),
     Thread {
         connection: ConnectionId,
         update: ThreadUpdate,

@@ -22,6 +22,7 @@ pub mod browser_files;
 pub mod diff;
 pub mod editors;
 mod framing;
+pub mod https_exit;
 pub mod layout;
 pub mod mac_permissions;
 mod machine;

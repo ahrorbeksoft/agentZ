@@ -118,6 +118,8 @@ impl Server {
         if self.accounts.revision() != self.accounts_revision_sent {
             self.accounts_revision_sent = self.accounts.revision();
             self.broadcast(Event::Accounts(self.accounts.all().clone()));
+            // Accounts removed or renamed.
+            self.sync_exit_routes();
         }
         if self.machine_icon != self.machine_icon_sent {
             self.machine_icon_sent = self.machine_icon.clone();

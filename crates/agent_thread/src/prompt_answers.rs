@@ -84,6 +84,12 @@ impl AgentThread {
         abandoned: bool,
     ) {
         self.turn_cancelled = None;
+        // A turn the server stopped to fail it ([`Self::fail_turn`]) fails with its reason,
+        // however the agent ended it.
+        let result = match self.failing_turn.take() {
+            Some(reason) => Err(agent_client_protocol::Error::new(-32603, reason)),
+            None => result,
+        };
         match result {
             Ok(response) => {
                 self.note_stop_reason(response.stop_reason);

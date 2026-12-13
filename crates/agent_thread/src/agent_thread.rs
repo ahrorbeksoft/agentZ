@@ -453,6 +453,8 @@ pub struct AgentThread {
     /// Set once the prompt in flight's turn ended without its answer, so the answer, if it
     /// ever comes, takes no checkpoint of its own.
     prompt_abandoned: Option<Arc<AtomicBool>>,
+    /// Why the turn being stopped fails, once its prompt is answered ([`Self::fail_turn`]).
+    failing_turn: Option<String>,
     stderr_lines: VecDeque<String>,
     /// False for a connection made only to log in or out (from settings), which never opens a
     /// session.
@@ -833,6 +835,7 @@ impl AgentThread {
             prompts_sent: 0,
             prompt_in_flight: None,
             prompt_abandoned: None,
+            failing_turn: None,
             stderr_lines: VecDeque::new(),
             opens_session: true,
             session_proves_login: true,

@@ -206,6 +206,29 @@ impl ConfirmRequest {
         }
     }
 
+    /// Picking a machine whose Agent HTTPS exit is off as an account's Network exit
+    /// (design/account-sync, topic 6 B): Turn On turns it on there and routes through it.
+    pub fn turn_on_https_exit(
+        machine_name: &str,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: IconName::Public,
+            title: format!("Turn on Agent HTTPS exit on {machine_name}?").into(),
+            message: format!(
+                "Your machines’ agents can then reach Claude, Codex, Devin and Antigravity \
+                 through {machine_name}, over Tailscale and this network. Only machines you \
+                 pick can use it."
+            )
+            .into(),
+            confirm_label: "Turn On".into(),
+            detail: None,
+            cancel_label: "Cancel".into(),
+            on_confirm: Rc::new(on_confirm),
+            check: None,
+        }
+    }
+
     /// Deleting one of agentZ's skills, in Zed's words. There's no trash to move it to on the
     /// server's machine, so it's deleted for good.
     pub fn delete_skill(

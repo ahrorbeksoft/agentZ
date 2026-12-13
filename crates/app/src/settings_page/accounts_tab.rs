@@ -539,7 +539,7 @@ impl SettingsPage {
     }
 
     /// Sends a request about the agent's accounts, to say why if it fails.
-    fn send_account_request(
+    pub(super) fn send_account_request(
         &mut self,
         request: Request,
         failure: &'static str,

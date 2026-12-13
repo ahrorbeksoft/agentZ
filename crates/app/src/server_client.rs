@@ -190,6 +190,8 @@ pub struct ServerClient {
     unseen_panes: BTreeSet<PaneId>,
     /// What kind of machine the server says it's on, and the kind chosen for it.
     machine_icon: MachineIcon,
+    /// Whether the machine's Agent HTTPS exit listens, for other machines' Network exit.
+    https_exit: bool,
     /// How the machine titles threads whose agent doesn't, and the CLIs it found for it.
     title_generation: TitleGenerationState,
     /// Threads whose title was asked to be regenerated, till the server answers.
@@ -299,6 +301,7 @@ impl ServerClient {
                 spaces: SpacesSnapshot::default(),
                 unseen_panes: BTreeSet::new(),
                 machine_icon: MachineIcon::default(),
+                https_exit: false,
                 title_generation: TitleGenerationState::default(),
                 regenerating_titles: HashSet::default(),
                 storage: Storage::default(),

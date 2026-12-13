@@ -277,6 +277,12 @@ From Zed's guidelines, which this code follows:
   `MOCK_HISTORY` too, each reply appends a line of Claude Code's transcript format to
   `projects/<folder>/<session>.jsonl` in its home, for Stats (`tests/usage_stats.rs`, whose
   mock names that history in its description and its own home as a temporary folder).
+  For a Network exit, its `proxy` prompt names the proxy variables it was started with
+  ("Proxy: <HTTPS_PROXY> <HTTP_PROXY> <https_proxy> <http_proxy>", `none` for each unset),
+  `connect <host>` CONNECTs to the host's port 443 through `HTTPS_PROXY` with its credentials,
+  trying again every 0.2 seconds until the proxy answers 200 or the turn is stopped, as an
+  agent does whose requests fail, and its `--status`, `--usage` and `--login` runs each note
+  `<run> <HTTPS_PROXY>` in a `proxies` file in its home (`tests/https_exit.rs`).
 - **Server:** `agentz_server` tests run the server in-process over in-memory streams with the
   mock agent as a custom agent, with an account (`AccountId(1)`, in `accounts/mock/1/` of the
   test's data directory, where `MOCK_HOME` points) unless the test wrote its own
@@ -367,6 +373,14 @@ From Zed's guidelines, which this code follows:
   and removed as the account logs out, as t3code does, so the CLI's renewal never writes the
   login the agent runs on; it runs where `open` does nothing. Google asks that its quota not be
   polled, so it's read only after a login or a turn and on Refresh (`no_usage_polling`). Don't read an agent's terminal UI for its quota.
+  The account sync round (`design/account-sync/spec.md`, the user's word of December 13,
+  2026) is the other exception, for these agents and in these ways only: Claude's
+  `setup-token`, Devin's `credentials.toml`, Codex's `auth.json` (refreshed by the source
+  machine alone, sent to other machines with `refresh_token: ""`) and API keys may be copied
+  to your own other machines. Antigravity's login is never copied across machines; an
+  account there may only exit through another machine's Agent HTTPS exit, a plain CONNECT
+  tunnel with TLS end to end to the vendor (never a reverse proxy, a vendor base URL pointed
+  at agentZ, or rotating accounts on a 429).
 - **Threads from older builds may lack `session_id` or `model`.** They fill in the next time the
   thread is opened.
 - **`agentz-server proxy` must not wait for stdin when it exits.** Tokio reads stdin on a

@@ -202,6 +202,7 @@ mod tests {
             settings: AgentSettings::default(),
             logged_in: Some(true),
             logs_in_with_key: false,
+            exit_error: None,
             status: Some(StatusRead {
                 status: AccountStatus {
                     email: Some(email.to_string()),

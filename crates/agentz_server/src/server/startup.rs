@@ -129,6 +129,16 @@ impl Server {
         let pages_socket = pages::PagesListener::Bind;
         let artifact_pages = pages::start(&runtime, &data_dir, inputs.clone(), pages_socket);
         network.set_pages_address(artifact_pages.as_ref().map(|pages| pages.address.clone()));
+        let exit_routes =
+            crate::exit_route::ExitRoutes::new(&data_dir, runtime.clone(), inputs.clone());
+        // Handed over, the exit's and the route's ports stay open through the update.
+        #[cfg(unix)]
+        if let Some(handed_over) = config.handed_over.as_mut() {
+            network.adopt_exit_sockets(std::mem::take(&mut handed_over.exit_listeners));
+            if let Some(socket) = handed_over.route_listener.take() {
+                exit_routes.adopt_socket(socket).log_err();
+            }
+        }
         let browser_programs = config.agent_control.as_ref().and_then(|control| {
             let directory = data_dir.join("browser");
             browser::install(&directory, &control.executable)
@@ -226,11 +236,13 @@ impl Server {
             spaces_revision_sent: spaces.revision(),
             spaces,
             machine_icon_sent: machine_icon.clone(),
+            https_exit_sent: false,
             machine_icon,
             title_generation_sent: title_generation.clone(),
             title_generation,
             storage_sent: Storage::default(),
             network,
+            exit_routes,
             title_generation_path: config.title_generation_path,
             generated_titles: HashSet::default(),
             auto_archive_days,
@@ -271,6 +283,7 @@ impl Server {
         for agent_id in sharing_to_start {
             server.start_account_sharing(&agent_id);
         }
+        server.sync_exit_routes();
         server.forward(registry_inbox, Input::Registry);
         server.registry_sent = server.registry_snapshot();
         server.list_skills();
@@ -282,6 +295,8 @@ impl Server {
                 manifest,
                 ptys,
                 pages_listener: _,
+                exit_listeners: _,
+                route_listener: _,
                 agent_pipes,
             } = handed_over;
             server.adopt_terminals(manifest.terminals, manifest.palette, ptys);

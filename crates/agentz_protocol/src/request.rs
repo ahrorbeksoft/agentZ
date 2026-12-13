@@ -602,6 +602,14 @@ pub enum Request {
         account: Option<AccountId>,
         change: AccountChange,
     },
+    /// Network exit (design/account-sync, topic 4 A): the account's agent, its logins and its
+    /// usage reads reach the vendor's hosts through the machine `exit` grants, or with `None`
+    /// directly. The account's agents restart on it.
+    SetNetworkExit {
+        agent_id: AgentId,
+        account: AccountId,
+        exit: Option<crate::https_exit::ExitGrant>,
+    },
     /// The limit notice's Continue at <reset>: the thread, stopped by a limit its account's
     /// last read has used up, gets "Continue." when it resets ([`projects::Thread::continues_at`]).
     /// `on: false` cancels it.

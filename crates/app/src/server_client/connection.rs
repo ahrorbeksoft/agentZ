@@ -136,6 +136,7 @@ impl ServerClient {
         self.set_mcp_servers(session.mcp_servers, cx);
         self.set_spaces(session.spaces, cx);
         self.set_machine_icon_state(session.machine_icon, cx);
+        self.set_https_exit(session.https_exit, cx);
         self.set_title_generation(session.title_generation, cx);
         self.set_storage(session.storage, cx);
         self.set_artifacts(session.artifacts, cx);
@@ -166,6 +167,7 @@ impl ServerClient {
                     | Event::McpServers(_)
                     | Event::Spaces(_)
                     | Event::MachineIcon(_)
+                    | Event::HttpsExit(_)
                     | Event::TitleGeneration(_)
                     | Event::Storage(_)
                     | Event::Artifacts(_)
@@ -185,6 +187,7 @@ impl ServerClient {
             Event::McpServers(mcp_servers) => self.set_mcp_servers(mcp_servers, cx),
             Event::Spaces(spaces) => self.set_spaces(spaces, cx),
             Event::MachineIcon(icon) => self.set_machine_icon_state(icon, cx),
+            Event::HttpsExit(on) => self.set_https_exit(on, cx),
             Event::TitleGeneration(state) => self.set_title_generation(state, cx),
             Event::Storage(storage) => self.set_storage(storage, cx),
             Event::Network(status) => self.set_network(status, cx),

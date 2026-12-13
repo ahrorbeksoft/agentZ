@@ -370,6 +370,17 @@ impl AgentThread {
         });
     }
 
+    /// Stops the current turn and has it fail with `reason`, with Retry, as a turn the agent
+    /// failed does: for what the server knows ends the turn while the agent would keep
+    /// retrying (its account's Network exit can't be reached).
+    pub fn fail_turn(&mut self, reason: String) {
+        if !self.is_working() || self.runs_in_parent {
+            return;
+        }
+        self.failing_turn = Some(reason);
+        self.cancel();
+    }
+
     /// Asks the agent to stop the current turn.
     pub fn cancel(&mut self) {
         if !self.is_working() || self.runs_in_parent {

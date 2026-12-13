@@ -36,6 +36,9 @@ pub(crate) struct PendingHandOff {
     listener: OwnedFd,
     /// The pages server's socket, whose port links name.
     pages_listener: Option<OwnedFd>,
+    /// The Agent HTTPS exit's sockets, and the route to exits' socket.
+    exit_sockets: Vec<OwnedFd>,
+    route_socket: Option<OwnedFd>,
     /// The threads asked to pause.
     threads: Vec<ThreadId>,
 }
@@ -45,6 +48,8 @@ struct Sockets {
     executable: PathBuf,
     listener: OwnedFd,
     pages_listener: Option<OwnedFd>,
+    exit_sockets: Vec<OwnedFd>,
+    route_socket: Option<OwnedFd>,
 }
 
 impl Server {
@@ -128,6 +133,8 @@ impl Server {
             executable,
             listener,
             pages_listener,
+            exit_sockets: self.network.exit_sockets(),
+            route_socket: self.exit_routes.socket(),
         })
     }
 
@@ -145,6 +152,8 @@ impl Server {
             executable: sockets.executable,
             listener: sockets.listener,
             pages_listener: sockets.pages_listener,
+            exit_sockets: sockets.exit_sockets,
+            route_socket: sockets.route_socket,
             threads,
         });
         if self.pausing_threads.is_empty() {
@@ -234,6 +243,8 @@ impl Server {
             .collect();
         let manifest = Manifest {
             pages: pending.pages_listener.is_some(),
+            exit_listeners: pending.exit_sockets.len(),
+            route: pending.route_socket.is_some(),
             terminals,
             palette: self.terminals.palette.clone(),
             agents,
@@ -250,8 +261,11 @@ impl Server {
             executable,
             listener,
             pages_listener,
+            exit_sockets,
+            route_socket,
             ..
         } = pending;
+        let sockets: Vec<OwnedFd> = exit_sockets.into_iter().chain(route_socket).collect();
         let threads: Vec<ThreadId> = handed_threads.into_iter().collect();
         self.spawn_then(
             async move {
@@ -260,6 +274,7 @@ impl Server {
                         &executable,
                         listener,
                         pages_listener,
+                        sockets,
                         &manifest,
                         ptys,
                         agent_pipes,
@@ -289,6 +304,8 @@ impl Server {
                 if let Some(pages) = &self.pages {
                     pages.stop_listening();
                 }
+                self.network.exit_handed_off();
+                self.exit_routes.handed_off();
                 // A server from before agents were handed over didn't take them: they end with
                 // this one, as they did then.
                 if took_agents {

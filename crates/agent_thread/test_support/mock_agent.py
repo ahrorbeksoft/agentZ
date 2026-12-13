@@ -27,6 +27,12 @@ every 0.2 seconds (or the seconds given); to others, each is one completed call 
 report. "subagents permission" has the first ask for permission in its session first, and
 "subagents resume" then sends the first another message, which sets it working again.
 "subagent-stop" runs one in ACP's sessions that searches until `session/cancel` stops it.
+"proxy" names the proxy variables it was started with ("Proxy: <HTTPS_PROXY> <HTTP_PROXY>
+<https_proxy> <http_proxy>", "none" for each unset), and "connect <host>" CONNECTs to
+<host>:443 through HTTPS_PROXY with its credentials, replying "Connected: <host>" once the
+proxy answers 200 and trying again every 0.2 seconds until then, as an agent does when its
+vendor can't be reached, until the turn is cancelled. Its `--status`, `--usage` and `--login`
+runs note HTTPS_PROXY, when set, in `proxies` in MOCK_HOME ("usage <url>").
 A prompt of "refuse" ends its turn as refused (stop reason `refusal`), with nothing said, and
 "max-tokens" starts a reply, then ends the turn at its output limit (`max_tokens`).
 A prompt of "slow" streams
@@ -317,11 +323,38 @@ def used_percent():
         return 0
 
 
+def note_proxy(run):
+    # Which route this run was given, for tests of an account's Network exit.
+    if os.environ.get("MOCK_HOME") and os.environ.get("HTTPS_PROXY"):
+        with open(os.path.join(os.environ["MOCK_HOME"], "proxies"), "a") as file:
+            file.write(f"{run} {os.environ['HTTPS_PROXY']}\n")
+
+
+def connect_through_proxy(host):
+    """CONNECTs to host:443 through HTTPS_PROXY, with its credentials: the proxy's status."""
+    import base64
+    import socket
+    from urllib.parse import urlsplit
+    proxy = urlsplit(os.environ.get("HTTPS_PROXY", ""))
+    try:
+        with socket.create_connection((proxy.hostname, proxy.port), timeout=5) as connection:
+            credentials = base64.b64encode(
+                f"{proxy.username}:{proxy.password}".encode()).decode()
+            connection.sendall((f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n"
+                                f"Proxy-Authorization: Basic {credentials}\r\n\r\n").encode())
+            answer = connection.recv(1024).decode(errors="replace")
+            return int(answer.split()[1])
+    except (OSError, ValueError, IndexError, TypeError):
+        return None
+
+
 if sys.argv[-1] == "--status":
+    note_proxy("status")
     print(json.dumps({"logged_in": stored_login()}), flush=True)
     sys.exit(0 if stored_login() else 1)
 
 if sys.argv[-1] == "--usage":
+    note_proxy("usage")
     if not stored_login():
         print(json.dumps({"logged_in": False}), flush=True)
         sys.exit(0)
@@ -354,6 +387,7 @@ if sys.argv[-1] == "--usage":
     sys.exit(0)
 
 if sys.argv[-1] == "--login":
+    note_proxy("login")
     if os.environ.get("MOCK_BROWSER_OPEN"):
         # As `claude /login` does, before it offers a link to open by hand.
         subprocess.run(["xdg-open", "https://example.com/terminal-login"])
@@ -817,6 +851,19 @@ def update(session_id, payload):
     record(payload)
     send({"jsonrpc": "2.0", "method": "session/update",
           "params": {"sessionId": session_id, "update": payload}})
+
+
+def connect_until_cancelled(request_id, session_id, host):
+    # As an agent does when its vendor can't be reached: it tries again until stopped.
+    global running_turn
+    while running_turn == request_id:
+        if connect_through_proxy(host) == 200:
+            if running_turn == request_id:
+                running_turn = None
+                update(session_id, text_chunk("agent_message_chunk", f"Connected: {host}"))
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+            return
+        time.sleep(0.2)
 
 
 def text_chunk(kind, text):
@@ -1603,6 +1650,16 @@ for message in incoming():
                                          "title": "sleep 60", "kind": "execute",
                                          "status": "in_progress"})
             ignoring_turn = message["id"]
+        elif prompt_text == "proxy":
+            names = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
+            proxies = " ".join(os.environ.get(name, "none") for name in names)
+            update(params["sessionId"], text_chunk("agent_message_chunk", f"Proxy: {proxies}"))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("connect "):
+            running_turn = message["id"]
+            threading.Thread(target=connect_until_cancelled,
+                             args=(message["id"], params["sessionId"], prompt_text.split()[1]),
+                             daemon=True).start()
         elif prompt_text == "running":
             update(params["sessionId"], {"sessionUpdate": "tool_call", "toolCallId": "running-1",
                                          "title": "sleep 60", "kind": "execute",

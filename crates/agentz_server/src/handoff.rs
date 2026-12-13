@@ -38,6 +38,12 @@ pub(crate) struct Manifest {
     /// Whether the pages server's listening socket follows the server's.
     #[serde(default)]
     pub pages: bool,
+    /// How many of the Agent HTTPS exit's sockets follow the pages server's.
+    #[serde(default)]
+    pub exit_listeners: usize,
+    /// Whether the route to exits' socket follows them.
+    #[serde(default)]
+    pub route: bool,
     /// In the order their PTYs follow the listening sockets.
     pub terminals: Vec<HandedOffTerminal>,
     #[serde(default)]
@@ -84,6 +90,10 @@ pub struct HandedOver {
     pub(crate) manifest: Manifest,
     /// The pages server's socket, so its port and the links to it stay the same.
     pub(crate) pages_listener: Option<OwnedFd>,
+    /// The Agent HTTPS exit's sockets, so its port never closes.
+    pub(crate) exit_listeners: Vec<OwnedFd>,
+    /// The route to exits' socket, which the agents handed over were given.
+    pub(crate) route_listener: Option<OwnedFd>,
     pub(crate) ptys: Vec<OwnedFd>,
     pub(crate) agent_pipes: Vec<AgentPipes>,
 }
@@ -122,6 +132,13 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
         .pages
         .then(|| receive_fd(&connection).context("receiving the pages socket"))
         .transpose()?;
+    let exit_listeners = (0..manifest.exit_listeners)
+        .map(|_| receive_fd(&connection).context("receiving the exit's socket"))
+        .collect::<Result<Vec<_>>>()?;
+    let route_listener = manifest
+        .route
+        .then(|| receive_fd(&connection).context("receiving the route's socket"))
+        .transpose()?;
     let ptys = manifest
         .terminals
         .iter()
@@ -144,6 +161,8 @@ pub fn receive(connection: UnixStream) -> Result<(UnixListener, HandedOver, Take
         HandedOver {
             manifest,
             pages_listener,
+            exit_listeners,
+            route_listener,
             ptys,
             agent_pipes,
         },
@@ -193,7 +212,8 @@ fn ready_answer(manifest: &Manifest) -> u8 {
 }
 
 /// Starts `executable` to take over, and sends it the listening sockets, the terminals and the
-/// agents. `manifest.pages` says whether `pages_listener` is sent. Returns once it's ready,
+/// agents. `manifest.pages` says whether `pages_listener` is sent, and `manifest.exit_listeners`
+/// and `manifest.route` how many of `sockets` are. Returns once it's ready,
 /// with whether it took the agents. A new server that isn't ready is stopped.
 #[allow(
     clippy::disallowed_methods,
@@ -203,6 +223,7 @@ pub(crate) fn send(
     executable: &Path,
     listener: OwnedFd,
     pages_listener: Option<OwnedFd>,
+    sockets: Vec<OwnedFd>,
     manifest: &Manifest,
     ptys: Vec<OwnedFd>,
     agent_pipes: Vec<AgentPipes>,
@@ -224,6 +245,9 @@ pub(crate) fn send(
         send_fd(&connection, listener.as_fd()).context("sending the socket")?;
         if let Some(pages_listener) = &pages_listener {
             send_fd(&connection, pages_listener.as_fd()).context("sending the pages socket")?;
+        }
+        for socket in &sockets {
+            send_fd(&connection, socket.as_fd()).context("sending the exit's socket")?;
         }
         for pty in &ptys {
             send_fd(&connection, pty.as_fd()).context("sending a terminal")?;

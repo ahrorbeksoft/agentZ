@@ -120,6 +120,9 @@ impl Network {
             };
             if matters && self.refresh_tailscale().await {
                 self.apply(false).await;
+            } else if self.settings().https_exit {
+                // The exit listens on this network's addresses, which may have changed.
+                self.apply_exit(false).await;
             }
         }
     }

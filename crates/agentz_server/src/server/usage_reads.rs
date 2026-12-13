@@ -134,12 +134,12 @@ impl Server {
         });
         let started = Instant::now();
         let command = self.agent_command(agent_id, account, true);
-        let http = self.http_client.clone();
+        let http = self.account_http_client(agent_id, account);
         let folder = accounts::reader_folder(&self.data_dir, agent_id);
         let lock = self.account_lock(agent_id, account);
         let read = async move {
             let _held = lock.lock().await;
-            reader.read(command.await?, http, &folder?).await
+            reader.read(command.await?, http?, &folder?).await
         };
         let agent_id = agent_id.clone();
         self.spawn_then(read, move |server, read: Result<Read>| {
@@ -179,7 +179,7 @@ impl Server {
             .or_insert_with(|| uuid::Uuid::new_v4().to_string())
             .clone();
         let command = self.agent_command(&agent_id, account, true);
-        let http = self.http_client.clone();
+        let http = self.account_http_client(&agent_id, account);
         let folder = accounts::reader_folder(&self.data_dir, &agent_id);
         let lock = self.account_lock(&agent_id, account);
         let reset = {
@@ -187,7 +187,7 @@ impl Server {
             async move {
                 let _held = lock.lock().await;
                 reader
-                    .use_limit_reset(command.await?, http, &folder?, &attempt)
+                    .use_limit_reset(command.await?, http?, &folder?, &attempt)
                     .await
             }
         };

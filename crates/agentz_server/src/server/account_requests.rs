@@ -80,6 +80,14 @@ impl Server {
                     .update(&agent_id, |accounts| accounts.change(account, change))?;
                 Ok(Response::Ok)
             }
+            Request::SetNetworkExit {
+                agent_id,
+                account,
+                exit,
+            } => {
+                self.set_network_exit(&agent_id, account, exit)?;
+                Ok(Response::Ok)
+            }
             Request::RefreshUsage { agent_id, account } => {
                 if let Some(id) = account {
                     self.accounts
