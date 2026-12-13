@@ -264,8 +264,9 @@ server's designated requirement, so it survives updates as the app's does.
   needed. Run over an installed app it closes nothing (`CloseApplications=no`): its
   `PrepareToInstall` renames the running `agentz.exe` and `agentz-server.exe` aside to
   `.agentz.exe.previous` and `.agentz-server.exe.previous`, which the next app and server
-  delete as they start. Uninstalling runs `agentz-server service uninstall` (stops the server
-  and removes its Run entry) and leaves `~\.agentz`. Not signed: a browser download gets
+  delete as they start. Uninstalling runs `agentz-server service uninstall` (removes its Run
+  entry) and `agentz-server stop` (stops the server, which `service uninstall` skips without
+  the entry), and leaves `~\.agentz`. Not signed: a browser download gets
   SmartScreen's warning; `install.ps1` doesn't.
   `bundle-windows.ps1 -Profile release-fast` builds both binaries with that profile, as
   `bundle-mac.sh` does by default, to try a setup on a Windows machine in minutes; with

@@ -76,8 +76,11 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; F
 
 [UninstallRun]
 ; The server runs from {app}, so it's stopped for its files to go, and its Run entry (topic
-; 7 B), which would start a binary no longer there, is removed. The data in ~\.agentz stays.
-Filename: "{app}\{#ServerExeName}"; Parameters: "service uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "StopServer"
+; 7 B), which would start a binary no longer there, is removed. `service uninstall` does both
+; only where the Run entry is installed and does nothing otherwise, so `stop` follows it for
+; a server the app started: it waits for the server to exit. The data in ~\.agentz stays.
+Filename: "{app}\{#ServerExeName}"; Parameters: "service uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveRunEntry"
+Filename: "{app}\{#ServerExeName}"; Parameters: "stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopServer"
 
 [UninstallDelete]
 ; What the server writes beside itself, and what updates leave there.
