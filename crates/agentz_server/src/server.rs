@@ -272,6 +272,8 @@ pub(crate) struct Server {
     /// for each then, so a new project or a new choice is looked at at once.
     favicon_projects: BTreeMap<ProjectId, Option<PathBuf>>,
     reading_favicons: bool,
+    /// A read of the icons was asked for while one ran, and follows it.
+    favicons_asked_again: bool,
     reading_copy_statuses: bool,
     /// The workspaces' and terminal threads' folders are being read in git.
     reading_spaces_git: bool,

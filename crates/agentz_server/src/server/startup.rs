@@ -199,6 +199,7 @@ impl Server {
             reading_git_heads: false,
             favicon_projects: BTreeMap::new(),
             reading_favicons: false,
+            favicons_asked_again: false,
             reading_copy_statuses: false,
             reading_spaces_git: false,
             storage: Storage {
